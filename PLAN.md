@@ -4,8 +4,9 @@ Ophanim draws at real size on a projected wall or floor. You draw with a Wii Rem
 mouse, calibrate once with a tape measure, and then a 2.4 m line is 2.4 m on the wall. It's
 for prototyping and comparing real sizes: furniture, openings, signs, artwork, rooms.
 
-Status: M0a and M1 are built ([`docs/status.md`](docs/status.md)). Figures marked † are from memory or community notes and
-are checked in M0.
+Status: M0a to M5 are built, but none is tried on Windows, with a remote or with a projector
+([`docs/status.md`](docs/status.md)). What "done when" says below is still to be checked by a person.
+Figures marked † are from memory or community notes and are checked in M0b.
 
 ## 1. What the MVP does
 
@@ -64,8 +65,8 @@ shares its path (camera point → four-corner calibration → display pixel) and
   button that pairs from inside the app; M0 finds out if it works on Windows 11.
 - Remote Plus models named `RVL-CNT-01-TR` can switch off when written to, depending on the
   call used and whether they were paired with 1 + 2 or the red Sync button. Use `WriteFile`, pair with Sync.
-- **Later:** a Mayflash DolphinBar, a USB sensor bar that presents remotes as USB devices
-  and needs no pairing†.
+- A Mayflash DolphinBar, a USB sensor bar that presents remotes as USB devices and needs no pairing†,
+  is found like a paired remote (mode 4).
 
 ## 3. Two calibrations
 
@@ -79,8 +80,8 @@ the error in mm. Redone when the remote, projector or standing place changes.
 both diagonals, and type them in.
 
 - Width and height give pixels per mm across and down.
-- Unequal diagonals or edges mean the projection is skewed. No single scale is then right
-  everywhere, so Ophanim says how far off it is and asks you to straighten the projector.
+- The corners can be dragged until the rectangle is square on the wall. Everything is then shown
+  through that same correction. Unequal diagonals show how far off it still is.
 - A check step projects a 1 m line to hold a tape against.
 
 **Scale is a multiplier on top.** Objects are always stored in real mm; the view uses
@@ -109,7 +110,8 @@ From Seraphim, at the same versions, so fixes carry across:
 | UI | `eframe`/`egui` 0.37 on `wgpu` (DirectX 12 on Windows), Carbon icons |
 | Windows | `windows` 0.62: HID and Bluetooth |
 | Pictures | `image`, `resvg` |
-| Files | `serde`, `toml` (settings), `serde_json` (drawings), `base64`, `directories`, `rfd` |
+| Files | `serde`, `serde_json`, `base64`, `directories`, `rfd` |
+| Physics | `rapier2d`, for playing |
 | Text | Fluent, English first |
 | Errors, logs, tests | `thiserror`, `anyhow`, `tracing`, `proptest` |
 | winit | Seraphim's patched copy: it fixes a crash when displays change, which projectors make likely |
@@ -163,12 +165,14 @@ mouse ────────────────────────�
 | Open the puck at the pointer | Home, or A and B held still where there's no object | Home, or the middle button held still there |
 | Order, duplicate or delete an object | A and B held still on it | The middle button held still on it |
 | Line thicker, thinner | ↑, ↓ | W, S |
-| Laser pointer, while it's held | 2 | A key, to choose with M5 |
+| Laser pointer, while it's held | 2, or the Nunchuk's stick when the bar isn't seen | Z |
+| Play, or stop | 1 | F5 |
+| The box of words | Home twice | Ctrl with Shift and P |
+| Walk, run, jump, crouch while playing | The Nunchuk's stick, Z and C; or the remote held sideways: arrows, B, 2 | A and D, Shift, Space, Ctrl |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-1 is free until later, when it's to play the selected figure, and Home pressed twice to open the palette of words
-([`docs/proposals/`](docs/proposals/README.md)). B held with an arrow doesn't erase. The hand's roll comes from the
+B held with an arrow doesn't erase. The hand's roll comes from the
 remote's accelerometer.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
@@ -206,14 +210,12 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 ## 8. After the MVP
 
 1. Gyro (MotionPlus), to keep pointing when the sensor bar is out of view.
-2. DolphinBar, for connecting without Bluetooth pairing.
+2. Video, and lightning that kicks things while the drawing plays.
 3. A clean canvas on the projector, with controls on the laptop.
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
 5. PDF plans and patterns at real size, layers, DXF.
 
-Larger ideas are drafts in [`docs/proposals/`](docs/proposals/README.md): background and moving pictures, hand-drawn
-lines, a monitor that shows Seraphim, things that move and can be played with, words that
-make things happen, and a folder of objects to add to.
+The larger ideas in [`docs/proposals/`](docs/proposals/README.md) are built as far as its table says.
 
 ## 9. Answered and open
 

@@ -19,8 +19,12 @@ breaks one of these:
   installed is a security problem.
 - **Files.** Ophanim reads the drawings and pictures you open or drop, and writes the drawings you save.
   It keeps its own files in `%LOCALAPPDATA%\Ophanim`: settings, what's on the canvas, and crash
-  reports, which stay on your computer. Pictures are read by a separate process with limited memory and time. A drawing or picture that runs code, reads another file, reaches the
+  reports, which stay on your computer. Objects of your own are read from `objects` there, and from `assets\objects`
+  beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures are read by a separate process with limited memory and time. A drawing or picture that runs code, reads another file, reaches the
   network, or makes Ophanim write anywhere else is a security problem.
+- **Wii Remote.** Ophanim talks to a remote that Windows lists by its maker's numbers, and pairs one only
+  when you ask for it in its panel. It understands only the remote's buttons, motion, camera, battery and Nunchuk.
+  Messages that make it crash, or press keys or type anywhere, are a security problem.
 - **Downloads.** GitHub shows the SHA-256 of each release's zip, and builds carry a signed
   provenance attestation (`gh attestation verify <file>.zip --repo Arty2/ophanim`).
 

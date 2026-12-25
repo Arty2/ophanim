@@ -1,20 +1,21 @@
 # ◎ OPHANIM
 
 **Ophanim** is a drawing app for Windows 11 that works at real size. A projector shows the
-drawing on a wall or a floor, and a line of 2,400 mm is meant to be 2,400 mm long in the room.
+drawing on a wall or a floor, and after calibrating it with a tape measure, a line of 2,400 mm
+is 2,400 mm long in the room.
 
 It is used to try out and compare the sizes of things before they are made or bought, such as
-furniture, doors, signs, artworks and whole rooms. Drawings are made with the mouse, in white
-or colored lines on a black background, because a projector shows black as nothing. Drawing
-from a distance with a Wii Remote is planned.
+furniture, doors, signs, artworks and whole rooms. Drawings are made with the mouse, or from a
+distance with a Wii Remote, in white or colored lines on a black background, because a projector
+shows black as nothing.
 
 [Download](https://github.com/Arty2/ophanim/releases) ·
 [What's new](CHANGELOG.md) ·
 [Plan](PLAN.md)
 
 > [!IMPORTANT]
-> Ophanim is in early development. **Sizes are not real yet:** until calibration is added, one
-> pixel counts as 3 mm. It has not been tested on Windows yet either.
+> Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
+> nor the Wii Remote has been tried with a real projector and a real remote.
 
 <p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall: a door of 900 by 2100 mm, a standing person with a raised hand, a person writing at a desk, a red rectangle, a dashed line and a dotted yellow circle, each with its size beside it"></a></p>
 
@@ -33,21 +34,66 @@ title bar: drag it by the logo at the top left, and resize it from any edge or c
 
 In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
 
+Until the projection is calibrated, one pixel counts as 3 mm, and a yellow note says so.
+
 What is on the canvas is still there the next time Ophanim starts, saved to a file or not.
+
+## Calibrate the size
+
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click the yellow note at the top left, or choose **Calibrate** on
+the second page of the dial. The window fills the display and shows a rectangle.
+
+1. Drag its corners until it is square on the wall. The arrow keys move a corner by one pixel. This
+   also corrects a projector that stands at an angle.
+2. Measure its width and height with a tape and type them in. The two diagonals are optional, and
+   show how far from square it still is.
+3. After saving, a check card shows a ruler and a square. Hold the tape against them.
+   <kbd>K</kbd> shows the card again.
+
+Each display keeps its own calibration. Calibrate again when the projector is moved.
+
+## Use a Wii Remote
+
+It needs a sensor bar, or two other infrared lights such as candles, above or below the projection.
+
+1. Open **Wii Remote** on the third page of the dial, choose **Pair a remote**, and press the red
+   button behind the remote's battery cover. This is needed once. Later, any button on the remote
+   connects it. A Mayflash DolphinBar set to mode 4 should work without pairing.
+2. Choose **Align the pointer**, point at the four targets in turn, and press <kbd>A</kbd> at each.
+   A fifth target shows how far off the pointer is. Align it again when you stand somewhere else.
+
+The panel shows live what the remote sees, which buttons are held, and the battery.
+
+| Remote | |
+| --- | --- |
+| <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
+| <kbd>A</kbd> and <kbd>B</kbd> together | Drag. Turning the hand turns the object. Held still, opens the object's menu or the dial |
+| <kbd>−</kbd>, <kbd>+</kbd> | Undo, redo |
+| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
+| <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
+| <kbd>1</kbd> | Play, or stop |
+| <kbd>2</kbd> held | Laser pointer |
+| <kbd>Home</kbd> | The dial. Twice, the box of words |
+
+When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
+shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
 
 ## What it does
 
 ### Draw
 
 The left mouse button draws, the right one erases, and the middle one drags. Pressing left and
-right together also drags. The tools are a pen, a rectangle, an eraser, a pointer for selecting,
-and two figures for scale: a standing person, 1.83 m tall, and a person at a desk.
+right together also drags. The tools are a pen, a rectangle, text, a measuring line, an eraser, a
+pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and a person at a
+desk.
 
 With **Shapes** on, a pen stroke that is nearly a regular shape becomes that shape. Ophanim
 recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
 Undo once to get the stroke back as it was drawn.
 
-Lines can be solid, dashed, dotted or dot dash, in any width and color.
+Lines can be solid, dashed, dotted or dot dash, in any width and color. They can also look drawn by
+hand, wobbly or jittery.
 
 ### Use the dial
 
@@ -64,7 +110,40 @@ Drop pictures on the window to place them. Ophanim takes SVG, PNG, JPEG, GIF, We
 that gives its size in millimetres, centimetres or inches is placed at that size, and other pictures
 at about half the height or width of the window. Transparent parts stay transparent. Black lines on
 a transparent background are shown in white, as a projector can't show black; the object's menu has
-**Invert** to change this. Of an animated GIF, only the first picture is shown.
+**Invert** to change this. Animated GIF, WebP and PNG pictures move.
+
+In a picture's menu, **Set a known length** scales it: drag along something in it whose real length
+you know, and type that length. **Put behind everything** makes it the background of the projection.
+
+### Place objects
+
+<kbd>O</kbd> opens the tray, with about thirty ready-made objects at usual sizes, seen from the front
+or from above. **Keep in the tray** in the menu of an object adds it. You can also put files in the
+folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
+as in `poster 700mm.png`, sets the size.
+
+### Write words
+
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens a box. Write what should appear, such as `chair`,
+`3 red balls` or `table 1.8m`, or what should happen, such as `rain`, `snow`, `night`, `earthquake`
+or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
+Letters can also be clicked, for use without a keyboard.
+
+### Play
+
+<kbd>F5</kbd> plays the drawing. What each object does is set in its menu: it stays, falls, swings,
+turns, slides or flies, and lines can be springs or ropes. The selected person, or the only one in the
+drawing, walks:
+
+| | Walk | Run | Jump | Crouch |
+| --- | --- | --- | --- | --- |
+| Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> |
+| Nunchuk | Stick | Stick pushed fully | <kbd>Z</kbd> | <kbd>C</kbd> |
+| Remote held sideways | Arrows | <kbd>B</kbd> | <kbd>2</kbd> | Down |
+| Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | <kbd>B</kbd> |
+
+Stopping puts everything back where it was. **Keep as it is now** keeps the new places, as one step
+that can be undone.
 
 ### Turn and scale
 
@@ -76,11 +155,13 @@ smaller, or the one under the pointer when none is selected.
 
 Holding the middle button still on an object opens a menu for that object. It can be brought
 to the front, sent to the back, or moved one step past the next object it overlaps. It can also
-be flipped horizontally or vertically, duplicated or deleted there. This works with any tool.
+be flipped horizontally or vertically, locked, shown faintly, duplicated or deleted there. A
+rectangle can become a screen, with its diagonal in inches. This works with any tool, and on locked
+objects too.
 
 ### Work with sizes
 
-Sizes stand beside lines and shapes, in millimetres. To change one, click it with the Select
+Sizes stand beside lines and shapes, in the unit chosen with <kbd>U</kbd>. To change one, click it with the Select
 tool and type. Sizes can also be typed while drawing:
 
 | Type | To get |
@@ -88,7 +169,13 @@ tool and type. Sizes can also be typed while drawing:
 | `2400` | A line 2,400 mm long |
 | `2400 @ 45` | The same, at an angle of 45° |
 | `900x2100` | A rectangle, width by height |
-| `2.4m` or `240cm` | Other units |
+| `2.4m`, `240cm` or `8'` | Other units |
+
+<kbd>Shift</kbd>+<kbd>M</kbd> writes the area and the way around in closed shapes.
+
+The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Sizes always read
+as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
+to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
 A dot grid and snapping help to line things up. Numbered squares (A1, B2) help to copy a drawing
 onto the wall by hand.
@@ -97,6 +184,11 @@ onto the wall by hand.
 
 A drawing can have several versions, named A, B, C and so on. A new version starts as a copy of
 the one shown. Switching between them shows each in the same place on the wall.
+
+### Export
+
+<kbd>Ctrl</kbd>+<kbd>E</kbd> exports the version shown to an SVG in millimetres, or to a PNG, on black
+or on a transparent background.
 
 ### Updates and Debug
 
@@ -115,24 +207,32 @@ off there.
 | | |
 | --- | --- |
 | Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> person at a desk, <kbd>E</kbd> eraser |
-| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>X</kbd> Shapes on or off |
+| More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
+| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>1</kbd> to <kbd>6</kbd> scale 1:1 to 1:50, <kbd>0</kbd> type a scale, <kbd>U</kbd> units |
+| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> Shapes on or off |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |
 | Edit | <kbd>−</kbd> undo, <kbd>+</kbd> redo, <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Del</kbd> delete |
 | Flip | <kbd>Shift</kbd>+<kbd>H</kbd> horizontally, <kbd>Shift</kbd>+<kbd>V</kbd> vertically, for the selection |
 | Order | <kbd>]</kbd> to front, <kbd>[</kbd> to back, <kbd>Ctrl</kbd>+<kbd>]</kbd> forward, <kbd>Ctrl</kbd>+<kbd>[</kbd> backward, for the selection |
-| Show or hide | <kbd>M</kbd> sizes, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
-| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>F11</kbd> full screen |
+| Lock, fade | <kbd>Shift</kbd>+<kbd>L</kbd>, <kbd>Shift</kbd>+<kbd>F</kbd>, for the selection |
+| Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
+| Words | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
+| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
-| Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as |
-| Debug | <kbd>F12</kbd> |
+| Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |
+| Help | <kbd>F1</kbd> guide, <kbd>F12</kbd> Debug |
 
 ## Limitations
 
-- There is no calibration yet, so nothing is at its real size on the wall.
-- The Wii Remote does not work yet. Text, and export to SVG and PNG, are also planned.
-- Settings, such as the last colors and the place of the puck, are not kept after closing.
+- Nothing has been tried on Windows, with a real remote or with a real projector yet. If the remote
+  does not connect or points badly, **Record its messages** in its panel saves a file that helps to
+  find out why.
+- The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
+- Video does not play, and backgrounds are left out of exports.
+- Lightning, rain and shaking can be calmed in the guide (<kbd>F1</kbd>).
 - Windows only, 11 24H2 or later, x64.
 - Windows may say the program is unknown, as it isn't signed: choose <kbd>More info</kbd>, then
   <kbd>Run anyway</kbd>.

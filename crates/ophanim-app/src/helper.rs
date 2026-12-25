@@ -144,7 +144,7 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
             None => refused(Refused::Unreadable),
         },
         Task::Frames { level, inverted } => {
-            match frames(&data, level.clamp(1, LARGEST), inverted) {
+            match frames(&data, level.clamp(1, LARGEST), inverted, MAX_FILM) {
                 Some((images, delays)) => {
                     let size = images[0].size;
                     (Answer::Frames { size, delays }, bytes(images))
@@ -486,9 +486,14 @@ fn moves(data: &[u8]) -> bool {
     film(data).is_some_and(|f| f.take(2).filter(Result::is_ok).count() == 2)
 }
 
-/// Every frame, all as large as they can be within the memory there is, and how long each
+/// Every frame, all as large as they can be within `most` bytes, and how long each
 /// shows.
-fn frames(data: &[u8], level: u32, inverted: bool) -> Option<(Vec<ColorImage>, Vec<u32>)> {
+fn frames(
+    data: &[u8],
+    level: u32,
+    inverted: bool,
+    most: usize,
+) -> Option<(Vec<ColorImage>, Vec<u32>)> {
     let since = Instant::now();
     let mut level = level;
     let mut images: Vec<DynamicImage> = Vec::new();
@@ -503,7 +508,7 @@ fn frames(data: &[u8], level: u32, inverted: bool) -> Option<(Vec<ColorImage>, V
         delays.push(if shows < SOONEST { SOON } else { shows });
         images.push(shrunk(DynamicImage::ImageRgba8(frame.into_buffer()), level));
         let one = images[0].as_bytes().len();
-        if one * images.len() > MAX_FILM {
+        if one * images.len() > most {
             level = (images[0].width().max(images[0].height()) / 2).max(1);
             for image in &mut images {
                 *image = shrunk(std::mem::take(image), level);
@@ -662,7 +667,7 @@ mod tests {
     fn a_moving_picture_gives_its_frames_and_a_still_one_none() {
         assert!(moves(&gif(3, 8)));
         assert!(!moves(&gif(1, 8)));
-        let (images, delays) = frames(&gif(3, 8), 64, false).unwrap();
+        let (images, delays) = frames(&gif(3, 8), 64, false, MAX_FILM).unwrap();
         assert_eq!(delays, [SOON, 200, 200]);
         assert!(images[2].pixels[0].r() > images[1].pixels[0].r());
         assert!(!moves(&svg("")));
@@ -670,10 +675,10 @@ mod tests {
 
     #[test]
     fn a_film_is_made_smaller_to_fit() {
-        let (images, _) = frames(&gif(6, 2400), LARGEST, false).unwrap();
+        let (images, _) = frames(&gif(6, 100), LARGEST, false, 100_000).unwrap();
         assert_eq!(images.len(), 6);
         let all: usize = images.iter().map(|i| i.pixels.len() * 4).sum();
-        assert!(all <= MAX_FILM && images[0].size == images[5].size, "{all}");
+        assert!(all <= 100_000 && images[0].size == images[5].size, "{all}");
     }
 
     #[test]

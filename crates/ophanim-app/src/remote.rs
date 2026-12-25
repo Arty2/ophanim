@@ -195,21 +195,13 @@ impl Remote {
         self.watched.store(on, Ordering::Relaxed);
     }
 
-    /// What a figure that's played is told: by the Nunchuk, or the remote's arrows.
+    /// What a figure that's played is told. With a Nunchuk its stick walks, and the remote is
+    /// held as for pointing; without one it's held sideways in both hands.
     pub fn controls(&self) -> Controls {
-        if !self.is_connected() {
-            return Controls::default();
-        }
-        let b = self.input.buttons;
-        let arrows = |less, more| f64::from(i8::from(b.has(more)) - i8::from(b.has(less)));
-        let n = self.input.nunchuk.unwrap_or_default();
-        let either = |stick: f64, arrows: f64| if arrows == 0.0 { stick } else { arrows };
-        Controls {
-            across: either(n.stick.x, arrows(Button::Left, Button::Right)),
-            along: either(n.stick.y, arrows(Button::Up, Button::Down)),
-            run: n.stick.len() > RUNS || b.has(Button::B),
-            jump: n.z || b.has(Button::A) || b.has(Button::Up),
-            crouch: n.c || b.has(Button::Down),
+        if self.is_connected() {
+            controls(&self.input)
+        } else {
+            Controls::default()
         }
     }
 
@@ -222,6 +214,29 @@ impl Remote {
         self.bar = Bar::default();
         self.smooth.reset();
         self.last = None;
+    }
+}
+
+fn controls(input: &Input) -> Controls {
+    let b = input.buttons;
+    let arrows = |less, more| f64::from(i8::from(b.has(more)) - i8::from(b.has(less)));
+    let Some(n) = input.nunchuk else {
+        // Its front is to the left, so that what's up on it is left.
+        return Controls {
+            across: arrows(Button::Up, Button::Down),
+            along: arrows(Button::Right, Button::Left),
+            run: b.has(Button::B),
+            jump: b.has(Button::Two),
+            crouch: b.has(Button::Left),
+        };
+    };
+    let either = |stick: f64, arrows: f64| if arrows == 0.0 { stick } else { arrows };
+    Controls {
+        across: either(n.stick.x, arrows(Button::Left, Button::Right)),
+        along: either(n.stick.y, arrows(Button::Up, Button::Down)),
+        run: n.stick.len() > RUNS || b.has(Button::B),
+        jump: n.z || b.has(Button::A),
+        crouch: n.c,
     }
 }
 
@@ -330,7 +345,10 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         if stick != Pt::default() && !is_playing && !is_aiming {
             // On from where the mouse left it.
             let mouse = remote.yielded.take().and(app.pointer);
-            let from = mouse.or(remote.at).or(app.pointer).unwrap_or(window.center());
+            let from = mouse
+                .or(remote.at)
+                .or(app.pointer)
+                .unwrap_or(window.center());
             // Slowly near the middle, to point at something small.
             let far = STEER * stick.len() * dt.min(0.1) * f64::from(window.height());
             let to = from + vec2((stick.x * far) as f32, (stick.y * far) as f32);
@@ -364,11 +382,9 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         }
     }
     for act in remote.gestures.next(input.buttons, at) {
-        let is_figures = matches!(
-            act,
-            Act::SwapTool | Act::Thicker | Act::Thinner | Act::Larger | Act::Smaller
-        );
-        if !(is_aiming || is_playing && is_figures) {
+        // The rest is the figure's while it's played.
+        let is_free = !is_playing || matches!(act, Act::Play | Act::Words | Act::Laser(false));
+        if is_free && !is_aiming {
             remote.asked.push(Asked::Act(act));
         }
     }
@@ -683,5 +699,43 @@ impl Thread {
             self.recording = None;
             self.say(Heard::NotRecorded);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(buttons: [u8; 2], nunchuk: Option<[u8; 3]>) -> Input {
+        let mut message = [0u8; wire::MESSAGE];
+        message[0] = 0x37;
+        message[1..3].copy_from_slice(&buttons);
+        if let Some([x, y, held]) = nunchuk {
+            message[16..].copy_from_slice(&[x, y, 0x80, 0x80, 0x80, held]);
+        } else {
+            message[16..].fill(0xff);
+        }
+        match wire::read(&message) {
+            Some(Report::Input(input)) => input,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_nunchuk_walks_runs_jumps_and_crouches() {
+        // Halfway right; then all the way, with Z; then C alone.
+        let walks = controls(&input([0, 0], Some([0x80 + 60, 0x80, 0x03])));
+        assert!(walks.across > 0.3 && walks.across < 0.9 && !walks.run && !walks.jump);
+        let runs = controls(&input([0, 0], Some([0xff, 0x80, 0x02])));
+        assert!(runs.across > 0.95 && runs.run && runs.jump && !runs.crouch);
+        assert!(controls(&input([0, 0], Some([0x80, 0x80, 0x01]))).crouch);
+    }
+
+    #[test]
+    fn without_a_nunchuk_the_remote_is_held_sideways() {
+        // Down on it points right, and 2 is under the right thumb.
+        let c = controls(&input([0x04, 0x01], None));
+        assert!(c.across == 1.0 && c.jump && !c.crouch);
+        assert_eq!(controls(&input([0x08, 0], None)).across, -1.0);
     }
 }

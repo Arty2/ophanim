@@ -900,7 +900,6 @@ fn plays_on(command: &Command) -> bool {
             | Command::KeepPlay
             | Command::Escape
             | Command::Words
-            | Command::Puck
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls

@@ -5,7 +5,19 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.2.0 · unreleased
 
 ### New
-- In progress
+- Calibration: drag the corners of a rectangle until it's square on the wall, measure it, and type what the tape says. From then on sizes are real on that display. A check card (K) shows a ruler and a square to measure
+- Wii Remote: pair it inside Ophanim, align the pointer once, and draw from anywhere in the room. A draws, B erases, both together drag, Home opens the dial. With a Nunchuk, its stick moves a laser pointer while the remote doesn't see the sensor bar
+- Play (F5, or 1 on the remote): loose things fall and roll, doors swing, wheels turn, and a person walks with the Nunchuk, the remote held sideways, a gamepad or the keys. Stopping puts everything back, or keep it as it is
+- Words (Ctrl+Shift+P, or Home twice on the remote): write `chair`, `3 red balls`, `rain` or `night`, and it appears or happens
+- Objects (O): thirty ready-made ones to place, and a folder for your own drawings, SVGs and pictures
+- Export to SVG in millimetres, or PNG
+- Scales from 1:1 to 1:50, or typed; metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
+- Text, and measuring lines that keep their size beside them
+- Lines that look drawn by hand, wobbly or jittery, and move while the drawing plays
+- Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move
+- Rectangles become screens with their diagonal in inches, and step through the usual proportions
+- A laser pointer whose trail fades (hold Z, or 2 on the remote), and full screen across all displays (Shift+F11)
+- Colors, line, unit and the puck's place are kept, and a guide shows how to start (F1)
 
 ## v0.1.1 · unreleased
 
