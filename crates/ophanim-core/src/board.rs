@@ -3,7 +3,7 @@
 //! It knows nothing of mice or remotes: both only send positions, already in millimetres.
 
 use crate::dash::Dash;
-use crate::drawing::{Drawing, Object, ObjectId, Rgb, Shape, Style};
+use crate::drawing::{Drawing, Object, ObjectId, Order, Rgb, Shape, Style};
 use crate::erase::erase;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::history::History;
@@ -411,6 +411,18 @@ impl Board {
         self.press = None;
     }
 
+    /// Lets go of what the drag button holds and leaves it selected, as if it was only
+    /// pointed at; `false` if it holds no object. See [`Self::leave_selection`].
+    pub fn point_out(&mut self) -> bool {
+        let holds = matches!(self.drag, Some((Drag::Move { .. }, _)));
+        let selection = std::mem::take(&mut self.selection);
+        self.drop_press();
+        if holds {
+            self.selection = selection;
+        }
+        holds
+    }
+
     pub fn is_erasing(&self) -> bool {
         matches!(self.drag, Some((Drag::Erase { .. }, _)))
     }
@@ -619,7 +631,7 @@ impl Board {
             }
             _ => {}
         }
-        self.drop_borrowed();
+        self.leave_selection();
         self.keep(before);
     }
 
@@ -628,12 +640,12 @@ impl Board {
         self.guides.clear();
         if let Some((_, before)) = self.drag.take() {
             self.drawing = before;
-            self.drop_borrowed();
+            self.leave_selection();
         }
     }
 
-    /// Only the Select tool leaves things selected after a drag.
-    fn drop_borrowed(&mut self) {
+    /// Clears a selection that only the Select tool would keep.
+    pub fn leave_selection(&mut self) {
         if self.tool != Tool::Select {
             self.selection.clear();
         }
@@ -657,6 +669,21 @@ impl Board {
 
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    /// Moves the selection to the front or back of what it's among.
+    pub fn order(&mut self, order: Order) {
+        self.cancel();
+        let before = self.drawing.clone();
+        self.drawing.reorder(&self.selection, order);
+        self.keep(before);
+    }
+
+    /// Whether [`Self::order`] would change anything.
+    pub fn can_order(&self, order: Order) -> bool {
+        let mut after = self.drawing.clone();
+        after.reorder(&self.selection, order);
+        after != self.drawing
     }
 
     pub fn delete_selection(&mut self) {
@@ -1092,6 +1119,27 @@ mod tests {
         assert_eq!((drawn(&b), b.style.dash), (Dash::Dotted, Dash::Dotted));
         b.undo();
         assert_eq!(drawn(&b), Dash::Dashed);
+    }
+
+    #[test]
+    fn an_object_held_still_can_be_ordered_with_any_tool() {
+        let mut b = with_rect();
+        b.set_tool(Tool::Rect);
+        drag(&mut b, at(50.0, 10.0), at(200.0, 80.0));
+        b.button(Button::Drag, true, at(0.0, 20.0));
+        assert!(b.point_out());
+        assert!(b.can_order(Order::Front) && !b.can_order(Order::Back));
+        b.order(Order::Front);
+        assert_eq!(b.selection(), [b.drawing().objects()[1].id]);
+        assert_eq!(b.drawing().objects()[1].shape.bounds().min.x, 0.0);
+        b.leave_selection();
+        assert!(b.selection().is_empty());
+        b.undo();
+        assert_eq!(b.drawing().objects()[0].shape.bounds().min.x, 0.0);
+
+        b.button(Button::Drag, false, at(0.0, 20.0));
+        b.button(Button::Drag, true, at(900.0, 900.0));
+        assert!(!b.point_out(), "nothing there");
     }
 
     #[test]

@@ -158,7 +158,8 @@ mouse ────────────────────────�
 | Erase | B | Right |
 | Undo, redo | −, + | -, + |
 | Previous, next version | ←, → | A, D |
-| Open the puck at the pointer | Home, or A and B held still | Home, or the middle button held still |
+| Open the puck at the pointer | Home, or A and B held still where there's no object | Home, or the middle button held still there |
+| Order, duplicate or delete an object | A and B held still on it | The middle button held still on it |
 | Line thicker, thinner | ↑, ↓ | W, S |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 

@@ -143,10 +143,26 @@ impl Shape {
 }
 
 impl Object {
+    /// Whether the rectangles around both, with their lines, overlap.
+    fn overlaps(&self, o: &Self) -> bool {
+        let slack = f64::midpoint(self.style.width, o.style.width);
+        self.shape.bounds().meets(&o.shape.bounds(), slack)
+    }
+
     /// Whether `p` is on the outline, give or take `slack`.
     pub fn hit(&self, p: Pt, slack: f64) -> bool {
         self.shape.distance(p) <= slack + self.style.width / 2.0
     }
+}
+
+/// Where to put objects among the others, front to back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Front,
+    /// Past the next one in front that they overlap, so there's something to see.
+    Forward,
+    Backward,
+    Back,
 }
 
 /// The objects, back to front.
@@ -221,6 +237,36 @@ impl Drawing {
         }
     }
 
+    /// Moves these objects to the front or back, keeping their order among themselves.
+    pub fn reorder(&mut self, ids: &[ObjectId], order: Order) {
+        // Backward is forward, seen from behind.
+        let behind = matches!(order, Order::Backward | Order::Back);
+        if behind {
+            self.objects.reverse();
+        }
+        let is_moving = |o: &Arc<Object>| ids.contains(&o.id);
+        let past = match order {
+            Order::Front | Order::Back => Some(self.objects.len()),
+            Order::Forward | Order::Backward => (0..self.objects.len())
+                .find(|i| {
+                    let other = &self.objects[*i];
+                    !is_moving(other)
+                        && self.objects[..*i]
+                            .iter()
+                            .any(|o| is_moving(o) && o.overlaps(other))
+                })
+                .map(|i| i + 1),
+        };
+        if let Some(past) = past {
+            let (moving, staying): (Vec<_>, Vec<_>) =
+                self.objects.drain(..past).partition(|o| is_moving(o));
+            self.objects.splice(..0, staying.into_iter().chain(moving));
+        }
+        if behind {
+            self.objects.reverse();
+        }
+    }
+
     /// Replaces each object by the shapes `f` gives for it, in the same place in the
     /// order; `None` leaves it as it is.
     pub fn replace_with(&mut self, mut f: impl FnMut(&Object) -> Option<Vec<Shape>>) {
@@ -259,5 +305,44 @@ impl Drawing {
         let id = ObjectId(self.next_id);
         self.next_id += 1;
         id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn objects_move_among_those_they_overlap() {
+        // 0, 1 and 3 overlap; 2 stands apart.
+        let mut d = Drawing::default();
+        let style = Style {
+            color: Rgb::WHITE,
+            width: 1.0,
+            dash: Dash::Solid,
+        };
+        for x in [0.0, 50.0, 1000.0, 20.0] {
+            let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
+            d.add(style, Shape::Rect { a, b });
+        }
+        let ordered = |ids: &[u64], order: Order| {
+            let mut d = d.clone();
+            let ids: Vec<_> = ids.iter().copied().map(ObjectId).collect();
+            d.reorder(&ids, order);
+            d.objects().iter().map(|o| o.id.0).collect::<Vec<_>>()
+        };
+        assert_eq!(ordered(&[0], Order::Front), [1, 2, 3, 0]);
+        assert_eq!(ordered(&[3, 1], Order::Back), [1, 3, 0, 2]);
+        assert_eq!(ordered(&[0], Order::Forward), [1, 0, 2, 3]);
+        assert_eq!(ordered(&[1], Order::Forward), [0, 2, 3, 1]);
+        assert_eq!(ordered(&[3], Order::Backward), [0, 3, 1, 2]);
+        assert_eq!(ordered(&[0, 1], Order::Forward), [2, 3, 0, 1]);
+        for (ids, order) in [
+            (2, Order::Forward),
+            (3, Order::Forward),
+            (0, Order::Backward),
+        ] {
+            assert_eq!(ordered(&[ids], order), [0, 1, 2, 3], "nothing to pass");
+        }
     }
 }

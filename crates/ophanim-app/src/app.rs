@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use egui::{Context, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
 use ophanim_core::board::{Board, Tool};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::Drawing;
+use ophanim_core::drawing::{Drawing, Order};
 use ophanim_core::geom::pt;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::view::View;
@@ -13,7 +13,7 @@ use ophanim_core::view::View;
 use crate::files::{Done, Files, stem};
 use crate::i18n::I18n;
 use crate::sizes::{Editing, What};
-use crate::{canvas, labels, puck, sizes, theme};
+use crate::{canvas, labels, menu, puck, sizes, theme};
 
 /// How far a duplicate lands from its original, pixels.
 const DUPLICATE_PX: f64 = 24.0;
@@ -42,6 +42,8 @@ pub enum Command {
     Shapes,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
+    /// Moves the selection to the front or back of the others.
+    Order(Order),
     AddVersion,
     NextVersion,
     PreviousVersion,
@@ -72,6 +74,8 @@ pub struct App {
     /// Whether the puck and labels show.
     pub controls: bool,
     pub puck: puck::Puck,
+    /// Where the menu of an object was opened, while it is.
+    pub menu: Option<Pos2>,
     pub palette: Palette,
     /// A size being typed.
     pub editing: Option<Editing>,
@@ -100,6 +104,7 @@ impl App {
             path: None,
             controls: true,
             puck: puck::Puck::default(),
+            menu: None,
             palette: Palette::default(),
             editing: None,
             window: ctx.content_rect(),
@@ -142,6 +147,7 @@ impl App {
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
@@ -173,6 +179,7 @@ impl App {
             Command::Squares => self.board.squares = !self.board.squares,
             Command::Shapes => self.board.shapes = !self.board.shapes,
             Command::NextDash => self.board.next_dash(),
+            Command::Order(order) => self.board.order(order),
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
@@ -182,6 +189,7 @@ impl App {
             }
             Command::Controls => {
                 puck::close(self);
+                menu::close(self);
                 self.controls = !self.controls;
             }
             Command::Thicker | Command::Thinner => {
@@ -191,7 +199,9 @@ impl App {
             Command::ResetView => self.view = View::default(),
             // One thing at a time, the most recent first.
             Command::Escape => {
-                if self.puck.is_open() {
+                if self.menu.is_some() {
+                    menu::close(self);
+                } else if self.puck.is_open() {
                     puck::close(self);
                 } else if self.board.is_dragging() {
                     self.board.cancel();
@@ -213,6 +223,7 @@ impl App {
     /// Leaves this drawing, asking first if it has unsaved changes.
     fn leave(&mut self, ctx: &Context, to: Leaving) {
         puck::close(self);
+        menu::close(self);
         self.board.cancel();
         if self.board.is_unsaved() {
             self.asking = Some(to);
@@ -394,6 +405,10 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::Num0, Command::ResetView),
+        ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
+        ctrl(Key::OpenBracket, Command::Order(Order::Backward)),
+        key(Key::CloseBracket, Command::Order(Order::Front)),
+        key(Key::OpenBracket, Command::Order(Order::Back)),
         key(Key::V, Command::Tool(Tool::Select)),
         key(Key::P, Command::Tool(Tool::Pen)),
         key(Key::L, Command::Tool(Tool::Line)),
@@ -466,12 +481,15 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
         self.window = window;
-        let taken = self.asking.is_none() && self.controls && puck::input(self, ui, window);
+        let taken = self.asking.is_none()
+            && self.controls
+            && (menu::input(self, ui, window) || puck::input(self, ui, window));
         let map = canvas::show(self, ui, taken);
         puck::hold(self, &ctx, window);
         if self.controls {
             labels::show(self, &ctx);
             puck::show(self, ui, window);
+            menu::show(self, ui, window);
         }
         sizes::field(self, &ctx, &map, ui.painter());
         labels::message(self, &ctx);

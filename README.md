@@ -50,7 +50,14 @@ The puck is a small round button that can be dragged anywhere. Clicking it opens
 has the colors in a ring and the tools around them. The middle shows the size of the object and
 the width of the line. Click either to type a new one, or turn the wheel to change the width.
 
-Holding the middle button still, or pressing <kbd>Home</kbd>, opens the dial at the pointer.
+Holding the middle button still on an empty spot, or pressing <kbd>Home</kbd> anywhere, opens the
+dial at the pointer.
+
+### Put things in front or behind
+
+Holding the middle button still on an object opens a menu for that object. It can be brought
+to the front, sent to the back, or moved one step past the next object it overlaps. It can also
+be duplicated or deleted there. This works with any tool.
 
 ### Work with sizes
 
@@ -80,6 +87,7 @@ the one shown. Switching between them shows each in the same place on the wall.
 | Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>X</kbd> Shapes on or off |
 | Versions | <kbd>C</kbd> new, <kbd>A</kbd> or <kbd>←</kbd> previous, <kbd>D</kbd> or <kbd>→</kbd> next |
 | Edit | <kbd>−</kbd> undo, <kbd>+</kbd> redo, <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Del</kbd> delete |
+| Order | <kbd>]</kbd> to front, <kbd>[</kbd> to back, <kbd>Ctrl</kbd>+<kbd>]</kbd> forward, <kbd>Ctrl</kbd>+<kbd>[</kbd> backward, for the selection |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>F11</kbd> full screen |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |

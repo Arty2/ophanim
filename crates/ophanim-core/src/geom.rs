@@ -124,6 +124,14 @@ impl Bounds {
         ]
     }
 
+    /// Whether they overlap, or are at most `slack` apart.
+    pub fn meets(&self, o: &Self, slack: f64) -> bool {
+        self.min.x <= o.max.x + slack
+            && o.min.x <= self.max.x + slack
+            && self.min.y <= o.max.y + slack
+            && o.min.y <= self.max.y + slack
+    }
+
     /// Whether `o` lies fully inside.
     pub fn contains(&self, o: &Self) -> bool {
         o.min.x >= self.min.x

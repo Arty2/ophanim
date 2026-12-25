@@ -7,6 +7,7 @@ mod files;
 mod i18n;
 mod icons;
 mod labels;
+mod menu;
 mod puck;
 mod sizes;
 mod theme;

@@ -16,6 +16,7 @@ use ophanim_core::symbol::Symbol;
 use crate::app::{App, Command, is_full_screen};
 use crate::canvas::open_line;
 use crate::icons::Icon;
+use crate::menu;
 use crate::sizes::{Editing, What};
 use crate::theme;
 
@@ -169,8 +170,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     had || app.puck.is_open() || app.puck.grab.is_some()
 }
 
-/// Brings the puck to the pointer and opens it, once the drag button was held still.
-/// Call it after the canvas, which starts the drag.
+/// Brings the puck to the pointer and opens it, once the drag button was held still; on an
+/// object, opens its menu instead. Call it after the canvas, which starts the drag.
 pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
     let (true, Some(at)) = (app.board.is_drag_held(), app.pointer) else {
         app.puck.hold = None;
@@ -187,8 +188,12 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
     }
     let left = HOLD.saturating_sub(hold.since.elapsed());
     if left.is_zero() {
-        app.board.drop_press();
-        open_at_pointer(app, window);
+        app.controls = true;
+        if app.board.point_out() {
+            menu::open(app);
+        } else {
+            open_at_pointer(app, window);
+        }
     } else {
         ctx.request_repaint_after(left);
     }
@@ -200,6 +205,7 @@ pub fn toggle(app: &mut App, window: Rect) {
         close(app);
     } else if !app.board.is_dragging() && !app.board.is_panning() {
         app.controls = true;
+        menu::close(app);
         open_at_pointer(app, window);
     }
 }
@@ -217,7 +223,8 @@ pub fn close(app: &mut App) {
     app.puck.open = None;
 }
 
-fn scale(window: Rect) -> f32 {
+/// How large the puck's units are, points.
+pub fn scale(window: Rect) -> f32 {
     (window.height() / NORMAL_HEIGHT).clamp(1.0, LARGEST)
 }
 

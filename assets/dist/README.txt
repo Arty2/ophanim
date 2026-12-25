@@ -19,7 +19,8 @@ Windows may say that the program is unknown. If it does, choose "More info", the
   Left button        draws
   Right button       erases
   Middle button      drags an object, or the view where there is none
-  Middle, held still opens the dial with the tools and colors (or press Home)
+  Middle, held still opens the dial with the tools and colors (or press Home);
+                     on an object, brings it to the front, sends it back and so on
   Wheel              zooms
   F11                full screen
 

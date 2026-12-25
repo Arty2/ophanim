@@ -8,7 +8,7 @@ M0a and M1 of the [plan](../PLAN.md): a mouse-only drawing app.
 scale by a corner, duplicate, delete; colors, line width and line style (solid, dashed, dotted, dot dash), also for the selection; undo and redo; dot grid;
 snapping to points, in line with other objects, and to the grid; zoom and pan; full screen; new, open, save, save as,
 drop a file; a question before losing changes; a puck that's dragged anywhere and opens into a dial of tools and colors
-(white, the last two other colors, a picker), at the pointer when the middle button is held still; versions A, B, C…;
+(white, the last two other colors, a picker), at the pointer when the middle button is held still; held on an object, a menu (to front, forward, backward, to back, duplicate, delete); versions A, B, C…;
 sizes beside lines and rectangles, typed over there, in the dial or while drawing; numbered squares. The bottom of the window is the floor.
 
 **Not real yet:** sizes. Until the size calibration (M2), a pixel counts as 3 mm (`core/view.rs`).
