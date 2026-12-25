@@ -166,7 +166,8 @@ mouse ────────────────────────�
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-The rest of the remote, 1 and 2, is free. B held with an arrow doesn't erase. The hand's roll comes from the
+1 and 2 are free until later: 1 is to play the selected figure, and Home pressed twice to open the palette of words
+([`docs/proposals/`](docs/proposals/README.md)). B held with an arrow doesn't erase. The hand's roll comes from the
 remote's accelerometer.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
@@ -210,7 +211,8 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 5. PDF plans and patterns at real size, layers, DXF.
 
 Larger ideas are drafts in [`docs/proposals/`](docs/proposals/README.md): background and moving pictures, hand-drawn
-lines, a monitor that shows Seraphim, things that move and can be played with, and words that make things happen.
+lines, a monitor that shows Seraphim, things that move and can be played with, words that
+make things happen, and a folder of objects to add to.
 
 ## 9. Answered and open
 

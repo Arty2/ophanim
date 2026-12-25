@@ -5,7 +5,7 @@ in the game *Scribblenauts*.
 
 ## What it is
 
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, or Home on the remote, opens a rectangle in the middle of the drawing: black
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, or Home pressed twice on the remote, opens a rectangle in the middle of the drawing: black
 inside, a thin white border, nothing else. You write a word, large and centered, and press <kbd>Enter</kbd>.
 
 - What matches so far stands below in gray, at most three; <kbd>Tab</kbd> or ↓ takes one. An unknown word shakes the rectangle and offers the
@@ -43,13 +43,16 @@ Every command in the app would also be a word, so nothing has to be looked up. `
 
 ## With the remote
 
+Home once opens the dial and twice the palette (the owner's choice, 2026-12-25). So that the dial doesn't have to wait for a second
+press, it opens at the first and turns into the palette at the second.
+
 No keyboard is at hand. The rectangle opens with a ring of the last and most used words, to point at. Below it is a row of letters, large
 enough to hit from afar; the matches keep it to two or three letters a word.
 
 ## How it could be built
 
 - The words are one table in the core, with other names for each (`storm` for `thunderstorm`) and translations, tested without a window.
-- Things are line drawings in the manner of the person and desk, from Carbon icons where there's one.
+- Things come from the [objects folder](objects-folder.md), so new ones are new words. Ophanim's own are line drawings in the manner of the person and desk, from Carbon icons where there's one.
 - Events are particles and lines drawn over the canvas, a few thousand at most, started from a number so that each can be tested. Without play mode they
   only look at the drawing, to land on it.
 - **Flashes:** lightning is one or two dim flashes, never more than three a second, as bright ones can cause seizures and a projection
@@ -63,7 +66,5 @@ enough to hit from afar; the matches keep it to two or three letters a word.
 
 ## Open
 
-1. Home now opens the dial, and holding it is planned for playing the figure. **Suggested:** Home stays the dial, with the
-   palette as a button in it, and 1 on the remote, which is free, opens it directly. Or Home opens the palette, and the dial is left to A and B held.
-2. Should events make sound?
-3. Should words from the room's language work, such as Greek, along with English?
+1. Should events make sound?
+2. Should words from the room's language work, such as Greek, along with English?
