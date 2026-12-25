@@ -22,11 +22,19 @@ pub fn of(shape: &Shape) -> Option<String> {
     match shape {
         Shape::Stroke { .. } => None,
         Shape::Line { a, b } => Some(text(a.dist(*b))),
-        Shape::Rect { .. } | Shape::Symbol { .. } => {
+        Shape::Ellipse { .. } if is_circle(shape) => {
+            Some(format!("Ø {}", text(shape.bounds().width())))
+        }
+        _ => {
             let b = shape.bounds();
             Some(text_of(pt(b.width(), b.height())))
         }
     }
+}
+
+fn is_circle(shape: &Shape) -> bool {
+    let b = shape.bounds();
+    matches!(shape, Shape::Ellipse { .. }) && (b.width() - b.height()).abs() < 0.5
 }
 
 /// The angle of a line from `a` to `b` in degrees, counterclockwise from straight right.
@@ -86,9 +94,11 @@ pub fn rect_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
     Some(a + pt(w.copysign(size.x), h.copysign(size.y)))
 }
 
-/// `shape` with the size typed. A line keeps its first point and direction, a rectangle
-/// its bottom-left corner, and a person where they stand; for them one number is the height,
-/// and the proportions stay.
+/// `shape` with the size typed.
+///
+/// A line keeps its first point and direction, a person where they stand, and the others
+/// their bottom-left corner. One number is a circle's diameter, a person's height (the
+/// proportions stay) and a rectangle's width.
 pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
     let b = shape.bounds();
     match shape {
@@ -101,6 +111,22 @@ pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
             let from = pt(b.min.x, b.max.y);
             let to = rect_end(from, pt(b.max.x, b.min.y), text)?;
             Some(Shape::Rect { a: from, b: to })
+        }
+        Shape::Ellipse { .. } | Shape::Polygon { .. } => {
+            let text = text.trim().trim_start_matches(['Ø', 'ø']);
+            let from = pt(b.min.x, b.max.y);
+            let to = match parse(text) {
+                Some(d) if is_circle(shape) => from + pt(d, -d),
+                _ => rect_end(from, pt(b.max.x, b.min.y), text)?,
+            };
+            let across = (to.x - from.x) / b.width().max(1e-9);
+            let up = (from.y - to.y) / b.height().max(1e-9);
+            Some(shape.map(|p| {
+                pt(
+                    from.x + (p.x - from.x) * across,
+                    from.y + (p.y - from.y) * up,
+                )
+            }))
         }
         Shape::Symbol { symbol, .. } => {
             let size = match parse(text) {
@@ -176,6 +202,22 @@ mod tests {
         near(b.min, pt(0.0, -2100.0));
         near(b.max, pt(900.0, 0.0));
         assert_eq!(of(&rect).unwrap(), "100 × 50");
+    }
+
+    #[test]
+    fn a_circle_has_a_diameter() {
+        let circle = Shape::Ellipse {
+            a: pt(0.0, -100.0),
+            b: pt(100.0, 0.0),
+        };
+        assert_eq!(of(&circle).unwrap(), "Ø 100");
+        for typed in ["Ø 600", "600"] {
+            let b = retyped(&circle, typed).unwrap().bounds();
+            near(b.min, pt(0.0, -600.0));
+            near(b.max, pt(600.0, 0.0));
+        }
+        let oval = retyped(&circle, "600x300").unwrap();
+        assert_eq!(of(&oval).unwrap(), "600 × 300");
     }
 
     #[test]

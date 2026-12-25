@@ -38,6 +38,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
+    /// Whether pen strokes become the regular shapes they nearly are.
+    Shapes,
     AddVersion,
     NextVersion,
     PreviousVersion,
@@ -142,6 +144,7 @@ impl App {
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
+            Command::Shapes => (self.board.shapes, true),
             _ => (false, true),
         }
     }
@@ -165,6 +168,7 @@ impl App {
             Command::Snap => self.board.snap = !self.board.snap,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
+            Command::Shapes => self.board.shapes = !self.board.shapes,
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
@@ -410,6 +414,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::G, Command::Grid),
         key(Key::M, Command::Sizes),
         key(Key::Q, Command::Squares),
+        key(Key::X, Command::Shapes),
         key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),

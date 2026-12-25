@@ -34,7 +34,8 @@ pub fn key_points(shape: &Shape) -> Vec<Pt> {
             _ => points.clone(),
         },
         Shape::Line { a, b } => vec![*a, a.lerp(*b, 0.5), *b],
-        Shape::Rect { .. } | Shape::Symbol { .. } => {
+        Shape::Polygon { points } => points.clone(),
+        Shape::Rect { .. } | Shape::Ellipse { .. } | Shape::Symbol { .. } => {
             let b = shape.bounds();
             let [p, q, r, s] = b.corners();
             let middles = [

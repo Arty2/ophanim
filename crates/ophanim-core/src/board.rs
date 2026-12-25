@@ -6,6 +6,7 @@ use crate::drawing::{Drawing, Object, ObjectId, Rgb, Shape, Style};
 use crate::erase::erase;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::history::History;
+use crate::recognize::recognize;
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
 use crate::symbol::Symbol;
@@ -23,6 +24,8 @@ pub const ERASER_PX: f64 = 14.0;
 const SIMPLIFY_PX: f64 = 0.4;
 /// Movement under this is a click, pixels: hands shake.
 const CLICK_PX: f64 = 3.0;
+/// Smaller pen strokes aren't made into shapes, pixels.
+const SHAPE_PX: f64 = 40.0;
 /// Directions a constrained line can take, per full turn (every 15°).
 const DIRECTIONS: f64 = 24.0;
 /// The smallest a selection can be scaled to, of its size.
@@ -147,6 +150,8 @@ pub struct Board {
     pub sizes: bool,
     /// Whether the squares are drawn and numbered.
     pub squares: bool,
+    /// Whether a pen stroke that's nearly a regular shape becomes one.
+    pub shapes: bool,
     drag: Option<(Drag, Drawing)>,
     held: Vec<Button>,
     press: Option<Press>,
@@ -189,6 +194,7 @@ impl Board {
             snap: true,
             sizes: true,
             squares: false,
+            shapes: true,
             drag: None,
             held: Vec::new(),
             press: None,
@@ -206,6 +212,7 @@ impl Board {
             snap: self.snap,
             sizes: self.sizes,
             squares: self.squares,
+            shapes: self.shapes,
             ..Self::new(versions)
         };
     }
@@ -587,13 +594,20 @@ impl Board {
     fn release(&mut self, p: Pointer) {
         self.moved(p);
         self.guides.clear();
-        let Some((drag, before)) = self.drag.take() else {
+        let Some((drag, mut before)) = self.drag.take() else {
             return;
         };
         match drag {
             Drag::Stroke(points) => {
+                let shape = recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.shapes);
                 let points = simplify(&points, p.mm(SIMPLIFY_PX));
-                self.drawing.add(self.style, Shape::Stroke { points });
+                let id = self.drawing.add(self.style, Shape::Stroke { points });
+                if let Some(shape) = shape {
+                    // A step of its own: undoing it brings back the stroke as drawn.
+                    self.keep(before);
+                    before = self.drawing.clone();
+                    self.drawing.set_shape(id, shape);
+                }
             }
             Drag::Place(symbol, at) => {
                 self.drawing.add(self.style, symbol_in(symbol, at));
@@ -864,6 +878,7 @@ mod tests {
     fn board() -> Board {
         Board {
             snap: false,
+            shapes: false,
             ..Board::default()
         }
     }
@@ -1034,6 +1049,21 @@ mod tests {
         assert_eq!((style(&b).color, style(&b).width), (Rgb::WHITE, 13.0));
         b.undo();
         assert_eq!(style(&b).width, width);
+    }
+
+    #[test]
+    fn a_nearly_straight_stroke_becomes_a_line_and_undo_brings_it_back() {
+        let mut b = board();
+        b.shapes = true;
+        b.press(at(0.0, 0.0));
+        b.moved(at(50.0, 2.0));
+        b.release(at(100.0, 0.0));
+        let shape = |b: &Board| b.drawing().objects()[0].shape.clone();
+        assert!(matches!(shape(&b), Shape::Line { .. }));
+        b.undo();
+        assert!(matches!(shape(&b), Shape::Stroke { .. }));
+        b.undo();
+        assert!(b.drawing().objects().is_empty());
     }
 
     #[test]

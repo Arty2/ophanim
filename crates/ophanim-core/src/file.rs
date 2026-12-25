@@ -10,8 +10,9 @@ use crate::drawing::{Drawing, Object};
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
-/// 1 had one drawing's `objects`; 2 has several `versions`.
-const SCHEMA_VERSION: u32 = 2;
+/// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
+/// and polygons.
+const SCHEMA_VERSION: u32 = 3;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -140,6 +141,13 @@ mod tests {
         );
         d.add(style, Shape::Line { a, b });
         d.add(style, Shape::Rect { a, b });
+        d.add(style, Shape::Ellipse { a, b });
+        d.add(
+            style,
+            Shape::Polygon {
+                points: vec![a, b, pt(3.0, 4.0)],
+            },
+        );
         d.add(
             style,
             Shape::Symbol {

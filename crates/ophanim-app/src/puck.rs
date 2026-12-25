@@ -242,7 +242,11 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
                 // These are often wanted several times over.
                 if !matches!(
                     command,
-                    Command::Undo | Command::Redo | Command::Sizes | Command::Squares
+                    Command::Undo
+                        | Command::Redo
+                        | Command::Sizes
+                        | Command::Squares
+                        | Command::Shapes
                 ) {
                     close(app);
                 }
@@ -329,8 +333,8 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     match page {
         Page::Tools | Page::Hues => [
             tool(Icon::Draw, "tool-pen", Tool::Pen),
-            tool(Icon::DiagonalLineSolid, "tool-line", Tool::Line),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
+            run(Icon::Shapes, "shapes", Command::Shapes),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
             tool(Icon::PicnicArea, "tool-desk", Tool::Symbol(Symbol::Desk)),
@@ -360,6 +364,10 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
 
 /// The icon of the tool in hand.
 fn tool_icon(tool: Tool) -> Option<Icon> {
+    // Only on a key: the pen draws lines too, with shapes on.
+    if tool == Tool::Line {
+        return Some(Icon::DiagonalLineSolid);
+    }
     sectors(Page::Tools, false)
         .into_iter()
         .find(|s| matches!(s.does, Does::Run(Command::Tool(t)) if t == tool))

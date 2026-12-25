@@ -1,7 +1,7 @@
 # Tools
 tool-select = Select
 tool-pen = Pen
-tool-line = Line
+shapes = Shapes
 tool-rect = Rectangle
 tool-person = Person
 tool-desk = At a desk

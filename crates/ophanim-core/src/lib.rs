@@ -10,6 +10,7 @@ pub mod erase;
 pub mod file;
 pub mod geom;
 pub mod history;
+pub mod recognize;
 pub mod size;
 pub mod snap;
 pub mod symbol;

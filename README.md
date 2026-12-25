@@ -11,6 +11,7 @@ export come next; see the [plan](PLAN.md) and [what works now](docs/status.md).
 |---|---|
 | Tools | Select **V**, pen **P**, line **L**, rectangle **R**, person **F**, person at a desk **T**, eraser **E** |
 | Puck | Hold the middle button still, or press **Home**, to open it at the pointer; or click it. Drag it anywhere. Colors are inside, tools around them, and the middle has the size and line width: click to type |
+| Shapes | While on, a pen stroke that's nearly a line, circle, ellipse, square, rectangle or triangle becomes one; undo once to get your stroke back. Switch in the dial or with **X** |
 | Sizes | Millimetres: type `2400` while drawing a line, `2400 @ 45` with an angle, `900x2100` for a rectangle; or click a size with the Select tool. `2.4m` works too. Show or hide **M** |
 | Versions | **C** adds a copy (A, B, C…), **A** **D** or **←** **→** switch between them; one left empty goes away |
 | Line width | **W** thicker, **S** thinner, or **↑** **↓**; or the wheel while the puck is open |

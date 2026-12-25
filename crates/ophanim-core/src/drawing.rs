@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::geom::{Bounds, Pt, polyline_distance};
+use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::symbol::Symbol;
 
 /// A color, red, green and blue.
@@ -23,6 +23,10 @@ pub struct Style {
     pub width: f64,
 }
 
+/// Straight pieces an ellipse is drawn with: under half a pixel off on the largest
+/// projection.
+const ELLIPSE_SIDES: usize = 128;
+
 /// What an object is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +37,10 @@ pub enum Shape {
     Line { a: Pt, b: Pt },
     /// An upright rectangle between two opposite corners.
     Rect { a: Pt, b: Pt },
+    /// A circle or ellipse, filling the rectangle between two opposite corners.
+    Ellipse { a: Pt, b: Pt },
+    /// Straight sides between corners, closed.
+    Polygon { points: Vec<Pt> },
     /// A person, standing or at a desk, filling the rectangle between two opposite corners.
     Symbol { symbol: Symbol, a: Pt, b: Pt },
 }
@@ -59,6 +67,20 @@ impl Shape {
                 let [p, q, r, s] = Bounds::of(*a, *b).corners();
                 vec![vec![p, q, r, s, p]]
             }
+            Shape::Ellipse { a, b } => {
+                let b = Bounds::of(*a, *b);
+                let (c, r) = (b.center(), pt(b.width() / 2.0, b.height() / 2.0));
+                let at = |i: usize| {
+                    let turn = i as f64 / ELLIPSE_SIDES as f64 * std::f64::consts::TAU;
+                    pt(c.x + r.x * turn.cos(), c.y + r.y * turn.sin())
+                };
+                let mut line: Vec<Pt> = (0..ELLIPSE_SIDES).map(at).collect();
+                line.push(line[0]);
+                vec![line]
+            }
+            Shape::Polygon { points } => {
+                vec![points.iter().chain(points.first()).copied().collect()]
+            }
             Shape::Symbol { symbol, a, b } => symbol.lines(Bounds::of(*a, *b)),
         }
     }
@@ -74,11 +96,14 @@ impl Shape {
     /// The rectangle around it, without its line's width.
     pub fn bounds(&self) -> Bounds {
         match self {
-            Shape::Stroke { points } => Bounds::around(points.iter().copied())
-                .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
-            Shape::Line { a, b } | Shape::Rect { a, b } | Shape::Symbol { a, b, .. } => {
-                Bounds::of(*a, *b)
+            Shape::Stroke { points } | Shape::Polygon { points } => {
+                Bounds::around(points.iter().copied())
+                    .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default()))
             }
+            Shape::Line { a, b }
+            | Shape::Rect { a, b }
+            | Shape::Ellipse { a, b }
+            | Shape::Symbol { a, b, .. } => Bounds::of(*a, *b),
         }
     }
 
@@ -90,6 +115,10 @@ impl Shape {
             },
             Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
             Shape::Rect { a, b } => Shape::Rect { a: f(*a), b: f(*b) },
+            Shape::Ellipse { a, b } => Shape::Ellipse { a: f(*a), b: f(*b) },
+            Shape::Polygon { points } => Shape::Polygon {
+                points: points.iter().map(|p| f(*p)).collect(),
+            },
             Shape::Symbol { symbol, a, b } => Shape::Symbol {
                 symbol: *symbol,
                 a: f(*a),
@@ -100,10 +129,12 @@ impl Shape {
 
     fn is_valid(&self) -> bool {
         match self {
+            Shape::Polygon { points } => points.len() > 2 && points.iter().all(|p| p.is_finite()),
             Shape::Stroke { points } => !points.is_empty() && points.iter().all(|p| p.is_finite()),
-            Shape::Line { a, b } | Shape::Rect { a, b } | Shape::Symbol { a, b, .. } => {
-                a.is_finite() && b.is_finite()
-            }
+            Shape::Line { a, b }
+            | Shape::Rect { a, b }
+            | Shape::Ellipse { a, b }
+            | Shape::Symbol { a, b, .. } => a.is_finite() && b.is_finite(),
         }
     }
 }
