@@ -37,20 +37,22 @@ pub fn show(app: &mut App, ctx: &Context) {
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(WIDTH.min(ctx.content_rect().width() - 32.0));
-                ui.label(RichText::new(app.i18n.t(title)).size(TITLE));
-                ui.add_space(6.0);
-                match panel {
-                    Panel::Tray => tray::panel(app, ui),
-                    Panel::Remote => remote_panel(app, ui),
-                    Panel::Export => exporting::panel(app, ui),
-                    Panel::Background => background(app, ui),
-                    Panel::Guide => guide(app, ui),
-                }
-                ui.add_space(6.0);
-                close = ui.button(app.i18n.t("close")).clicked();
-            });
+            Frame::window(ui.style())
+                .inner_margin(theme::PAD)
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH.min(ctx.content_rect().width() - 32.0));
+                    ui.label(RichText::new(app.i18n.t(title)).size(TITLE));
+                    ui.add_space(6.0);
+                    match panel {
+                        Panel::Tray => tray::panel(app, ui),
+                        Panel::Remote => remote_panel(app, ui),
+                        Panel::Export => exporting::panel(app, ui),
+                        Panel::Background => background(app, ui),
+                        Panel::Guide => guide(app, ui),
+                    }
+                    ui.add_space(6.0);
+                    close = ui.button(app.i18n.t("close")).clicked();
+                });
         });
     // It may have opened another, or closed itself.
     if close && app.panel == Some(panel) {

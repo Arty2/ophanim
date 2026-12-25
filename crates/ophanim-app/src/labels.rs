@@ -85,7 +85,8 @@ pub fn playing(app: &mut App, ctx: &Context) {
     };
     let mut asked = None;
     Area::new(Id::unique("playing"))
-        .anchor(Align2::CENTER_BOTTOM, [0.0, -MARGIN])
+        // Clear of the floor, where the figure walks.
+        .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {

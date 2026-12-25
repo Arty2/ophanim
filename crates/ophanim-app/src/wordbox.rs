@@ -84,7 +84,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                     ui.vertical_centered(|ui| {
                         write(ui, &mut b);
                         said = said.take().or(offered(app, ui, &b, &found));
-                        letters(ui, &mut b);
+                        letters(app, ui, &mut b);
                         if b.lists {
                             lists(ui, &own, &mut said);
                         }
@@ -151,7 +151,7 @@ fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<Stri
 }
 
 /// To write without a keyboard: large enough to point at from afar.
-fn letters(ui: &mut Ui, b: &mut WordBox) {
+fn letters(app: &App, ui: &mut Ui, b: &mut WordBox) {
     ui.add_space(8.0);
     ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
     ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
@@ -167,10 +167,10 @@ fn letters(ui: &mut Ui, b: &mut WordBox) {
                 b.offer = None;
             }
         }
-        if key(ui, "␣".to_owned()) {
+        if key(ui, app.i18n.t("word-space")) {
             b.text.push(' ');
         }
-        if key(ui, "←".to_owned()) {
+        if key(ui, app.i18n.t("word-erase")) {
             b.text.pop();
             b.offer = None;
         }

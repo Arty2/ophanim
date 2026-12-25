@@ -12,7 +12,7 @@ use ophanim_core::geom::Pt;
 use ophanim_core::play::{Controls, Play};
 
 use crate::app::App;
-use crate::{happening, menu, puck};
+use crate::{canvas, happening, menu, puck};
 
 /// How often the gamepad is read, and looked for while there's none: that takes Windows long.
 const PAD_EVERY: Duration = Duration::from_millis(8);
@@ -78,7 +78,7 @@ impl Drop for Pads {
 }
 
 /// Starts, with the selected person to walk about, or else the only one; or ends it.
-pub fn toggle(app: &mut App) {
+pub fn toggle(app: &mut App, ctx: &Context) {
     if app.playing.take().is_some() {
         return;
     }
@@ -94,8 +94,10 @@ pub fn toggle(app: &mut App) {
         people.next().is_none().then_some(first.id)
     });
     menu::close(app);
+    let mut play = Play::new(&drawing, app.board.plan, walker);
+    play.keep_within(canvas::sight(app, ctx));
     app.playing = Some(Playing {
-        play: Play::new(&drawing, app.board.plan, walker),
+        play,
         drawing,
         pads: Pads::start(),
     });

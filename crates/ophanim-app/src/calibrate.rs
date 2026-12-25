@@ -255,75 +255,81 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(420.0);
-                ui.label(egui::RichText::new(t("calibrate")).size(22.0));
-                ui.add_space(4.0);
-                ui.label(t("calibrate-corners"));
-                ui.label(t("calibrate-measure"));
-                ui.add_space(8.0);
-                egui::Grid::new("measured").num_columns(2).show(ui, |ui| {
-                    for (i, id) in [
-                        "calibrate-width",
-                        "calibrate-height",
-                        "calibrate-falling",
-                        "calibrate-rising",
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        ui.label(t(id));
-                        ui.add(
-                            TextEdit::singleline(&mut c.texts[i])
-                                .desired_width(FIELD)
-                                .font(FontId::proportional(TEXT)),
-                        );
-                        ui.end_row();
+            Frame::window(ui.style())
+                .inner_margin(theme::PAD)
+                .show(ui, |ui| {
+                    ui.set_width(420.0);
+                    ui.label(egui::RichText::new(t("calibrate")).size(22.0));
+                    ui.add_space(4.0);
+                    ui.label(t("calibrate-corners"));
+                    ui.label(t("calibrate-measure"));
+                    ui.add_space(8.0);
+                    egui::Grid::new("measured").num_columns(2).show(ui, |ui| {
+                        for (i, id) in [
+                            "calibrate-width",
+                            "calibrate-height",
+                            "calibrate-falling",
+                            "calibrate-rising",
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            ui.label(t(id));
+                            ui.add(
+                                TextEdit::singleline(&mut c.texts[i])
+                                    .desired_width(FIELD)
+                                    .font(FontId::proportional(TEXT)),
+                            );
+                            ui.end_row();
+                        }
+                    });
+                    let unit = app.board.unit.text(1000.0);
+                    ui.colored_label(
+                        theme::TEXT2,
+                        app.i18n
+                            .t_args("calibrate-units", &[("metre", unit.into())]),
+                    );
+                    let made = c.result(app);
+                    let typed = |i: usize| !c.texts[i].trim().is_empty();
+                    if let Some(made) = &made {
+                        let mm = made.mm_per_px();
+                        let args = [
+                            ("across", format!("{:.2}", mm.x).into()),
+                            ("down", { format!("{:.2}", mm.y).into() }),
+                        ];
+                        ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-pixel", &args));
+                        if let Some(skew) = made.measured.skew() {
+                            let args = [("off", app.board.unit.text(skew).into())];
+                            ui.colored_label(
+                                theme::ACCENT,
+                                app.i18n.t_args("calibrate-skew", &args),
+                            );
+                        }
+                    } else if typed(0) && typed(1) {
+                        ui.colored_label(theme::WARNING, t("calibrate-no-sense"));
                     }
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let save = ui.add_enabled(made.is_some(), egui::Button::new(t("save")));
+                        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                        if let Some(made) = made.filter(|_| save.clicked() || enter) {
+                            done = Some(Done::Save(made));
+                        }
+                        if ui.button(t("calibrate-reset")).clicked() {
+                            c.corners = square_corners();
+                        }
+                        if app.screen.is_calibrated() && ui.button(t("calibrate-forget")).clicked()
+                        {
+                            done = Some(Done::Forget);
+                        }
+                        if ui.button(t("remote")).clicked() {
+                            done = Some(Done::Remote);
+                        }
+                        if ui.button(t("cancel")).clicked() {
+                            done = Some(Done::Cancel);
+                        }
+                    });
                 });
-                let unit = app.board.unit.text(1000.0);
-                ui.colored_label(
-                    theme::TEXT2,
-                    app.i18n
-                        .t_args("calibrate-units", &[("metre", unit.into())]),
-                );
-                let made = c.result(app);
-                let typed = |i: usize| !c.texts[i].trim().is_empty();
-                if let Some(made) = &made {
-                    let mm = made.mm_per_px();
-                    let args = [
-                        ("across", format!("{:.2}", mm.x).into()),
-                        ("down", { format!("{:.2}", mm.y).into() }),
-                    ];
-                    ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-pixel", &args));
-                    if let Some(skew) = made.measured.skew() {
-                        let args = [("off", app.board.unit.text(skew).into())];
-                        ui.colored_label(theme::ACCENT, app.i18n.t_args("calibrate-skew", &args));
-                    }
-                } else if typed(0) && typed(1) {
-                    ui.colored_label(theme::WARNING, t("calibrate-no-sense"));
-                }
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let save = ui.add_enabled(made.is_some(), egui::Button::new(t("save")));
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                    if let Some(made) = made.filter(|_| save.clicked() || enter) {
-                        done = Some(Done::Save(made));
-                    }
-                    if ui.button(t("calibrate-reset")).clicked() {
-                        c.corners = square_corners();
-                    }
-                    if app.screen.is_calibrated() && ui.button(t("calibrate-forget")).clicked() {
-                        done = Some(Done::Forget);
-                    }
-                    if ui.button(t("remote")).clicked() {
-                        done = Some(Done::Remote);
-                    }
-                    if ui.button(t("cancel")).clicked() {
-                        done = Some(Done::Cancel);
-                    }
-                });
-            });
         });
     done
 }

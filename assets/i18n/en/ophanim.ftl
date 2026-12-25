@@ -94,6 +94,8 @@ ok = OK
 
 # Words
 words-hint = Write what should appear or happen: chair, 3 red balls, rain. “help” lists it all.
+word-space = space
+word-erase = erase
 
 # Playing
 play-walk = A and D or the arrows walk, Shift runs, Space jumps, Ctrl crouches. So do a Nunchuk and a gamepad.
@@ -107,9 +109,9 @@ calibrate-corners = 1. Drag the corners until the rectangle is square on the wal
 calibrate-measure = 2. Measure its sides with a tape and type them here. Both diagonals show whether it's really square.
 calibrate-width = Width
 calibrate-height = Height
-calibrate-falling = Diagonal ↘ (optional)
-calibrate-rising = Diagonal ↗ (optional)
-calibrate-units = A length without a unit is in millimetres. One metre is written { $metre }.
+calibrate-falling = Diagonal from top left (optional)
+calibrate-rising = Diagonal from top right (optional)
+calibrate-units = Write a metre as { $metre }, or with its unit, as 1 m or 39.4".
 calibrate-pixel = A pixel is { $across } × { $down } mm.
 calibrate-skew = The diagonals differ by { $off }: the smaller, the squarer.
 calibrate-no-sense = These lengths don't make a rectangle.

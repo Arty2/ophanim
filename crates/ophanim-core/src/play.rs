@@ -11,7 +11,7 @@ use rapier2d::prelude::{
 };
 
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Shape, Traits};
-use crate::geom::{Pt, polyline_distance, pt, simplify};
+use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
 use crate::symbol::Symbol;
 
@@ -218,6 +218,22 @@ impl Play {
             play.link(o, &bodies);
         }
         play
+    }
+
+    /// Puts walls around what's in `sight`, and around everything drawn, so that nobody walks
+    /// off the picture. Upwards it stays open, unless it's seen from above.
+    pub fn keep_within(&mut self, sight: Bounds) {
+        let drawn = self.before.objects().iter().map(|o| o.shape.bounds());
+        let all = drawn.fold(sight, Bounds::union);
+        let mut sides = vec![(all.min, Vector::X), (all.max, -Vector::X)];
+        if self.is_plan {
+            sides.extend([(all.min, -Vector::Y), (all.max, Vector::Y)]);
+        }
+        for (at, inwards) in sides {
+            let wall = ColliderBuilder::new(SharedShape::halfspace(inwards));
+            self.world
+                .insert_collider(wall.translation(to_metres(at)), None);
+        }
     }
 
     /// Whether someone can be walked about.
@@ -999,6 +1015,50 @@ mod tests {
         assert!((400.0..600.0).contains(&up), "{up}");
         let kept = play.kept();
         assert!(is_person(&kept.get(id).unwrap().shape));
+    }
+
+    #[test]
+    fn nobody_walks_off_the_picture() {
+        for (is_plan, controls) in [
+            (
+                false,
+                Controls {
+                    across: 1.0,
+                    run: true,
+                    ..Controls::default()
+                },
+            ),
+            (
+                true,
+                Controls {
+                    across: -1.0,
+                    along: -1.0,
+                    ..Controls::default()
+                },
+            ),
+        ] {
+            let mut d = Drawing::default();
+            let b = Symbol::Person.standing_at(0.0);
+            let id = d.add(
+                STYLE,
+                Shape::Symbol {
+                    symbol: Symbol::Person,
+                    a: b.min,
+                    b: b.max,
+                    turn: 0.0,
+                    mirrored: false,
+                },
+            );
+            let mut play = Play::new(&d, is_plan, Some(id));
+            let sight = Bounds::of(pt(-2000.0, -3000.0), pt(2000.0, 1000.0));
+            play.keep_within(sight);
+            for _ in 0..600 {
+                play.advance(1.0 / 60.0, controls, &Forces::default());
+            }
+            let at = play.figure_at().unwrap();
+            assert!(sight.contains(&Bounds::of(at, at)), "{at:?}");
+            assert!(at.x.abs() > 1000.0, "{at:?}");
+        }
     }
 
     #[test]

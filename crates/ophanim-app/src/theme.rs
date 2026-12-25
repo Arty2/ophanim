@@ -28,6 +28,8 @@ pub const DIAL: Color32 = Color32::WHITE;
 /// What can't be used now, on the dial.
 pub const OFF: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
 pub const RADIUS: u8 = 6;
+/// Between a panel's edge and what's in it.
+pub const PAD: egui::Margin = egui::Margin::same(16);
 
 /// The font of the wordmark.
 pub fn light() -> FontFamily {

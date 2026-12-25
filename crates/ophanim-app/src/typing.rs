@@ -69,21 +69,23 @@ pub fn show(app: &mut App, ctx: &Context) {
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.label(app.i18n.t(id));
-                let field = TextEdit::singleline(&mut typing.text)
-                    .font(FontId::proportional(TEXT))
-                    .desired_width(f32::INFINITY);
-                ui.add(field).request_focus();
-                if typing.is_wrong {
-                    ui.colored_label(theme::WARNING, app.i18n.t("type-no-sense"));
-                }
-                ui.horizontal(|ui| {
-                    ok |= ui.button(app.i18n.t("ok")).clicked();
-                    cancel |= ui.button(app.i18n.t("cancel")).clicked();
+            Frame::window(ui.style())
+                .inner_margin(theme::PAD)
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH);
+                    ui.label(app.i18n.t(id));
+                    let field = TextEdit::singleline(&mut typing.text)
+                        .font(FontId::proportional(TEXT))
+                        .desired_width(f32::INFINITY);
+                    ui.add(field).request_focus();
+                    if typing.is_wrong {
+                        ui.colored_label(theme::WARNING, app.i18n.t("type-no-sense"));
+                    }
+                    ui.horizontal(|ui| {
+                        ok |= ui.button(app.i18n.t("ok")).clicked();
+                        cancel |= ui.button(app.i18n.t("cancel")).clicked();
+                    });
                 });
-            });
         });
     if cancel {
         return;

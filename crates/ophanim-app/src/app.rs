@@ -530,7 +530,7 @@ impl App {
                 self.panel = (was != Some(panel)).then_some(panel);
             }
             Command::Words => wordbox::toggle(self, ctx),
-            Command::Play => playing::toggle(self),
+            Command::Play => playing::toggle(self, ctx),
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
             Command::Card => self.card = !self.card,

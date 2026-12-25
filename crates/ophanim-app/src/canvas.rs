@@ -261,6 +261,11 @@ pub fn pixel(app: &App, ctx: &egui::Context, at: Pos2) -> Pt {
     Map::new(app, app.window, ctx.pixels_per_point()).screen(at)
 }
 
+/// All of the drawing that shows in the window.
+pub fn sight(app: &App, ctx: &egui::Context) -> Bounds {
+    Map::new(app, app.window, ctx.pixels_per_point()).sight(app.window)
+}
+
 /// The wheel turns what's held, a step a notch: up is counterclockwise.
 fn turn(app: &mut App, ui: &Ui, map: &Map) {
     let steps: f32 = ui.input(|i| {
