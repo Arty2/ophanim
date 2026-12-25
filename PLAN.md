@@ -1,4 +1,4 @@
-# Ophanim: MVP plan
+# ◎ Ophanim: MVP plan
 
 Ophanim draws at real size on a projected wall or floor. You draw with a Wii Remote or the
 mouse, calibrate once with a tape measure, and then a 2.4 m line is 2.4 m on the wall. It's
@@ -13,18 +13,20 @@ are checked in M0.
 |---|---|
 | Draw | Freehand pen, line, rectangle; a person, standing and at a desk, at real size. White on black by default; three colors and a picker, line width in mm |
 | Erase | Rubs out parts of pen strokes and lines; removes other objects whole |
-| Edit | Select, move, scale, rotate, type an exact size, duplicate, delete, undo and redo |
+| Edit | Select, move, scale, rotate, flip, type an exact size, duplicate, delete, undo and redo |
 | Pictures | PNG, JPEG, WebP, BMP and SVG: drop or choose, then scale by corner, by typed size, or by naming a known length in the picture |
-| Real size | Calibrate with a tape measure; show at 1:1, 1:2, 1:5, 1:10, 1:20, 1:50 or a typed scale |
-| Measure | Length, rectangle (width × height, area), free shape (perimeter, area); m, cm, mm, ft/in |
-| Guides | Dot grid on/off, snapping on/off (grid, ends, middles, edges), each with a key |
+| Text | Short notes at a real height |
+| Compare | Versions A, B, C… of a drawing, switched with one button; lock and fade a drawing or picture as a background |
+| Real size | Calibrate with a tape measure, and drag the corners to square up a skewed projection; remembered after a restart; a check card (1 m ruler and square) on one key; show at 1:1, 1:2, 1:5, 1:10, 1:20, 1:50 or a typed scale |
+| Measure | Sizes stay beside lines and rectangles, or hidden, and can be typed over, also while drawing (length and angle); length, rectangle (width × height, area), free shape (perimeter, area); m, cm, mm, ft/in |
+| Guides | Dot grid on/off, snapping on/off (grid, ends, middles, edges), each with a key; numbered squares (A1, B2) to copy by hand; laser pointer whose trail fades |
 | View | Vertical (wall) or Plan (floor); full screen; hide all controls |
-| Tray | Reusable shapes and the user's own pictures; save a selection to the tray |
+| Tray | Doors with their swing, windows and walls at standard sizes; reusable shapes and the user's own pictures; save a selection to the tray |
 | Files | Save, open, autosave; export SVG (in mm) and PNG |
 | Input | Mouse always; Wii Remote or Remote Plus held in the hand |
 
-**Not in the MVP:** correcting a skewed projection, gyro tracking (MotionPlus), an infrared pen, several
-remotes, joining projectors, layers, text, editing an imported SVG's paths, DXF/PDF,
+**Not in the MVP:** gyro tracking (MotionPlus), an infrared pen, several
+remotes, joining projectors, layers, editing an imported SVG's paths, DXF/PDF,
 controls on a second display.
 
 ## 2. The main risk: how the remote points
@@ -154,11 +156,13 @@ mouse ────────────────────────�
 |---|---|---|
 | Use the tool, press or drag the puck | A | Left |
 | Erase | B | Right |
-| Undo, redo | ←, → | A, D |
+| Undo, redo | −, + | -, + |
+| Previous, next version | ←, → | A, D |
+| Open the puck at the pointer | Home, or A and B held still | Home, or the middle button held still |
 | Line thicker, thinner | ↑, ↓ | W, S |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-The rest of the remote, to try in M3: Home brings the puck to where it points, − + zoom.
+The rest of the remote, 1 and 2, is free.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
 **Area.** A free shape closes when its ends meet. If its outline crosses itself, Ophanim says so rather
@@ -182,10 +186,10 @@ Each ends in something to try. M0b can run beside M1 and M2, which need only a m
 | **M0a Skeleton** | Workspace, CI, lints, `AGENTS.md`, black window | Checks pass; the window opens on Windows and Linux |
 | **M0b Remote test** | Small command-line tool: connect, show buttons and dots, record | Your remote connects twice in a row; steadiness and reach are measured in both modes; the sensor bar is tried from 19 m |
 | **M1 Draw** | Pen, shapes, erase, select, color, undo, grid, snapping, full screen, save and open | A sketch survives closing and reopening |
-| **M2 Real size** | Size calibration, scales, typed sizes, measurements and areas, Vertical and Plan, settings file, full screen across displays | A 1 m line is within 5 mm of a tape on a squared-up projection |
+| **M2 Real size** | Size calibration with corners to drag, check card, scales, measurements and areas, Vertical and Plan, settings file, full screen across displays | A 1 m line is within 5 mm of a tape on a squared-up projection |
 | **M3 Remote** | Connect screen, pointer calibration, hand-held mode, smoothing, buttons, the puck | A whole sketch is drawn, erased and undone without the mouse |
-| **M4 Pictures and tray** | Import, scaling by known length, rotating, tray with starter shapes | A photo of a chair stands at its true height |
-| **M5 Export and polish** | SVG, PNG, autosave, first-run guide, zip release | The SVG opens at the right size in Inkscape |
+| **M4 Pictures and tray** | Import, scaling by known length, rotating, flipping, lock and fade, tray with doors, windows and walls | A photo of a chair stands at its true height |
+| **M5 Export and polish** | Text notes, laser pointer, SVG, PNG, autosave, first-run guide, zip release | The SVG opens at the right size in Inkscape |
 
 If time is short, M0a, M1 and M2 already make a useful mouse-only tool.
 
@@ -196,10 +200,9 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 
 1. Gyro (MotionPlus), to keep pointing when the sensor bar is out of view.
 2. DolphinBar, for connecting without Bluetooth pairing.
-3. Correct a skewed projection in software, from the four measured corners.
-4. A clean canvas on the projector, with controls on the laptop.
-5. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
-6. Text, layers, DXF.
+3. A clean canvas on the projector, with controls on the laptop.
+4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
+5. PDF plans and patterns at real size, layers, DXF.
 
 ## 9. Answered and open
 

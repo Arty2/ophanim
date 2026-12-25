@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::drawing::{Drawing, Object};
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
-const SCHEMA_VERSION: u32 = 1;
+///
+/// 1 had one drawing's `objects`; 2 has several `versions`.
+const SCHEMA_VERSION: u32 = 2;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -23,7 +25,7 @@ pub enum OpenError {
     Format(#[from] serde_json::Error),
     #[error("made by a newer version (format {0})")]
     Newer(u32),
-    #[error("an object repeats an id or has impossible numbers")]
+    #[error("no versions, a repeated id or impossible numbers")]
     Invalid,
 }
 
@@ -35,47 +37,67 @@ struct Header {
 #[derive(Serialize, Deserialize)]
 struct Contents<T> {
     schema_version: u32,
+    versions: Vec<Objects<T>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Objects<T> {
     objects: Vec<T>,
 }
 
-/// The drawing as a file's text.
+/// The versions of a drawing as a file's text.
 ///
 /// # Errors
 /// If it can't be written as JSON.
-pub fn to_json(drawing: &Drawing) -> serde_json::Result<String> {
+pub fn to_json(versions: &[Drawing]) -> serde_json::Result<String> {
     serde_json::to_string(&Contents {
         schema_version: SCHEMA_VERSION,
-        objects: drawing.objects().iter().map(|o| &**o).collect(),
+        versions: versions
+            .iter()
+            .map(|d| Objects {
+                objects: d.objects().iter().map(|o| &**o).collect(),
+            })
+            .collect(),
     })
 }
 
-/// Reads a file's text.
+/// Reads a file's text: the drawing's versions, at least one.
 ///
 /// # Errors
 /// If it isn't a drawing this version understands.
-pub fn from_json(text: &str) -> Result<Drawing, OpenError> {
+pub fn from_json(text: &str) -> Result<Vec<Drawing>, OpenError> {
     // The version first: a newer file's objects may not parse, and that's the better reason.
     let Header { schema_version } = serde_json::from_str(text)?;
     if schema_version > SCHEMA_VERSION {
         return Err(OpenError::Newer(schema_version));
     }
-    let c: Contents<Object> = serde_json::from_str(text)?;
-    Drawing::from_objects(c.objects).ok_or(OpenError::Invalid)
+    let versions = if schema_version == 1 {
+        vec![serde_json::from_str::<Objects<Object>>(text)?]
+    } else {
+        serde_json::from_str::<Contents<Object>>(text)?.versions
+    };
+    if versions.is_empty() {
+        return Err(OpenError::Invalid);
+    }
+    versions
+        .into_iter()
+        .map(|v| Drawing::from_objects(v.objects).ok_or(OpenError::Invalid))
+        .collect()
 }
 
 /// Saves a drawing. A crash part-way leaves the file that was there.
 ///
 /// # Errors
 /// If the file can't be written.
-pub fn save(drawing: &Drawing, path: &Path) -> io::Result<()> {
-    write_atomic(path, to_json(drawing)?.as_bytes())
+pub fn save(versions: &[Drawing], path: &Path) -> io::Result<()> {
+    write_atomic(path, to_json(versions)?.as_bytes())
 }
 
 /// Opens a drawing.
 ///
 /// # Errors
 /// If the file can't be read or isn't a drawing.
-pub fn open(path: &Path) -> Result<Drawing, OpenError> {
+pub fn open(path: &Path) -> Result<Vec<Drawing>, OpenError> {
     from_json(&fs::read_to_string(path)?)
 }
 
@@ -135,9 +157,10 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.ophanim");
         // Twice: the second save replaces a file.
-        save(&Drawing::default(), &path).unwrap();
-        save(&sample(), &path).unwrap();
-        assert_eq!(open(&path).unwrap(), sample());
+        save(&[Drawing::default()], &path).unwrap();
+        let versions = vec![sample(), Drawing::default(), sample()];
+        save(&versions, &path).unwrap();
+        assert_eq!(open(&path).unwrap(), versions);
         assert_eq!(
             fs::read_dir(&dir).unwrap().count(),
             1,
@@ -151,10 +174,20 @@ mod tests {
         let newer = r#"{"schema_version": 99, "objects": [{"hologram": 1}]}"#;
         assert!(matches!(from_json(newer), Err(OpenError::Newer(99))));
         assert!(matches!(from_json("{}"), Err(OpenError::Format(_))));
-        let text = to_json(&sample()).unwrap();
+        let text = to_json(&[sample()]).unwrap();
         let repeated = text.replace("\"id\":1", "\"id\":0");
         assert!(matches!(from_json(&repeated), Err(OpenError::Invalid)));
         let no_points = r#"{"schema_version":1,"objects":[{"id":0,"style":{"color":[0,0,0],"width":1.0},"shape":{"stroke":{"points":[]}}}]}"#;
         assert!(matches!(from_json(no_points), Err(OpenError::Invalid)));
+        let none = r#"{"schema_version":2,"versions":[]}"#;
+        assert!(matches!(from_json(none), Err(OpenError::Invalid)));
+    }
+
+    #[test]
+    fn opens_the_first_format() {
+        let old = r#"{"schema_version":1,"objects":[{"id":0,"style":{"color":[255,255,255],"width":10.0},"shape":{"line":{"a":[0.0,0.0],"b":[5.0,0.0]}}}]}"#;
+        let versions = from_json(old).unwrap();
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].objects().len(), 1);
     }
 }

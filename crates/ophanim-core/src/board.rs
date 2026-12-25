@@ -2,10 +2,11 @@
 //!
 //! It knows nothing of mice or remotes: both only send positions, already in millimetres.
 
-use crate::drawing::{Drawing, ObjectId, Rgb, Shape, Style};
+use crate::drawing::{Drawing, Object, ObjectId, Rgb, Shape, Style};
 use crate::erase::erase;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::history::History;
+use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
 use crate::symbol::Symbol;
 use crate::view::grid_step;
@@ -42,6 +43,16 @@ pub enum Button {
     /// Moves the object under the pointer, or the view where there's none. [`Self::Draw`]
     /// and [`Self::Erase`] together do the same.
     Drag,
+}
+
+/// Where a line or rectangle ends: the size typed, towards the pointer, else at it.
+fn typed_end(tool: Tool, from: Pt, toward: Pt, typed: &str) -> Pt {
+    let end = if tool == Tool::Line {
+        size::line_end(from, toward, typed)
+    } else {
+        size::rect_end(from, toward, typed)
+    };
+    end.unwrap_or(toward)
 }
 
 /// What the buttons held down are doing.
@@ -91,6 +102,9 @@ enum Drag {
     Shape {
         from: Pt,
         to: Pt,
+        /// Where the pointer is, which `to` leaves when a size is typed.
+        toward: Pt,
+        typed: String,
     },
     Erase {
         last: Pt,
@@ -110,17 +124,29 @@ enum Drag {
     },
 }
 
-/// A drawing being worked on, with its tools, selection and history.
+/// The most versions of a drawing: A to Z.
+const MAX_VERSIONS: usize = 26;
+
+/// A drawing being worked on, in one or several versions to compare, with its tools,
+/// selection and history.
 #[derive(Debug)]
 pub struct Board {
+    /// The version shown.
     drawing: Drawing,
-    saved: Drawing,
     history: History,
+    /// Every version with its own history; the one shown is out, and its place is empty.
+    versions: Vec<(Drawing, History)>,
+    shown: usize,
+    saved: Vec<Drawing>,
     selection: Vec<ObjectId>,
     tool: Tool,
     pub style: Style,
     pub grid: bool,
     pub snap: bool,
+    /// Whether sizes are written beside lines and rectangles.
+    pub sizes: bool,
+    /// Whether the squares are drawn and numbered.
+    pub squares: bool,
     drag: Option<(Drag, Drawing)>,
     held: Vec<Button>,
     press: Option<Press>,
@@ -131,17 +157,28 @@ pub struct Board {
 
 impl Default for Board {
     fn default() -> Self {
-        Self::new(Drawing::default())
+        Self::new(Vec::new())
     }
 }
 
 impl Board {
-    /// A board with a drawing as it was saved.
-    pub fn new(drawing: Drawing) -> Self {
+    /// A board with a drawing's versions as they were saved, showing the first.
+    pub fn new(mut versions: Vec<Drawing>) -> Self {
+        if versions.is_empty() {
+            versions.push(Drawing::default());
+        }
+        let drawing = std::mem::take(&mut versions[0]);
+        let mut saved = versions.clone();
+        saved[0] = drawing.clone();
         Self {
-            saved: drawing.clone(),
+            saved,
             drawing,
             history: History::default(),
+            versions: versions
+                .into_iter()
+                .map(|d| (d, History::default()))
+                .collect(),
+            shown: 0,
             selection: Vec::new(),
             tool: Tool::Pen,
             style: Style {
@@ -150,6 +187,8 @@ impl Board {
             },
             grid: true,
             snap: true,
+            sizes: true,
+            squares: false,
             drag: None,
             held: Vec::new(),
             press: None,
@@ -159,13 +198,15 @@ impl Board {
     }
 
     /// Puts another drawing on the board; the tool and settings stay.
-    pub fn replace(&mut self, drawing: Drawing) {
+    pub fn replace(&mut self, versions: Vec<Drawing>) {
         *self = Self {
             tool: self.tool,
             style: self.style,
             grid: self.grid,
             snap: self.snap,
-            ..Self::new(drawing)
+            sizes: self.sizes,
+            squares: self.squares,
+            ..Self::new(versions)
         };
     }
 
@@ -200,12 +241,123 @@ impl Board {
 
     /// Whether anything changed since it was saved or opened.
     pub fn is_unsaved(&self) -> bool {
-        self.drawing != self.saved
+        self.versions.len() != self.saved.len()
+            || (0..self.versions.len()).any(|i| *self.version(i) != self.saved[i])
     }
 
-    /// Notes that `drawing` is now in its file. It may have changed again since.
-    pub fn mark_saved(&mut self, drawing: Drawing) {
-        self.saved = drawing;
+    /// Notes that these versions are now in the file. They may have changed again since.
+    pub fn mark_saved(&mut self, versions: Vec<Drawing>) {
+        self.saved = versions;
+    }
+
+    fn version(&self, i: usize) -> &Drawing {
+        if i == self.shown {
+            &self.drawing
+        } else {
+            &self.versions[i].0
+        }
+    }
+
+    /// Every version, for saving.
+    pub fn all_versions(&self) -> Vec<Drawing> {
+        (0..self.versions.len())
+            .map(|i| self.version(i).clone())
+            .collect()
+    }
+
+    /// Which version is shown, of how many.
+    pub fn shown(&self) -> (usize, usize) {
+        (self.shown, self.versions.len())
+    }
+
+    /// Adds a version, a copy of the one shown, after the others, and shows it.
+    pub fn add_version(&mut self) {
+        self.cancel();
+        if self.versions.len() < MAX_VERSIONS {
+            self.versions
+                .push((self.drawing.clone(), History::default()));
+            self.show_version(self.versions.len() - 1);
+        }
+    }
+
+    /// Shows the next version, or the one before; from the last on to the first. One left
+    /// empty is dropped, which is how a version is removed.
+    pub fn cycle_version(&mut self, forward: bool) {
+        self.cancel();
+        let n = self.versions.len();
+        if n < 2 {
+            return;
+        }
+        let from = self.shown;
+        let to = (from + if forward { 1 } else { n - 1 }) % n;
+        self.show_version(to);
+        if self.versions[from].0.objects().is_empty() {
+            self.versions.remove(from);
+            if from < self.shown {
+                self.shown -= 1;
+            }
+        }
+    }
+
+    fn show_version(&mut self, i: usize) {
+        self.restyling = false;
+        self.selection.clear();
+        let drawing = std::mem::take(&mut self.versions[i].0);
+        let history = std::mem::take(&mut self.versions[i].1);
+        self.versions[self.shown] = (
+            std::mem::replace(&mut self.drawing, drawing),
+            std::mem::replace(&mut self.history, history),
+        );
+        self.shown = i;
+    }
+
+    /// The object whose size is offered for typing: the one selected, else the last drawn.
+    pub fn sized(&self) -> Option<&Object> {
+        let object = match self.selection.as_slice() {
+            [] => &**self.drawing.objects().last()?,
+            [id] => self.drawing.get(*id)?,
+            _ => return None,
+        };
+        size::of(&object.shape).map(|_| object)
+    }
+
+    /// Gives an object the size typed; nothing happens if it isn't one.
+    pub fn resize(&mut self, id: ObjectId, text: &str) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let shape = self
+            .drawing
+            .get(id)
+            .and_then(|o| size::retyped(&o.shape, text));
+        if let Some(shape) = shape {
+            self.drawing.set_shape(id, shape);
+            self.keep(before);
+        }
+    }
+
+    /// The size typed so far while a line or rectangle is drawn; `None` if neither is.
+    pub fn typed(&self) -> Option<&str> {
+        match &self.drag {
+            Some((Drag::Shape { typed, .. }, _)) => Some(typed),
+            _ => None,
+        }
+    }
+
+    /// Types a size for the line or rectangle being drawn, instead of pointing at it.
+    pub fn type_size(&mut self, change: impl FnOnce(&mut String)) {
+        if let Some((
+            Drag::Shape {
+                from,
+                to,
+                toward,
+                typed,
+            },
+            _,
+        )) = &mut self.drag
+        {
+            change(typed);
+            *to = typed_end(self.tool, *from, *toward, typed);
+        }
     }
 
     /// The object being drawn, not yet in the drawing.
@@ -214,7 +366,7 @@ impl Board {
             Drag::Stroke(points) => Some(Shape::Stroke {
                 points: points.clone(),
             }),
-            Drag::Shape { from, to } => Some(shape_of(self.tool, *from, *to)),
+            Drag::Shape { from, to, .. } => Some(shape_of(self.tool, *from, *to)),
             Drag::Place(symbol, at) => Some(symbol_in(*symbol, *at)),
             _ => None,
         }
@@ -236,6 +388,18 @@ impl Board {
     /// Whether the pointer is moving the view, which whoever owns the view then does.
     pub fn is_panning(&self) -> bool {
         self.press.is_some_and(|p| p.pans)
+    }
+
+    /// Whether a drag button is down: moving something, or the view, or about to.
+    pub fn is_drag_held(&self) -> bool {
+        self.press.is_some_and(|p| p.button == Button::Drag)
+    }
+
+    /// Ends what the buttons held down are doing, as if it never happened. Letting go of
+    /// them then does nothing.
+    pub fn drop_press(&mut self) {
+        self.cancel();
+        self.press = None;
     }
 
     pub fn is_erasing(&self) -> bool {
@@ -314,7 +478,12 @@ impl Board {
             Tool::Pen => Drag::Stroke(vec![p.at]),
             Tool::Line | Tool::Rect => {
                 let from = self.snapped(p, p.at);
-                Drag::Shape { from, to: from }
+                Drag::Shape {
+                    from,
+                    to: from,
+                    toward: from,
+                    typed: String::new(),
+                }
             }
             Tool::Symbol(symbol) => Drag::Place(symbol, self.placed(symbol, p)),
             Tool::Eraser => return self.press_erase(p),
@@ -372,12 +541,18 @@ impl Board {
                     points.push(p.at);
                 }
             }
-            Drag::Shape { from, to } => {
-                *to = if p.constrain {
+            Drag::Shape {
+                from,
+                to,
+                toward,
+                typed,
+            } => {
+                *toward = if p.constrain {
                     constrained(self.tool, *from, p.at)
                 } else {
                     self.snapped(p, p.at)
                 };
+                *to = typed_end(self.tool, *from, *toward, typed);
             }
             Drag::Place(symbol, at) => *at = self.placed(*symbol, p),
             Drag::Erase { last } => {
@@ -423,7 +598,7 @@ impl Board {
             Drag::Place(symbol, at) => {
                 self.drawing.add(self.style, symbol_in(symbol, at));
             }
-            Drag::Shape { from, to } if from.dist(to) > p.mm(CLICK_PX) => {
+            Drag::Shape { from, to, .. } if from.dist(to) > p.mm(CLICK_PX) => {
                 self.drawing.add(self.style, shape_of(self.tool, from, to));
             }
             _ => {}
@@ -862,10 +1037,66 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_kept_apart_with_their_own_undo() {
+        let mut b = with_rect();
+        b.add_version();
+        assert_eq!((b.shown(), b.drawing().objects().len()), ((1, 2), 1));
+        b.set_tool(Tool::Line);
+        drag(&mut b, at(0.0, 0.0), at(300.0, 0.0));
+        b.cycle_version(true);
+        assert_eq!((b.shown(), b.drawing().objects().len()), ((0, 2), 1));
+        assert!(b.can_undo());
+        b.cycle_version(false);
+        assert_eq!((b.shown(), b.drawing().objects().len()), ((1, 2), 2));
+        b.undo();
+        assert!(!b.can_undo());
+        assert_eq!(b.drawing().objects().len(), 1);
+        assert_eq!(b.all_versions().len(), 2);
+    }
+
+    #[test]
+    fn a_version_left_empty_is_dropped() {
+        let mut b = with_rect();
+        b.add_version();
+        b.add_version();
+        b.cycle_version(false);
+        b.select_all();
+        b.delete_selection();
+        assert_eq!(b.shown(), (1, 3));
+        b.cycle_version(true);
+        assert_eq!(b.shown(), (1, 2));
+        assert!(!b.drawing().objects().is_empty());
+        b.mark_saved(b.all_versions());
+        assert!(!b.is_unsaved());
+        b.cycle_version(true);
+        assert!(!b.is_unsaved(), "looking at another version isn't a change");
+    }
+
+    #[test]
+    fn a_size_typed_while_drawing_wins_over_the_pointer() {
+        let mut b = board();
+        b.set_tool(Tool::Line);
+        b.button(Button::Draw, true, at(0.0, 0.0));
+        b.moved(at(100.0, 0.0));
+        b.type_size(|t| t.push_str("240"));
+        b.type_size(|t| t.push('0'));
+        b.moved(at(0.0, -100.0));
+        b.button(Button::Draw, false, at(0.0, -100.0));
+        assert!((only_bounds(&b).height() - 2400.0).abs() < 1e-6);
+        assert!(b.typed().is_none());
+        let id = b.sized().unwrap().id;
+        b.resize(id, "1000");
+        assert!((only_bounds(&b).height() - 1000.0).abs() < 1e-6);
+        b.resize(id, "nonsense");
+        b.undo();
+        assert!((only_bounds(&b).height() - 2400.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn undoing_back_to_the_saved_drawing_leaves_nothing_to_save() {
         let mut b = with_rect();
         assert!(b.is_unsaved());
-        b.mark_saved(b.drawing().clone());
+        b.mark_saved(b.all_versions());
         b.set_tool(Tool::Pen);
         drag(&mut b, at(0.0, 0.0), at(9.0, 9.0));
         assert!(b.is_unsaved());

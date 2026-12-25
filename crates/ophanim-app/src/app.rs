@@ -12,7 +12,8 @@ use ophanim_core::view::View;
 
 use crate::files::{Done, Files, stem};
 use crate::i18n::I18n;
-use crate::{canvas, labels, puck, theme};
+use crate::sizes::{Editing, What};
+use crate::{canvas, labels, puck, sizes, theme};
 
 /// How far a duplicate lands from its original, pixels.
 const DUPLICATE_PX: f64 = 24.0;
@@ -33,6 +34,15 @@ pub enum Command {
     SelectAll,
     Grid,
     Snap,
+    /// Show or hide the sizes beside lines and rectangles.
+    Sizes,
+    /// Show or hide the numbered squares.
+    Squares,
+    AddVersion,
+    NextVersion,
+    PreviousVersion,
+    /// Open the puck at the pointer, or close it.
+    Puck,
     FullScreen,
     /// Show or hide the puck and labels.
     Controls,
@@ -59,6 +69,10 @@ pub struct App {
     pub controls: bool,
     pub puck: puck::Puck,
     pub palette: Palette,
+    /// A size being typed.
+    pub editing: Option<Editing>,
+    /// Where the window's content is, as of the last frame.
+    pub window: egui::Rect,
     pub message: Option<String>,
     /// Where the pointer last was, to pan by how far it moves.
     pub pointer: Option<egui::Pos2>,
@@ -83,6 +97,8 @@ impl App {
             controls: true,
             puck: puck::Puck::default(),
             palette: Palette::default(),
+            editing: None,
+            window: ctx.content_rect(),
             message: None,
             pointer: None,
             files: Files::default(),
@@ -95,6 +111,17 @@ impl App {
             app.run(ctx, Command::Open(open));
         }
         app
+    }
+
+    pub fn is_editing_size(&self) -> bool {
+        let what = self.editing.as_ref().map(Editing::what);
+        matches!(what, Some(What::Size(_)))
+    }
+
+    pub fn is_editing_width(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|e| e.what() == What::Width)
     }
 
     /// The drawing's name, for the title and the save dialog.
@@ -113,6 +140,8 @@ impl App {
             Command::Delete | Command::Duplicate => (false, !self.board.selection().is_empty()),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
+            Command::Sizes => (self.board.sizes, true),
+            Command::Squares => (self.board.squares, true),
             _ => (false, true),
         }
     }
@@ -134,6 +163,12 @@ impl App {
             Command::SelectAll => self.board.select_all(),
             Command::Grid => self.board.grid = !self.board.grid,
             Command::Snap => self.board.snap = !self.board.snap,
+            Command::Sizes => self.board.sizes = !self.board.sizes,
+            Command::Squares => self.board.squares = !self.board.squares,
+            Command::AddVersion => self.board.add_version(),
+            Command::NextVersion => self.board.cycle_version(true),
+            Command::PreviousVersion => self.board.cycle_version(false),
+            Command::Puck => puck::toggle(self, self.window),
             Command::FullScreen => {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!is_full_screen(ctx)));
             }
@@ -163,8 +198,8 @@ impl App {
 
     fn save(&mut self, ctx: &Context, path: Option<PathBuf>) {
         let kind = self.i18n.t("file-kind");
-        let drawing = self.board.drawing().clone();
-        self.files.save(ctx, drawing, path, kind, self.name());
+        let versions = self.board.all_versions();
+        self.files.save(ctx, versions, path, kind, self.name());
     }
 
     /// Leaves this drawing, asking first if it has unsaved changes.
@@ -180,7 +215,7 @@ impl App {
 
     fn go(&mut self, ctx: &Context, to: Leaving) {
         match to {
-            Leaving::New => self.show(None, Drawing::default()),
+            Leaving::New => self.show(None, Vec::new()),
             Leaving::Open(path) => {
                 let kind = self.i18n.t("file-kind");
                 self.files.open(ctx, path, kind);
@@ -192,8 +227,9 @@ impl App {
         }
     }
 
-    fn show(&mut self, path: Option<PathBuf>, drawing: Drawing) {
-        self.board.replace(drawing);
+    fn show(&mut self, path: Option<PathBuf>, versions: Vec<Drawing>) {
+        self.editing = None;
+        self.board.replace(versions);
         self.view = View::default();
         self.path = path;
         self.message = None;
@@ -206,9 +242,9 @@ impl App {
         let after_save = self.after_save.take();
         match done {
             Done::Cancelled => {}
-            Done::Opened(path, drawing) => self.show(Some(path), drawing),
-            Done::Saved(path, drawing) => {
-                self.board.mark_saved(drawing);
+            Done::Opened(path, versions) => self.show(Some(path), versions),
+            Done::Saved(path, versions) => {
+                self.board.mark_saved(versions);
                 self.path = Some(path);
                 self.message = None;
                 if let Some(to) = after_save {
@@ -281,6 +317,10 @@ impl App {
         if self.asking.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
+        if self.board.typed().is_some() {
+            type_size(&mut self.board, ctx);
+            return;
+        }
         for (shortcut, command) in shortcuts() {
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.run(ctx, command);
@@ -298,6 +338,31 @@ enum Answer {
 
 pub fn is_full_screen(ctx: &Context) -> bool {
     ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+}
+
+/// While a line or rectangle is drawn, keys type its size; Esc drops it.
+fn type_size(board: &mut Board, ctx: &Context) {
+    for e in ctx.input(|i| i.events.clone()) {
+        match e {
+            egui::Event::Text(text) => {
+                let fits = |c: &char| c.is_ascii_digit() || " .,x*@cm".contains(*c);
+                board.type_size(|t| t.extend(text.to_lowercase().chars().filter(fits)));
+            }
+            egui::Event::Key {
+                key: Key::Backspace,
+                pressed: true,
+                ..
+            } => board.type_size(|t| {
+                t.pop();
+            }),
+            egui::Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            } => board.cancel(),
+            _ => {}
+        }
+    }
 }
 
 /// The keys. A shortcut also matches with Shift held if none with Shift comes before it.
@@ -327,17 +392,25 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
         key(Key::T, Command::Tool(Tool::Symbol(Symbol::Desk))),
-        // As on the remote: left and right undo and redo, up and down change the width.
-        key(Key::A, Command::Undo),
-        key(Key::D, Command::Redo),
+        // As on the remote: - and + undo and redo, left and right change the version, up and
+        // down the line's width.
+        key(Key::Minus, Command::Undo),
+        key(Key::Equals, Command::Redo),
+        key(Key::Plus, Command::Redo),
+        key(Key::Home, Command::Puck),
+        key(Key::A, Command::PreviousVersion),
+        key(Key::D, Command::NextVersion),
         key(Key::W, Command::Thicker),
         key(Key::S, Command::Thinner),
-        key(Key::ArrowLeft, Command::Undo),
-        key(Key::ArrowRight, Command::Redo),
+        key(Key::ArrowLeft, Command::PreviousVersion),
+        key(Key::ArrowRight, Command::NextVersion),
         key(Key::ArrowUp, Command::Thicker),
         key(Key::ArrowDown, Command::Thinner),
         key(Key::E, Command::Tool(Tool::Eraser)),
         key(Key::G, Command::Grid),
+        key(Key::M, Command::Sizes),
+        key(Key::Q, Command::Squares),
+        key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
         key(Key::F11, Command::FullScreen),
@@ -378,12 +451,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
+        self.window = window;
         let taken = self.asking.is_none() && self.controls && puck::input(self, ui, window);
-        canvas::show(self, ui, taken);
+        let map = canvas::show(self, ui, taken);
+        puck::hold(self, &ctx, window);
         if self.controls {
             labels::show(self, &ctx);
             puck::show(self, ui, window);
         }
+        sizes::field(self, &ctx, &map, ui.painter());
         labels::message(self, &ctx);
         self.ask(&ctx);
     }

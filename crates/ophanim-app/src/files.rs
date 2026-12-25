@@ -12,8 +12,8 @@ use ophanim_core::file::{self, EXTENSION, OpenError};
 pub enum Done {
     /// The dialog was closed without a choice.
     Cancelled,
-    Opened(PathBuf, Drawing),
-    Saved(PathBuf, Drawing),
+    Opened(PathBuf, Vec<Drawing>),
+    Saved(PathBuf, Vec<Drawing>),
     OpenFailed(PathBuf, OpenError),
     SaveFailed(PathBuf, std::io::Error),
 }
@@ -48,7 +48,7 @@ impl Files {
                 return Done::Cancelled;
             };
             match file::open(&path) {
-                Ok(drawing) => Done::Opened(path, drawing),
+                Ok(versions) => Done::Opened(path, versions),
                 Err(e) => Done::OpenFailed(path, e),
             }
         });
@@ -58,7 +58,7 @@ impl Files {
     pub fn save(
         &mut self,
         ctx: &egui::Context,
-        drawing: Drawing,
+        versions: Vec<Drawing>,
         path: Option<PathBuf>,
         kind: String,
         name: String,
@@ -72,8 +72,8 @@ impl Files {
             let Some(path) = path.or_else(ask) else {
                 return Done::Cancelled;
             };
-            match file::save(&drawing, &path) {
-                Ok(()) => Done::Saved(path, drawing),
+            match file::save(&versions, &path) {
+                Ok(()) => Done::Saved(path, versions),
                 Err(e) => Done::SaveFailed(path, e),
             }
         });

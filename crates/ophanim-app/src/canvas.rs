@@ -6,23 +6,26 @@ use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, U
 use ophanim_core::board::{Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
 use ophanim_core::drawing::{self, Style};
 use ophanim_core::geom::{Bounds, Pt, pt};
-use ophanim_core::units::metric;
+use ophanim_core::size;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
-use crate::theme;
+use crate::{sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
 /// Lines thinner than this look broken on a projector, points.
 const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
+/// The least side of a numbered square, pixels.
+const SQUARE_MIN_PX: f64 = 200.0;
 /// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
 /// would make it look wider than its line.
 const CAP_INSET: f32 = 0.35;
 
 /// Between the drawing and the window.
-struct Map {
+#[derive(Clone, Copy)]
+pub struct Map {
     view: View,
     /// The canvas's bottom-left corner: where the floor starts.
     corner: Pos2,
@@ -40,7 +43,7 @@ impl Map {
         self.view.to_world(self.screen(p))
     }
 
-    fn pos(&self, world: Pt) -> Pos2 {
+    pub fn pos(&self, world: Pt) -> Pos2 {
         let s = self.view.to_screen(world) * (1.0 / self.ppp);
         self.corner + egui::vec2(s.x as f32, s.y as f32)
     }
@@ -54,8 +57,9 @@ impl Map {
     }
 }
 
-/// Shows the canvas. When the pointer is `taken` by the puck, it does nothing here.
-pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
+/// Shows the canvas, and gives where things are on it. When the pointer is `taken` by the
+/// puck, it does nothing here.
+pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map {
@@ -63,6 +67,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
         corner: rect.left_bottom(),
         ppp: f64::from(ui.pixels_per_point()),
     };
+    let taken = taken || sizes::input(app, ui, &map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
         navigate(app, ui, &resp, &mut map);
@@ -73,6 +78,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
     painter.rect_filled(rect, 0.0, theme::CANVAS);
     if app.board.grid {
         grid(&painter, rect, &map);
+    }
+    if app.board.squares {
+        squares(&painter, rect, &map);
     }
     floor(&painter, rect, &map);
     for o in app.board.drawing().objects() {
@@ -86,8 +94,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
     for g in app.board.guides() {
         painter.line_segment([map.pos(g.from), map.pos(g.to)], thin);
     }
+    let free = resp.hover_pos().filter(|_| !taken);
+    sizes::show(app, &painter, &map, free);
     if taken {
-        return;
+        return map;
     }
     let Some(pointer) = resp.hover_pos().or_else(|| {
         app.board
@@ -95,7 +105,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
             .then(|| ui.ctx().pointer_latest_pos())
             .flatten()
     }) else {
-        return;
+        return map;
     };
     size_label(app, &painter, pointer);
     let cursor = match app.board.tool() {
@@ -106,10 +116,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
             CursorIcon::None
         }
-        Tool::Select => CursorIcon::Default,
+        // Over a size it was set already.
+        Tool::Select => return map,
         _ => CursorIcon::Crosshair,
     };
     ui.ctx().set_cursor_icon(cursor);
+    map
 }
 
 /// The wheel zooms at the pointer; Space and the left button pans.
@@ -218,6 +230,42 @@ fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
     painter.add(mesh);
 }
 
+/// Large squares with their names, to copy a drawing by hand: letters to the right, numbers
+/// up from the floor, `A1` at the bottom left.
+fn squares(painter: &egui::Painter, rect: Rect, map: &Map) {
+    let step = grid_step(map.view.px_per_mm(), SQUARE_MIN_PX);
+    let (from, to) = (map.world(rect.min), map.world(rect.max));
+    let line = Stroke::new(1.0, theme::LINE);
+    for x in (from.x / step).ceil() as i64..=(to.x / step).floor() as i64 {
+        painter.vline(map.pos(pt(x as f64 * step, 0.0)).x, rect.y_range(), line);
+    }
+    for y in (from.y / step).ceil() as i64..=(to.y / step).floor() as i64 {
+        painter.hline(rect.x_range(), map.pos(pt(0.0, y as f64 * step)).y, line);
+    }
+    let font = egui::FontId::proportional(16.0);
+    let columns = (from.x / step).floor().max(0.0) as u32..=(to.x / step).floor().max(0.0) as u32;
+    let rows = (-to.y / step).floor().max(0.0) as u32..=(-from.y / step).floor().max(0.0) as u32;
+    for (x, y) in columns.flat_map(|x| rows.clone().map(move |y| (x, y))) {
+        // At the top, as sizes sit at the bottom of what stands on the floor.
+        let corner = map.pos(pt(f64::from(x) * step, -f64::from(y + 1) * step));
+        let name = format!("{}{}", column(x), y + 1);
+        let at = corner + egui::vec2(6.0, 4.0);
+        painter.text(at, egui::Align2::LEFT_TOP, name, font.clone(), theme::TEXT2);
+    }
+}
+
+/// `A` to `Z`, then `AA`, `AB` and so on, as in a spreadsheet.
+fn column(mut i: u32) -> String {
+    let mut name = String::new();
+    loop {
+        name.insert(0, char::from(b'A' + (i % 26) as u8));
+        if i < 26 {
+            return name;
+        }
+        i = i / 26 - 1;
+    }
+}
+
 fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Style) {
     let width = map.length(style.width).max(THINNEST);
     if !painter
@@ -271,13 +319,20 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
         return;
     }
     let text = match app.board.preview() {
-        Some(drawing::Shape::Line { a, b }) => metric(a.dist(b)),
+        Some(drawing::Shape::Line { a, b }) => {
+            format!("{} @ {:.0}°", size::text(a.dist(b)), size::angle(a, b))
+        }
         Some(drawing::Shape::Stroke { .. }) => return,
-        Some(s) => size(s.bounds()),
+        Some(s) => size_of(s.bounds()),
         None => match app.board.selection_bounds() {
-            Some(b) if app.board.marquee().is_none() => size(b),
+            Some(b) if app.board.marquee().is_none() => size_of(b),
             _ => return,
         },
+    };
+    // What's typed so far, instead of what it makes.
+    let text = match app.board.typed() {
+        Some(typed) if !typed.is_empty() => format!("{typed}|"),
+        _ => text,
     };
     let font = egui::FontId::proportional(16.0);
     let galley = painter.layout_no_wrap(text, font, theme::TEXT);
@@ -287,6 +342,18 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
     painter.galley(at, galley, theme::TEXT);
 }
 
-fn size(b: Bounds) -> String {
-    format!("{} × {}", metric(b.width()), metric(b.height()))
+fn size_of(b: Bounds) -> String {
+    size::text_of(pt(b.width(), b.height()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_are_named_as_in_a_spreadsheet() {
+        for (i, name) in [(0, "A"), (25, "Z"), (26, "AA"), (51, "AZ"), (52, "BA")] {
+            assert_eq!(column(i), name);
+        }
+    }
 }

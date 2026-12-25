@@ -1,6 +1,7 @@
 //! 1. Generates `icons.rs` in OUT_DIR: an `Icon` enum with one variant per SVG in
 //!    `assets/icons/`, each made white so it can be tinted at draw time.
-//! 2. On Windows, embeds the manifest (per-monitor-v2 DPI) and version info.
+//! 2. On Windows, embeds the icon, the manifest (per-monitor-v2 DPI) and version
+//!    info.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let assets = manifest_dir.join("../../assets");
     generate_icons(&assets);
-    embed_windows_resources(&manifest_dir);
+    embed_windows_resources(&manifest_dir, &assets);
 }
 
 fn generate_icons(assets: &Path) {
@@ -80,16 +81,21 @@ fn to_ident(name: &str) -> String {
 /// English (United States), the language of the version info's strings.
 const LANGUAGE_EN_US: u16 = 0x0409;
 
-fn embed_windows_resources(manifest_dir: &Path) {
+fn embed_windows_resources(manifest_dir: &Path, assets: &Path) {
     let manifest = manifest_dir.join("ophanim.manifest");
+    let ico = assets.join("icon/ophanim.ico");
     println!("cargo:rerun-if-changed={}", manifest.display());
-    // Resources are compiled with rc.exe, so only when building on Windows for Windows.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || !cfg!(windows) {
+    println!("cargo:rerun-if-changed={}", ico.display());
+    // Resources are compiled with rc.exe on Windows, and MinGW's windres elsewhere.
+    let is = |key: &str, value: &str| env::var(key).is_ok_and(|v| v == value);
+    let can = cfg!(windows) || is("CARGO_CFG_TARGET_ENV", "gnu");
+    if !is("CARGO_CFG_TARGET_OS", "windows") || !can {
         return;
     }
     let mut res = winresource::WindowsResource::new();
     // FileVersion and ProductVersion come from the package version by default.
-    res.set_manifest_file(manifest.to_str().unwrap())
+    res.set_icon(ico.to_str().unwrap())
+        .set_manifest_file(manifest.to_str().unwrap())
         .set_language(LANGUAGE_EN_US)
         .set("FileDescription", "Ophanim")
         .set("ProductName", "Ophanim")

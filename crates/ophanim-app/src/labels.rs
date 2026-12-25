@@ -10,14 +10,26 @@ use crate::theme;
 
 /// From the window's edges, points.
 const MARGIN: f32 = 12.0;
+/// The versions' letters, large enough to read from afar.
+const VERSION: f32 = 32.0;
 
-/// The scale and the grid, at the top left.
+/// The version shown, the scale and the grid, at the top left.
 pub fn show(app: &App, ctx: &Context) {
     Area::new(Id::unique("labels"))
         .anchor(Align2::LEFT_TOP, [MARGIN, MARGIN])
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_width(400.0);
+            let (shown, of) = app.board.shown();
+            if of > 1 {
+                ui.horizontal(|ui| {
+                    for i in 0..of {
+                        let name = char::from(b'A' + i as u8);
+                        let color = if i == shown { theme::TEXT } else { theme::LINE };
+                        ui.label(egui::RichText::new(name).size(VERSION).color(color));
+                    }
+                });
+            }
             ui.colored_label(theme::WARNING, app.i18n.t("not-calibrated"));
             let zoom = format!("{:.0}", app.view.zoom() * 100.0);
             ui.colored_label(

@@ -1,16 +1,20 @@
 //! The puck: a round button that's parked anywhere on the wall, and opens into a dial of
-//! tools and colors.
+//! tools, colors and sizes. Holding the drag button still brings it to the pointer.
+
+use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Context, CursorIcon, Event, FontId, Id, LayerId, Order, Painter};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
 use ophanim_core::board::Tool;
-use ophanim_core::dial::{self, COLORS, COLORS_FROM, EDGE, HUB, Page, SECTORS, Spot};
+use ophanim_core::dial::{self, COLORS, COLORS_TO, EDGE, HUB, Page, SECTORS, Spot};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::pt;
+use ophanim_core::size;
 use ophanim_core::symbol::Symbol;
 
 use crate::app::{App, Command, is_full_screen};
 use crate::icons::Icon;
+use crate::sizes::{Editing, What};
 use crate::theme;
 
 /// The window's height the puck is drawn at its own size in, points. It grows with taller
@@ -22,19 +26,28 @@ const LARGEST: f32 = 2.0;
 const WIDTH_SCROLL: f32 = 40.0;
 /// Movement under this is a click, points: hands shake.
 const CLICK: f32 = 6.0;
+/// Holding the drag button this long, nearly still, opens the puck at the pointer.
+const HOLD: Duration = Duration::from_millis(500);
+/// How far it may move meanwhile, points: a remote shakes more than a mouse.
+const HOLD_STILL: f32 = 12.0;
 
 // Sizes from here on are in the dial's units, like the core's.
 const PUCK: f32 = 30.0;
 /// How far outside the puck a press still takes it.
 const REACH: f32 = 6.0;
 /// Where icons sit, from the center.
-const ICONS_AT: f64 = 76.0;
+const ICONS_AT: f64 = 109.0;
 const ICON: f32 = 28.0;
 /// The outline around what's on.
 const ON: f32 = 21.0;
-const COLOR_WIDTH: f64 = 24.0;
+/// The colors' inner and outer edge.
+const COLOR_BAND: [f64; 2] = [HUB + 5.0, COLORS_TO - 5.0];
 /// How much the color pointed at grows outwards.
-const GROW: f64 = 10.0;
+const GROW: f64 = 5.0;
+/// The middle's upper part has the object's size, the rest the line's width.
+const SIZE_AT: f32 = -14.0;
+const WIDTH_AT: f32 = 20.0;
+const TEXT: f32 = 14.0;
 
 pub struct Puck {
     /// Its center, as parts of the window's width and height, so it stays put when the
@@ -43,6 +56,7 @@ pub struct Puck {
     /// The dial's page, while it's open.
     open: Option<Page>,
     grab: Option<Grab>,
+    hold: Option<Hold>,
     scrolled: f32,
 }
 
@@ -54,12 +68,21 @@ struct Grab {
     moved: bool,
 }
 
+/// The drag button held down.
+struct Hold {
+    from: Pos2,
+    since: Instant,
+    /// It moved too far, or did its work already.
+    over: bool,
+}
+
 impl Default for Puck {
     fn default() -> Self {
         Self {
             at: vec2(0.94, 0.2),
             open: None,
             grab: None,
+            hold: None,
             scrolled: 0.0,
         }
     }
@@ -72,11 +95,7 @@ impl Puck {
 
     /// The puck's center, or the open dial's, all of it inside the window.
     fn center(&self, window: Rect) -> Pos2 {
-        let size = if self.is_open() {
-            (EDGE + GROW) as f32
-        } else {
-            PUCK
-        };
+        let size = if self.is_open() { EDGE as f32 } else { PUCK };
         let room = Vec2::splat(size * scale(window) + 4.0).min(window.size() / 2.0);
         let inside = window.shrink2(room);
         (window.min + self.at * window.size()).clamp(inside.min, inside.max)
@@ -148,6 +167,48 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     had || app.puck.is_open() || app.puck.grab.is_some()
 }
 
+/// Brings the puck to the pointer and opens it, once the drag button was held still.
+/// Call it after the canvas, which starts the drag.
+pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
+    let (true, Some(at)) = (app.board.is_drag_held(), app.pointer) else {
+        app.puck.hold = None;
+        return;
+    };
+    let hold = app.puck.hold.get_or_insert_with(|| Hold {
+        from: at,
+        since: Instant::now(),
+        over: false,
+    });
+    hold.over |= hold.from.distance(at) > HOLD_STILL;
+    if hold.over {
+        return;
+    }
+    let left = HOLD.saturating_sub(hold.since.elapsed());
+    if left.is_zero() {
+        app.board.drop_press();
+        open_at_pointer(app, window);
+    } else {
+        ctx.request_repaint_after(left);
+    }
+}
+
+/// Opens the dial where the pointer is, or closes it.
+pub fn toggle(app: &mut App, window: Rect) {
+    if app.puck.is_open() {
+        close(app);
+    } else if !app.board.is_dragging() && !app.board.is_panning() {
+        app.controls = true;
+        open_at_pointer(app, window);
+    }
+}
+
+fn open_at_pointer(app: &mut App, window: Rect) {
+    if let Some(at) = app.pointer {
+        app.puck.at = (at - window.min) / window.size();
+    }
+    app.puck.open = Some(Page::Tools);
+}
+
 /// Closes the dial.
 pub fn close(app: &mut App) {
     app.board.end_restyle();
@@ -165,6 +226,11 @@ fn hot(app: &App, window: Rect, pointer: Pos2) -> Option<Spot> {
 
 /// Does what was clicked, and closes the dial if there's nothing more to pick.
 fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
+    let on = pointer - app.puck.center(window);
+    if app.puck.open != Some(Page::Hues) && on.length() < HUB as f32 * scale(window) {
+        edit_hub(app, window, on);
+        return;
+    }
     let (Some(page), Some(spot)) = (app.puck.open, hot(app, window, pointer)) else {
         close(app);
         return;
@@ -174,7 +240,10 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
             Does::Turn(page) => app.puck.open = Some(*page),
             Does::Run(command) => {
                 // These are often wanted several times over.
-                if !matches!(command, Command::Undo | Command::Redo) {
+                if !matches!(
+                    command,
+                    Command::Undo | Command::Redo | Command::Sizes | Command::Squares
+                ) {
                     close(app);
                 }
                 app.run(ctx, command.clone());
@@ -186,6 +255,27 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
         },
         Spot::Hue(degrees) => paint_with(app, dial::hue(degrees)),
     }
+}
+
+/// Starts typing what was clicked in the middle.
+fn edit_hub(app: &mut App, window: Rect, on: Vec2) {
+    let size = app
+        .board
+        .sized()
+        .and_then(|o| Some((o.id, size::of(&o.shape)?)));
+    let scale = scale(window);
+    let center = app.puck.center(window);
+    let at =
+        |y: f32| Rect::from_center_size(center + vec2(0.0, y * scale), vec2(80.0, 22.0) * scale);
+    app.editing = Some(match size {
+        Some((id, text)) if on.y < 0.0 => {
+            Editing::new(What::Size(id), text, Some(at(SIZE_AT)), TEXT * scale)
+        }
+        _ => {
+            let width = app.board.style.width.to_string();
+            Editing::new(What::Width, width, Some(at(WIDTH_AT)), TEXT * scale)
+        }
+    });
 }
 
 fn paint_with(app: &mut App, color: Rgb) {
@@ -222,7 +312,7 @@ struct Sector {
 }
 
 /// What's around the dial, clockwise from the top. Undo and redo are straight left and
-/// right, as on the remote.
+/// right.
 fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     let run = |icon, text, command| Sector {
         icon,
@@ -238,28 +328,32 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     let full_icon = if full { Icon::Minimize } else { Icon::Maximize };
     match page {
         Page::Tools | Page::Hues => [
+            tool(Icon::Pen, "tool-pen", Tool::Pen),
             tool(Icon::HorizontalLineSolid, "tool-line", Tool::Line),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
             tool(Icon::Desk, "tool-desk", Tool::Symbol(Symbol::Desk)),
             turn(Icon::OverflowMenuHorizontal, "more", Page::More),
-            tool(Icon::Erase, "tool-eraser", Tool::Eraser),
+            run(Icon::Layers, "add-version", Command::AddVersion),
+            run(Icon::Ruler, "sizes", Command::Sizes),
             run(Icon::Undo, "undo", Command::Undo),
+            tool(Icon::Erase, "tool-eraser", Tool::Eraser),
             tool(Icon::Cursor1, "tool-select", Tool::Select),
-            tool(Icon::Pen, "tool-pen", Tool::Pen),
         ],
         Page::More => [
             run(Icon::Save, "save", Command::Save),
+            run(Icon::DocumentExport, "save-as", Command::SaveAs),
             run(Icon::Folder, "open", Command::Open(None)),
             run(Icon::Document, "new", Command::New),
             run(full_icon, "full-screen", Command::FullScreen),
             run(Icon::ZoomReset, "reset-view", Command::ResetView),
             turn(Icon::ArrowLeft, "back", Page::Tools),
-            run(Icon::CenterCircle, "snap", Command::Snap),
-            run(Icon::Grid, "grid", Command::Grid),
             run(Icon::TrashCan, "delete", Command::Delete),
             run(Icon::Copy, "duplicate", Command::Duplicate),
+            run(Icon::CenterCircle, "snap", Command::Snap),
+            run(Icon::Grid, "grid", Command::Grid),
+            run(Icon::Number1, "squares", Command::Squares),
         ],
     }
 }
@@ -293,13 +387,13 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         .circle_filled(on.center, on.len(EDGE + 6.0), theme::CANVAS);
     if page == Page::Hues {
         hues(&on, hot);
-    } else {
-        icons(app, ui, &on, page, hot);
+        return;
     }
+    icons(app, ui, &on, page, hot);
     if page == Page::Tools {
         colors(app, &on, hot);
     }
-    hub(app, ui, &on, page, hot);
+    hub(app, ui, &on, page, hot, pointer);
 }
 
 /// The puck itself: the tool in hand, in a circle of the color in use.
@@ -354,15 +448,19 @@ impl Drawn {
 
 fn icons(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>) {
     for (i, s) in sectors(page, is_full_screen(ui.ctx())).iter().enumerate() {
-        let turn = |part: f64| (i as f64 + part) / SECTORS as f64;
+        let turn = |part: f64| (i as f64 - 0.5 + part) / SECTORS as f64;
         let is_hot = hot == Some(Spot::Sector(i));
         let (is_on, enabled) = match &s.does {
             Does::Run(command) => app.state(command),
             Does::Turn(_) => (false, true),
         };
         if is_hot {
-            let to = COLORS_FROM - 4.0;
-            on.band([turn(0.03), turn(0.97)], HUB + 4.0, to, theme::DIAL);
+            on.band(
+                [turn(0.03), turn(0.97)],
+                COLORS_TO + 2.0,
+                EDGE - 2.0,
+                theme::DIAL,
+            );
         }
         let color = match (is_hot, enabled) {
             (true, _) => theme::CANVAS,
@@ -389,27 +487,28 @@ fn colors(app: &App, on: &Drawn, hot: Option<Spot>) {
     for i in 0..COLORS {
         // The same gap at each end.
         let turns = [i as f64 + 0.03, i as f64 + 0.97].map(|t| t / COLORS as f64);
-        let from = EDGE - COLOR_WIDTH - 6.0;
+        let [from, to] = COLOR_BAND;
         let is_hot = hot == Some(Spot::Color(i));
-        let to = EDGE - 6.0 + if is_hot { GROW } else { 0.0 };
+        let to = to + if is_hot { GROW } else { 0.0 };
         match colors.get(i) {
             Some(color) => on.band(turns, from, to, theme::color(*color)),
             None => rainbow(on, turns, from, to),
         }
         if colors.get(i) == Some(&now) && !is_hot {
-            on.band(turns, EDGE - 2.0, EDGE, theme::DIAL);
+            on.band(turns, COLORS_TO - 2.5, COLORS_TO - 0.5, theme::DIAL);
         }
     }
 }
 
 fn hues(on: &Drawn, hot: Option<Spot>) {
-    let (from, to) = (HUB + 20.0, EDGE - 6.0);
+    let (from, to) = (HUB + 16.0, EDGE - 4.0);
     rainbow(on, [0.0, 1.0], from, to);
     if let Some(Spot::Hue(degrees)) = hot {
         let at = on.at(degrees / 360.0, f64::midpoint(from, to));
         let color = theme::color(dial::hue(degrees));
         let line = Stroke::new(4.0 * on.scale, theme::CANVAS);
         on.painter.circle(at, 16.0 * on.scale, color, line);
+        on.painter.circle_filled(on.center, on.len(HUB), color);
     }
 }
 
@@ -432,34 +531,53 @@ fn rainbow(on: &Drawn, [a, b]: [f64; 2], from: f64, to: f64) {
     on.painter.add(mesh);
 }
 
-/// The middle says what's pointed at, or else the line width.
-fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>) {
-    let text = match hot {
-        Some(Spot::Sector(i)) => app.i18n.t(sectors(page, is_full_screen(ui.ctx()))[i].text),
-        Some(Spot::Hue(degrees)) => {
-            let color = theme::color(dial::hue(degrees));
-            on.painter.circle_filled(on.center, on.len(HUB), color);
-            return;
-        }
-        Some(Spot::Color(i)) if i == COLORS - 1 => app.i18n.t("color"),
-        Some(Spot::Color(_)) => return,
-        None => {
-            let color = theme::color(app.board.style.color);
-            // To scale, as far as it fits.
-            let wide = app.board.style.width * app.view.px_per_mm();
-            let wide = (wide as f32 / ui.pixels_per_point()).clamp(1.0, 14.0 * on.scale);
-            let y = on.center.y + 14.0 * on.scale;
-            let x = on.center.x - 18.0 * on.scale..=on.center.x + 18.0 * on.scale;
-            on.painter.hline(x, y, Stroke::new(wide, color));
-            let width = format!("{} mm", app.board.style.width);
-            let at = on.center - vec2(0.0, 6.0 * on.scale);
-            let font = FontId::proportional(13.0 * on.scale);
-            on.painter
-                .text(at, Align2::CENTER_CENTER, width, font, theme::DIAL);
-            return;
-        }
+/// The middle names what's pointed at, or else has the object's size and the line's width,
+/// which can be clicked and typed over.
+fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: Option<Pos2>) {
+    let font = FontId::proportional(TEXT * on.scale);
+    let write = |y: f32, text: &str, color| {
+        let at = on.center + vec2(0.0, y * on.scale);
+        on.painter
+            .text(at, Align2::CENTER_CENTER, text, font.clone(), color);
     };
-    let font = FontId::proportional(13.0 * on.scale);
-    on.painter
-        .text(on.center, Align2::CENTER_CENTER, text, font, theme::DIAL);
+    match hot {
+        Some(Spot::Sector(i)) => {
+            let text = sectors(page, is_full_screen(ui.ctx()))[i].text;
+            write(0.0, &app.i18n.t(text), theme::DIAL);
+            return;
+        }
+        Some(Spot::Color(i)) if i == COLORS - 1 => {
+            write(0.0, &app.i18n.t("color"), theme::DIAL);
+            return;
+        }
+        _ => {}
+    }
+    let inside = pointer
+        .map(|p| p - on.center)
+        .filter(|v| v.length() < on.len(HUB) && app.editing.is_none());
+    if inside.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::Text);
+    }
+    let size = app.board.sized().and_then(|o| size::of(&o.shape));
+    let on_size = size.is_some() && inside.is_some_and(|v| v.y < 0.0);
+    let shade = |hot: bool| if hot { theme::DIAL } else { theme::TEXT2 };
+    if let Some(size) = &size
+        && !app.is_editing_size()
+    {
+        write(SIZE_AT, size, shade(on_size));
+    }
+    if !app.is_editing_width() {
+        let width = format!("{} mm", app.board.style.width);
+        write(WIDTH_AT, &width, shade(inside.is_some() && !on_size));
+    }
+    // To scale, as far as it fits.
+    let wide = app.board.style.width * app.view.px_per_mm();
+    let wide = (wide as f32 / ui.pixels_per_point()).clamp(1.0, 10.0 * on.scale);
+    let half = 18.0 * on.scale;
+    let color = theme::color(app.board.style.color);
+    on.painter.hline(
+        on.center.x - half..=on.center.x + half,
+        on.center.y + 3.0 * on.scale,
+        Stroke::new(wide, color),
+    );
 }

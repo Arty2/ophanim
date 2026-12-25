@@ -8,7 +8,8 @@ M0a and M1 of the [plan](../PLAN.md): a mouse-only drawing app.
 scale by a corner, duplicate, delete; colors and line width, also for the selection; undo and redo; dot grid;
 snapping to points, in line with other objects, and to the grid; zoom and pan; full screen; new, open, save, save as,
 drop a file; a question before losing changes; a puck that's dragged anywhere and opens into a dial of tools and colors
-(white, the last two other colors, a picker). The bottom of the window is the floor.
+(white, the last two other colors, a picker), at the pointer when the middle button is held still; versions A, B, C…;
+sizes beside lines and rectangles, typed over there, in the dial or while drawing; numbered squares. The bottom of the window is the floor.
 
 **Not real yet:** sizes. Until the size calibration (M2), a pixel counts as 3 mm (`core/view.rs`).
 
@@ -16,7 +17,7 @@ drop a file; a question before losing changes; a puck that's dragged anywhere an
 
 - Core: unit and property tests.
 - The app was run on Linux with software drawing and a scripted mouse and keys, in a window and at 3782 × 1200: drawing, erasing,
-  snapping, moving, undo, saving to and reopening a file, closing with unsaved changes, the puck.
+  snapping, moving, undo, saving to and reopening a file, closing with unsaved changes, the puck, typed sizes, versions.
 - Windows: lints pass for the Windows target. **Not run on Windows yet.** The file dialogs haven't been tried anywhere:
   the Linux container has none.
 

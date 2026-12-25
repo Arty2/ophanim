@@ -2,23 +2,24 @@
 //! colors it offers, and the line widths it steps through.
 //!
 //! What's picked depends on the direction from the center, and on being nearer or farther
-//! than [`COLORS_FROM`], so there's nothing small to hit, as hands shake.
+//! than [`COLORS_TO`], so there's nothing small to hit, as hands shake.
 
 use std::f64::consts::TAU;
 
 use crate::drawing::Rgb;
 use crate::geom::Pt;
 
-/// Tools or commands around the dial. With ten, one pair is exactly left and right.
-pub const SECTORS: usize = 10;
-/// Quarters of the outer ring: white, two recent colors, the picker.
+/// Tools or commands around the outside. The first is straight up, so there's one each
+/// straight right, down and left too.
+pub const SECTORS: usize = 12;
+/// Quarters of the inner ring: white, two recent colors, the picker.
 pub const COLORS: usize = 4;
 
 // Distances from the center, in the dial's own units.
-/// Nearer than this nothing is picked.
-pub const HUB: f64 = 36.0;
-/// Where tools end and colors begin.
-pub const COLORS_FROM: f64 = 110.0;
+/// The middle, which has the sizes.
+pub const HUB: f64 = 44.0;
+/// Where the colors around it end and the tools begin.
+pub const COLORS_TO: f64 = 72.0;
 /// The outer edge.
 pub const EDGE: f64 = 146.0;
 /// How far outside a click still counts as on the dial.
@@ -43,7 +44,7 @@ pub enum Page {
 /// Something on the dial.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Spot {
-    /// Counted clockwise from the top.
+    /// Counted clockwise from the one straight up.
     Sector(usize),
     /// Counted clockwise from the top.
     Color(usize),
@@ -58,11 +59,14 @@ pub fn spot(page: Page, v: Pt) -> Option<Spot> {
         return None;
     }
     let turn = (v.x.atan2(-v.y) / TAU).rem_euclid(1.0);
-    let part = |n: usize| ((turn * n as f64) as usize).min(n - 1);
     Some(match page {
         Page::Hues => Spot::Hue(turn * 360.0),
-        Page::Tools if far >= COLORS_FROM => Spot::Color(part(COLORS)),
-        Page::Tools | Page::More => Spot::Sector(part(SECTORS)),
+        Page::Tools if far <= COLORS_TO => {
+            Spot::Color(((turn * COLORS as f64) as usize).min(COLORS - 1))
+        }
+        Page::Tools | Page::More => {
+            Spot::Sector((turn * SECTORS as f64).round() as usize % SECTORS)
+        }
     })
 }
 
@@ -134,23 +138,27 @@ mod tests {
     fn tools_are_picked_by_direction() {
         let tools = |x, y| spot(Page::Tools, pt(x, y));
         assert_eq!(tools(10.0, 10.0), None);
-        // Sectors 2 and 7 are straight right and left.
-        assert_eq!(tools(70.0, 0.0), Some(Spot::Sector(2)));
-        assert_eq!(tools(70.0, 15.0), Some(Spot::Sector(2)));
-        assert_eq!(tools(-70.0, 0.0), Some(Spot::Sector(7)));
-        assert_eq!(tools(5.0, -70.0), Some(Spot::Sector(0)));
-        assert_eq!(tools(-5.0, -70.0), Some(Spot::Sector(9)));
+        for (x, y, i) in [
+            (0.0, -100.0, 0),
+            (-10.0, -100.0, 0),
+            (100.0, 0.0, 3),
+            (100.0, 20.0, 3),
+            (0.0, 100.0, 6),
+            (-100.0, 0.0, 9),
+        ] {
+            assert_eq!(tools(x, y), Some(Spot::Sector(i)), "{x} {y}");
+        }
     }
 
     #[test]
-    fn farther_out_are_the_colors() {
+    fn nearer_in_are_the_colors() {
         for (x, y, i) in [
             (1.0, -1.0, 0),
             (1.0, 1.0, 1),
             (-1.0, 1.0, 2),
             (-1.0, -1.0, 3),
         ] {
-            let v = pt(x * 95.0, y * 95.0);
+            let v = pt(x * 40.0, y * 40.0);
             assert_eq!(spot(Page::Tools, v), Some(Spot::Color(i)));
             assert!(matches!(spot(Page::More, v), Some(Spot::Sector(_))));
         }
