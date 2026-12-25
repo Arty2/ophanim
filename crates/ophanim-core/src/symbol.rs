@@ -10,98 +10,84 @@ use crate::geom::{Bounds, Pt, pt};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Symbol {
-    /// 1.83 m tall and 2.26 m to the raised hand, as Le Corbusier's Modulor. The outline
-    /// is Ophanim's own.
+    /// 1.83 m tall and 2.26 m to the raised hand, the heights of Le Corbusier's Modulor.
+    /// The figure is Ophanim's own drawing: his is under copyright.
     Person,
     /// A dining table from the front, 1.60 × 0.75 m.
     Table,
 }
 
-/// The raised hand's height, millimetres.
-const PERSON_REACH: f64 = 2260.0;
 const TABLE: Pt = pt(1600.0, 750.0);
 /// The table's legs' and top's thickness, millimetres.
 const TABLE_LEG: f64 = 50.0;
 const TABLE_TOP: f64 = 35.0;
-/// Straight pieces between two of the person's points.
-const SMOOTH: u32 = 6;
-
-/// The person's outline as smoothed through these points: centimetres, y up from the
-/// floor, clockwise from between the legs.
-const PERSON: [(f64, f64); 73] = [
-    (1.0, 83.0),
-    (-3.0, 66.0),
-    (-5.0, 49.0),
-    (-5.0, 34.0),
+/// The person's outline: centimetres, y up from the floor, clockwise from between the
+/// legs. Straight edges, weight on one leg and the other stepping out.
+const PERSON: [(f64, f64); 64] = [
+    (4.0, 87.0),
+    (1.0, 64.0),
+    (-3.0, 49.0),
+    (-2.0, 36.0),
     (-8.0, 10.0),
-    (-7.0, 3.0),
-    (-9.0, 0.3),
-    (-18.0, 0.0),
-    (-27.0, 0.3),
-    (-28.0, 3.0),
-    (-18.0, 10.0),
-    (-20.0, 30.0),
-    (-18.5, 48.0),
-    (-23.0, 68.0),
-    (-24.0, 88.0),
-    (-19.0, 106.0),
-    (-20.0, 118.0),
-    (-23.5, 131.0),
-    (-27.0, 118.0),
-    (-28.5, 106.0),
-    (-30.5, 88.0),
-    (-28.0, 80.0),
-    (-29.0, 71.0),
-    (-34.0, 69.0),
+    (-5.0, 3.0),
+    (-5.0, 0.0),
+    (-27.0, 0.0),
+    (-27.0, 3.0),
+    (-15.0, 10.0),
+    (-17.0, 35.0),
+    (-13.0, 50.0),
+    (-20.0, 74.0),
+    (-20.0, 92.0),
+    (-11.0, 113.0),
+    (-19.0, 139.0),
+    (-28.0, 117.0),
+    (-33.0, 97.0),
+    (-28.0, 91.0),
+    (-31.0, 79.0),
     (-38.0, 76.0),
-    (-37.0, 88.0),
-    (-38.5, 106.0),
-    (-37.5, 122.0),
-    (-35.0, 138.0),
-    (-28.0, 147.5),
-    (-16.0, 151.0),
-    (-7.0, 154.0),
-    (-5.5, 159.0),
-    (-8.5, 164.0),
-    (-9.5, 172.0),
-    (-6.5, 180.5),
-    (0.0, 183.0),
-    (6.5, 180.5),
-    (9.5, 172.0),
-    (8.5, 164.0),
-    (5.5, 159.0),
-    (7.0, 154.5),
-    (15.0, 153.5),
-    (21.0, 160.0),
-    (22.0, 172.0),
-    (22.0, 186.0),
-    (24.0, 206.0),
-    (20.0, 211.0),
-    (20.5, 219.0),
-    (25.0, 225.0),
-    (31.0, 226.0),
-    (35.0, 219.0),
-    (33.0, 208.0),
-    (34.0, 190.0),
-    (35.5, 170.0),
-    (34.0, 152.0),
-    (28.5, 136.0),
-    (22.0, 120.0),
-    (19.0, 106.0),
-    (24.0, 88.0),
-    (24.0, 68.0),
-    (19.0, 48.0),
-    (21.0, 30.0),
-    (18.0, 10.0),
-    (28.0, 3.0),
-    (27.0, 0.3),
-    (18.0, 0.0),
-    (9.0, 0.3),
-    (7.0, 3.0),
-    (8.0, 10.0),
-    (6.0, 34.0),
-    (6.0, 49.0),
-    (4.0, 66.0),
+    (-42.0, 86.0),
+    (-40.0, 98.0),
+    (-37.0, 119.0),
+    (-34.0, 143.0),
+    (-27.0, 151.0),
+    (-5.0, 156.0),
+    (-4.0, 161.0),
+    (-8.0, 165.0),
+    (-9.0, 175.0),
+    (-5.0, 182.0),
+    (2.0, 183.0),
+    (8.0, 178.0),
+    (8.0, 166.0),
+    (4.0, 161.0),
+    (5.0, 156.0),
+    (17.0, 158.0),
+    (21.0, 181.0),
+    (20.0, 202.0),
+    (12.0, 207.0),
+    (13.0, 212.0),
+    (20.0, 213.0),
+    (21.0, 223.0),
+    (26.0, 226.0),
+    (33.0, 224.0),
+    (35.0, 213.0),
+    (27.0, 202.0),
+    (30.0, 180.0),
+    (31.0, 154.0),
+    (23.0, 137.0),
+    (11.0, 113.0),
+    (21.0, 95.0),
+    (28.0, 76.0),
+    (28.0, 54.0),
+    (36.0, 37.0),
+    (37.0, 11.0),
+    (51.0, 3.0),
+    (51.0, 0.0),
+    (30.0, 0.0),
+    (29.0, 4.0),
+    (30.0, 11.0),
+    (25.0, 38.0),
+    (18.0, 52.0),
+    (13.0, 70.0),
 ];
 
 /// A closed outline, millimetres, and the rectangle around it.
@@ -158,31 +144,12 @@ impl Symbol {
 }
 
 fn person() -> Outline {
-    let at = |i: usize| {
-        let (x, y) = PERSON[i % PERSON.len()];
-        pt(x, -y)
-    };
-    let n = PERSON.len();
-    let smooth = (0..n)
-        .flat_map(|i| {
-            let around = [at(i + n - 1), at(i), at(i + 1), at(i + 2)];
-            (0..SMOOTH).map(move |k| curve(around, f64::from(k) / f64::from(SMOOTH)))
-        })
-        .collect();
-    // Smoothing goes a hair past the points; the height is what must be exact.
-    let raw = Outline::new(smooth);
-    let scale = PERSON_REACH / raw.bounds.height();
-    Outline::new(raw.points.into_iter().map(|p| p * scale).collect())
-}
-
-/// The Catmull-Rom curve from the second to the third point, at `t` from 0 to 1.
-fn curve([a, b, c, d]: [Pt; 4], t: f64) -> Pt {
-    let (t2, t3) = (t * t, t * t * t);
-    (b * 2.0
-        + (c - a) * t
-        + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t2
-        + (b * 3.0 - a - c * 3.0 + d) * t3)
-        * 0.5
+    Outline::new(
+        PERSON
+            .iter()
+            .map(|(x, y)| pt(x * 10.0, -y * 10.0))
+            .collect(),
+    )
 }
 
 fn table() -> Outline {

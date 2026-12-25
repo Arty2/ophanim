@@ -20,6 +20,7 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - User files: write through a temporary file and a rename, with a `schema_version`; never overwrite one that couldn't be read.
 - Expected failures return `Result`; no `unwrap`/`expect` on fallible paths outside tests and build scripts.
 - What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Colors and sizes come from `theme.rs`.
+- New UI is sketched in `design/mockups/` and agreed before it's built.
 - Icons are IBM Carbon, from `assets/icons/carbon/`; the few of our own are in `assets/icons/ophanim/`. Never `folder--open`.
 - Lint overrides are `#[expect(lint, reason = "…")]`. Named constants say why this value.
 - Windows builds are made when a person asks: Actions → CI → Run workflow.

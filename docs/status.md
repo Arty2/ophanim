@@ -27,4 +27,6 @@ drop a file; a question before losing changes; a toolbar that can be dragged any
 
 ## Next action
 
+The owner picks what replaces the toolbar, from [`pointer-controls.html`](../design/mockups/pointer-controls.html). Then:
+
 M2: size calibration, scales and measurements. Or M0b, if there's hardware to try it on.
