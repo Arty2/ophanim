@@ -328,12 +328,12 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     let full_icon = if full { Icon::Minimize } else { Icon::Maximize };
     match page {
         Page::Tools | Page::Hues => [
-            tool(Icon::Pen, "tool-pen", Tool::Pen),
+            tool(Icon::Draw, "tool-pen", Tool::Pen),
             tool(Icon::HorizontalLineSolid, "tool-line", Tool::Line),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
-            tool(Icon::Desk, "tool-desk", Tool::Symbol(Symbol::Desk)),
+            tool(Icon::PicnicArea, "tool-desk", Tool::Symbol(Symbol::Desk)),
             turn(Icon::OverflowMenuHorizontal, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
             run(Icon::Ruler, "sizes", Command::Sizes),

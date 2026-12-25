@@ -1,5 +1,5 @@
 //! 1. Generates `icons.rs` in OUT_DIR: an `Icon` enum with one variant per SVG in
-//!    `assets/icons/`, each made white so it can be tinted at draw time.
+//!    `assets/icons/carbon/`, each made white so it can be tinted at draw time.
 //! 2. On Windows, embeds the icon, the manifest (per-monitor-v2 DPI) and version
 //!    info.
 
@@ -16,16 +16,14 @@ fn main() {
 
 fn generate_icons(assets: &Path) {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
-    for folder in ["icons/carbon", "icons/ophanim"] {
-        let folder = assets.join(folder);
-        println!("cargo:rerun-if-changed={}", folder.display());
-        let entries = fs::read_dir(&folder).expect("the icon folders exist");
-        files.extend(entries.filter_map(|e| {
-            let path = e.ok()?.path();
-            let stem = path.file_stem()?.to_str()?.to_owned();
-            (path.extension()? == "svg").then_some((stem, path))
-        }));
-    }
+    let folder = assets.join("icons/carbon");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let entries = fs::read_dir(&folder).expect("the icon folder exists");
+    files.extend(entries.filter_map(|e| {
+        let path = e.ok()?.path();
+        let stem = path.file_stem()?.to_str()?.to_owned();
+        (path.extension()? == "svg").then_some((stem, path))
+    }));
     files.sort();
     let read = |path: &Path| {
         fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -47,7 +45,7 @@ fn generate_icons(assets: &Path) {
     }
 
     let code = format!(
-        "/// Every icon the UI can draw: IBM Carbon's in `assets/icons/carbon/` and our own.\n\
+        "/// Every icon the UI can draw: IBM Carbon's, in `assets/icons/carbon/`.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
          #[allow(dead_code, reason = \"not every icon is drawn in every build\")]\n\
          pub enum Icon {{\n{variants}}}\n\n\
