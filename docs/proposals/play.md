@@ -33,7 +33,7 @@ The window's bottom is the floor. Its sides can be walls, or open.
 
 - **Button 1** on the remote makes the selected standing person playable, as in *Player 1*, and the remote becomes their
   gamepad (the owner's choice, 2026-12-25). Pressed again, it goes back to drawing. A real gamepad does the same, from its first press.
-- Held sideways: the arrows walk and climb, 2 jumps, A picks up or pushes, B runs.
+- Held sideways: the arrows walk and climb, 2 jumps (otherwise it's the laser pointer), A picks up or pushes, B runs.
 - The person walks at 1.4 m/s, steps up 20 cm by themselves and jumps about 50 cm. Each can be changed, to
   try the space as a child or with a wheelchair.
 - The figure needs a few positions for walking, turned and joined from the same Carbon icon or drawn in its manner.
@@ -62,4 +62,4 @@ arrow keys only. <kbd>Space</kbd> and <kbd>Ctrl</kbd> keep their present use (mo
 1. "Enzymes" in the request was read as *engines*.
 2. Is it for fun and demonstrations, or for checking real things, such as reach and passing by? That decides whether the person or the
    machines come first.
-3. Can two people play, with a remote each? Button 2 could then make a figure Player 2's, but it now jumps.
+3. Can two people play, with a remote each? Button 1 on the second remote could make a figure Player 2's.

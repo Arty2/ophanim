@@ -163,10 +163,11 @@ mouse ────────────────────────�
 | Open the puck at the pointer | Home, or A and B held still where there's no object | Home, or the middle button held still there |
 | Order, duplicate or delete an object | A and B held still on it | The middle button held still on it |
 | Line thicker, thinner | ↑, ↓ | W, S |
+| Laser pointer, while it's held | 2 | A key, to choose with M5 |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-1 and 2 are free until later: 1 is to play the selected figure, and Home pressed twice to open the palette of words
+1 is free until later, when it's to play the selected figure, and Home pressed twice to open the palette of words
 ([`docs/proposals/`](docs/proposals/README.md)). B held with an arrow doesn't erase. The hand's roll comes from the
 remote's accelerometer.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
