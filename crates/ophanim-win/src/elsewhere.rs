@@ -22,6 +22,14 @@ pub mod devices {
     }
 }
 
+pub mod gamepad {
+    use ophanim_core::devices::Pad;
+
+    pub fn read() -> Option<Pad> {
+        None
+    }
+}
+
 pub mod helper {
     use std::process::Child;
 
@@ -60,5 +68,47 @@ pub mod os {
 
     pub fn displays() -> Vec<Display> {
         Vec::new()
+    }
+}
+
+pub mod pairing {
+    /// Why no remote was paired.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Failed {
+        NoBluetooth,
+        NoneFound,
+        Refused,
+    }
+
+    /// # Errors
+    /// Always: pairing is Windows' own.
+    pub fn pair() -> Result<(), Failed> {
+        Err(Failed::NoBluetooth)
+    }
+}
+
+pub mod remote {
+    use std::io;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    pub struct Remote;
+
+    impl Remote {
+        pub fn all() -> Vec<Self> {
+            Vec::new()
+        }
+
+        /// # Errors
+        /// Always: there's none here.
+        pub fn write(&mut self, _message: &[u8]) -> io::Result<()> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
+        /// # Errors
+        /// Always: there's none here.
+        pub fn read(&mut self, _wait: Duration) -> io::Result<Option<&[u8]>> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
     }
 }

@@ -15,7 +15,7 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
         .collect();
     drawing.replace_with(|o| {
         // Something to draw over: rubbing out a line on it mustn't take it away.
-        if matches!(o.shape, Shape::Picture { .. }) {
+        if o.traits.locked || matches!(o.shape, Shape::Picture { .. }) {
             return None;
         }
         let reach = r + o.style.width / 2.0;
@@ -105,11 +105,13 @@ mod tests {
     use crate::dash::Dash;
     use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
+    use crate::hand::Hand;
 
     const STYLE: Style = Style {
         color: Rgb::WHITE,
         width: 2.0,
         dash: Dash::Solid,
+        hand: Hand::Clean,
     };
 
     fn after(shape: Shape, from: Pt, to: Pt, r: f64) -> Vec<Shape> {

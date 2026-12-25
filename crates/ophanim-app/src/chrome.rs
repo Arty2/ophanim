@@ -7,8 +7,9 @@ use egui::{Align2, Area, Color32, Context, CursorIcon, Event, FontId, Id, Pointe
 use egui::{Rect, ResizeDirection, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use egui::{ViewportCommand, vec2};
 
-use crate::app::{App, Command, is_full_screen};
+use crate::app::{App, Command};
 use crate::icons::Icon;
+use crate::screen::is_full_screen;
 use crate::theme;
 use crate::updater::Offer;
 

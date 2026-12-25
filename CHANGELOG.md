@@ -2,6 +2,11 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.2.0 · unreleased
+
+### New
+- In progress
+
 ## v0.1.1 · unreleased
 
 ### New

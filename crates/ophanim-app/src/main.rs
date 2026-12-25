@@ -1,24 +1,36 @@
 //! Ophanim: draw at real size on a projected wall or floor.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aiming;
 mod app;
+mod calibrate;
 mod canvas;
 mod chrome;
 mod data;
 mod debug;
 mod errors;
+mod exporting;
 mod files;
+mod happening;
 mod helper;
 mod i18n;
 mod icons;
 mod keeper;
 mod labels;
+mod laser;
 mod menu;
+mod panels;
 mod pictures;
+mod playing;
 mod puck;
+mod remote;
+mod screen;
 mod sizes;
 mod theme;
+mod tray;
+mod typing;
 mod updater;
+mod wordbox;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};
 

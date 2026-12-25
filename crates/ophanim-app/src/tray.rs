@@ -1,0 +1,482 @@
+//! The tray: ready-made objects, Ophanim's and the user's own, to place with a click.
+//!
+//! The user's are files in two folders, `assets\objects` beside the app and `objects` in the
+//! data folder: drawings, SVGs and pictures. Their names are what they're called.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use egui::{Context, Rect, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
+use ophanim_core::board::{Stamp, Tool};
+use ophanim_core::catalog::{Group, THINGS, Thing};
+use ophanim_core::drawing::{Shape, Traits};
+use ophanim_core::file;
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::picture::Pictures;
+use ophanim_core::units::Unit;
+
+use crate::app::App;
+use crate::files::stem;
+use crate::pictures::{Read, is_drawing};
+use crate::{theme, wordbox};
+
+const FOLDER: &str = "objects";
+/// How often the folders are looked into while the tray is open.
+const EVERY: Duration = Duration::from_secs(2);
+/// The most of the user's objects.
+const MOST: usize = 500;
+/// The kinds of files that are objects.
+const KINDS: [&str; 8] = ["ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp"];
+/// The height of a picture that doesn't say, millimetres.
+const HEIGHT: f64 = 500.0;
+const CELL: egui::Vec2 = vec2(104.0, 104.0);
+const NAME: f32 = 13.0;
+
+/// One of the user's objects.
+#[derive(Debug, Clone, PartialEq)]
+struct Own {
+    name: String,
+    /// The folder it's in, within the objects'.
+    group: Option<String>,
+    /// From its name, millimetres.
+    height: Option<f64>,
+    path: PathBuf,
+}
+
+/// Where one of the user's objects should appear, once it's read.
+#[derive(Debug, Clone, Copy)]
+pub struct Wanted {
+    pub at: Pt,
+    pub count: usize,
+    pub size: Option<(f64, Option<f64>)>,
+}
+
+/// An object being read, to be held or to appear.
+#[derive(Debug)]
+struct Fetch {
+    own: Own,
+    wanted: Option<Wanted>,
+    /// The drawing, for the ones that are. Pictures come from `pictures.rs`.
+    drawing: Option<Receiver<Result<file::Document, file::OpenError>>>,
+}
+
+#[derive(Debug, Default)]
+pub struct Tray {
+    own: Vec<Own>,
+    job: Option<Receiver<Vec<Own>>>,
+    looked: Option<Instant>,
+    fetch: Option<Fetch>,
+    saving: Option<Receiver<std::io::Result<()>>>,
+}
+
+/// A size at the end of a name: `poster 700mm`.
+fn split_name(name: &str) -> (String, Option<f64>) {
+    let is_size = |text: &str| {
+        // With its unit, or `chair 2` would be 2 mm high.
+        let has_unit = text.ends_with(|c: char| c.is_ascii_alphabetic());
+        let starts = text.starts_with(|c: char| c.is_ascii_digit());
+        (has_unit && starts)
+            .then(|| Unit::Mm.parse(text))
+            .flatten()
+            .filter(|mm| *mm > 0.0)
+    };
+    match name.rsplit_once(' ') {
+        Some((rest, last)) if is_size(last).is_some() => (rest.trim().to_owned(), is_size(last)),
+        _ => (name.to_owned(), None),
+    }
+}
+
+/// The objects in `folder` and the folders right in it.
+fn find(folder: &Path) -> Vec<Own> {
+    let files = |folder: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten();
+        entries.flatten().map(|e| e.path()).take(MOST).collect()
+    };
+    let own = |path: PathBuf, group: Option<String>| {
+        let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+        if !KINDS.contains(&kind.as_str()) {
+            return None;
+        }
+        let (name, height) = split_name(&stem(&path));
+        Some(Own {
+            name,
+            group,
+            height,
+            path,
+        })
+    };
+    let mut found = Vec::new();
+    for path in files(folder) {
+        if path.is_dir() {
+            let group = stem(&path);
+            let inside = files(&path).into_iter();
+            found.extend(inside.filter_map(|p| own(p, Some(group.clone()))));
+        } else {
+            found.extend(own(path, None));
+        }
+    }
+    found.sort_by(|a, b| (&a.group, &a.name).cmp(&(&b.group, &b.name)));
+    found.truncate(MOST);
+    found
+}
+
+impl Tray {
+    pub fn names(&self) -> Vec<String> {
+        self.own.iter().map(|o| o.name.clone()).collect()
+    }
+
+    /// Looks into the folders, on a thread.
+    pub fn look(&mut self, ctx: &Context, data: Option<PathBuf>) {
+        if self.job.is_some() || self.looked.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        self.looked = Some(Instant::now());
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let beside = std::env::current_exe().ok();
+            let beside = beside.and_then(|exe| Some(exe.parent()?.join("assets").join(FOLDER)));
+            let mine = data.map(|d| d.join(FOLDER));
+            let all = mine.into_iter().chain(beside);
+            // Fails only if the app is gone.
+            let _ = tx.send(all.flat_map(|folder| find(&folder)).collect());
+            ctx.request_repaint();
+        });
+        self.job = Some(rx);
+    }
+
+    fn poll(&mut self) {
+        let Some(job) = &self.job else {
+            return;
+        };
+        match job.try_recv() {
+            Ok(own) => self.own = own,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {}
+        }
+        self.job = None;
+    }
+}
+
+/// Holds what was read, and tells how saving went. Call it each frame.
+pub fn poll(app: &mut App, ctx: &Context) {
+    app.tray.poll();
+    if let Some(saving) = &app.tray.saving {
+        match saving.try_recv() {
+            Err(TryRecvError::Empty) => {}
+            end => {
+                app.tray.saving = None;
+                // New ones show at once.
+                app.tray.looked = None;
+                app.tray.look(ctx, app.folder());
+                if let Ok(Err(e)) = end {
+                    tracing::warn!("keeping an object: {e}");
+                    app.message = Some(app.i18n.t("object-not-saved"));
+                }
+            }
+        }
+    }
+    let Some(result) = app
+        .tray
+        .fetch
+        .as_ref()
+        .and_then(|f| f.drawing.as_ref()?.try_recv().ok())
+    else {
+        return;
+    };
+    let Some(fetch) = app.tray.fetch.take() else {
+        return;
+    };
+    match result {
+        Ok(document) => hold(app, Stamp::of(document), &fetch),
+        Err(e) => {
+            tracing::warn!("reading an object: {e}");
+            app.message = Some(app.open_message(&fetch.own.path, &e));
+        }
+    }
+}
+
+/// Reads one of the user's objects, on a thread.
+fn fetch(app: &mut App, ctx: &Context, own: Own, wanted: Option<Wanted>) {
+    let path = own.path.clone();
+    let drawing = if is_drawing(&path) {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            // Fails only if it's no longer wanted.
+            let _ = tx.send(file::open(&path));
+            ctx.request_repaint();
+        });
+        Some(rx)
+    } else {
+        app.pictures.read([path]);
+        None
+    };
+    app.tray.fetch = Some(Fetch {
+        own,
+        wanted,
+        drawing,
+    });
+}
+
+/// Has the user's object `i` appear.
+pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
+    if let Some(own) = app.tray.own.get(i).cloned() {
+        fetch(app, ctx, own, Some(wanted));
+    }
+}
+
+/// Takes a picture that was read for the tray; gives it back if it wasn't.
+pub fn take_picture(app: &mut App, path: &Path, read: Read) -> Option<Read> {
+    let fetch = &mut app.tray.fetch;
+    let Some(fetch) = fetch.take_if(|f| f.drawing.is_none() && f.own.path == path) else {
+        return Some(read);
+    };
+    let [w, h] = read.about.size;
+    let size = match (fetch.own.height, read.about.real) {
+        (None, Some([w, h])) => pt(w, h),
+        (height, _) => pt(w / h, 1.0) * height.unwrap_or(HEIGHT),
+    };
+    let mut pictures = Pictures::default();
+    let picture = pictures.add(read.data);
+    let shape = Shape::Picture {
+        picture,
+        a: pt(-size.x / 2.0, -size.y),
+        b: pt(size.x / 2.0, 0.0),
+        turn: 0.0,
+        mirrored: false,
+        inverted: read.about.inverted,
+    };
+    let stamp = Stamp {
+        objects: vec![(shape, Traits::default(), None)],
+        pictures,
+    };
+    hold(app, stamp, &fetch);
+    None
+}
+
+/// It's ready: in the hand, or where it was wanted.
+fn hold(app: &mut App, stamp: Stamp, fetch: &Fetch) {
+    let Some(wanted) = fetch.wanted else {
+        app.board.stamp = stamp;
+        app.board.set_tool(Tool::Stamp);
+        return;
+    };
+    let stamp = match wanted.size {
+        Some((w, h)) => stamp.sized(w, h),
+        None => stamp,
+    };
+    wordbox::put(app, stamp, wanted.at, wanted.count);
+}
+
+/// Keeps the selection as an object with this name; `false` if there's nowhere to.
+pub fn save_selection(app: &mut App, ctx: &Context, name: &str) -> bool {
+    let (Some(document), Some(data)) = (app.board.selection_document(), app.folder()) else {
+        return false;
+    };
+    let Some(name) = file_name(name) else {
+        return false;
+    };
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let save = || {
+            let folder = data.join(FOLDER);
+            std::fs::create_dir_all(&folder)?;
+            // Never in place of another.
+            let path = (1..)
+                .map(|i| match i {
+                    1 => name.clone(),
+                    _ => format!("{name} {i}"),
+                })
+                .map(|name| folder.join(format!("{name}.{}", file::EXTENSION)))
+                .find(|path| !path.exists());
+            file::save(&document, &path.ok_or(std::io::ErrorKind::AlreadyExists)?)
+        };
+        // Fails only if the app is gone.
+        let _ = tx.send(save());
+        ctx.request_repaint();
+    });
+    app.tray.saving = Some(rx);
+    true
+}
+
+/// A name that a file can have on Windows; `None` if nothing's left of it.
+fn file_name(name: &str) -> Option<String> {
+    let kept = |c: &char| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c);
+    let name: String = name.chars().filter(kept).take(80).collect();
+    let name = name.trim().trim_end_matches('.').trim().to_owned();
+    // Windows' own names for devices, whatever follows the dot.
+    let first = name.split('.').next().unwrap_or_default().trim_end();
+    let first = first.to_ascii_lowercase();
+    let numbered = |of: &str| {
+        let rest = first.strip_prefix(of);
+        rest.is_some_and(|n| n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    let is_device = ["con", "prn", "aux", "nul"].contains(&first.as_str())
+        || numbered("com")
+        || numbered("lpt");
+    (!name.is_empty() && !is_device).then_some(name)
+}
+
+/// Shows the folder of the user's objects in Windows' file manager.
+fn open_folder(app: &mut App) {
+    let Some(folder) = app.folder().map(|d| d.join(FOLDER)) else {
+        return;
+    };
+    let shown = std::fs::create_dir_all(&folder).and_then(|()| {
+        // By its full path: nothing else of that name is started.
+        let program = match std::env::var_os("SystemRoot") {
+            Some(windows) if cfg!(windows) => PathBuf::from(windows).join("explorer.exe"),
+            _ => PathBuf::from("xdg-open"),
+        };
+        std::process::Command::new(program).arg(&folder).spawn()
+    });
+    if let Err(e) = shown {
+        tracing::warn!("showing the objects' folder: {e}");
+    }
+}
+
+/// What's in the panel.
+pub fn panel(app: &mut App, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    app.tray.look(&ctx, app.folder());
+    ctx.request_repaint_after(EVERY);
+    let mut thing = None;
+    let mut own = None;
+    let mut all: Vec<(&str, Vec<&Thing>)> = [
+        ("group-wall", Group::Wall),
+        ("group-plan", Group::Plan),
+        ("group-play", Group::Play),
+    ]
+    .map(|(id, group)| {
+        let things = THINGS.iter().filter(|t| t.group == group);
+        (id, things.collect())
+    })
+    .to_vec();
+    if app.board.plan {
+        // First what's seen from the same side.
+        all.swap(0, 1);
+    }
+    let high = ctx.content_rect().height() * 0.6;
+    ScrollArea::vertical().max_height(high).show(ui, |ui| {
+        if !app.tray.own.is_empty() {
+            ui.label(app.i18n.t("group-own"));
+            ui.horizontal_wrapped(|ui| {
+                for o in &app.tray.own {
+                    let name = match &o.group {
+                        Some(group) => format!("{group} / {}", o.name),
+                        None => o.name.clone(),
+                    };
+                    if ui.button(name).clicked() {
+                        own = Some(o.clone());
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+        for (id, things) in all {
+            ui.label(app.i18n.t(id));
+            ui.horizontal_wrapped(|ui| {
+                for t in things {
+                    if cell(app, ui, t) {
+                        thing = Some(t);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+    });
+    if ui.button(app.i18n.t("open-objects-folder")).clicked() {
+        open_folder(app);
+    }
+    if let Some(thing) = thing {
+        let objects = thing.placed(Pt::default(), None);
+        app.board.stamp = Stamp {
+            objects: objects.into_iter().map(|(s, t)| (s, t, None)).collect(),
+            ..Stamp::default()
+        };
+        app.board.set_tool(Tool::Stamp);
+        app.panel = None;
+    }
+    if let Some(own) = own {
+        fetch(app, &ctx, own, None);
+        app.panel = None;
+    }
+}
+
+/// A small picture of a thing over its name; whether it was clicked.
+fn cell(app: &App, ui: &mut Ui, thing: &Thing) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(CELL, Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() {
+        painter.rect_filled(rect, theme::RADIUS, theme::HOVER);
+    }
+    let lines = thing.lines();
+    let Some(all) = Bounds::around(lines.iter().flatten().copied()) else {
+        return false;
+    };
+    let room = Rect::from_min_max(rect.min, rect.max - vec2(0.0, 24.0)).shrink(10.0);
+    let k = (f64::from(room.width()) / all.width()).min(f64::from(room.height()) / all.height());
+    let line = Stroke::new(1.5, theme::DIAL);
+    for points in &lines {
+        let at = |p: &Pt| {
+            let v = (*p - all.center()) * k;
+            room.center() + vec2(v.x as f32, v.y as f32)
+        };
+        painter.add(Paint::line(points.iter().map(at).collect(), line));
+    }
+    let name = app.i18n.t(thing.id);
+    painter.text(
+        rect.center_bottom() - vec2(0.0, 6.0),
+        egui::Align2::CENTER_BOTTOM,
+        &name,
+        egui::FontId::proportional(NAME),
+        theme::TEXT2,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    resp.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_can_end_in_a_height() {
+        for (name, read) in [
+            ("poster 700mm", ("poster", Some(700.0))),
+            ("wide poster 1.2m", ("wide poster", Some(1200.0))),
+            ("chair 2", ("chair 2", None)),
+            ("shelf", ("shelf", None)),
+        ] {
+            let (is, height) = split_name(name);
+            assert_eq!((is.as_str(), height), read);
+        }
+    }
+
+    #[test]
+    fn names_are_ones_windows_takes() {
+        assert_eq!(file_name(" my: shelf? ").as_deref(), Some("my shelf"));
+        assert_eq!(file_name(r"..\..\x").as_deref(), Some("....x"));
+        for bad in ["", "..", "???", "con", "COM1", "nul.txt"] {
+            assert_eq!(file_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn objects_are_found_with_their_folders() {
+        let folder = std::env::temp_dir().join(format!("ophanim-objects-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("mine")).unwrap();
+        for name in ["door.svg", "readme.txt", "mine/poster 700mm.PNG"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        let found = find(&folder);
+        let names: Vec<_> = found.iter().map(|o| (o.name.as_str(), o.height)).collect();
+        assert_eq!(names, [("door", None), ("poster", Some(700.0))]);
+        assert_eq!(found[1].group.as_deref(), Some("mine"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

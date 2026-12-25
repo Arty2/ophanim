@@ -22,6 +22,13 @@ const SMALLEST: u32 = 64;
 const HELPER_MEMORY: usize = 1536 << 20;
 /// How long one may take before it's given up.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// For an exported PNG, which is much larger than what's shown.
+const EXPORT_PATIENCE: Duration = Duration::from_secs(180);
+/// The most a helper may answer, bytes; an exported PNG may be larger.
+const MAX_ANSWER: u64 = MAX_BYTES as u64 * 2;
+const MAX_PNG: u64 = 1 << 30;
+/// How many moving pictures move at once: each takes up to a hundred megabytes.
+const MOVING: usize = 4;
 /// How many are worked on at once.
 const AT_ONCE: usize = 2;
 /// A picture not seen for this long is let go of.
@@ -48,6 +55,7 @@ struct Running {
 struct Job<T> {
     result: Receiver<T>,
     since: Instant,
+    patience: Duration,
     helper: Helper,
 }
 
@@ -71,6 +79,7 @@ fn end(helper: &Helper) {
 impl<T: Send + 'static> Job<T> {
     fn start(
         ctx: &Context,
+        patience: Duration,
         work: impl FnOnce(&Helper) -> T + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tx, result) = channel();
@@ -87,6 +96,7 @@ impl<T: Send + 'static> Job<T> {
         Ok(Self {
             result,
             since: Instant::now(),
+            patience,
             helper,
         })
     }
@@ -97,7 +107,7 @@ impl<T: Send + 'static> Job<T> {
             Ok(result) => Some(Ok(result)),
             Err(TryRecvError::Disconnected) => Some(Err(Refused::Unreadable)),
             Err(TryRecvError::Empty) => {
-                let left = PATIENCE.saturating_sub(self.since.elapsed());
+                let left = self.patience.saturating_sub(self.since.elapsed());
                 if left.is_zero() {
                     return Some(Err(Refused::TooSlow));
                 }
@@ -115,7 +125,46 @@ struct Shown {
     texture: Option<TextureHandle>,
     /// The size it was asked for at.
     level: u32,
+    /// It has more frames than the one shown.
+    moves: bool,
     seen: Instant,
+}
+
+/// A moving picture's frames, and the one shown.
+struct Film {
+    frames: Vec<(Arc<ColorImage>, Duration)>,
+    long: Duration,
+    texture: TextureHandle,
+    shown: usize,
+    level: u32,
+    seen: Instant,
+}
+
+/// A picture as drawn, and whether there are more frames.
+type Still = (ColorImage, bool);
+/// Its frames and how long each shows.
+type Frames = Vec<(Arc<ColorImage>, Duration)>;
+
+impl Film {
+    /// The frame for `time`, the same for all copies of a picture.
+    fn play(&mut self, ctx: &Context) -> TextureHandle {
+        self.seen = Instant::now();
+        let time = ctx.input(|i| i.time).max(0.0) % self.long.as_secs_f64();
+        let mut end = Duration::ZERO;
+        let time = Duration::from_secs_f64(time);
+        for (i, (image, shows)) in self.frames.iter().enumerate() {
+            end += *shows;
+            if time < end {
+                if i != self.shown {
+                    self.shown = i;
+                    self.texture.set(Arc::clone(image), TextureOptions::LINEAR);
+                }
+                break;
+            }
+        }
+        ctx.request_repaint_after(end.saturating_sub(time));
+        self.texture.clone()
+    }
 }
 
 /// The files being read, and the pictures on the canvas.
@@ -123,8 +172,12 @@ struct Shown {
 pub struct Pictures {
     waiting: Vec<PathBuf>,
     reading: Option<(PathBuf, Job<Result<Read, Refused>>)>,
-    drawing: HashMap<Key, (u32, Job<Option<ColorImage>>)>,
+    drawing: HashMap<Key, (u32, Job<Option<Still>>)>,
     shown: HashMap<Key, Shown>,
+    /// The one moving picture being read, and those that move. One that couldn't be read is
+    /// there without frames.
+    filming: Option<(Key, u32, Job<Option<Frames>>)>,
+    films: HashMap<Key, Option<Film>>,
 }
 
 impl Pictures {
@@ -142,7 +195,7 @@ impl Pictures {
         if self.reading.is_none() && !self.waiting.is_empty() {
             let path = self.waiting.remove(0);
             let file = path.clone();
-            match Job::start(ctx, move |helper| read(&file, helper)) {
+            match Job::start(ctx, PATIENCE, move |helper| read(&file, helper)) {
                 Ok(job) => self.reading = Some((path, job)),
                 Err(_) => return Some((path, Err(Refused::Unreadable))),
             }
@@ -154,13 +207,14 @@ impl Pictures {
     }
 
     /// The picture, for a longest side of `px` pixels: as last drawn until it's ready at
-    /// that size, and `None` while it never was.
+    /// that size, and `None` while it never was. A `moving` one is shown as it is now.
     pub fn texture(
         &mut self,
         ctx: &Context,
         (id, inverted): Key,
         data: &Arc<[u8]>,
         px: f64,
+        moving: bool,
     ) -> Option<TextureHandle> {
         let key = (id, inverted);
         let level = (px.min(f64::from(LARGEST)) as u32)
@@ -173,11 +227,13 @@ impl Pictures {
                 tracing::warn!("a picture couldn't be drawn");
             }
             let options = TextureOptions::LINEAR;
-            let texture = image.map(|i| ctx.load_texture(format!("picture {id}"), i, options));
+            let moves = image.as_ref().is_some_and(|(_, moves)| *moves);
+            let texture = image.map(|(i, _)| ctx.load_texture(format!("picture {id}"), i, options));
             let was = self.shown.remove(&key).and_then(|s| s.texture);
             let shown = Shown {
                 texture: texture.or(was),
                 level,
+                moves,
                 seen: Instant::now(),
             };
             self.shown.insert(key, shown);
@@ -189,11 +245,65 @@ impl Pictures {
         });
         if !is_enough && !self.drawing.contains_key(&key) && self.drawing.len() < AT_ONCE {
             let data = Arc::clone(data);
-            if let Ok(job) = Job::start(ctx, move |helper| draw(&data, level, inverted, helper)) {
+            if let Ok(job) = Job::start(ctx, PATIENCE, move |h| draw(&data, level, inverted, h)) {
                 self.drawing.insert(key, (level, job));
             }
         }
+        let shown = self.shown.get(&key)?;
+        if moving && shown.moves {
+            let texture = self.film(ctx, key, data, level);
+            if texture.is_some() {
+                return texture;
+            }
+        }
         self.shown.get(&key)?.texture.clone()
+    }
+
+    /// A moving picture's frame for now, once it's read.
+    fn film(
+        &mut self,
+        ctx: &Context,
+        key: Key,
+        data: &Arc<[u8]>,
+        level: u32,
+    ) -> Option<TextureHandle> {
+        if let Some((of, level, job)) = &self.filming
+            && *of == key
+            && let Some(result) = job.poll(ctx)
+        {
+            let level = *level;
+            self.filming = None;
+            let film = result.ok().flatten().and_then(|frames| {
+                let (first, _) = frames.first()?;
+                let name = format!("moving picture {}", key.0);
+                let texture = ctx.load_texture(name, Arc::clone(first), TextureOptions::LINEAR);
+                Some(Film {
+                    long: frames.iter().map(|(_, shows)| *shows).sum(),
+                    frames,
+                    texture,
+                    shown: 0,
+                    level,
+                    seen: Instant::now(),
+                })
+            });
+            if film.is_none() {
+                tracing::warn!("a moving picture stays still: its frames can't be read");
+            }
+            self.films.insert(key, film);
+        }
+        let had = self.films.get(&key);
+        let is_enough = match had {
+            // Read once and failed, which it would again.
+            Some(None) => return None,
+            Some(Some(film)) => film.level >= level,
+            None => self.films.len() >= MOVING,
+        };
+        if !is_enough && self.filming.is_none() {
+            let (data, inverted) = (Arc::clone(data), key.1);
+            let job = Job::start(ctx, PATIENCE, move |h| film(&data, level, inverted, h));
+            self.filming = job.ok().map(|job| (key, level, job));
+        }
+        self.films.get_mut(&key)?.as_mut().map(|f| f.play(ctx))
     }
 
     /// Lets go of what's no longer seen.
@@ -201,6 +311,10 @@ impl Pictures {
         self.shown.retain(|_, s| s.seen.elapsed() < KEEP);
         self.drawing
             .retain(|_, (_, job)| job.since.elapsed() < PATIENCE + KEEP);
+        self.films
+            .retain(|_, f| f.as_ref().is_none_or(|f| f.seen.elapsed() < KEEP));
+        self.filming
+            .take_if(|(_, _, job)| job.since.elapsed() >= PATIENCE + KEEP);
     }
 }
 
@@ -211,7 +325,7 @@ pub fn is_drawing(path: &Path) -> bool {
 }
 
 /// Has a helper do `task` with `data`: its answer, and the bytes that came with it.
-fn ask(task: Task, data: &[u8], helper: &Helper) -> std::io::Result<(Answer, Vec<u8>)> {
+fn ask(task: Task, data: &[u8], most: u64, helper: &Helper) -> std::io::Result<(Answer, Vec<u8>)> {
     let start = || -> std::io::Result<_> {
         let mut running = helper.lock().unwrap_or_else(PoisonError::into_inner);
         if running.is_over {
@@ -236,12 +350,15 @@ fn ask(task: Task, data: &[u8], helper: &Helper) -> std::io::Result<(Answer, Vec
     let answer = start().and_then(|(_limits, (mut stdin, stdout))| {
         stdin.write_all(data)?;
         drop(stdin);
-        let mut stdout = BufReader::new(stdout.take(MAX_BYTES as u64 * 2));
+        let mut stdout = BufReader::new(stdout.take(most));
         let mut line = Vec::new();
         stdout.read_until(b'\n', &mut line)?;
         let answer = serde_json::from_slice(&line)?;
         let mut rest = Vec::new();
         stdout.read_to_end(&mut rest)?;
+        if stdout.get_ref().limit() == 0 {
+            return Err(std::io::Error::other("the answer is too long"));
+        }
         Ok((answer, rest))
     });
     end(helper);
@@ -269,26 +386,24 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
     if data.len() > MAX_BYTES {
         return Err(Refused::TooLarge);
     }
-    match ask(Task::Read, &data, helper).map_err(unreadable)? {
+    match ask(Task::Read, &data, MAX_ANSWER, helper).map_err(unreadable)? {
         (Answer::Refused(why), _) => Err(why),
         (Answer::Read(_), smaller) if smaller.len() > MAX_BYTES => Err(Refused::TooLarge),
         (Answer::Read(about), smaller) => Ok(Read {
             data: if smaller.is_empty() { data } else { smaller }.into(),
             about,
         }),
-        (Answer::Drawn(_), _) => Err(Refused::Unreadable),
+        _ => Err(Refused::Unreadable),
     }
 }
 
-fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<ColorImage> {
-    let largest = LARGEST as usize;
-    match ask(Task::Draw { level, inverted }, data, helper) {
-        Ok((Answer::Drawn([w, h]), pixels))
-            if (1..=largest).contains(&w)
-                && (1..=largest).contains(&h)
-                && pixels.len() == w * h * 4 =>
+fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<Still> {
+    match ask(Task::Draw { level, inverted }, data, MAX_ANSWER, helper) {
+        Ok((Answer::Drawn { size, moves }, pixels))
+            if is_size(size) && pixels.len() == size[0] * size[1] * 4 =>
         {
-            Some(ColorImage::from_rgba_premultiplied([w, h], &pixels))
+            let image = ColorImage::from_rgba_premultiplied(size, &pixels);
+            Some((image, moves))
         }
         Ok(_) => None,
         Err(e) => {
@@ -296,4 +411,56 @@ fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<Colo
             None
         }
     }
+}
+
+fn is_size(size: [usize; 2]) -> bool {
+    size.iter().all(|s| (1..=LARGEST as usize).contains(s))
+}
+
+fn film(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<Frames> {
+    let task = Task::Frames { level, inverted };
+    let (size, delays, pixels) = match ask(task, data, MAX_ANSWER, helper) {
+        Ok((Answer::Frames { size, delays }, pixels)) => (size, delays, pixels),
+        Ok(_) => return None,
+        Err(e) => {
+            tracing::warn!("reading a moving picture: {e}");
+            return None;
+        }
+    };
+    if !is_size(size) || delays.is_empty() || delays.contains(&0) {
+        return None;
+    }
+    let one = size[0] * size[1] * 4;
+    if pixels.len() != one * delays.len() {
+        return None;
+    }
+    let frames = pixels.chunks_exact(one).zip(delays).map(|(pixels, shows)| {
+        let image = ColorImage::from_rgba_premultiplied(size, pixels);
+        (Arc::new(image), Duration::from_millis(shows.into()))
+    });
+    Some(frames.collect())
+}
+
+/// A PNG being made of an exported SVG.
+pub struct PngJob(Job<Option<Vec<u8>>>);
+
+impl PngJob {
+    /// The PNG, once it's there; an error or nothing if it can't be.
+    pub fn poll(&self, ctx: &Context) -> Option<Result<Option<Vec<u8>>, Refused>> {
+        self.0.poll(ctx)
+    }
+}
+
+/// Has a helper make a PNG this wide of an SVG that Ophanim wrote.
+pub fn png(ctx: &Context, svg: String, width: u32) -> std::io::Result<PngJob> {
+    let work =
+        move |helper: &Helper| match ask(Task::Png { width }, svg.as_bytes(), MAX_PNG, helper) {
+            Ok((Answer::Png, png)) => Some(png),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("making a PNG: {e}");
+                None
+            }
+        };
+    Job::start(ctx, EXPORT_PATIENCE, work).map(PngJob)
 }

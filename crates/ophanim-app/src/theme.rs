@@ -20,6 +20,9 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x33, 0xb1, 0xff);
 /// Not calibrated, unsaved (Carbon Yellow 30).
 pub const WARNING: Color32 = Color32::from_rgb(0xf1, 0xc2, 0x1b);
 
+/// The laser pointer.
+pub const LASER: Color32 = Color32::from_rgb(0xff, 0x2d, 0x2d);
+
 /// The puck's and dial's icons and text.
 pub const DIAL: Color32 = Color32::WHITE;
 /// What can't be used now, on the dial.

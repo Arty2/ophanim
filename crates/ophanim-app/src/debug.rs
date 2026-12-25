@@ -204,7 +204,24 @@ fn write_report(s: &mut String, app: &App, ctx: &Context) -> std::fmt::Result {
         size.x,
         size.y,
         ppp * 100.0,
-        crate::app::is_full_screen(ctx)
+        crate::screen::is_full_screen(ctx)
+    )?;
+
+    let [w, h] = app.screen.canvas();
+    let mm = app.screen.mm_per_px();
+    writeln!(
+        s,
+        "Canvas: {w} × {h} pixels of {mm:.3} mm, calibrated: {}, squared up: {}",
+        app.screen.is_calibrated(),
+        app.screen.warp().is_some_and(|w| !w.is_straight())
+    )?;
+    writeln!(
+        s,
+        "Wii Remote: {:?}, Nunchuk: {}, sees the sensor bar: {}, aimed: {}",
+        app.remote.state,
+        app.remote.input.nunchuk.is_some(),
+        app.remote.seen.is_some(),
+        app.settings.aim(app.screen.key()).is_some()
     )?;
 
     writeln!(s, "\n[Mice, keyboards, gamepads and remotes]")?;

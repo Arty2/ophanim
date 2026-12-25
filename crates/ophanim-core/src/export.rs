@@ -1,0 +1,289 @@
+//! A drawing as an SVG file, in millimetres, with its pictures inside.
+
+use std::fmt::Write as _;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+
+use crate::drawing::{Drawing, FADED, Object, Rgb, Shape};
+use crate::geom::{Bounds, Pt, pt};
+use crate::pen;
+use crate::picture::Pictures;
+use crate::size;
+use crate::units::Unit;
+
+/// Room left around the drawing, of its longer side.
+const MARGIN: f64 = 0.02;
+/// The part of a line of text that's below what it stands on, as in most fonts, and the part
+/// that's the font's own size.
+const BELOW: f64 = 0.22;
+const FONT: f64 = 0.84;
+/// The height of a measurement's number, of its length, and at most, millimetres.
+const NUMBER: f64 = 0.08;
+const NUMBER_MOST: f64 = 120.0;
+/// How thick a screen's test pattern is, of its frame.
+pub const PATTERN: f64 = 0.4;
+
+/// What an export shows: all of the drawing with a little room around it. `None` if it's
+/// empty.
+pub fn area(drawing: &Drawing) -> Option<Bounds> {
+    let around = |o: &Object| {
+        let b = o.shape.bounds();
+        let half = o.style.width / 2.0;
+        Bounds {
+            min: b.min - pt(half, half),
+            max: b.max + pt(half, half),
+        }
+    };
+    let all = drawing.objects().iter().map(|o| around(o));
+    let all = all.reduce(Bounds::union)?;
+    let room = (all.width().max(all.height()) * MARGIN).max(1.0);
+    Some(Bounds {
+        min: all.min - pt(room, room),
+        max: all.max + pt(room, room),
+    })
+}
+
+/// The drawing as an SVG's text, on black or on nothing.
+pub fn svg(
+    drawing: &Drawing,
+    pictures: &Pictures,
+    area: Bounds,
+    black: bool,
+    unit: Unit,
+) -> String {
+    let (w, h) = (area.width(), area.height());
+    let mut out = String::with_capacity(4096);
+    // Writing to a String can't fail.
+    let _ = writeln!(
+        out,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
+         width=\"{w:.2}mm\" height=\"{h:.2}mm\" viewBox=\"{:.2} {:.2} {w:.2} {h:.2}\">",
+        area.min.x, area.min.y,
+    );
+    let is_inverted =
+        |o: &std::sync::Arc<Object>| matches!(o.shape, Shape::Picture { inverted: true, .. });
+    if drawing.objects().iter().any(is_inverted) {
+        out.push_str(
+            "<filter id=\"inverted\" color-interpolation-filters=\"sRGB\" x=\"0\" y=\"0\" \
+             width=\"1\" height=\"1\"><feColorMatrix values=\"-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 \
+             0 0 0 1 0\"/></filter>\n",
+        );
+    }
+    if black {
+        let _ = writeln!(
+            out,
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"#000\"/>",
+            area.min.x, area.min.y,
+        );
+    }
+    for o in drawing.objects() {
+        if o.traits.faded {
+            let _ = writeln!(out, "<g opacity=\"{FADED}\">");
+        }
+        object(&mut out, o, pictures, unit);
+        if o.traits.faded {
+            out.push_str("</g>\n");
+        }
+    }
+    out.push_str("</svg>\n");
+    out
+}
+
+fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
+    let color = hex(o.style.color);
+    match &o.shape {
+        Shape::Picture {
+            picture,
+            mirrored,
+            inverted,
+            turn,
+            ..
+        } => {
+            let b = o.shape.frame();
+            let Some(data) = pictures.get(*picture) else {
+                return;
+            };
+            let c = b.center();
+            let flip = if *mirrored { -1 } else { 1 };
+            let filter = if *inverted {
+                " filter=\"url(#inverted)\""
+            } else {
+                ""
+            };
+            // Both names: Inkscape before 1.0 only knows the older one.
+            let data = format!("data:{};base64,{}", kind(data), B64.encode(data));
+            let _ = writeln!(
+                out,
+                "<image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" \
+                 preserveAspectRatio=\"none\" transform=\"translate({:.2} {:.2}) \
+                 rotate({turn:.3}) scale({flip} 1)\"{filter} xlink:href=\"{data}\"/>",
+                b.min.x - c.x,
+                b.min.y - c.y,
+                b.width(),
+                b.height(),
+                c.x,
+                c.y,
+            );
+            return;
+        }
+        Shape::Text { text, turn, .. } => {
+            write_text(out, text, o.shape.frame(), *turn, &color);
+            return;
+        }
+        _ => {}
+    }
+    let lines = pen::pieces(&o.shape, o.style, o.style.width, pen::seed(o, 0));
+    let _ = writeln!(
+        out,
+        "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
+         stroke-linejoin=\"round\">",
+        o.style.width,
+    );
+    for line in lines {
+        path(
+            out,
+            &line.points,
+            line.is_closed,
+            line.weight * o.style.width,
+        );
+    }
+    if let Shape::Screen { .. } = o.shape {
+        for line in o.shape.pattern() {
+            path(out, &line, false, PATTERN * o.style.width);
+        }
+    }
+    out.push_str("</g>\n");
+    if let (Shape::Measure { a, b }, Some(text)) = (&o.shape, size::of(&o.shape, unit)) {
+        let high = (a.dist(*b) * NUMBER).min(NUMBER_MOST);
+        // About as wide as digits are.
+        let wide = high * 0.5 * text.chars().count() as f64;
+        let at = a.lerp(*b, 0.5) - pt(wide / 2.0, high * 1.5);
+        write_text(out, &text, Bounds::of(at, at + pt(wide, high)), 0.0, &color);
+    }
+}
+
+fn path(out: &mut String, points: &[Pt], is_closed: bool, width: f64) {
+    out.push_str("<path d=\"M");
+    for p in points {
+        let _ = write!(out, " {:.2} {:.2}", p.x, p.y);
+    }
+    // A dot: a line to where it is, which its round ends show.
+    if let [only] = points {
+        let _ = write!(out, " {:.2} {:.2}", only.x, only.y);
+    }
+    if is_closed {
+        out.push_str(" Z");
+    }
+    let _ = writeln!(out, "\" stroke-width=\"{width:.2}\"/>");
+}
+
+fn write_text(out: &mut String, text: &str, b: Bounds, turn: f64, color: &str) {
+    let c = b.center();
+    let _ = writeln!(
+        out,
+        "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"{:.2}\" \
+         textLength=\"{:.2}\" lengthAdjust=\"spacingAndGlyphs\" fill=\"{color}\" \
+         transform=\"rotate({turn:.3} {:.2} {:.2})\">{}</text>",
+        b.min.x,
+        b.max.y - b.height() * BELOW,
+        b.height() * FONT,
+        b.width(),
+        c.x,
+        c.y,
+        escaped(text),
+    );
+}
+
+fn hex(Rgb([r, g, b]): Rgb) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Text as XML allows it: control characters are left out, as no XML may have them.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c if c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What kind of picture it is, by how it begins.
+fn kind(data: &[u8]) -> &'static str {
+    match data {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xff, 0xd8, ..] => "image/jpeg",
+        [b'G', b'I', b'F', ..] => "image/gif",
+        [b'B', b'M', ..] => "image/bmp",
+        [b'R', b'I', b'F', b'F', ..] => "image/webp",
+        _ => "image/svg+xml",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::{Style, Traits};
+
+    const STYLE: Style = Style {
+        color: Rgb([1, 2, 255]),
+        width: 5.0,
+        dash: crate::dash::Dash::Solid,
+        hand: crate::hand::Hand::Clean,
+    };
+
+    #[test]
+    fn an_export_is_in_millimetres_and_holds_everything() {
+        let mut d = Drawing::default();
+        assert!(area(&d).is_none());
+        let mut pictures = Pictures::default();
+        let picture = pictures.add(b"\x89PNG".as_slice().into());
+        d.add(
+            STYLE,
+            Shape::Rect {
+                a: pt(0.0, -2100.0),
+                b: pt(900.0, 0.0),
+                turn: 0.0,
+            },
+        );
+        d.add(
+            STYLE,
+            Shape::Picture {
+                picture,
+                a: pt(0.0, 0.0),
+                b: pt(1.0, 1.0),
+                turn: 30.0,
+                mirrored: true,
+                inverted: true,
+            },
+        );
+        d.add_with(
+            STYLE,
+            Shape::Text {
+                text: "a < b & \u{1}c".to_owned(),
+                a: pt(0.0, 0.0),
+                b: pt(300.0, 100.0),
+                turn: 0.0,
+            },
+            Traits {
+                faded: true,
+                ..Traits::default()
+            },
+        );
+        let at = area(&d).unwrap();
+        let text = svg(&d, &pictures, at, true, Unit::Mm);
+        assert!(text.contains(&format!("width=\"{:.2}mm\"", at.width())));
+        assert!(text.contains("#0102ff"));
+        assert!(text.contains("data:image/png;base64,"));
+        assert!(text.contains("url(#inverted)"));
+        assert!(text.contains("a &lt; b &amp; c"));
+        assert_eq!(text.matches("<g").count(), text.matches("</g>").count());
+        assert!(!svg(&d, &pictures, at, false, Unit::Mm).contains("#000"));
+    }
+}

@@ -7,13 +7,21 @@ pub mod crash;
 #[cfg(windows)]
 pub mod devices;
 #[cfg(windows)]
+pub mod gamepad;
+#[cfg(windows)]
 pub mod helper;
 #[cfg(windows)]
 pub mod http;
 #[cfg(windows)]
+mod library;
+#[cfg(windows)]
 pub mod os;
+#[cfg(windows)]
+pub mod pairing;
+#[cfg(windows)]
+pub mod remote;
 
 #[cfg(not(windows))]
 mod elsewhere;
 #[cfg(not(windows))]
-pub use elsewhere::{crash, devices, helper, http, os};
+pub use elsewhere::{crash, devices, gamepad, helper, http, os, pairing, remote};

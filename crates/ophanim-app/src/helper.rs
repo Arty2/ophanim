@@ -8,9 +8,11 @@
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage};
-use image::{DynamicImage, ImageDecoder as _, ImageReader, RgbaImage};
+use image::RgbaImage;
+use image::{AnimationDecoder, DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +31,18 @@ const MAX_ELEMENTS: u64 = 300_000;
 /// SVGs nest, and reading them does too.
 const STACK: usize = 64 << 20;
 const JPEG_QUALITY: u8 = 92;
+/// The most memory a moving picture's frames take once they're drawn; larger ones are made
+/// smaller.
+const MAX_FILM: usize = 96 << 20;
+/// The most frames of one, and how long reading them may take: the rest is left out.
+const MAX_FRAMES: usize = 1000;
+const FILM_PATIENCE: Duration = Duration::from_secs(10);
+/// A frame shows at least this long, milliseconds. Files that say less mean "soon", and
+/// browsers show those this long too.
+const SOONEST: u32 = 20;
+const SOON: u32 = 100;
+/// The largest exported PNG, pixels: half a gigabyte while it's drawn.
+const MAX_EXPORT: f64 = 128e6;
 /// Millimetres in a CSS pixel, which SVG's lengths are in.
 const MM_PER_CSS_PX: f64 = 25.4 / 96.0;
 
@@ -46,6 +60,10 @@ pub enum Task {
     Read,
     /// Draw it with a longest side of `level` pixels.
     Draw { level: u32, inverted: bool },
+    /// Draw every frame of a moving one.
+    Frames { level: u32, inverted: bool },
+    /// Make a PNG this wide of an SVG that Ophanim exports.
+    Png { width: u32 },
 }
 
 /// Why a picture wasn't placed.
@@ -75,7 +93,17 @@ pub enum Answer {
     /// The picture's bytes, if they aren't the ones that were given.
     Read(About),
     /// The pixels: red, green, blue and alpha, premultiplied.
-    Drawn([usize; 2]),
+    Drawn {
+        size: [usize; 2],
+        moves: bool,
+    },
+    /// Every frame's pixels, one after the other, and how long each shows, milliseconds.
+    Frames {
+        size: [usize; 2],
+        delays: Vec<u32>,
+    },
+    /// The PNG's bytes.
+    Png,
 }
 
 /// Does the task, and nothing else. `main` calls it instead of starting the app.
@@ -109,12 +137,34 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
         },
         Task::Draw { level, inverted } => match draw(&data, level.clamp(1, LARGEST), inverted) {
             Some(image) => {
-                let bytes = image.pixels.iter().flat_map(Color32::to_array).collect();
-                (Answer::Drawn(image.size), bytes)
+                let size = image.size;
+                let moves = moves(&data);
+                (Answer::Drawn { size, moves }, bytes([image]))
             }
             None => refused(Refused::Unreadable),
         },
+        Task::Frames { level, inverted } => {
+            match frames(&data, level.clamp(1, LARGEST), inverted) {
+                Some((images, delays)) => {
+                    let size = images[0].size;
+                    (Answer::Frames { size, delays }, bytes(images))
+                }
+                None => refused(Refused::Unreadable),
+            }
+        }
+        Task::Png { width } => match export(&data, width) {
+            Ok(png) => (Answer::Png, png),
+            Err(why) => refused(why),
+        },
     }
+}
+
+fn bytes(images: impl IntoIterator<Item = ColorImage>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for image in images {
+        bytes.extend(image.pixels.iter().flat_map(Color32::to_array));
+    }
+    bytes
 }
 
 #[derive(Debug)]
@@ -227,7 +277,13 @@ fn read_svg(data: &[u8]) -> Result<Read, Refused> {
 }
 
 fn parse_svg(data: &[u8]) -> Result<usvg::Tree, Refused> {
-    if data.len() > MAX_SVG {
+    parse_svg_with(data, false)
+}
+
+/// `is_export` for what Ophanim itself wrote: it may be large, as every picture is in it, and
+/// SVGs may be in it too.
+fn parse_svg_with(data: &[u8], is_export: bool) -> Result<usvg::Tree, Refused> {
+    if data.len() > MAX_SVG && !is_export {
         return Err(Refused::TooLarge);
     }
     let text = std::str::from_utf8(data).map_err(|_why| Refused::Unknown)?;
@@ -240,10 +296,11 @@ fn parse_svg(data: &[u8]) -> Result<usvg::Tree, Refused> {
     if document.root_element().tag_name().name() != "svg" {
         return Err(Refused::Unknown);
     }
-    if elements(&document) > MAX_ELEMENTS {
+    if elements(&document) > MAX_ELEMENTS && !is_export {
         return Err(Refused::TooLarge);
     }
-    usvg::Tree::from_xmltree(&document, &svg_options(text)).map_err(|_why| Refused::Unreadable)
+    usvg::Tree::from_xmltree(&document, &svg_options(text, is_export))
+        .map_err(|_why| Refused::Unreadable)
 }
 
 /// How many elements an SVG comes to once all that it repeats is drawn: a small file can
@@ -310,7 +367,7 @@ fn has_real_size(data: &[u8]) -> bool {
 }
 
 /// Nothing outside the SVG itself is read, but the fonts Windows has, if it has text.
-fn svg_options(text: &str) -> usvg::Options<'static> {
+fn svg_options(text: &str, is_export: bool) -> usvg::Options<'static> {
     let mut fonts = usvg::fontdb::Database::new();
     if text.contains("text") {
         fonts.load_system_fonts();
@@ -318,9 +375,15 @@ fn svg_options(text: &str) -> usvg::Options<'static> {
     usvg::Options {
         fontdb: Arc::new(fonts),
         image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, data, _| {
+            resolve_data: Box::new(move |_, data, _| {
                 use usvg::ImageKind;
-                let format = image::guess_format(&data).ok()?;
+                let Ok(format) = image::guess_format(&data) else {
+                    // One in another only where Ophanim put it there: never without end.
+                    return is_export
+                        .then(|| parse_svg(&data).ok())
+                        .flatten()
+                        .map(ImageKind::SVG);
+                };
                 let size = ImageReader::with_format(std::io::Cursor::new(&**data), format)
                     .into_dimensions()
                     .ok()?;
@@ -332,6 +395,13 @@ fn svg_options(text: &str) -> usvg::Options<'static> {
                     image::ImageFormat::Jpeg => Some(ImageKind::JPEG(data)),
                     image::ImageFormat::Gif => Some(ImageKind::GIF(data)),
                     image::ImageFormat::WebP => Some(ImageKind::WEBP(data)),
+                    // resvg doesn't read these.
+                    image::ImageFormat::Bmp => {
+                        let mut png = std::io::Cursor::new(Vec::new());
+                        let read = decode(&data).ok()?;
+                        read.write_to(&mut png, ImageFormat::Png).ok()?;
+                        Some(ImageKind::PNG(Arc::new(png.into_inner())))
+                    }
                     _ => None,
                 }
             }),
@@ -360,6 +430,12 @@ fn draw(data: &[u8], level: u32, inverted: bool) -> Option<ColorImage> {
     } else {
         draw_svg(&parse_svg(data).ok()?, level)?
     };
+    finish(&mut image, inverted);
+    Some(image)
+}
+
+/// Makes it ready to show.
+fn finish(image: &mut ColorImage, inverted: bool) {
     if inverted {
         for p in &mut image.pixels {
             let [r, g, b, a] = p.to_array();
@@ -368,8 +444,103 @@ fn draw(data: &[u8], level: u32, inverted: bool) -> Option<ColorImage> {
             *p = Color32::from_rgba_premultiplied(flip(r), flip(g), flip(b), a);
         }
     }
-    guard_transparent(&mut image);
-    Some(image)
+    guard_transparent(image);
+}
+
+/// Goes through the frames of a picture that may move; `None` if it's of a kind that never
+/// does.
+fn film(data: &[u8]) -> Option<image::Frames<'_>> {
+    use image::codecs::{gif, png, webp};
+    let source = std::io::Cursor::new(data);
+    let limits = || {
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(MAX_MEMORY);
+        limits
+    };
+    // Each frame has the size of all of it.
+    let fits = |(w, h): (u32, u32)| u64::from(w) * u64::from(h) * 4 <= MAX_MEMORY / 2;
+    match image::guess_format(data).ok()? {
+        ImageFormat::Gif => {
+            let mut d = gif::GifDecoder::new(source).ok()?;
+            d.set_limits(limits()).ok()?;
+            fits(d.dimensions()).then(|| d.into_frames())
+        }
+        ImageFormat::WebP => {
+            let mut d = webp::WebPDecoder::new(source).ok()?;
+            d.set_limits(limits()).ok()?;
+            (d.has_animation() && fits(d.dimensions())).then(|| d.into_frames())
+        }
+        ImageFormat::Png => {
+            let d = png::PngDecoder::with_limits(source, limits()).ok()?;
+            if !d.is_apng().ok()? || !fits(d.dimensions()) {
+                return None;
+            }
+            Some(d.apng().ok()?.into_frames())
+        }
+        _ => None,
+    }
+}
+
+fn moves(data: &[u8]) -> bool {
+    // A GIF doesn't say: it does if there's a second one.
+    film(data).is_some_and(|f| f.take(2).filter(Result::is_ok).count() == 2)
+}
+
+/// Every frame, all as large as they can be within the memory there is, and how long each
+/// shows.
+fn frames(data: &[u8], level: u32, inverted: bool) -> Option<(Vec<ColorImage>, Vec<u32>)> {
+    let since = Instant::now();
+    let mut level = level;
+    let mut images: Vec<DynamicImage> = Vec::new();
+    let mut delays = Vec::new();
+    for frame in film(data)?.take(MAX_FRAMES) {
+        // One that breaks off shows as far as it goes.
+        let Ok(frame) = frame else {
+            break;
+        };
+        let shows = Duration::from(frame.delay()).as_millis();
+        let shows = u32::try_from(shows).unwrap_or(u32::MAX);
+        delays.push(if shows < SOONEST { SOON } else { shows });
+        images.push(shrunk(DynamicImage::ImageRgba8(frame.into_buffer()), level));
+        let one = images[0].as_bytes().len();
+        if one * images.len() > MAX_FILM {
+            level = (images[0].width().max(images[0].height()) / 2).max(1);
+            for image in &mut images {
+                *image = shrunk(std::mem::take(image), level);
+            }
+        }
+        if since.elapsed() > FILM_PATIENCE {
+            break;
+        }
+    }
+    if images.is_empty() {
+        return None;
+    }
+    let images = images.into_iter().map(|image| {
+        let mut image = premultiplied(&image.into_rgba8());
+        finish(&mut image, inverted);
+        image
+    });
+    Some((images.collect(), delays))
+}
+
+/// A PNG of an SVG that Ophanim wrote, as wide as asked for or as fits.
+fn export(svg: &[u8], width: u32) -> Result<Vec<u8>, Refused> {
+    let tree = parse_svg_with(svg, true)?;
+    let (w, h) = (
+        f64::from(tree.size().width()),
+        f64::from(tree.size().height()),
+    );
+    let scale = (f64::from(width) / w).min((MAX_EXPORT / (w * h)).sqrt());
+    let side = |s: f64| (s * scale).round().max(1.0) as u32;
+    let (width, height) = (side(w), side(h));
+    let mut pixels = tiny_skia::Pixmap::new(width, height).ok_or(Refused::TooLarge)?;
+    let scale = tiny_skia::Transform::from_scale(
+        (f64::from(width) / w) as f32,
+        (f64::from(height) / h) as f32,
+    );
+    resvg::render(&tree, scale, &mut pixels.as_mut());
+    pixels.encode_png().map_err(|_why| Refused::Unreadable)
 }
 
 #[cfg(test)]
@@ -469,5 +640,64 @@ mod tests {
         let image = draw(&svg(&inside), 64, false).unwrap();
         assert!(image.pixels.iter().all(|p| p.a() <= 1));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A GIF of so many frames, each of one grey.
+    fn gif(count: u8, side: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut data, 30);
+        for i in 0..count {
+            let picture = RgbaImage::from_pixel(side, side, image::Rgba([i * 40, 0, 0, 255]));
+            let shows = Duration::from_millis(if i == 0 { 0 } else { 200 });
+            let delay = image::Delay::from_saturating_duration(shows);
+            encoder
+                .encode_frame(image::Frame::from_parts(picture, 0, 0, delay))
+                .unwrap();
+        }
+        drop(encoder);
+        data
+    }
+
+    #[test]
+    fn a_moving_picture_gives_its_frames_and_a_still_one_none() {
+        assert!(moves(&gif(3, 8)));
+        assert!(!moves(&gif(1, 8)));
+        let (images, delays) = frames(&gif(3, 8), 64, false).unwrap();
+        assert_eq!(delays, [SOON, 200, 200]);
+        assert!(images[2].pixels[0].r() > images[1].pixels[0].r());
+        assert!(!moves(&svg("")));
+    }
+
+    #[test]
+    fn a_film_is_made_smaller_to_fit() {
+        let (images, _) = frames(&gif(6, 2400), LARGEST, false).unwrap();
+        assert_eq!(images.len(), 6);
+        let all: usize = images.iter().map(|i| i.pixels.len() * 4).sum();
+        assert!(all <= MAX_FILM && images[0].size == images[5].size, "{all}");
+    }
+
+    #[test]
+    fn an_export_is_drawn_with_the_svgs_in_it() {
+        use ophanim_core::drawing::Drawing;
+        let red = svg(r#"<rect width="90" height="210" fill="red"/>"#);
+        let mut pictures = ophanim_core::picture::Pictures::default();
+        let picture = pictures.add(red.into());
+        let mut drawing = Drawing::default();
+        let shape = ophanim_core::drawing::Shape::Picture {
+            picture,
+            a: pt(0.0, -2100.0),
+            b: pt(900.0, 0.0),
+            turn: 0.0,
+            mirrored: false,
+            inverted: false,
+        };
+        drawing.add(ophanim_core::board::Board::default().style, shape);
+        let area = ophanim_core::export::area(&drawing).unwrap();
+        let unit = ophanim_core::units::Unit::default();
+        let svg = ophanim_core::export::svg(&drawing, &pictures, area, true, unit);
+        let png = decode(&export(svg.as_bytes(), 300).unwrap()).unwrap();
+        assert_eq!(png.width(), 300);
+        let middle = png.to_rgba8().get_pixel(150, png.height() / 2).0;
+        assert_eq!(middle, [255, 0, 0, 255]);
     }
 }

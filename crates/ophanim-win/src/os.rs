@@ -1,15 +1,17 @@
 //! The Windows version, the displays and the pointer.
 
-use ophanim_core::devices::Display;
+use ophanim_core::devices::{Display, display_key};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
-    HDC, HMONITOR, MONITORINFOEXW,
+    DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
+    EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EDD_GET_DEVICE_INTERFACE_NAME, GetCursorPos, MONITORINFOF_PRIMARY,
+};
 use windows::core::{BOOL, PCWSTR};
 
 /// Dots per inch at 100 % scale.
@@ -85,6 +87,7 @@ fn display(monitor: HMONITOR) -> Option<Display> {
         unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) }.is_ok();
     let r = info.monitorInfo.rcMonitor;
     Some(Display {
+        key: key(PCWSTR(info.szDevice.as_ptr())),
         at: (r.left, r.top),
         size: (r.right - r.left, r.bottom - r.top),
         // 0 and 1 mean "the hardware's default".
@@ -92,6 +95,27 @@ fn display(monitor: HMONITOR) -> Option<Display> {
         scale: has_dpi.then_some(dpi * 100 / DPI_AT_100),
         is_primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
     })
+}
+
+/// The key of what's connected to a display adapter's output: the projector or monitor
+/// itself, wherever it's placed on the desktop.
+fn key(output: PCWSTR) -> String {
+    let mut device = DISPLAY_DEVICEW {
+        cb: size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `output` is the zero-ended name Windows gave; `device` says its own size.
+    let found =
+        unsafe { EnumDisplayDevicesW(output, 0, &mut device, EDD_GET_DEVICE_INTERFACE_NAME) };
+    if !found.as_bool() {
+        return String::new();
+    }
+    let end = device.DeviceID.iter().position(|c| *c == 0);
+    let name = &device.DeviceID[..end.unwrap_or(device.DeviceID.len())];
+    if name.is_empty() {
+        return String::new();
+    }
+    display_key(&String::from_utf16_lossy(name))
 }
 
 /// Where the pointer is on the desktop, pixels: a file dropped on a window doesn't say.

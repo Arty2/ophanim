@@ -3,7 +3,8 @@
 
 use egui::{Align2, Event, FontId, Id, LayerId, Order as Layer, PointerButton, Pos2, Rect, Ui};
 use egui::{CursorIcon, Vec2, pos2, vec2};
-use ophanim_core::drawing::Order;
+use ophanim_core::board::Tool;
+use ophanim_core::drawing::{Motion, Order, Shape};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
@@ -11,7 +12,7 @@ use crate::{puck, theme};
 
 // Sizes in the puck's units, which grow with the window. Rows are tall enough to point at
 // from afar.
-const ROW: Vec2 = vec2(190.0, 40.0);
+const ROW: Vec2 = vec2(210.0, 40.0);
 /// Between the edge and the rows, and around what a row shows.
 const PAD: f32 = 6.0;
 const CORNER: f32 = 8.0;
@@ -49,12 +50,65 @@ fn rows(app: &App) -> Vec<Row> {
         first(flip(Icon::ReflectHorizontal, "flip-horizontal", false)),
         flip(Icon::ReflectVertical, "flip-vertical", true),
     ];
+    let only = app.board.only_selected();
     if app.board.has_picture_selected() {
         rows.push(row(Icon::Contrast, "invert", Command::Invert));
+        let (icon, text) = if app.board.all_selected(|o| o.traits.paused) {
+            (Icon::Play, "let-move")
+        } else {
+            (Icon::PauseFilled, "pause")
+        };
+        rows.push(row(icon, text, Command::Pause));
     }
+    if let Some(o) = only {
+        match o.shape {
+            Shape::Picture { .. } => {
+                let known = Command::Tool(Tool::Known(o.id));
+                rows.push(row(Icon::RulerAlt, "known-length", known));
+                rows.push(row(Icon::Image, "as-background", Command::AsBackground));
+            }
+            Shape::Text { .. } => {
+                rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
+            }
+            Shape::Rect { .. } => rows.push(row(Icon::Screen, "make-screen", Command::Screen)),
+            Shape::Screen { .. } => {
+                rows.push(row(Icon::Screen, "next-proportions", Command::Screen));
+            }
+            _ => {}
+        }
+    }
+    let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
+        (Icon::Unlocked, "unlock")
+    } else {
+        (Icon::Locked, "lock")
+    };
+    rows.push(first(row(icon, text, Command::Lock)));
+    rows.push(row(Icon::Opacity, "fade", Command::Fade));
+    if let Some(id) = app.board.drawing().get(app.board.selection()[0]) {
+        rows.push(row(
+            Icon::Activity,
+            motion(id.traits.motion),
+            Command::Motion,
+        ));
+    }
+    rows.push(row(Icon::Catalog, "keep-object", Command::KeepObject));
     rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
     rows.push(row(Icon::TrashCan, "delete", Command::Delete));
     rows
+}
+
+/// What it does while the drawing plays.
+fn motion(motion: Motion) -> &'static str {
+    match motion {
+        Motion::Fixed => "motion-fixed",
+        Motion::Loose => "motion-loose",
+        Motion::Hinge(_) => "motion-hinge",
+        Motion::Motor(_) => "motion-motor",
+        Motion::Slider => "motion-slider",
+        Motion::Propeller => "motion-propeller",
+        Motion::Spring => "motion-spring",
+        Motion::Rope => "motion-rope",
+    }
 }
 
 /// Opens it beside the pointer, for the selection.
@@ -68,9 +122,16 @@ pub fn close(app: &mut App) {
     }
 }
 
+/// As large as the puck, or as fits the window.
+fn scale(rows: &[Row], window: Rect) -> f32 {
+    let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
+    let high = ROW.y * rows.len() as f32 + gaps + 2.0 * PAD;
+    puck::scale(window).min(window.height() / high)
+}
+
 /// All of it, and each row, inside the window.
 fn places(rows: &[Row], at: Pos2, window: Rect) -> (Rect, Vec<Rect>) {
-    let scale = puck::scale(window);
+    let scale = scale(rows, window);
     let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
     let size = vec2(ROW.x, ROW.y * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD);
     let size = size * scale;
@@ -125,6 +186,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 if !matches!(
                     row.command,
                     Command::Order(Order::Forward | Order::Backward)
+                        | Command::Motion
+                        | Command::Screen
                 ) {
                     close(app);
                     break;
@@ -144,13 +207,16 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     let Some(at) = app.menu else {
         return;
     };
-    let scale = puck::scale(window);
     let painter = ui
         .ctx()
         .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu")));
     let pointer = ui.ctx().pointer_latest_pos();
     ui.ctx().set_cursor_icon(CursorIcon::Default);
+    if app.board.selection().is_empty() {
+        return;
+    }
     let rows = rows(app);
+    let scale = scale(&rows, window);
     let (all, places) = places(&rows, at, window);
     let corner = CORNER * scale;
     painter.rect_filled(all, corner + PAD * scale, theme::VEIL);

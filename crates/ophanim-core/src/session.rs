@@ -6,7 +6,7 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::drawing::{Drawing, Shape};
+use crate::drawing::Shape;
 use crate::file::{self, Document, OpenError, write_atomic};
 use crate::picture::{MAX_BYTES, PictureId, Pictures};
 
@@ -57,15 +57,19 @@ impl Session {
             return Err(OpenError::Newer(kept.schema_version));
         }
         let mut document = file::read(&kept.drawing)?;
-        let shown = document.versions.iter().flat_map(Drawing::pictures);
         let folder = path.with_file_name(PICTURES);
-        for id in shown.collect::<std::collections::BTreeSet<_>>() {
+        for id in document.shown().collect::<std::collections::BTreeSet<_>>() {
             if let Some(data) = read_picture(&folder, id) {
                 document.pictures.add(data.into());
             }
         }
         // One that's gone takes only itself along.
         let mut lost = 0;
+        let is_there = |b: &file::Background| document.pictures.get(b.picture).is_some();
+        if !document.background.is_none_or(|b| is_there(&b)) {
+            document.background = None;
+            lost += 1;
+        }
         for drawing in &mut document.versions {
             let gone: Vec<_> = drawing
                 .objects()
@@ -110,6 +114,8 @@ impl Session {
             drawing: file::to_json(&Document {
                 versions: self.document.versions.clone(),
                 pictures: Pictures::default(),
+                plan: self.document.plan,
+                background: self.document.background,
             })?,
         };
         write_atomic(path, &serde_json::to_vec(&kept)?)?;
@@ -155,7 +161,8 @@ pub fn put_aside(path: &Path) -> io::Result<Option<PathBuf>> {
         Ok(None) => return Ok(None),
         Ok(Some(session)) => {
             let mut versions = session.document.versions.iter();
-            let aside = if versions.all(|d| d.objects().is_empty()) {
+            let is_empty = versions.all(|d| d.objects().is_empty());
+            let aside = if is_empty && session.document.background.is_none() {
                 None
             } else {
                 let aside = free(ASIDE, file::EXTENSION)?;

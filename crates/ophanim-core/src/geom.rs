@@ -64,7 +64,6 @@ impl Pt {
         self + (o - self) * t
     }
 
-    /// Whether both coordinates are ordinary numbers.
     /// Where it goes when the world turns `by` degrees clockwise about `about`.
     pub fn turned(self, by: f64, about: Pt) -> Pt {
         let (sin, cos) = by.to_radians().sin_cos();
@@ -77,6 +76,7 @@ impl Pt {
         self.x.abs() <= reach && self.y.abs() <= reach
     }
 
+    /// Whether both coordinates are ordinary numbers.
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
@@ -162,6 +162,12 @@ pub fn segment_distance(p: Pt, a: Pt, b: Pt) -> f64 {
     }
     let t = ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / len2;
     p.dist(a.lerp(b, t.clamp(0.0, 1.0)))
+}
+
+/// Whether the segments `a`–`b` and `c`–`d` cross. Only touching isn't crossing.
+pub fn segments_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let side = |p: Pt, q: Pt, r: Pt| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
 /// Distance from `p` to a line through `points`; infinite for no points.

@@ -28,6 +28,9 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - New UI is sketched in `design/mockups/` and agreed before it's built.
 - Icons are always IBM Carbon, from `assets/icons/carbon/`; never draw our own; `build.rs` turns or joins
   them where Carbon lacks one. Never `folder--open`.
+- Rust follows Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/) (a copy may be in
+  `~/rust-guidelines.txt`), and reviews check against them. Weigh most: errors as `Result`, never panics; interfaces that can
+  grow; no needless copies or allocations where it runs every frame; the usual Rust ways. This file wins where they differ.
 - Lint overrides are `#[expect(lint, reason = "…")]`. Named constants say why this value.
 - Put every question and suggestion to the person in the question tool, never only in a reply.
 - `CHANGELOG.md` starts each release's notes and is written for users, under `### New` and `### Fixed`: plain text and

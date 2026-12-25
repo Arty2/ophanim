@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
+use crate::hand::Hand;
 use crate::picture::PictureId;
 use crate::symbol::Symbol;
 
@@ -25,7 +26,103 @@ pub struct Style {
     pub width: f64,
     #[serde(default, skip_serializing_if = "Dash::is_solid")]
     pub dash: Dash,
+    #[serde(default, skip_serializing_if = "Hand::is_clean")]
+    pub hand: Hand,
 }
+
+impl Style {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.width > 0.0 && self.width <= REACH
+    }
+}
+
+/// What an object does while the drawing plays.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    /// Stays, and others rest on it.
+    #[default]
+    Fixed,
+    /// Falls, rolls and is pushed.
+    Loose,
+    /// Turns freely about this point: a door, a seesaw, a pendulum.
+    Hinge(Pt),
+    /// Turns by itself about this point.
+    Motor(Pt),
+    /// Goes back and forth along its length.
+    Slider,
+    /// Is pushed the way its top points.
+    Propeller,
+    /// A line that pulls and pushes what its ends are on.
+    Spring,
+    /// A line that only holds what its ends are on from going farther.
+    Rope,
+}
+
+impl Motion {
+    /// The next one round, turning about `at` where it turns. Only a line can be a spring or
+    /// a rope.
+    pub fn next(self, at: Pt, is_line: bool) -> Self {
+        match self {
+            Self::Fixed => Self::Loose,
+            Self::Loose => Self::Hinge(at),
+            Self::Hinge(_) => Self::Motor(at),
+            Self::Motor(_) => Self::Slider,
+            Self::Slider => Self::Propeller,
+            Self::Propeller if is_line => Self::Spring,
+            Self::Spring => Self::Rope,
+            Self::Propeller | Self::Rope => Self::Fixed,
+        }
+    }
+}
+
+/// What's true of an object besides its shape and style.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Traits {
+    /// It can't be picked, moved or erased: something to draw over.
+    #[serde(skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// It's shown faintly.
+    #[serde(skip_serializing_if = "is_false")]
+    pub faded: bool,
+    /// A moving picture that stands still.
+    #[serde(skip_serializing_if = "is_false")]
+    pub paused: bool,
+    #[serde(skip_serializing_if = "is_fixed")]
+    pub motion: Motion,
+}
+
+impl Traits {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The same once the object's points moved by `f`.
+    pub fn map(mut self, f: impl Fn(Pt) -> Pt) -> Self {
+        if let Motion::Hinge(at) | Motion::Motor(at) = &mut self.motion {
+            *at = f(*at);
+        }
+        self
+    }
+
+    fn is_valid(&self) -> bool {
+        match self.motion {
+            Motion::Hinge(at) | Motion::Motor(at) => at.is_within(REACH),
+            _ => true,
+        }
+    }
+}
+
+fn is_fixed(motion: &Motion) -> bool {
+    *motion == Motion::Fixed
+}
+
+/// How much of a faded object is seen, of 1.
+pub const FADED: f64 = 0.3;
+
+/// The longest text an object may have, characters.
+pub const LONGEST_TEXT: usize = 500;
 
 /// Straight pieces an ellipse is drawn with: under half a pixel off on the largest
 /// projection.
@@ -86,6 +183,25 @@ pub enum Shape {
         #[serde(default)]
         inverted: bool,
     },
+    /// Several lines that are one thing: a chair, a door with its swing.
+    Figure { lines: Vec<Vec<Pt>> },
+    /// A line of text, filling the rectangle between two opposite corners, turned as one.
+    Text {
+        text: String,
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+    },
+    /// A display, with a test pattern on it, turned as one.
+    Screen {
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+    },
+    /// The distance between two points, with its size always beside it.
+    Measure { a: Pt, b: Pt },
 }
 
 #[expect(
@@ -114,7 +230,14 @@ pub struct Object {
     pub id: ObjectId,
     pub style: Style,
     pub shape: Shape,
+    #[serde(default, skip_serializing_if = "Traits::is_usual")]
+    pub traits: Traits,
 }
+
+/// Half the length of the strokes across a measurement's ends, millimetres, and at most this
+/// part of its length.
+const TICK: f64 = 40.0;
+const TICK_PART: f64 = 0.1;
 
 impl Shape {
     /// What's drawn, as lines through points. A closed one ends where it starts.
@@ -134,9 +257,19 @@ impl Shape {
         match self {
             Shape::Stroke { points } => vec![points.clone()],
             Shape::Line { a, b } => vec![vec![*a, *b]],
-            Shape::Rect { a, b, .. } | Shape::Picture { a, b, .. } => {
+            Shape::Rect { a, b, .. }
+            | Shape::Picture { a, b, .. }
+            | Shape::Text { a, b, .. }
+            | Shape::Screen { a, b, .. } => {
                 let [p, q, r, s] = Bounds::of(*a, *b).corners();
                 vec![vec![p, q, r, s, p]]
+            }
+            Shape::Figure { lines } => lines.clone(),
+            Shape::Measure { a, b } => {
+                let length = a.dist(*b).max(1e-9);
+                let out = pt(a.y - b.y, b.x - a.x) * (TICK.min(length * TICK_PART) / length);
+                let across = |p: Pt| vec![p - out, p + out];
+                vec![vec![*a, *b], across(*a), across(*b)]
             }
             Shape::Ellipse { a, b, .. } => {
                 let b = Bounds::of(*a, *b);
@@ -171,6 +304,29 @@ impl Shape {
         }
     }
 
+    /// What a screen shows, drawn thinner than its frame: a circle that shows whether it's
+    /// stretched, and a cross at its middle. Nothing for other shapes.
+    pub fn pattern(&self) -> Vec<Vec<Pt>> {
+        let Shape::Screen { a, b, turn } = self else {
+            return Vec::new();
+        };
+        let frame = Bounds::of(*a, *b);
+        let c = frame.center();
+        let r = frame.width().min(frame.height()) * 0.4;
+        let circle = Shape::Ellipse {
+            a: c - pt(r, r),
+            b: c + pt(r, r),
+            turn: 0.0,
+        };
+        let mut lines = circle.upright_lines();
+        let (x, y) = (pt(frame.width() / 2.0, 0.0), pt(0.0, frame.height() / 2.0));
+        lines.extend([vec![c - x, c + x], vec![c - y, c + y]]);
+        for p in lines.iter_mut().flatten() {
+            *p = p.turned(*turn, c);
+        }
+        lines
+    }
+
     /// Distance from `p` to the nearest line.
     pub fn distance(&self, p: Pt) -> f64 {
         self.lines()
@@ -186,8 +342,14 @@ impl Shape {
             Shape::Rect { turn, .. }
             | Shape::Ellipse { turn, .. }
             | Shape::Symbol { turn, .. }
-            | Shape::Picture { turn, .. } => *turn,
-            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => 0.0,
+            | Shape::Picture { turn, .. }
+            | Shape::Text { turn, .. }
+            | Shape::Screen { turn, .. } => *turn,
+            Shape::Stroke { .. }
+            | Shape::Line { .. }
+            | Shape::Measure { .. }
+            | Shape::Figure { .. }
+            | Shape::Polygon { .. } => 0.0,
         }
     }
 
@@ -206,10 +368,15 @@ impl Shape {
                 Bounds::around(points.iter().copied())
                     .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default()))
             }
+            Shape::Figure { lines } => Bounds::around(lines.iter().flatten().copied())
+                .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
             Shape::Line { a, b }
+            | Shape::Measure { a, b }
             | Shape::Rect { a, b, .. }
             | Shape::Ellipse { a, b, .. }
             | Shape::Symbol { a, b, .. }
+            | Shape::Text { a, b, .. }
+            | Shape::Screen { a, b, .. }
             | Shape::Picture { a, b, .. } => Bounds::of(*a, *b),
         }
     }
@@ -218,7 +385,11 @@ impl Shape {
     pub fn turned(&self, by: f64, about: Pt) -> Self {
         let middle = self.frame().center();
         let mut shape = match self {
-            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => {
+            Shape::Stroke { .. }
+            | Shape::Line { .. }
+            | Shape::Measure { .. }
+            | Shape::Figure { .. }
+            | Shape::Polygon { .. } => {
                 return self.map(|p| p.turned(by, about));
             }
             // It moves around, and then turns where it is.
@@ -234,7 +405,10 @@ impl Shape {
                     (*a, *b) = (c - pt(half.y, half.x), c + pt(half.y, half.x));
                 }
             }
-            Shape::Symbol { turn, .. } | Shape::Picture { turn, .. } => {
+            Shape::Symbol { turn, .. }
+            | Shape::Picture { turn, .. }
+            | Shape::Text { turn, .. }
+            | Shape::Screen { turn, .. } => {
                 *turn = (*turn + by).rem_euclid(360.0);
             }
             _ => {}
@@ -254,7 +428,11 @@ impl Shape {
         };
         let mut shape = self.map(flip);
         match &mut shape {
-            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => {}
+            Shape::Stroke { .. }
+            | Shape::Line { .. }
+            | Shape::Measure { .. }
+            | Shape::Figure { .. }
+            | Shape::Polygon { .. } => {}
             // The same upside down.
             Shape::Rect { turn, .. } | Shape::Ellipse { turn, .. } => {
                 *turn = (-*turn).rem_euclid(180.0);
@@ -264,6 +442,10 @@ impl Shape {
                 let half = if vertical { 180.0 } else { 0.0 };
                 *turn = (half - *turn).rem_euclid(360.0);
                 *mirrored = !*mirrored;
+            }
+            // They go to the other side, but nobody could read them in a mirror.
+            Shape::Text { turn, .. } | Shape::Screen { turn, .. } => {
+                *turn = (-*turn).rem_euclid(360.0);
             }
         }
         shape
@@ -277,6 +459,24 @@ impl Shape {
                 points: points.iter().map(|p| f(*p)).collect(),
             },
             Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
+            Shape::Measure { a, b } => Shape::Measure { a: f(*a), b: f(*b) },
+            Shape::Figure { lines } => Shape::Figure {
+                lines: lines
+                    .iter()
+                    .map(|l| l.iter().map(|p| f(*p)).collect())
+                    .collect(),
+            },
+            Shape::Text { text, a, b, turn } => Shape::Text {
+                text: text.clone(),
+                a: f(*a),
+                b: f(*b),
+                turn: *turn,
+            },
+            Shape::Screen { a, b, turn } => Shape::Screen {
+                a: f(*a),
+                b: f(*b),
+                turn: *turn,
+            },
             Shape::Rect { a, b, turn } => Shape::Rect {
                 a: f(*a),
                 b: f(*b),
@@ -326,10 +526,23 @@ impl Shape {
         match self {
             Shape::Polygon { points } => points.len() > 2 && points.iter().all(good),
             Shape::Stroke { points } => !points.is_empty() && points.iter().all(good),
-            Shape::Line { a, b } => good(a) && good(b),
+            Shape::Figure { lines } => {
+                !lines.is_empty()
+                    && lines.iter().all(|l| !l.is_empty())
+                    && lines.iter().flatten().all(good)
+            }
+            Shape::Text { text, a, b, turn } => {
+                good(a)
+                    && good(b)
+                    && turn.is_finite()
+                    && !text.is_empty()
+                    && text.chars().count() <= LONGEST_TEXT
+            }
+            Shape::Line { a, b } | Shape::Measure { a, b } => good(a) && good(b),
             Shape::Rect { a, b, turn }
             | Shape::Ellipse { a, b, turn }
             | Shape::Symbol { a, b, turn, .. }
+            | Shape::Screen { a, b, turn }
             | Shape::Picture { a, b, turn, .. } => good(a) && good(b) && turn.is_finite(),
         }
     }
@@ -342,9 +555,18 @@ impl Object {
         self.shape.bounds().meets(&o.shape.bounds(), slack)
     }
 
-    /// Whether `p` is on the outline, or anywhere on a picture, give or take `slack`.
+    /// Whether it's something seen all over rather than lines.
+    fn is_filled(&self) -> bool {
+        matches!(
+            self.shape,
+            Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. }
+        )
+    }
+
+    /// Whether `p` is on the outline, or anywhere on a picture, text or screen, give or take
+    /// `slack`.
     pub fn hit(&self, p: Pt, slack: f64) -> bool {
-        if matches!(self.shape, Shape::Picture { .. }) {
+        if self.is_filled() {
             let frame = self.shape.frame();
             let p = p.turned(-self.shape.turn(), frame.center());
             return frame.meets(&Bounds::of(p, p), slack);
@@ -390,7 +612,7 @@ impl Drawing {
     /// makes no sense (no points, a negative width, a place a thousand kilometres away).
     pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
         let mut seen = std::collections::HashSet::with_capacity(objects.len());
-        let good = |o: &Object| o.shape.is_valid() && o.style.width > 0.0 && o.style.width <= REACH;
+        let good = |o: &Object| o.shape.is_valid() && o.traits.is_valid() && o.style.is_valid();
         if !objects.iter().all(|o| good(o) && seen.insert(o.id)) {
             return None;
         }
@@ -411,8 +633,18 @@ impl Drawing {
 
     /// Puts a new object in front of the others.
     pub fn add(&mut self, style: Style, shape: Shape) -> ObjectId {
+        self.add_with(style, shape, Traits::default())
+    }
+
+    /// As [`Self::add`], with traits of its own.
+    pub fn add_with(&mut self, style: Style, shape: Shape, traits: Traits) -> ObjectId {
         let id = self.new_id();
-        self.objects.push(Arc::new(Object { id, style, shape }));
+        self.objects.push(Arc::new(Object {
+            id,
+            style,
+            shape,
+            traits,
+        }));
         id
     }
 
@@ -431,6 +663,13 @@ impl Drawing {
     pub fn set_style(&mut self, id: ObjectId, style: Style) {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             Arc::make_mut(o).style = style;
+        }
+    }
+
+    /// Changes an object's traits, if it's there.
+    pub fn set_traits(&mut self, id: ObjectId, traits: Traits) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
+            Arc::make_mut(o).traits = traits;
         }
     }
 
@@ -473,20 +712,36 @@ impl Drawing {
                 None => self.objects.push(o),
                 Some(shapes) => {
                     for shape in shapes {
-                        self.add(o.style, shape);
+                        self.add_with(o.style, shape, o.traits);
                     }
                 }
             }
         }
     }
 
-    /// The frontmost object with its outline at `p`, give or take `slack`.
+    /// Gives each object the shape and traits `f` has for it; `None` leaves it as it is.
+    pub fn repose(&mut self, mut f: impl FnMut(&Object) -> Option<(Shape, Traits)>) {
+        for o in &mut self.objects {
+            if let Some((shape, traits)) = f(o) {
+                let o = Arc::make_mut(o);
+                (o.shape, o.traits) = (shape, traits);
+            }
+        }
+    }
+
+    /// The frontmost object with its outline at `p`, give or take `slack`. Locked ones are
+    /// looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.objects
-            .iter()
-            .rev()
-            .find(|o| o.hit(p, slack))
-            .map(|o| o.id)
+        self.frontmost(|o| !o.traits.locked && o.hit(p, slack))
+    }
+
+    /// As [`Self::hit`], but only locked ones.
+    pub fn hit_locked(&self, p: Pt, slack: f64) -> Option<ObjectId> {
+        self.frontmost(|o| o.traits.locked && o.hit(p, slack))
+    }
+
+    fn frontmost(&self, is_it: impl Fn(&Object) -> bool) -> Option<ObjectId> {
+        self.objects.iter().rev().find(|o| is_it(o)).map(|o| o.id)
     }
 
     /// The pictures it shows. One shown twice is there twice.
@@ -570,6 +825,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 1.0,
             dash: Dash::Solid,
+            hand: Hand::Clean,
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));

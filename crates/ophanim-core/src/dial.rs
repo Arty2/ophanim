@@ -6,6 +6,8 @@
 
 use std::f64::consts::TAU;
 
+use serde::{Deserialize, Serialize};
+
 use crate::drawing::Rgb;
 use crate::geom::Pt;
 
@@ -35,8 +37,10 @@ const WIDTHS: [f64; 17] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Tools,
-    /// Files, grid and the rest.
+    /// Files, playing and the rest.
     More,
+    /// What's shown, and from where.
+    Show,
     /// Every hue.
     Hues,
 }
@@ -64,18 +68,32 @@ pub fn spot(page: Page, v: Pt) -> Option<Spot> {
         Page::Tools if far <= COLORS_TO => {
             Spot::Color(((turn * COLORS as f64) as usize).min(COLORS - 1))
         }
-        Page::Tools | Page::More => {
+        Page::Tools | Page::More | Page::Show => {
             Spot::Sector((turn * SECTORS as f64).round() as usize % SECTORS)
         }
     })
 }
 
 /// The colors a click away: white, always, and the last two others used.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "[Rgb; 2]", into = "[Rgb; 2]")]
 pub struct Palette {
     recent: [Rgb; 2],
     /// Which of `recent` was used last.
     newest: usize,
+}
+
+/// In the settings: the two colors, the one used last first.
+impl From<[Rgb; 2]> for Palette {
+    fn from(recent: [Rgb; 2]) -> Self {
+        Self { recent, newest: 0 }
+    }
+}
+
+impl From<Palette> for [Rgb; 2] {
+    fn from(p: Palette) -> Self {
+        [p.recent[p.newest], p.recent[1 - p.newest]]
+    }
 }
 
 impl Default for Palette {

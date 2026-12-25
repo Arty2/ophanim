@@ -8,14 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
 use crate::drawing::{Drawing, Object};
-use crate::picture::Pictures;
+use crate::picture::{PictureId, Pictures};
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
-/// and pictures.
-const SCHEMA_VERSION: u32 = 5;
+/// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
+/// hand, plans and backgrounds.
+const SCHEMA_VERSION: u32 = 6;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -44,6 +45,60 @@ struct Contents<T> {
     versions: Vec<Objects<T>>,
     #[serde(default)]
     pictures: Pictures,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plan: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background: Option<Background>,
+}
+
+/// How a background fills the projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// All of it shows, with black around it.
+    Fit,
+    /// It fills the projection, and the rest is cut off evenly.
+    #[default]
+    Cover,
+    /// It fills the projection exactly, out of proportion if need be.
+    Stretch,
+    /// It repeats from the middle, at a real size.
+    Tile,
+}
+
+impl Fit {
+    /// The next one round.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Fit => Self::Cover,
+            Self::Cover => Self::Stretch,
+            Self::Stretch => Self::Tile,
+            Self::Tile => Self::Fit,
+        }
+    }
+}
+
+/// A picture behind the whole drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Background {
+    pub picture: PictureId,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default)]
+    pub fit: Fit,
+    /// From faint to full: 0 to 1.
+    pub brightness: f64,
+    /// How wide one tile is, millimetres.
+    pub tile_mm: f64,
+}
+
+/// Tiles this wide make sense, millimetres: smaller ones would be thousands.
+pub const TILES: std::ops::RangeInclusive<f64> = 10.0..=100_000.0;
+
+impl Background {
+    fn is_valid(&self) -> bool {
+        (0.0..=1.0).contains(&self.brightness) && TILES.contains(&self.tile_mm)
+    }
 }
 
 /// The largest file opened: a few of the largest pictures.
@@ -54,6 +109,20 @@ const MAX_FILE: u64 = 1 << 30;
 pub struct Document {
     pub versions: Vec<Drawing>,
     pub pictures: Pictures,
+    /// Seen from above, as on a floor, rather than from the front.
+    pub plan: bool,
+    pub background: Option<Background>,
+}
+
+impl Document {
+    /// Every picture it shows. One shown twice is there twice.
+    pub fn shown(&self) -> impl Iterator<Item = PictureId> {
+        let behind = self.background.map(|b| b.picture);
+        self.versions
+            .iter()
+            .flat_map(Drawing::pictures)
+            .chain(behind)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +138,8 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
     serde_json::to_string(&Contents {
         schema_version: SCHEMA_VERSION,
         pictures: document.pictures.clone(),
+        plan: document.plan,
+        background: document.background,
         versions: document
             .versions
             .iter()
@@ -85,10 +156,9 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
 /// If it isn't a drawing this version understands.
 pub fn from_json(text: &str) -> Result<Document, OpenError> {
     let document = read(text)?;
-    let is_there = |id| document.pictures.get(id).is_some();
-    let mut shown = document.versions.iter().flat_map(Drawing::pictures);
-    let is_whole = shown.all(is_there);
-    drop(shown);
+    let is_whole = document
+        .shown()
+        .all(|id| document.pictures.get(id).is_some());
     if !is_whole {
         return Err(OpenError::Invalid);
     }
@@ -102,13 +172,21 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
     if schema_version > SCHEMA_VERSION {
         return Err(OpenError::Newer(schema_version));
     }
-    let (versions, pictures) = if schema_version == 1 {
-        let only = serde_json::from_str::<Objects<Object>>(text)?;
-        (vec![only], Pictures::default())
+    let contents = if schema_version == 1 {
+        Contents {
+            schema_version,
+            versions: vec![serde_json::from_str::<Objects<Object>>(text)?],
+            pictures: Pictures::default(),
+            plan: false,
+            background: None,
+        }
     } else {
-        let contents = serde_json::from_str::<Contents<Object>>(text)?;
-        (contents.versions, contents.pictures)
+        serde_json::from_str::<Contents<Object>>(text)?
     };
+    let versions = contents.versions;
+    if !contents.background.is_none_or(|b| b.is_valid()) {
+        return Err(OpenError::Invalid);
+    }
     if versions.is_empty() || versions.len() > MAX_VERSIONS {
         return Err(OpenError::Invalid);
     }
@@ -116,7 +194,12 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         .into_iter()
         .map(|v| Drawing::from_objects(v.objects).ok_or(OpenError::Invalid))
         .collect::<Result<_, _>>()?;
-    Ok(Document { versions, pictures })
+    Ok(Document {
+        versions,
+        pictures: contents.pictures,
+        plan: contents.plan,
+        background: contents.background,
+    })
 }
 
 /// Saves a drawing. A crash part-way leaves the file that was there.
@@ -139,7 +222,7 @@ pub fn open(path: &Path) -> Result<Document, OpenError> {
 }
 
 /// Writes through a temporary file and a rename, so a crash never leaves half a file.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -161,13 +244,17 @@ mod tests {
     use crate::dash::Dash;
     use crate::drawing::{Rgb, Shape, Style};
     use crate::geom::pt;
-    use crate::picture::PictureId;
     use crate::symbol::Symbol;
 
     fn document(versions: Vec<Drawing>) -> Document {
         let mut pictures = Pictures::default();
         pictures.add(PICTURE.into());
-        Document { versions, pictures }
+        Document {
+            versions,
+            pictures,
+            plan: true,
+            background: None,
+        }
     }
 
     const PICTURE: &[u8] = b"<svg/>";
@@ -178,6 +265,7 @@ mod tests {
             color: Rgb([1, 2, 3]),
             width: 0.1,
             dash: Dash::DashDot,
+            hand: Default::default(),
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
         d.add(
@@ -263,5 +351,29 @@ mod tests {
         let versions = from_json(old).unwrap().versions;
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0].objects().len(), 1);
+    }
+
+    #[test]
+    fn a_background_is_checked_and_needs_its_picture() {
+        let mut document = Document {
+            versions: vec![Drawing::default()],
+            ..Document::default()
+        };
+        let mut background = Background {
+            picture: document.pictures.add(b"p".as_slice().into()),
+            inverted: false,
+            fit: Fit::Tile,
+            brightness: 0.4,
+            tile_mm: 600.0,
+        };
+        document.background = Some(background);
+        let text = to_json(&document).unwrap();
+        assert_eq!(from_json(&text).unwrap(), document);
+        document.pictures = Pictures::default();
+        from_json(&to_json(&document).unwrap()).unwrap_err();
+        document.pictures.add(b"p".as_slice().into());
+        background.tile_mm = 0.0;
+        document.background = Some(background);
+        from_json(&to_json(&document).unwrap()).unwrap_err();
     }
 }
