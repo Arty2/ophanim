@@ -246,6 +246,7 @@ mod tests {
             a: at.min,
             b: at.max,
             turn: 0.0,
+            mirrored: false,
         };
         let b = retyped(&person, "1130").unwrap().bounds();
         assert!((b.width() - at.width() / 2.0).abs() < 1e-6);

@@ -1,6 +1,7 @@
 //! The app: what's open, commands and their keys, and the question before losing changes.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
 use ophanim_core::board::{Board, Tool};
@@ -13,12 +14,13 @@ use ophanim_core::settings::{self, Settings};
 use ophanim_core::symbol::Symbol;
 use ophanim_core::view::View;
 
-use crate::data::{LastRun, Running};
+use crate::data::{AT_START, LastRun, Running};
 use crate::debug::Debug;
 use crate::files::{Done, Files, stem};
+use crate::helper::Refused;
 use crate::i18n::I18n;
 use crate::keeper::Keeper;
-use crate::pictures::{Pictures, Refused};
+use crate::pictures::Pictures;
 use crate::sizes::{Editing, What};
 use crate::updater::{News, Updates};
 use crate::{canvas, chrome, debug, labels, menu, pictures, puck, sizes, theme};
@@ -70,6 +72,10 @@ pub enum Command {
     Thinner,
     Larger,
     Smaller,
+    /// Swaps left and right, or top and bottom.
+    Flip {
+        vertical: bool,
+    },
     /// Shows a picture's dark parts light and the light ones dark.
     Invert,
     ResetView,
@@ -142,6 +148,8 @@ pub struct App {
     pub graphics: String,
     /// The first frame was shown.
     is_up: bool,
+    /// When this run counts as past its start.
+    steady_at: Option<Instant>,
 }
 
 /// What the app starts with.
@@ -197,6 +205,7 @@ impl App {
             folder: start.folder,
             graphics: start.graphics,
             is_up: false,
+            steady_at: Some(Instant::now() + AT_START),
         };
         app.restore();
         if start
@@ -232,11 +241,19 @@ impl App {
                 if let Some(why) = &why {
                     tracing::warn!("the last session can't be read: {why}");
                 }
-                if session::put_aside(&file).is_err() && file.exists() {
-                    // Never written over.
-                    return;
+                match session::put_aside(&file) {
+                    Ok(Some(aside)) => {
+                        let name = aside.file_name().unwrap_or_default().to_string_lossy();
+                        let args = [("name", name.into_owned().into())];
+                        self.message = Some(self.i18n.t_args("session-put-aside", &args));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!("putting the last session aside: {e}");
+                        // Never written over.
+                        return;
+                    }
                 }
-                self.message = Some(self.i18n.t("session-put-aside"));
                 None
             }
         };
@@ -311,6 +328,7 @@ impl App {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
             }
+            Command::Flip { vertical } => self.board.flip_selection(vertical),
             Command::Invert => self.board.invert_selection(),
             Command::Delete => self.board.delete_selection(),
             Command::Duplicate => {
@@ -546,6 +564,9 @@ impl App {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(versions);
                 }
+                if let Some(to) = after_save {
+                    self.leave(ctx, to);
+                }
             }
             Done::Saved(path, versions) => {
                 self.board.mark_saved(versions);
@@ -692,6 +713,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::D, Command::NextVersion),
         shift(Key::W, Command::Larger),
         shift(Key::S, Command::Smaller),
+        shift(Key::H, Command::Flip { vertical: false }),
+        shift(Key::V, Command::Flip { vertical: true }),
         ctrl(Key::S, Command::Save),
         ctrl(Key::Z, Command::Undo),
         ctrl(Key::Y, Command::Redo),
@@ -754,6 +777,17 @@ impl eframe::App for App {
                 self.leave(ctx, Leaving::Quit);
             }
         }
+        if let Some(at) = self.steady_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.steady_at = None;
+                if let Some(running) = &mut self.running {
+                    running.steady();
+                }
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
         self.keys(ctx);
         self.take_dropped(ctx);
         self.place_pictures(ctx);
@@ -787,7 +821,10 @@ impl eframe::App for App {
         puck::hold(self, &ctx, window);
         if self.controls {
             labels::show(self, &ctx);
-            chrome::show(self, &ctx);
+            // In full screen there's only the drawing, for the wall.
+            if !is_full_screen(&ctx) {
+                chrome::show(self, &ctx);
+            }
             puck::show(self, ui, window);
             menu::show(self, ui, window);
         }

@@ -1,6 +1,6 @@
-//! What stands in for a title bar, which there is none of: the logo, name and version at the
-//! top left, by which the window is moved; its buttons at the top right; and its edges, which
-//! resize it.
+//! What stands in for a title bar, which there is none of: the logo and version at the top
+//! left, by which the window is moved; the drawing's name in the middle; its buttons at the top right; and its edges, which
+//! resize it. None of it shows in full screen.
 
 use egui::text::LayoutJob;
 use egui::{Align2, Area, Color32, Context, CursorIcon, Event, FontId, Id, PointerButton, Pos2};
@@ -25,8 +25,10 @@ const WORDMARK: f32 = 15.0;
 const SPACED: f32 = 0.16;
 const SMALL: f32 = 12.0;
 const ICON: f32 = 18.0;
-/// The longest name of a drawing shown.
-const NAME: f32 = 240.0;
+/// The drawing's name, and the longest one shown, in points and as a part of the window.
+const NAME_TEXT: f32 = 14.0;
+const NAME: f32 = 480.0;
+const NAME_PART: f32 = 0.25;
 
 /// The part of the window's edge that `at` is on.
 fn edge(at: Pos2, window: Rect) -> Option<ResizeDirection> {
@@ -106,7 +108,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             ui.horizontal(|ui| {
                 ui.set_height(ROW);
                 ui.spacing_mut().item_spacing.x = 10.0;
-                brand(app, ui, &mut asked);
+                brand(ui, &mut asked);
                 let (color, tip) = if app.last_run.crashed() {
                     (theme::WARNING, "debug-after-crash")
                 } else {
@@ -118,21 +120,35 @@ pub fn show(app: &mut App, ctx: &Context) {
                 update(app, ui, &mut asked);
             });
         });
+    Area::new(Id::unique("name"))
+        .anchor(Align2::CENTER_TOP, [0.0, MARGIN])
+        .interactable(false)
+        .show(ctx, |ui| {
+            let unsaved = if app.board.is_unsaved() { "• " } else { "" };
+            let name = format!("{unsaved}{}", app.name());
+            let mut job =
+                LayoutJob::simple_singleline(name, FontId::proportional(NAME_TEXT), theme::TEXT);
+            // Clear of both sides in a small window.
+            let width = (ctx.content_rect().width() * NAME_PART).min(NAME);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            let text = ui.painter().layout_job(job);
+            let (rect, _) = ui.allocate_exact_size(vec2(text.size().x, ROW), Sense::hover());
+            let at = rect.left_center() - vec2(0.0, text.size().y / 2.0);
+            ui.painter().galley(at, text, theme::TEXT);
+        });
     Area::new(Id::unique("window buttons"))
         .anchor(Align2::RIGHT_TOP, [-MARGIN, MARGIN])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let (icon, tip, command) = if is_full_screen(ctx) {
-                    (Icon::Minimize, "leave-full-screen", Command::FullScreen)
-                } else if is_maximized(ctx) {
-                    (Icon::Copy, "restore", Command::Maximize)
+                let (size, resize) = if is_maximized(ctx) {
+                    (Icon::Copy, "restore")
                 } else {
-                    (Icon::SquareOutline, "maximize", Command::Maximize)
+                    (Icon::SquareOutline, "maximize")
                 };
                 for (icon, tip, command) in [
                     (Icon::Subtract, "minimize", Command::Minimize),
-                    (icon, tip, command),
+                    (size, resize, Command::Maximize),
                     (Icon::Close, "close", Command::Quit),
                 ] {
                     if button(ui, icon, theme::TEXT2, &app.i18n.t(tip)).clicked() {
@@ -146,8 +162,8 @@ pub fn show(app: &mut App, ctx: &Context) {
     }
 }
 
-/// ◎, the wordmark, the version and the drawing's name: together what the window is moved by.
-fn brand(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
+/// ◎, the wordmark and the version: together what the window is moved by.
+fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
     let ctx = ui.ctx().clone();
     let format = |font: FontId, color: Color32| TextFormat {
         extra_letter_spacing: font.size * SPACED,
@@ -159,17 +175,14 @@ fn brand(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     let font = FontId::new(WORDMARK, theme::light());
     wordmark.append("OPHANIM", 0.0, format(font, theme::TEXT));
     let wordmark = ui.painter().layout_job(wordmark);
-    let small = |text: String, width: f32| {
-        let mut job = LayoutJob::simple_singleline(text, FontId::proportional(SMALL), theme::TEXT2);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        ui.painter().layout_job(job)
-    };
-    let version = small(ophanim_core::update::current(), f32::INFINITY);
-    let unsaved = if app.board.is_unsaved() { "• " } else { "" };
-    let name = small(format!("{unsaved}{}", app.name()), NAME);
+    let version = ui.painter().layout_no_wrap(
+        ophanim_core::update::current(),
+        FontId::proportional(SMALL),
+        theme::TEXT2,
+    );
 
     let gap = ui.spacing().item_spacing.x;
-    let texts = [wordmark, version, name];
+    let texts = [wordmark, version];
     let width = LOGO + texts.iter().map(|t| gap + t.size().x).sum::<f32>();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW), Sense::click_and_drag());
     let painter = ui.painter();
@@ -186,12 +199,10 @@ fn brand(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
         painter.galley(at, text, theme::TEXT);
         left += size.x + gap;
     }
-    if !is_full_screen(&ctx) {
-        if resp.double_clicked() {
-            asked.push(Command::Maximize);
-        } else if resp.drag_started_by(PointerButton::Primary) {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+    if resp.double_clicked() {
+        asked.push(Command::Maximize);
+    } else if resp.drag_started_by(PointerButton::Primary) {
+        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
 }
 

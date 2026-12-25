@@ -205,9 +205,10 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
         let (w, h) = (window.width() * part, window.height() * part);
         (w / size.x.max(1e-9)).min(h / size.y.max(1e-9))
     };
-    let size = match read.real {
-        Some(real) if fits(real, 1.0) >= 1.0 => real,
-        _ => read.size * fits(read.size, PLACED),
+    let [w, h] = read.about.size;
+    let size = match read.about.real {
+        Some([w, h]) if fits(pt(w, h), 1.0) >= 1.0 => pt(w, h),
+        _ => pt(w, h) * fits(pt(w, h), PLACED),
     };
     // All of it in sight.
     let half = size * 0.5;
@@ -218,7 +219,7 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
         within(middle.y, window.min.y + half.y, window.max.y - half.y),
     );
     let at = Bounds::of(middle - half, middle + half);
-    app.board.add_picture(read.data, at, read.inverted);
+    app.board.add_picture(read.data, at, read.about.inverted);
 }
 
 /// A picture, or its outline until it can be shown.
@@ -230,7 +231,10 @@ fn picture(
     shape: &drawing::Shape,
 ) {
     let drawing::Shape::Picture {
-        picture, inverted, ..
+        picture,
+        mirrored,
+        inverted,
+        ..
     } = shape
     else {
         return;
@@ -253,7 +257,11 @@ fn picture(
         return;
     };
     let mut mesh = egui::Mesh::with_texture(texture.id());
-    let parts = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    let parts = if *mirrored {
+        [(1.0, 0.0), (0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+    } else {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    };
     for (pos, (u, v)) in corners.into_iter().zip(parts) {
         mesh.vertices.push(egui::epaint::Vertex {
             pos,

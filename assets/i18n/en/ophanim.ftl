@@ -19,6 +19,8 @@ bring-to-front = Bring to front
 bring-forward = Bring forward
 send-backward = Send backward
 send-to-back = Send to back
+flip-horizontal = Flip horizontally
+flip-vertical = Flip vertically
 invert = Invert
 grid = Grid
 snap = Snapping
@@ -46,7 +48,6 @@ reading-pictures = Reading pictures…
 minimize = Minimize
 maximize = Maximize
 restore = Restore
-leave-full-screen = Leave full screen
 
 # Debug and updates
 debug = Debug
@@ -85,7 +86,7 @@ save-failed = “{ $name }” couldn't be saved. Check the folder still exists a
 open-failed-read = “{ $name }” couldn't be read.
 open-failed-newer = “{ $name }” was made with a newer Ophanim. Update Ophanim to open it.
 open-failed-format = “{ $name }” isn't an Ophanim drawing, or it's damaged.
-session-put-aside = The last drawing couldn't be put back. It's kept as session.bad.json in %LOCALAPPDATA%\Ophanim.
+session-put-aside = The last drawing wasn't put back, as it may have made Ophanim fail. It's kept as { $name } in %LOCALAPPDATA%\Ophanim.
 picture-unreadable = “{ $name }” couldn't be read.
 picture-unknown = “{ $name }” isn't a picture Ophanim knows. It takes SVG, PNG, JPEG, GIF, WebP and BMP.
 picture-too-large = “{ $name }” is too large.

@@ -40,6 +40,10 @@ The window's bottom is the floor. Its sides can be walls, or open.
 
 A short press of Home still opens the puck.
 
+On the keyboard, the owner's choice (2026-12-25): <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> walk and climb, <kbd>Space</kbd> jumps and
+<kbd>Ctrl</kbd> crouches. What W, A, S and D do today (line width, last two tools; with Shift, scale and versions) stays on the
+arrow keys only. <kbd>Space</kbd> and <kbd>Ctrl</kbd> keep their present use (moving the view, shortcuts) while no figure is played.
+
 ## How it could be built
 
 - [Rapier](https://rapier.rs) (`rapier2d`, Rust, Apache-2.0) does bodies, joints, motors and a walking character. It fits the

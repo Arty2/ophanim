@@ -22,6 +22,21 @@ pub mod devices {
     }
 }
 
+pub mod helper {
+    use std::process::Child;
+
+    #[derive(Debug)]
+    pub struct Limits;
+
+    /// # Errors
+    /// None here: there are no limits.
+    pub fn limit(_child: &Child, _memory: usize) -> std::io::Result<Limits> {
+        Ok(Limits)
+    }
+
+    pub fn fail_quietly() {}
+}
+
 pub mod http {
     use ophanim_core::update::Fetch;
 

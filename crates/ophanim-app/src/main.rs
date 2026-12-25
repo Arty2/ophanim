@@ -8,6 +8,7 @@ mod data;
 mod debug;
 mod errors;
 mod files;
+mod helper;
 mod i18n;
 mod icons;
 mod keeper;
@@ -30,6 +31,11 @@ const WINDOW: [f32; 2] = [1280.0, 800.0];
 const WINDOW_MIN: [f32; 2] = [480.0, 360.0];
 
 fn main() -> anyhow::Result<()> {
+    let mut arguments = std::env::args_os().skip(1);
+    let first = arguments.next();
+    if first.as_deref() == Some(helper::ARGUMENT.as_ref()) {
+        return helper::run(arguments.next().as_deref().and_then(|a| a.to_str()));
+    }
     errors::start_logging();
     let folder = data::folder();
     if let Some(folder) = &folder {
@@ -37,7 +43,7 @@ fn main() -> anyhow::Result<()> {
     }
     let (running, last_run) = folder.as_deref().and_then(data::Running::start).unzip();
     // A drawing given on the command line, as Windows does for "Open with".
-    let open = std::env::args_os().nth(1).map(Into::into);
+    let open = first.map(Into::into);
     let mut start = app::Start {
         open,
         folder,

@@ -16,7 +16,12 @@ const RUNNING: &str = "running.txt";
 const LOGS: &str = "logs";
 /// A crash this soon after starting may come from what was on the canvas: it isn't put
 /// back the next time.
-const AT_START: Duration = Duration::from_secs(15);
+pub const AT_START: Duration = Duration::from_secs(15);
+/// In `running.txt` once a run got past that.
+const STEADY: &str = "steady";
+/// So many runs in a row that were cut short before that are taken for crashes too: they may
+/// have hung.
+const TOO_MANY: u32 = 2;
 
 /// `%LOCALAPPDATA%\Ophanim`, or what comes closest elsewhere.
 pub fn folder() -> Option<PathBuf> {
@@ -40,7 +45,10 @@ pub fn logs(folder: &Path) -> PathBuf {
 pub struct LastRun {
     /// It didn't close normally.
     pub cut_short: bool,
+    /// It went down at its start, or the last few were cut short there.
     pub at_start: bool,
+    /// How many in a row were cut short at their start.
+    early: u32,
     /// What it, or a part of it, went down with.
     pub report: Option<String>,
     /// The last report from before that, if there's none.
@@ -66,14 +74,16 @@ impl Running {
     pub fn start(folder: &Path) -> Option<(Self, LastRun)> {
         let (mut running, was) = Self::take(folder)?;
         let last = LastRun::find(&logs(folder), &was);
-        running.mark().ok()?;
+        running
+            .mark(if last.at_start { 0 } else { last.early })
+            .ok()?;
         Some((running, last))
     }
 
     /// Takes it back after [`Self::end`].
     pub fn again(folder: &Path) -> Option<Self> {
         let (mut running, _) = Self::take(folder)?;
-        running.mark().ok()?;
+        running.mark(0).ok()?;
         Some(running)
     }
 
@@ -97,11 +107,18 @@ impl Running {
         Some((Self { file }, was))
     }
 
-    fn mark(&mut self) -> std::io::Result<()> {
+    fn mark(&mut self, early: u32) -> std::io::Result<()> {
         self.file.set_len(0)?;
         self.file.rewind()?;
-        writeln!(self.file, "{} {}", now(), std::process::id())?;
+        writeln!(self.file, "{} {} {early}", now(), std::process::id())?;
         self.file.flush()
+    }
+
+    /// This run got past its start.
+    pub fn steady(&mut self) {
+        if let Err(e) = writeln!(self.file, "{STEADY}") {
+            tracing::warn!("noting that this run is steady: {e}");
+        }
     }
 
     /// This run ends as it should. The next copy can take over from here.
@@ -119,11 +136,14 @@ fn now() -> u64 {
 }
 
 impl LastRun {
-    /// `was` is what the last run left in `running.txt`: when it started, and its process.
+    /// `was` is what the last run left in `running.txt`: when it started, its process, how
+    /// many before it were cut short at their start, and whether it got past its own.
     fn find(logs: &Path, was: &str) -> Self {
         let mut was = was.split_whitespace();
         let since: Option<u64> = was.next().and_then(|t| t.parse().ok());
         let pid: Option<u32> = was.next().and_then(|t| t.parse().ok());
+        let early: u32 = was.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let was_early = since.is_some() && was.next() != Some(STEADY);
         let mut names = names(logs);
         for old in crash::to_prune(&names) {
             let _ = std::fs::remove_file(logs.join(old));
@@ -136,21 +156,21 @@ impl LastRun {
         }
         let mut last = Self {
             cut_short: since.is_some(),
+            early: if was_early {
+                early.saturating_add(1)
+            } else {
+                0
+            },
             ..Self::default()
         };
         if let Some(name) = new.last() {
-            let path = logs.join(name);
-            last.report = std::fs::read_to_string(&path).ok();
-            let written = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            let soon = since.zip(written).is_some_and(|(since, written)| {
-                written < UNIX_EPOCH + Duration::from_secs(since) + AT_START
-            });
-            last.at_start = last.crashed() && soon;
+            last.report = std::fs::read_to_string(logs.join(name)).ok();
         } else {
             names.sort_by(|a, b| crash::written_order(a).cmp(&crash::written_order(b)));
             let newest = names.iter().rfind(|n| n.starts_with(crash::PREFIX));
             last.older = newest.and_then(|n| std::fs::read_to_string(logs.join(n)).ok());
         }
+        last.at_start = was_early && (last.crashed() || last.early >= TOO_MANY);
         for name in &new {
             let _ = std::fs::rename(logs.join(name), logs.join(crash::seen_name(name)));
         }
@@ -204,8 +224,21 @@ mod tests {
         assert_eq!(crash::summary(&last.report.unwrap()), "panic: oh");
         // Told once, still there to look at.
         third.end();
-        let (_, last) = Running::start(&folder).unwrap();
+        let (mut fourth, last) = Running::start(&folder).unwrap();
         assert!(!last.cut_short && last.report.is_none() && last.older.is_some());
+        fourth.steady();
+        crash::save(&logs(&folder), now() + 1, "Ophanim crashed: panic: oh\n").unwrap();
+        drop(fourth);
+        let (_, last) = Running::start(&folder).unwrap();
+        assert!(last.crashed() && !last.at_start);
+
+        // Hung at the start, twice: no report, but no third time.
+        let (_, last) = Running::start(&folder).unwrap();
+        assert!(last.cut_short && !last.at_start);
+        let (_, last) = Running::start(&folder).unwrap();
+        assert!(last.cut_short && last.at_start);
+        let (_, last) = Running::start(&folder).unwrap();
+        assert!(!last.at_start);
         let _ = std::fs::remove_dir_all(folder);
     }
 }

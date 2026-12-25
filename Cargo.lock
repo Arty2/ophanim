@@ -2774,6 +2774,8 @@ dependencies = [
  "ophanim-win",
  "resvg",
  "rfd",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "unic-langid",

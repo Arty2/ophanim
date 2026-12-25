@@ -209,8 +209,8 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
 5. PDF plans and patterns at real size, layers, DXF.
 
-Larger ideas are drafts in [`docs/proposals/`](docs/proposals/README.md): moving pictures, a monitor that shows
-Seraphim, and things that move and can be played with.
+Larger ideas are drafts in [`docs/proposals/`](docs/proposals/README.md): background and moving pictures, hand-drawn lines, a monitor that
+shows Seraphim, and things that move and can be played with.
 
 ## 9. Answered and open
 

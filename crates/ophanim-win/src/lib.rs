@@ -7,6 +7,8 @@ pub mod crash;
 #[cfg(windows)]
 pub mod devices;
 #[cfg(windows)]
+pub mod helper;
+#[cfg(windows)]
 pub mod http;
 #[cfg(windows)]
 pub mod os;
@@ -14,4 +16,4 @@ pub mod os;
 #[cfg(not(windows))]
 mod elsewhere;
 #[cfg(not(windows))]
-pub use elsewhere::{crash, devices, http, os};
+pub use elsewhere::{crash, devices, helper, http, os};

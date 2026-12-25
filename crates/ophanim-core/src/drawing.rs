@@ -31,6 +31,10 @@ pub struct Style {
 /// projection.
 const ELLIPSE_SIDES: usize = 128;
 
+/// How far from the origin anything may be, millimetres: a hundred kilometres. What's further
+/// comes from a broken file, and drawing it could take forever.
+pub const REACH: f64 = 1e8;
+
 /// What an object is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +68,9 @@ pub enum Shape {
         b: Pt,
         #[serde(default, skip_serializing_if = "is_upright")]
         turn: f64,
+        /// Left and right swapped, before it's turned.
+        #[serde(default, skip_serializing_if = "is_false")]
+        mirrored: bool,
     },
     /// A picture filling the rectangle between two opposite corners, turned as one.
     Picture {
@@ -72,10 +79,21 @@ pub enum Shape {
         b: Pt,
         #[serde(default, skip_serializing_if = "is_upright")]
         turn: f64,
+        /// Left and right swapped, before it's turned.
+        #[serde(default, skip_serializing_if = "is_false")]
+        mirrored: bool,
         /// Dark is shown light and light dark: black lines can't be projected.
         #[serde(default)]
         inverted: bool,
     },
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[expect(
@@ -134,7 +152,22 @@ impl Shape {
             Shape::Polygon { points } => {
                 vec![points.iter().chain(points.first()).copied().collect()]
             }
-            Shape::Symbol { symbol, a, b, .. } => symbol.lines(Bounds::of(*a, *b)),
+            Shape::Symbol {
+                symbol,
+                a,
+                b,
+                mirrored,
+                ..
+            } => {
+                let frame = Bounds::of(*a, *b);
+                let mut lines = symbol.lines(frame);
+                if *mirrored {
+                    for p in lines.iter_mut().flatten() {
+                        p.x = frame.min.x + frame.max.x - p.x;
+                    }
+                }
+                lines
+            }
         }
     }
 
@@ -209,6 +242,33 @@ impl Shape {
         shape
     }
 
+    /// The same shape in a mirror: left and right swapped about `about`, or top and bottom if
+    /// it's `vertical`.
+    pub fn flipped(&self, vertical: bool, about: Pt) -> Self {
+        let flip = |p: Pt| {
+            if vertical {
+                pt(p.x, 2.0 * about.y - p.y)
+            } else {
+                pt(2.0 * about.x - p.x, p.y)
+            }
+        };
+        let mut shape = self.map(flip);
+        match &mut shape {
+            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => {}
+            // The same upside down.
+            Shape::Rect { turn, .. } | Shape::Ellipse { turn, .. } => {
+                *turn = (-*turn).rem_euclid(180.0);
+            }
+            Shape::Symbol { turn, mirrored, .. } | Shape::Picture { turn, mirrored, .. } => {
+                // Swapping top and bottom is swapping left and right, and half a turn.
+                let half = if vertical { 180.0 } else { 0.0 };
+                *turn = (half - *turn).rem_euclid(360.0);
+                *mirrored = !*mirrored;
+            }
+        }
+        shape
+    }
+
     /// The same shape with every point moved by `f`. One that's turned must keep its
     /// proportions.
     pub fn map(&self, f: impl Fn(Pt) -> Pt) -> Self {
@@ -230,39 +290,47 @@ impl Shape {
             Shape::Polygon { points } => Shape::Polygon {
                 points: points.iter().map(|p| f(*p)).collect(),
             },
-            Shape::Symbol { symbol, a, b, turn } => Shape::Symbol {
+            Shape::Symbol {
+                symbol,
+                a,
+                b,
+                turn,
+                mirrored,
+            } => Shape::Symbol {
                 symbol: *symbol,
                 a: f(*a),
                 b: f(*b),
                 turn: *turn,
+                mirrored: *mirrored,
             },
             Shape::Picture {
                 picture,
                 a,
                 b,
                 turn,
+                mirrored,
                 inverted,
             } => Shape::Picture {
                 picture: *picture,
                 a: f(*a),
                 b: f(*b),
                 turn: *turn,
+                mirrored: *mirrored,
                 inverted: *inverted,
             },
         }
     }
 
     fn is_valid(&self) -> bool {
+        let good = |p: &Pt| p.is_within(REACH);
         match self {
-            Shape::Polygon { points } => points.len() > 2 && points.iter().all(|p| p.is_finite()),
-            Shape::Stroke { points } => !points.is_empty() && points.iter().all(|p| p.is_finite()),
-            Shape::Line { a, b } => a.is_finite() && b.is_finite(),
+            Shape::Polygon { points } => points.len() > 2 && points.iter().all(good),
+            Shape::Stroke { points } => !points.is_empty() && points.iter().all(good),
+            Shape::Line { a, b } => good(a) && good(b),
             Shape::Rect { a, b, turn }
             | Shape::Ellipse { a, b, turn }
             | Shape::Symbol { a, b, turn, .. }
-            | Shape::Picture { a, b, turn, .. } => {
-                a.is_finite() && b.is_finite() && turn.is_finite()
-            }
+            | Shape::Picture { a, b, turn, .. } => good(a) && good(b) && turn.is_finite(),
         }
     }
 }
@@ -319,11 +387,10 @@ impl PartialEq for Drawing {
 
 impl Drawing {
     /// A drawing of objects from a file. `None` if two share an id, or a number in one
-    /// makes no sense (no points, a negative width).
+    /// makes no sense (no points, a negative width, a place a thousand kilometres away).
     pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
         let mut seen = std::collections::HashSet::with_capacity(objects.len());
-        let good =
-            |o: &Object| o.shape.is_valid() && o.style.width.is_finite() && o.style.width > 0.0;
+        let good = |o: &Object| o.shape.is_valid() && o.style.width > 0.0 && o.style.width <= REACH;
         if !objects.iter().all(|o| good(o) && seen.insert(o.id)) {
             return None;
         }
@@ -449,6 +516,51 @@ impl Drawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mirror_swaps_every_point_of_every_shape() {
+        let (a, b, turn) = (pt(100.0, -900.0), pt(500.0, 0.0), 30.0);
+        let picture = PictureId::of(b"");
+        let (mirrored, inverted) = (false, false);
+        let symbol = Symbol::Person;
+        for shape in [
+            Shape::Stroke { points: vec![a, b] },
+            Shape::Rect { a, b, turn },
+            Shape::Ellipse { a, b, turn },
+            Shape::Symbol {
+                symbol,
+                a,
+                b,
+                turn,
+                mirrored,
+            },
+            Shape::Picture {
+                picture,
+                a,
+                b,
+                turn,
+                mirrored,
+                inverted,
+            },
+        ] {
+            let about = pt(40.0, 70.0);
+            for vertical in [false, true] {
+                let flipped = shape.flipped(vertical, about);
+                // Each point lands on the mirrored outline.
+                for p in shape.lines().into_iter().flatten() {
+                    let there = if vertical {
+                        pt(p.x, 140.0 - p.y)
+                    } else {
+                        pt(80.0 - p.x, p.y)
+                    };
+                    assert!(flipped.distance(there) < 1e-6, "{shape:?} {vertical}");
+                }
+                let back = flipped.flipped(vertical, about);
+                assert!((back.turn() - shape.turn()).abs() < 1e-9);
+                assert_eq!(back.bounds(), shape.bounds());
+            }
+        }
+    }
 
     #[test]
     fn objects_move_among_those_they_overlap() {

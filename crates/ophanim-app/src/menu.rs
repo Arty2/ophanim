@@ -30,7 +30,7 @@ struct Row {
     apart: bool,
 }
 
-/// Front to back, then the rest, deleting last.
+/// Front to back, how it looks, then the rest, deleting last.
 fn rows(app: &App) -> Vec<Row> {
     let row = |icon, text, command| Row {
         icon,
@@ -39,28 +39,21 @@ fn rows(app: &App) -> Vec<Row> {
         apart: false,
     };
     let order = |icon, text, order| row(icon, text, Command::Order(order));
+    let first = |row| Row { apart: true, ..row };
+    let flip = |icon, text, vertical| row(icon, text, Command::Flip { vertical });
     let mut rows = vec![
         order(Icon::BringToFront, "bring-to-front", Order::Front),
         order(Icon::BringForward, "bring-forward", Order::Forward),
         order(Icon::SendBackward, "send-backward", Order::Backward),
         order(Icon::SendToBack, "send-to-back", Order::Back),
-        Row {
-            apart: true,
-            ..row(Icon::Copy, "duplicate", Command::Duplicate)
-        },
-        row(Icon::TrashCan, "delete", Command::Delete),
+        first(flip(Icon::ReflectHorizontal, "flip-horizontal", false)),
+        flip(Icon::ReflectVertical, "flip-vertical", true),
     ];
     if app.board.has_picture_selected() {
-        let invert = row(Icon::Contrast, "invert", Command::Invert);
-        rows.insert(
-            4,
-            Row {
-                apart: true,
-                ..invert
-            },
-        );
-        rows[5].apart = false;
+        rows.push(row(Icon::Contrast, "invert", Command::Invert));
     }
+    rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
+    rows.push(row(Icon::TrashCan, "delete", Command::Delete));
     rows
 }
 

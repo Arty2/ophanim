@@ -5,7 +5,7 @@ use ophanim_core::board::GRID_MIN_PX;
 use ophanim_core::units::metric;
 use ophanim_core::view::grid_step;
 
-use crate::app::App;
+use crate::app::{App, is_full_screen};
 use crate::chrome::{self, MARGIN};
 use crate::theme;
 
@@ -14,10 +14,13 @@ const TOP: f32 = MARGIN + chrome::ROW + 4.0;
 /// The versions' letters, large enough to read from afar.
 const VERSION: f32 = 32.0;
 
-/// The version shown, the scale and the grid, at the top left.
+/// The version shown, the scale and the grid, at the top left. In full screen only the
+/// version, if there are several.
 pub fn show(app: &App, ctx: &Context) {
+    let is_full = is_full_screen(ctx);
+    let top = if is_full { MARGIN } else { TOP };
     Area::new(Id::unique("labels"))
-        .anchor(Align2::LEFT_TOP, [MARGIN, TOP])
+        .anchor(Align2::LEFT_TOP, [MARGIN, top])
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_width(400.0);
@@ -30,6 +33,9 @@ pub fn show(app: &App, ctx: &Context) {
                         ui.label(egui::RichText::new(name).size(VERSION).color(color));
                     }
                 });
+            }
+            if is_full {
+                return;
             }
             ui.colored_label(theme::WARNING, app.i18n.t("not-calibrated"));
             if app.pictures.is_reading() {

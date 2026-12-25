@@ -10,8 +10,8 @@ snapping to points, in line with other objects, and to the grid; zoom and pan; f
 drop a file; the canvas kept over a restart (`core/session.rs`, `app/keeper.rs`); a puck that's dragged anywhere and opens into a dial of tools and colors
 (white, the last two other colors, a picker), at the pointer when the middle button is held still; held on an object, a menu (to front, forward, backward, to back, duplicate, delete); versions A, B, C…;
 sizes beside lines and rectangles, typed over there, in the dial or while drawing; numbered squares. The bottom of the window is the floor.
-Pictures dropped or given on the command line (`app/pictures.rs`): read, checked and drawn on threads; SVGs again at each size. Objects turn in
-steps of 15° (wheel while held) and scale by a step. No title bar (`app/chrome.rs`): logo, name, version, Debug and updates at the top left, the window's
+Pictures dropped or given on the command line (`app/pictures.rs`): read, checked and drawn by a helper process with limited memory and time (`app/helper.rs`); SVGs again at each size. Objects turn in
+steps of 15° (wheel while held), flip, and scale by a step. No title bar (`app/chrome.rs`): logo, version, Debug and updates at the top left, the drawing's name in the middle, the window's
 buttons at the top right, edges resize. Updater (`core/update/`, `app/updater.rs`), crash reports (`core/crash.rs`, `app/data.rs`) and Debug
 (`app/debug.rs`), all from Seraphim.
 
@@ -33,7 +33,7 @@ buttons at the top right, edges resize. Updater (`core/update/`, `app/updater.rs
 - M0b, the Wii Remote test tool: needs the remote, the sensor bar and a Windows 11 PC with Bluetooth.
 - The tool, recent colors, width and the puck's place aren't remembered yet.
 - The remote's gestures (B with the arrows, turning by hand) are there as board functions and keys, waiting for the remote.
-- Pictures: scaling by a known length, flipping, lock and fade (M4). Moving GIFs and video are a proposal.
+- Pictures: scaling by a known length, lock and fade (M4). Moving GIFs and video are a proposal.
 
 ## Next action
 

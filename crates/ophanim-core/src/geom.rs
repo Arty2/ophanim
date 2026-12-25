@@ -72,6 +72,11 @@ impl Pt {
         about + pt(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
     }
 
+    /// Whether it's within `reach` of the origin, across and up.
+    pub fn is_within(self, reach: f64) -> bool {
+        self.x.abs() <= reach && self.y.abs() <= reach
+    }
+
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }

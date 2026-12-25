@@ -31,6 +31,8 @@ test build. Ophanim needs Windows 11 24H2 or later.
 The bottom of the window is the floor. Press <kbd>F11</kbd> for full screen. The window has no
 title bar: drag it by the logo at the top left, and resize it from any edge or corner.
 
+In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
+
 What is on the canvas is still there the next time Ophanim starts, saved to a file or not.
 
 ## What it does
@@ -70,11 +72,11 @@ While dragging an object with the middle button, turn the wheel to rotate it in 
 <kbd>Shift</kbd>+<kbd>↑</kbd> and <kbd>Shift</kbd>+<kbd>↓</kbd> make the selected object larger or
 smaller, or the one under the pointer when none is selected.
 
-### Put things in front or behind
+### Use an object's menu
 
 Holding the middle button still on an object opens a menu for that object. It can be brought
 to the front, sent to the back, or moved one step past the next object it overlaps. It can also
-be duplicated or deleted there. This works with any tool.
+be flipped horizontally or vertically, duplicated or deleted there. This works with any tool.
 
 ### Work with sizes
 
@@ -118,6 +120,7 @@ off there.
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |
 | Edit | <kbd>−</kbd> undo, <kbd>+</kbd> redo, <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Del</kbd> delete |
+| Flip | <kbd>Shift</kbd>+<kbd>H</kbd> horizontally, <kbd>Shift</kbd>+<kbd>V</kbd> vertically, for the selection |
 | Order | <kbd>]</kbd> to front, <kbd>[</kbd> to back, <kbd>Ctrl</kbd>+<kbd>]</kbd> forward, <kbd>Ctrl</kbd>+<kbd>[</kbd> backward, for the selection |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>F11</kbd> full screen |

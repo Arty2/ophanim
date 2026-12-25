@@ -15,7 +15,8 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - Mouse and remote both drive `core/board.rs` through `Pointer`; tools never learn which it was.
 - The updater is the only network traffic (`ophanim-win/src/http.rs`, by Windows' own WinHTTP). No HTTP/TLS crates
   (`deny.toml`), no telemetry. An update is installed only with a valid attestation (`core/update/`).
-- Files from others (pictures, drawings, the session) are read on a thread, with a limit on size, memory and time.
+- Files from others (pictures, drawings, the session) are read off the UI thread, with limits; pictures only ever in the helper
+  process (`app/helper.rs`), as decoding one can crash, hang or eat all memory.
 - Debug's report holds nothing personal: no names, paths or serial numbers.
 
 ## Work

@@ -46,6 +46,9 @@ struct Contents<T> {
     pictures: Pictures,
 }
 
+/// The largest file opened: a few of the largest pictures.
+const MAX_FILE: u64 = 1 << 30;
+
 /// A drawing's versions, with the pictures they show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Document {
@@ -129,6 +132,9 @@ pub fn save(document: &Document, path: &Path) -> io::Result<()> {
 /// # Errors
 /// If the file can't be read or isn't a drawing.
 pub fn open(path: &Path) -> Result<Document, OpenError> {
+    if fs::metadata(path)?.len() > MAX_FILE {
+        return Err(OpenError::Invalid);
+    }
     from_json(&fs::read_to_string(path)?)
 }
 
@@ -196,6 +202,7 @@ mod tests {
                 a,
                 b,
                 turn: 15.0,
+                mirrored: true,
             },
         );
         d.add(
@@ -205,6 +212,7 @@ mod tests {
                 a,
                 b,
                 turn: 0.0,
+                mirrored: false,
                 inverted: true,
             },
         );

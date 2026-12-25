@@ -35,6 +35,8 @@ const SHAPE_PX: f64 = 40.0;
 const DIRECTIONS: f64 = 24.0;
 /// How much larger one press makes the selection.
 const SCALE_STEP: f64 = 1.05;
+/// How small and large that can make it, millimetres.
+const SCALED: std::ops::RangeInclusive<f64> = 1.0..=1e6;
 /// The smallest a selection can be scaled to, of its size.
 const MIN_SCALE: f64 = 0.01;
 
@@ -331,9 +333,26 @@ impl Board {
             a: at.min,
             b: at.max,
             turn: 0.0,
+            mirrored: false,
             inverted,
         };
         self.selection = vec![self.drawing.add(self.style, shape)];
+        self.keep(before);
+    }
+
+    /// Swaps left and right of the selection as a whole, or top and bottom if it's `vertical`.
+    pub fn flip_selection(&mut self, vertical: bool) {
+        self.cancel();
+        let Some(bounds) = self.selection_bounds() else {
+            return;
+        };
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id) {
+                let flipped = o.shape.flipped(vertical, bounds.center());
+                self.drawing.set_shape(*id, flipped);
+            }
+        }
         self.keep(before);
     }
 
@@ -527,6 +546,11 @@ impl Board {
         };
         let fixed = pt(b.center().x, b.max.y);
         let k = if larger { SCALE_STEP } else { 1.0 / SCALE_STEP };
+        let size = b.width().max(b.height()) * k;
+        if !SCALED.contains(&size) {
+            self.leave_selection();
+            return;
+        }
         let before = self.drawing.clone();
         self.reshape(&before, |q| fixed + (q - fixed) * k);
         self.leave_selection();
@@ -1038,6 +1062,7 @@ fn symbol_in(symbol: Symbol, at: Bounds) -> Shape {
         a: at.min,
         b: at.max,
         turn: 0.0,
+        mirrored: false,
     }
 }
 

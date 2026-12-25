@@ -14,8 +14,9 @@ use crate::picture::{MAX_BYTES, PictureId, Pictures};
 pub const FILE: &str = "session.json";
 /// Beside it, a folder with its pictures: each is written once, not at every change.
 const PICTURES: &str = "pictures";
-/// Where one that can't be used goes, for whoever wants what's in it.
-const ASIDE: &str = "session.bad.json";
+/// The names of ones put aside, followed by a number: as a drawing, and as it was.
+const ASIDE: &str = "recovered";
+const UNREADABLE: &str = "session-unreadable";
 /// Raise it when an older Ophanim would misread the file.
 const SCHEMA_VERSION: u32 = 1;
 
@@ -138,12 +139,41 @@ fn read_picture(folder: &Path, id: PictureId) -> Option<Vec<u8>> {
     (PictureId::of(&data) == id).then_some(data)
 }
 
-/// Moves a session that can't be used out of the way, so that it isn't written over.
+/// Moves a session that isn't to be used out of the way, so that it isn't written over: to a
+/// drawing file if it can be read. Gives the file, or `None` if there was nothing in it.
 ///
 /// # Errors
-/// The file can't be moved.
-pub fn put_aside(path: &Path) -> io::Result<()> {
-    fs::rename(path, path.with_file_name(ASIDE))
+/// It can't be moved.
+pub fn put_aside(path: &Path) -> io::Result<Option<PathBuf>> {
+    let free = |stem: &str, extension: &str| {
+        (1..)
+            .map(|n| path.with_file_name(format!("{stem}-{n}.{extension}")))
+            .find(|p| !p.exists())
+            .ok_or_else(|| io::Error::other("no name is free"))
+    };
+    let aside = match Session::load(path) {
+        Ok(None) => return Ok(None),
+        Ok(Some(session)) => {
+            let mut versions = session.document.versions.iter();
+            let aside = if versions.all(|d| d.objects().is_empty()) {
+                None
+            } else {
+                let aside = free(ASIDE, file::EXTENSION)?;
+                file::save(&session.document, &aside)?;
+                Some(aside)
+            };
+            fs::remove_file(path)?;
+            return Ok(aside);
+        }
+        Err(_) => free(UNREADABLE, "json")?,
+    };
+    fs::rename(path, &aside)?;
+    // Its pictures too, or keeping the next session would delete them.
+    let pictures = path.with_file_name(PICTURES);
+    if pictures.is_dir() {
+        fs::rename(pictures, aside.with_extension(PICTURES))?;
+    }
+    Ok(Some(aside))
 }
 
 #[cfg(test)]
@@ -192,9 +222,24 @@ mod tests {
 
         fs::write(&path, "{").unwrap();
         Session::load(&path).unwrap_err();
-        put_aside(&path).unwrap();
+        let aside = put_aside(&path).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&aside).unwrap(), "{");
+        assert!(aside.with_extension(PICTURES).is_dir());
         assert_eq!(Session::load(&path).unwrap(), None);
-        assert!(folder.join(ASIDE).is_file());
+
+        // One that can be read becomes a drawing, and an empty one doesn't replace it.
+        session.save(&path).unwrap();
+        let aside = put_aside(&path).unwrap().unwrap();
+        assert_eq!(file::open(&aside).unwrap(), session.document);
+        let empty = Session {
+            document: Board::default().document(),
+            ..session.clone()
+        };
+        empty.save(&path).unwrap();
+        assert_eq!(put_aside(&path).unwrap(), None);
+        assert!(!path.exists() && aside.is_file());
+        session.save(&path).unwrap();
+        assert_ne!(put_aside(&path).unwrap(), Some(aside));
         let _ = fs::remove_dir_all(folder);
     }
 }

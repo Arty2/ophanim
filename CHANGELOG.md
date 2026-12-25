@@ -7,10 +7,10 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ### New
 - Drop pictures on the canvas: SVG, PNG, JPEG, GIF, WebP and BMP. Transparent parts stay transparent, and black lines on a transparent background are shown white
 - What's on the canvas is still there after a restart, saved or not. Closing no longer asks to save
-- Turn an object: hold it with the middle button and turn the wheel, in steps of 15°
+- Turn an object: hold it with the middle button and turn the wheel, in steps of 15°. Its menu flips it horizontally or vertically
 - Shift with the up and down arrows (or W and S) scales the selected object, or the one under the pointer
 - The left and right arrows (or A and D) now swap the last two tools; with Shift they change the version
-- The canvas fills the whole window, with no title bar. The logo, name and version are at the top left, and the window's buttons at the top right. Resize from any edge or corner
+- The canvas fills the whole window, with no title bar. The logo and version are at the top left, the drawing's name in the middle, and the window's buttons at the top right. Resize from any edge or corner. In full screen only the drawing and the puck show
 - Updates: a button appears when there's a newer version, which is checked and installed when you click it
 - Debug (the bug icon, or F12) shows the version, displays, mice, keyboards and gamepads, and what happened if Ophanim crashed, to copy into a bug report
 
