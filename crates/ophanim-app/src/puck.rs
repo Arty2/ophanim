@@ -329,7 +329,7 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     match page {
         Page::Tools | Page::Hues => [
             tool(Icon::Draw, "tool-pen", Tool::Pen),
-            tool(Icon::HorizontalLineSolid, "tool-line", Tool::Line),
+            tool(Icon::DiagonalLineSolid, "tool-line", Tool::Line),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),

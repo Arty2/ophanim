@@ -28,10 +28,17 @@ fn generate_icons(assets: &Path) {
     let read = |path: &Path| {
         fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     };
-    let files: Vec<(String, String)> = files
+    let mut files: Vec<(String, String)> = files
         .into_iter()
         .map(|(name, path)| (name, read(&path)))
         .collect();
+    // Carbon has no diagonal line, so its horizontal one is turned.
+    let line = files
+        .iter()
+        .find(|(name, _)| name == "horizontal-line--solid")
+        .map(|(_, svg)| svg.replacen("<path ", "<path transform=\"rotate(-45 16 16)\" ", 1))
+        .expect("the line's icon exists");
+    files.push(("diagonal-line--solid".to_owned(), line));
     let mut variants = String::new();
     let mut names = String::new();
     let mut svgs = String::new();
