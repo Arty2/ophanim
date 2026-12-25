@@ -1,0 +1,129 @@
+//! 1. Generates `icons.rs` in OUT_DIR: an `Icon` enum with one variant per SVG in
+//!    `assets/icons/carbon/`, each made white so it can be tinted at draw time.
+//! 2. On Windows, embeds the icon, the manifest (per-monitor-v2 DPI) and version
+//!    info.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let assets = manifest_dir.join("../../assets");
+    generate_icons(&assets);
+    embed_windows_resources(&manifest_dir, &assets);
+}
+
+fn generate_icons(assets: &Path) {
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    let folder = assets.join("icons/carbon");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let entries = fs::read_dir(&folder).expect("the icon folder exists");
+    files.extend(entries.filter_map(|e| {
+        let path = e.ok()?.path();
+        let stem = path.file_stem()?.to_str()?.to_owned();
+        (path.extension()? == "svg").then_some((stem, path))
+    }));
+    files.sort();
+    let read = |path: &Path| {
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let mut files: Vec<(String, String)> = files
+        .into_iter()
+        .map(|(name, path)| (name, read(&path)))
+        .collect();
+    // What Carbon doesn't have as one icon is put together from its own.
+    let carbon = |name: &str| {
+        let found = files.iter().find(|(n, _)| n == name);
+        found.unwrap_or_else(|| panic!("no icon {name}")).1.clone()
+    };
+    let diagonal =
+        |name| carbon(name).replacen("<path ", "<path transform=\"rotate(-45 16 16)\" ", 1);
+    let brackets = carbon("array");
+    let dots = carbon("overflow-menu--horizontal");
+    let dots = &dots[dots.find("<circle").expect("dots")..];
+    // Drawn together, about the middle, to fit between the brackets.
+    let more = brackets.replace(
+        "</svg>",
+        &format!("<g transform=\"translate(16 16) scale(0.65) translate(-16 -16)\">{dots}")
+            .replace("</svg>", "</g></svg>"),
+    );
+    let made = [
+        ("diagonal-line--solid", diagonal("horizontal-line--solid")),
+        ("diagonal-line--dashed", diagonal("horizontal-line--dashed")),
+        ("more", more),
+    ];
+    files.extend(made.map(|(name, svg)| (name.to_owned(), svg)));
+    let mut variants = String::new();
+    let mut names = String::new();
+    let mut svgs = String::new();
+    for (name, svg) in &files {
+        let ident = to_ident(name);
+        // Paint everything white; the app tints it. Carbon SVGs have no fill.
+        let svg = svg.replacen("<svg ", "<svg fill=\"#ffffff\" ", 1);
+        writeln!(variants, "    {ident},").unwrap();
+        writeln!(names, "            Icon::{ident} => {name:?},").unwrap();
+        writeln!(svgs, "            Icon::{ident} => {svg:?},").unwrap();
+    }
+
+    let code = format!(
+        "/// Every icon the UI can draw: IBM Carbon's, in `assets/icons/carbon/`.\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
+         #[allow(dead_code, reason = \"not every icon is drawn in every build\")]\n\
+         pub enum Icon {{\n{variants}}}\n\n\
+         impl Icon {{\n\
+         \x20   /// File name without `.svg`.\n\
+         \x20   pub const fn name(self) -> &'static str {{\n        match self {{\n{names}        }}\n    }}\n\n\
+         \x20   /// The SVG, recoloured white for tinting.\n\
+         \x20   pub const fn svg(self) -> &'static str {{\n        match self {{\n{svgs}        }}\n    }}\n\
+         }}\n"
+    );
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("icons.rs"),
+        code,
+    )
+    .unwrap();
+}
+
+/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`.
+fn to_ident(name: &str) -> String {
+    name.split(['-', '_'])
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// English (United States), the language of the version info's strings.
+const LANGUAGE_EN_US: u16 = 0x0409;
+
+fn embed_windows_resources(manifest_dir: &Path, assets: &Path) {
+    let manifest = manifest_dir.join("ophanim.manifest");
+    let ico = assets.join("icon/ophanim.ico");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rerun-if-changed={}", ico.display());
+    // Resources are compiled with rc.exe on Windows, and MinGW's windres elsewhere.
+    let is = |key: &str, value: &str| env::var(key).is_ok_and(|v| v == value);
+    let can = cfg!(windows) || is("CARGO_CFG_TARGET_ENV", "gnu");
+    if !is("CARGO_CFG_TARGET_OS", "windows") || !can {
+        return;
+    }
+    let mut res = winresource::WindowsResource::new();
+    // FileVersion and ProductVersion come from the package version by default.
+    res.set_icon(ico.to_str().unwrap())
+        .set_manifest_file(manifest.to_str().unwrap())
+        .set_language(LANGUAGE_EN_US)
+        .set("FileDescription", "Ophanim")
+        .set("ProductName", "Ophanim")
+        .set("InternalName", "ophanim")
+        .set("OriginalFilename", "ophanim.exe")
+        .set(
+            "LegalCopyright",
+            "Copyright (C) 2026 Heracles Papatheodorou. GNU GPL v3.",
+        );
+    res.compile().expect("embedding Windows resources");
+}

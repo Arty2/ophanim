@@ -1,0 +1,315 @@
+name: CI
+
+# The same files are checked once and built once: every run first looks for an earlier run
+# that did it already (scripts/ci-plan.sh, tested by scripts/ci-plan.test.sh).
+# Checks (fmt, clippy, tests, cargo deny) run on pull requests, and on main only when a
+# merge or a push made files that haven't passed yet. A stable release always runs them.
+# Builds of ophanim.exe (x64) only run when someone asks for one, never on their own:
+#   - a pull request marked ready for review (or opened as one, not a draft): one build,
+#     unless its commit has one (a beta, say); none for its later pushes; draft it and mark
+#     it ready again for another,
+#   - Actions → CI → "Run workflow" on a branch,
+#   - a pull request carrying the `build` label (and its later pushes while labelled),
+#   - a version tag like v0.1.0, which also publishes a GitHub Release with the zips
+#     (portable zip only); a tag with a suffix (v0.2.0-beta) publishes a pre-release,
+#     for testing; its branch must have all of main in it. "Run workflow" with a
+#     Release tag does the same without pushing a tag: the release job makes the tag on
+#     the commit it built.
+# Every build lists the SHA-256 of its exe and zip in the run summary; a release has no hash
+# files, as GitHub shows each download's SHA-256. Builds carry a signed provenance
+# attestation. A run's artifact is the plain folder (no zip inside a zip).
+# Pushes to other branches run nothing.
+# Actions are pinned to commits (scripts/gates.sh checks). To move one to a newer version:
+# git ls-remote --tags https://github.com/<owner>/<name>, taking the ^{} line if there is one.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a release with this new tag (like v0.2.1); empty for none
+        type: string
+        default: ''
+
+# New commits on a pull request cancel its older run. Nothing else cancels a run, so a
+# manual build or a release is never cut short (e.g. by someone adding another label).
+# The one build made when a pull request becomes ready for review has a group of its own,
+# so a push while it runs doesn't cancel it (that push's run builds nothing to replace it).
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}${{ (github.event.action == 'ready_for_review' || (github.event.action == 'opened' && !github.event.pull_request.draft)) && '-ready' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+
+permissions:
+  contents: read
+
+# No RUSTFLAGS here: it would replace .cargo/config.toml's target-cpu. Warnings fail
+# the build through clippy's -D warnings instead.
+env:
+  CARGO_TERM_COLOR: always
+  # The tag this run publishes, if any: a pushed tag, or Run workflow's Release field.
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release }}
+
+jobs:
+  plan:
+    name: Plan and lint
+    # Adding a label other than `build` changes nothing worth re-checking.
+    if: github.event.action != 'labeled' || github.event.label.name == 'build'
+    runs-on: ubuntu-latest
+    # It may wait for an earlier run on the same commit.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      check: ${{ steps.plan.outputs.check }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # Seconds each, and the first two only run on Linux, so not in the check job: the
+      # workflow, the shell scripts, and spelling (_typos.toml).
+      - run: pipx run --spec actionlint-py==1.7.12.25 actionlint
+        env:
+          SHELLCHECK_OPTS: --severity=warning
+      - run: shellcheck --severity=warning scripts/*.sh
+      - run: pipx run --spec typos==1.53.0 typos
+      - run: bash scripts/ci-plan.test.sh
+      - id: plan
+        run: bash scripts/ci-plan.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'build') }}
+          RUN_ID: ${{ github.run_id }}
+          WORKFLOW: ci.yml
+
+  # Its name is what scripts/ci-plan.sh looks for (CHECK_JOB).
+  check:
+    name: Check (gates, fmt, clippy, test, deny + audit)
+    needs: plan
+    if: needs.plan.outputs.check == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # The project's rules a linter can't check (scripts/gates.sh); seconds, so first.
+      - run: bash scripts/gates.sh
+        shell: bash
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny
+      # Known vulnerabilities (RustSec, as cargo-audit), no network crates and
+      # allowed licences only.
+      - run: cargo deny check advisories bans licenses
+
+  # Its name is what scripts/ci-plan.sh looks for (BUILD_JOB).
+  build:
+    name: Build ${{ matrix.arch }}
+    needs: [plan, check]
+    # After a pass: this run's, or the earlier one that let it skip the checks.
+    if: >-
+      !cancelled() && needs.plan.outputs.build == 'true' &&
+      (needs.check.result == 'success' ||
+      (needs.check.result == 'skipped' && needs.plan.outputs.check == 'false'))
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      # Signed build provenance (attest step below).
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -and $env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') {
+            Write-Error "release tag '$env:RELEASE_TAG' isn't like v0.2.1 or v0.2.1-alpha.1"; exit 1
+          }
+          cargo build --release --locked -p ophanim-app --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The exe carries the workspace version in Properties → Details, and a release's tag
+      # names that version.
+      - name: Version info
+        shell: pwsh
+        run: |
+          $dir = "target/${{ matrix.target }}/release"
+          $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
+          $want = ($meta.packages | Where-Object name -eq 'ophanim-app').version
+          if ($env:RELEASE_TAG -and ($env:RELEASE_TAG -replace '^v' -replace '-.*$') -ne $want) {
+            Write-Error "release tag '$env:RELEASE_TAG' isn't for version $want (Cargo.toml)"; exit 1
+          }
+          $info = (Get-Item "$dir/ophanim.exe").VersionInfo
+          "$($info.ProductName) $($info.ProductVersion) (file $($info.FileVersion)) - $($info.FileDescription)"
+          if ($info.ProductName -ne 'Ophanim' -or $info.ProductVersion -ne $want -or $info.FileVersion -ne $want) {
+            # What the build script gave the resource compiler, to see where it went wrong.
+            Get-ChildItem "$dir/build" -Recurse -Filter '*.rc' |
+              ForEach-Object { "--- $($_.FullName)"; Get-Content $_.FullName }
+            Write-Error "version info isn't Ophanim $want"; exit 1
+          }
+
+      # One folder with everything in it, no zip inside a zip: a run's artifact is this
+      # folder (GitHub zips it for download), and a release's zip is made from it. The
+      # hashes live outside: in the run summary, and what GitHub shows beside a release's zip.
+      - name: Package and hash
+        shell: pwsh
+        run: |
+          $version = if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { "dev-$("${{ github.sha }}".Substring(0, 7))" }
+          $name = "ophanim-$version-windows-${{ matrix.arch }}"
+          $dir = "stage/$name"
+          New-Item -ItemType Directory -Force -Path "$dir/licenses", dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/ophanim.exe" $dir
+          Copy-Item LICENSE "$dir/licenses/LICENSE.txt"
+          Copy-Item assets/icons/carbon/LICENSE "$dir/licenses/IBM-Carbon-Icons-Apache-2.0.txt"
+          # README.txt with the release details filled in, CRLF for Notepad.
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+          $when = if ($env:RELEASE_TAG) { "released" } else { "built" }
+          $readme = (Get-Content assets/dist/README.txt -Raw -Encoding utf8) `
+            -replace '\{\{VERSION\}\}', $version `
+            -replace '\{\{DATE\}\}', $date `
+            -replace '\{\{WHEN\}\}', $when `
+            -replace '\{\{BUILD\}\}', "${{ github.sha }}".Substring(0, 12) `
+            -replace '\{\{ZIP\}\}', "$name.zip"
+          [IO.File]::WriteAllText("$((Resolve-Path $dir).Path)/README.txt", ($readme -replace "`r?`n", "`r`n"))
+          $exe = (Get-FileHash "$dir/ophanim.exe" -Algorithm SHA256).Hash.ToLower()
+          Compress-Archive -Path "$dir/*" -DestinationPath "dist/$name.zip"
+          $zip = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "name=$name" >> $env:GITHUB_ENV
+          @(
+            "### $name",
+            "",
+            "| File | SHA-256 |",
+            "| --- | --- |",
+            "| ``ophanim.exe`` | ``$exe`` |",
+            "| ``$name.zip`` (release download) | ``$zip`` |",
+            ""
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
+
+      # Signed SLSA provenance, verifiable with `gh attestation verify`. GitHub only issues
+      # these for public repositories (or private ones on Enterprise Cloud). It needs
+      # Sigstore's public log, which can fail on its side: only a release stops for that,
+      # so a test build still uploads its zip and symbols, without provenance.
+      - name: Attest build provenance
+        if: ${{ !github.event.repository.private }}
+        continue-on-error: ${{ env.RELEASE_TAG == '' }}
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-path: |
+            dist/${{ env.name }}.zip
+            stage/${{ env.name }}/ophanim.exe
+
+      # Symbols for crash reports (not in the download): with ophanim.pdb next to
+      # ophanim.exe, a report's backtrace shows function names and lines.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: symbols-${{ env.name }}
+          path: target/${{ matrix.target }}/release/ophanim.pdb
+          if-no-files-found: warn
+
+      # The folder itself: GitHub's download is a zip of these files, nothing nested.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: ${{ env.name }}
+          path: stage/${{ env.name }}/
+          if-no-files-found: error
+
+      # The release zip, for the release job only.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: env.RELEASE_TAG != ''
+        with:
+          name: release-${{ env.name }}
+          path: dist/${{ env.name }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Note the artifact's digest
+        shell: pwsh
+        run: |
+          @(
+            "Artifact download (GitHub's zip of the folder): SHA-256 ``${{ steps.upload.outputs.artifact-digest }}``",
+            ""
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
+
+  release:
+    name: Publish release
+    needs: build
+    # Said out loud: left to itself, a job is skipped when any before it was (the checks).
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (github.ref_type == 'tag' || inputs.release != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Only the changelog, for the notes: checked out first, as a checkout empties the folder.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - name: Write the release's notes
+        working-directory: dist
+        run: |
+          # The notes start with this version's changelog (v0.4.9-beta → `## v0.4.9 ·`),
+          # without its heading, which the release has as its title.
+          version="${RELEASE_TAG%%-*}"
+          awk -v head="## $version " '
+            index($0, head) == 1 { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' ../CHANGELOG.md | sed '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $version"; exit 1
+          fi
+          {
+            echo
+            echo '---'
+            echo
+            echo '> [!WARNING]'
+            echo '> **Ophanim is not code-signed yet, so Windows may block it.** Allow it once:'
+            echo '> - **SmartScreen** ("Windows protected your PC"): choose **More info**, then **Run anyway**.'
+            echo '> - **Downloaded zip**: before extracting, right-click the `.zip`, choose **Properties**, tick **Unblock** under Security, then OK. Or in PowerShell: `Unblock-File .\<file>.zip`.'
+            echo '> - To be sure the download is the one published here, compare `Get-FileHash .\<file>.zip` with the SHA-256 GitHub shows beside it under Assets.'
+          } >> notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag with a suffix (v0.2.0-alpha.1) is a pre-release: for testing.
+          pre=""
+          case "$RELEASE_TAG" in *-*) pre="--prerelease" ;; esac
+          # A pushed tag must exist; one from Run workflow is made on the commit built.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="--verify-tag"; else tag="--target $GITHUB_SHA"; fi
+          gh release create "$RELEASE_TAG" dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" --title "Ophanim $RELEASE_TAG" \
+            --notes-file dist/notes.md --generate-notes $tag $pre

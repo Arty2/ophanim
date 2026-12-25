@@ -1,0 +1,299 @@
+//! Pictures: reading the files dropped on the canvas, and drawing them at the size they're
+//! seen.
+//!
+//! The work is done by a helper process (`helper.rs`), with limited memory and time, and
+//! waited for on a thread: no picture holds up the drawing or takes the app down.
+
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use ophanim_core::picture::{MAX_BYTES, PictureId};
+
+use crate::helper::{self, About, Answer, LARGEST, Refused, Task};
+
+const SMALLEST: u32 = 64;
+/// The memory a helper may take: a picture of a hundred megapixels, twice over.
+const HELPER_MEMORY: usize = 1536 << 20;
+/// How long one may take before it's given up.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// How many are worked on at once.
+const AT_ONCE: usize = 2;
+/// A picture not seen for this long is let go of.
+const KEEP: Duration = Duration::from_secs(10);
+
+/// A picture ready to be placed.
+#[derive(Debug)]
+pub struct Read {
+    pub data: Arc<[u8]>,
+    pub about: About,
+}
+
+/// The helper at work, for the one who waits to end it.
+type Helper = Arc<Mutex<Running>>;
+
+#[derive(Default)]
+struct Running {
+    child: Option<Child>,
+    /// No longer wanted, should it only start now.
+    is_over: bool,
+}
+
+/// Something worked on by a thread, with a helper.
+struct Job<T> {
+    result: Receiver<T>,
+    since: Instant,
+    helper: Helper,
+}
+
+/// Given up, or done: the helper needn't go on.
+impl<T> Drop for Job<T> {
+    fn drop(&mut self) {
+        end(&self.helper);
+    }
+}
+
+fn end(helper: &Helper) {
+    let mut helper = helper.lock().unwrap_or_else(PoisonError::into_inner);
+    helper.is_over = true;
+    if let Some(mut child) = helper.child.take() {
+        // It may be gone already.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+impl<T: Send + 'static> Job<T> {
+    fn start(
+        ctx: &Context,
+        work: impl FnOnce(&Helper) -> T + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (tx, result) = channel();
+        let ctx = ctx.clone();
+        let helper = Helper::default();
+        let its = Arc::clone(&helper);
+        std::thread::Builder::new()
+            .name("picture".to_owned())
+            .spawn(move || {
+                // Fails if it was given up meanwhile.
+                let _ = tx.send(work(&its));
+                ctx.request_repaint();
+            })?;
+        Ok(Self {
+            result,
+            since: Instant::now(),
+            helper,
+        })
+    }
+
+    /// What came of it, once it's there; an error once it won't come.
+    fn poll(&self, ctx: &Context) -> Option<Result<T, Refused>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(Ok(result)),
+            Err(TryRecvError::Disconnected) => Some(Err(Refused::Unreadable)),
+            Err(TryRecvError::Empty) => {
+                let left = PATIENCE.saturating_sub(self.since.elapsed());
+                if left.is_zero() {
+                    return Some(Err(Refused::TooSlow));
+                }
+                ctx.request_repaint_after(left);
+                None
+            }
+        }
+    }
+}
+
+/// What's shown of a picture, by whether it's inverted.
+type Key = (PictureId, bool);
+
+struct Shown {
+    texture: Option<TextureHandle>,
+    /// The size it was asked for at.
+    level: u32,
+    seen: Instant,
+}
+
+/// The files being read, and the pictures on the canvas.
+#[derive(Default)]
+pub struct Pictures {
+    waiting: Vec<PathBuf>,
+    reading: Option<(PathBuf, Job<Result<Read, Refused>>)>,
+    drawing: HashMap<Key, (u32, Job<Option<ColorImage>>)>,
+    shown: HashMap<Key, Shown>,
+}
+
+impl Pictures {
+    /// Reads these files, one after the other.
+    pub fn read(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        self.waiting.extend(files);
+    }
+
+    pub fn is_reading(&self) -> bool {
+        self.reading.is_some() || !self.waiting.is_empty()
+    }
+
+    /// The next file that's done.
+    pub fn poll(&mut self, ctx: &Context) -> Option<(PathBuf, Result<Read, Refused>)> {
+        if self.reading.is_none() && !self.waiting.is_empty() {
+            let path = self.waiting.remove(0);
+            let file = path.clone();
+            match Job::start(ctx, move |helper| read(&file, helper)) {
+                Ok(job) => self.reading = Some((path, job)),
+                Err(_) => return Some((path, Err(Refused::Unreadable))),
+            }
+        }
+        let done = self.reading.as_ref()?.1.poll(ctx)?;
+        let (path, _) = self.reading.take()?;
+        ctx.request_repaint();
+        Some((path, done.unwrap_or_else(Err)))
+    }
+
+    /// The picture, for a longest side of `px` pixels: as last drawn until it's ready at
+    /// that size, and `None` while it never was.
+    pub fn texture(
+        &mut self,
+        ctx: &Context,
+        (id, inverted): Key,
+        data: &Arc<[u8]>,
+        px: f64,
+    ) -> Option<TextureHandle> {
+        let key = (id, inverted);
+        let level = (px.min(f64::from(LARGEST)) as u32)
+            .next_power_of_two()
+            .clamp(SMALLEST, LARGEST);
+        if let Some(result) = self.drawing.get(&key).and_then(|(_, job)| job.poll(ctx)) {
+            let level = self.drawing.remove(&key).map_or(level, |(level, _)| level);
+            let image = result.ok().flatten();
+            if image.is_none() {
+                tracing::warn!("a picture couldn't be drawn");
+            }
+            let options = TextureOptions::LINEAR;
+            let texture = image.map(|i| ctx.load_texture(format!("picture {id}"), i, options));
+            let was = self.shown.remove(&key).and_then(|s| s.texture);
+            let shown = Shown {
+                texture: texture.or(was),
+                level,
+                seen: Instant::now(),
+            };
+            self.shown.insert(key, shown);
+        }
+        let is_enough = self.shown.get_mut(&key).is_some_and(|s| {
+            s.seen = Instant::now();
+            // Not made smaller at once: zooming goes back and forth.
+            s.level >= level && s.level <= level.saturating_mul(4)
+        });
+        if !is_enough && !self.drawing.contains_key(&key) && self.drawing.len() < AT_ONCE {
+            let data = Arc::clone(data);
+            if let Ok(job) = Job::start(ctx, move |helper| draw(&data, level, inverted, helper)) {
+                self.drawing.insert(key, (level, job));
+            }
+        }
+        self.shown.get(&key)?.texture.clone()
+    }
+
+    /// Lets go of what's no longer seen.
+    pub fn tidy(&mut self) {
+        self.shown.retain(|_, s| s.seen.elapsed() < KEEP);
+        self.drawing
+            .retain(|_, (_, job)| job.since.elapsed() < PATIENCE + KEEP);
+    }
+}
+
+/// Whether a file dropped on the canvas is to be read as a picture.
+pub fn is_drawing(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ophanim_core::file::EXTENSION))
+}
+
+/// Has a helper do `task` with `data`: its answer, and the bytes that came with it.
+fn ask(task: Task, data: &[u8], helper: &Helper) -> std::io::Result<(Answer, Vec<u8>)> {
+    let start = || -> std::io::Result<_> {
+        let mut running = helper.lock().unwrap_or_else(PoisonError::into_inner);
+        if running.is_over {
+            return Err(std::io::Error::other("given up"));
+        }
+        let mut child = Command::new(std::env::current_exe()?)
+            .arg(helper::ARGUMENT)
+            .arg(serde_json::to_string(&task)?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // Before it gets the picture, so that nothing is read without limits.
+        let limits = ophanim_win::helper::limit(&child, HELPER_MEMORY);
+        let pipes = child.stdin.take().zip(child.stdout.take());
+        running.child = Some(child);
+        Ok((
+            limits?,
+            pipes.ok_or_else(|| std::io::Error::other("no pipes"))?,
+        ))
+    };
+    let answer = start().and_then(|(_limits, (mut stdin, stdout))| {
+        stdin.write_all(data)?;
+        drop(stdin);
+        let mut stdout = BufReader::new(stdout.take(MAX_BYTES as u64 * 2));
+        let mut line = Vec::new();
+        stdout.read_until(b'\n', &mut line)?;
+        let answer = serde_json::from_slice(&line)?;
+        let mut rest = Vec::new();
+        stdout.read_to_end(&mut rest)?;
+        Ok((answer, rest))
+    });
+    end(helper);
+    answer
+}
+
+fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
+    let unreadable = |e: std::io::Error| {
+        tracing::warn!("reading a picture: {e}");
+        Refused::Unreadable
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let about = file.metadata().map_err(unreadable)?;
+    if !about.is_file() {
+        return Err(Refused::Unknown);
+    }
+    if about.len() > MAX_BYTES as u64 {
+        return Err(Refused::TooLarge);
+    }
+    let mut data = Vec::new();
+    // It may be growing.
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(unreadable)?;
+    if data.len() > MAX_BYTES {
+        return Err(Refused::TooLarge);
+    }
+    match ask(Task::Read, &data, helper).map_err(unreadable)? {
+        (Answer::Refused(why), _) => Err(why),
+        (Answer::Read(_), smaller) if smaller.len() > MAX_BYTES => Err(Refused::TooLarge),
+        (Answer::Read(about), smaller) => Ok(Read {
+            data: if smaller.is_empty() { data } else { smaller }.into(),
+            about,
+        }),
+        (Answer::Drawn(_), _) => Err(Refused::Unreadable),
+    }
+}
+
+fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<ColorImage> {
+    let largest = LARGEST as usize;
+    match ask(Task::Draw { level, inverted }, data, helper) {
+        Ok((Answer::Drawn([w, h]), pixels))
+            if (1..=largest).contains(&w)
+                && (1..=largest).contains(&h)
+                && pixels.len() == w * h * 4 =>
+        {
+            Some(ColorImage::from_rgba_premultiplied([w, h], &pixels))
+        }
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!("drawing a picture: {e}");
+            None
+        }
+    }
+}

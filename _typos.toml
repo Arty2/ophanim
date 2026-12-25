@@ -1,0 +1,10 @@
+# Spelling (https://github.com/crate-ci/typos). Any English spelling.
+[default]
+locale = "en"
+
+[files]
+extend-exclude = ["vendor/", "LICENSE", "assets/icons/", "*.svg"]
+
+[default.extend-words]
+# Column names of the numbered squares (canvas.rs).
+BA = "BA"
