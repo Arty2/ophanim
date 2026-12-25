@@ -1,0 +1,54 @@
+# cargo-deny configuration. Run: cargo deny check advisories bans licenses
+#
+# Ophanim makes no network requests, so no HTTP or TLS crate may enter the dependency tree.
+
+[graph]
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+
+[advisories]
+# RustSec advisories (what cargo-audit checks): vulnerabilities fail the build. Unmaintained
+# crates only count among our direct dependencies; deeper ones we can't swap out.
+unmaintained = "workspace"
+yanked = "warn"
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { name = "reqwest" },
+    { name = "hyper" },
+    { name = "ureq" },
+    { name = "curl" },
+    { name = "isahc" },
+    { name = "attohttpc" },
+    { name = "surf" },
+    { name = "minreq" },
+    { name = "h2" },
+    { name = "rustls" },
+    { name = "native-tls" },
+    { name = "openssl" },
+    { name = "tungstenite" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+# Ophanim's own crates (GPL-3.0-only) aren't published; the list below is for
+# dependencies, which must be GPL-3.0 compatible.
+private = { ignore = true }
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "OFL-1.1",
+    # egui's built-in fallback fonts
+    "Ubuntu-font-1.0",
+    "MPL-2.0",
+    "Unlicense",
+    "0BSD",
+    # The Boost licence (clipboard-win, error-code: Windows' clipboard for copy and paste),
+    # GPL-compatible per the FSF.
+    "BSL-1.0",
+]

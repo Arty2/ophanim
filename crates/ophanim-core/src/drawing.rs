@@ -1,0 +1,221 @@
+//! A drawing: the objects on the canvas, back to front.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::geom::{Bounds, Pt, polyline_distance};
+use crate::symbol::Symbol;
+
+/// A color, red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgb(pub [u8; 3]);
+
+impl Rgb {
+    pub const WHITE: Self = Self([255; 3]);
+}
+
+/// How an object's outline is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Style {
+    pub color: Rgb,
+    /// Line width, millimetres.
+    pub width: f64,
+}
+
+/// What an object is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// A freehand line through its points. One point is a dot.
+    Stroke { points: Vec<Pt> },
+    /// A straight line.
+    Line { a: Pt, b: Pt },
+    /// An upright rectangle between two opposite corners.
+    Rect { a: Pt, b: Pt },
+    /// A person or a table, filling the rectangle between two opposite corners.
+    Symbol { symbol: Symbol, a: Pt, b: Pt },
+}
+
+/// Names an object within its drawing. Never used again once its object is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ObjectId(pub u64);
+
+/// One thing on the canvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Object {
+    pub id: ObjectId,
+    pub style: Style,
+    pub shape: Shape,
+}
+
+impl Shape {
+    /// The outline as straight pieces.
+    pub fn outline(&self) -> Vec<Pt> {
+        match self {
+            Shape::Stroke { points } => points.clone(),
+            Shape::Line { a, b } => vec![*a, *b],
+            Shape::Rect { a, b } => {
+                let [p, q, r, s] = Bounds::of(*a, *b).corners();
+                vec![p, q, r, s, p]
+            }
+            Shape::Symbol { symbol, a, b } => symbol.outline(Bounds::of(*a, *b)),
+        }
+    }
+
+    /// The rectangle around it, without its line's width.
+    pub fn bounds(&self) -> Bounds {
+        match self {
+            Shape::Stroke { points } => Bounds::around(points.iter().copied())
+                .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
+            Shape::Line { a, b } | Shape::Rect { a, b } | Shape::Symbol { a, b, .. } => {
+                Bounds::of(*a, *b)
+            }
+        }
+    }
+
+    /// The same shape with every point moved by `f`.
+    pub fn map(&self, f: impl Fn(Pt) -> Pt) -> Self {
+        match self {
+            Shape::Stroke { points } => Shape::Stroke {
+                points: points.iter().map(|p| f(*p)).collect(),
+            },
+            Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
+            Shape::Rect { a, b } => Shape::Rect { a: f(*a), b: f(*b) },
+            Shape::Symbol { symbol, a, b } => Shape::Symbol {
+                symbol: *symbol,
+                a: f(*a),
+                b: f(*b),
+            },
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Shape::Stroke { points } => !points.is_empty() && points.iter().all(|p| p.is_finite()),
+            Shape::Line { a, b } | Shape::Rect { a, b } | Shape::Symbol { a, b, .. } => {
+                a.is_finite() && b.is_finite()
+            }
+        }
+    }
+}
+
+impl Object {
+    /// Whether `p` is on the outline, give or take `slack`.
+    pub fn hit(&self, p: Pt, slack: f64) -> bool {
+        polyline_distance(p, &self.shape.outline()) <= slack + self.style.width / 2.0
+    }
+}
+
+/// The objects, back to front.
+///
+/// Objects are shared, so keeping a copy of a drawing for undo is cheap.
+#[derive(Debug, Clone, Default)]
+pub struct Drawing {
+    objects: Vec<Arc<Object>>,
+    next_id: u64,
+}
+
+/// Compares the objects. Those shared by both aren't looked into, so comparing a drawing
+/// with a recent copy of itself is quick enough for every frame.
+impl PartialEq for Drawing {
+    fn eq(&self, other: &Self) -> bool {
+        self.objects.len() == other.objects.len()
+            && self
+                .objects
+                .iter()
+                .zip(&other.objects)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+    }
+}
+
+impl Drawing {
+    /// A drawing of objects from a file. `None` if two share an id, or a number in one
+    /// makes no sense (no points, a negative width).
+    pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
+        let mut seen = std::collections::HashSet::with_capacity(objects.len());
+        let good =
+            |o: &Object| o.shape.is_valid() && o.style.width.is_finite() && o.style.width > 0.0;
+        if !objects.iter().all(|o| good(o) && seen.insert(o.id)) {
+            return None;
+        }
+        let last = objects.iter().map(|o| o.id.0).max();
+        Some(Self {
+            next_id: last.map_or(Some(0), |n| n.checked_add(1))?,
+            objects: objects.into_iter().map(Arc::new).collect(),
+        })
+    }
+
+    pub fn objects(&self) -> &[Arc<Object>] {
+        &self.objects
+    }
+
+    pub fn get(&self, id: ObjectId) -> Option<&Object> {
+        self.objects.iter().find(|o| o.id == id).map(|o| &**o)
+    }
+
+    /// Puts a new object in front of the others.
+    pub fn add(&mut self, style: Style, shape: Shape) -> ObjectId {
+        let id = self.new_id();
+        self.objects.push(Arc::new(Object { id, style, shape }));
+        id
+    }
+
+    pub fn remove(&mut self, ids: &[ObjectId]) {
+        self.objects.retain(|o| !ids.contains(&o.id));
+    }
+
+    /// Changes an object's shape, if it's there.
+    pub fn set_shape(&mut self, id: ObjectId, shape: Shape) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
+            Arc::make_mut(o).shape = shape;
+        }
+    }
+
+    /// Changes an object's style, if it's there.
+    pub fn set_style(&mut self, id: ObjectId, style: Style) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
+            Arc::make_mut(o).style = style;
+        }
+    }
+
+    /// Replaces each object by the shapes `f` gives for it, in the same place in the
+    /// order; `None` leaves it as it is.
+    pub fn replace_with(&mut self, mut f: impl FnMut(&Object) -> Option<Vec<Shape>>) {
+        let old = std::mem::take(&mut self.objects);
+        for o in old {
+            match f(&o) {
+                None => self.objects.push(o),
+                Some(shapes) => {
+                    for shape in shapes {
+                        self.add(o.style, shape);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The frontmost object with its outline at `p`, give or take `slack`.
+    pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
+        self.objects
+            .iter()
+            .rev()
+            .find(|o| o.hit(p, slack))
+            .map(|o| o.id)
+    }
+
+    /// The rectangle around these objects; `None` if none of them is there.
+    pub fn bounds_of(&self, ids: &[ObjectId]) -> Option<Bounds> {
+        self.objects
+            .iter()
+            .filter(|o| ids.contains(&o.id))
+            .map(|o| o.shape.bounds())
+            .reduce(Bounds::union)
+    }
+
+    fn new_id(&mut self) -> ObjectId {
+        let id = ObjectId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+}

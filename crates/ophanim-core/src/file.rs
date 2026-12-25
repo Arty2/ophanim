@@ -1,0 +1,160 @@
+//! Drawing files: JSON, `.ophanim`, in millimetres.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+
+use crate::drawing::{Drawing, Object};
+
+/// The file format's version. Raise it when an older Ophanim would misread the file.
+const SCHEMA_VERSION: u32 = 1;
+
+/// The file name extension, without the dot.
+pub const EXTENSION: &str = "ophanim";
+
+/// Why a drawing couldn't be opened.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error("reading the file: {0}")]
+    Read(#[from] io::Error),
+    #[error("not a drawing: {0}")]
+    Format(#[from] serde_json::Error),
+    #[error("made by a newer version (format {0})")]
+    Newer(u32),
+    #[error("an object repeats an id or has impossible numbers")]
+    Invalid,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    schema_version: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Contents<T> {
+    schema_version: u32,
+    objects: Vec<T>,
+}
+
+/// The drawing as a file's text.
+///
+/// # Errors
+/// If it can't be written as JSON.
+pub fn to_json(drawing: &Drawing) -> serde_json::Result<String> {
+    serde_json::to_string(&Contents {
+        schema_version: SCHEMA_VERSION,
+        objects: drawing.objects().iter().map(|o| &**o).collect(),
+    })
+}
+
+/// Reads a file's text.
+///
+/// # Errors
+/// If it isn't a drawing this version understands.
+pub fn from_json(text: &str) -> Result<Drawing, OpenError> {
+    // The version first: a newer file's objects may not parse, and that's the better reason.
+    let Header { schema_version } = serde_json::from_str(text)?;
+    if schema_version > SCHEMA_VERSION {
+        return Err(OpenError::Newer(schema_version));
+    }
+    let c: Contents<Object> = serde_json::from_str(text)?;
+    Drawing::from_objects(c.objects).ok_or(OpenError::Invalid)
+}
+
+/// Saves a drawing. A crash part-way leaves the file that was there.
+///
+/// # Errors
+/// If the file can't be written.
+pub fn save(drawing: &Drawing, path: &Path) -> io::Result<()> {
+    write_atomic(path, to_json(drawing)?.as_bytes())
+}
+
+/// Opens a drawing.
+///
+/// # Errors
+/// If the file can't be read or isn't a drawing.
+pub fn open(path: &Path) -> Result<Drawing, OpenError> {
+    from_json(&fs::read_to_string(path)?)
+}
+
+/// Writes through a temporary file and a rename, so a crash never leaves half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let written = fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    // `rename` replaces an existing file on Windows too.
+    written
+        .and_then(|()| fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::{Rgb, Shape, Style};
+    use crate::geom::pt;
+    use crate::symbol::Symbol;
+
+    fn sample() -> Drawing {
+        let mut d = Drawing::default();
+        let style = Style {
+            color: Rgb([1, 2, 3]),
+            width: 0.1,
+        };
+        let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
+        d.add(
+            style,
+            Shape::Stroke {
+                points: vec![a, b, a],
+            },
+        );
+        d.add(style, Shape::Line { a, b });
+        d.add(style, Shape::Rect { a, b });
+        d.add(
+            style,
+            Shape::Symbol {
+                symbol: Symbol::Person,
+                a,
+                b,
+            },
+        );
+        d
+    }
+
+    #[test]
+    fn a_saved_drawing_opens_the_same() {
+        let dir = std::env::temp_dir().join(format!("ophanim-file-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.ophanim");
+        // Twice: the second save replaces a file.
+        save(&Drawing::default(), &path).unwrap();
+        save(&sample(), &path).unwrap();
+        assert_eq!(open(&path).unwrap(), sample());
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "temporary file left"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_what_it_would_misread() {
+        let newer = r#"{"schema_version": 99, "objects": [{"hologram": 1}]}"#;
+        assert!(matches!(from_json(newer), Err(OpenError::Newer(99))));
+        assert!(matches!(from_json("{}"), Err(OpenError::Format(_))));
+        let text = to_json(&sample()).unwrap();
+        let repeated = text.replace("\"id\":1", "\"id\":0");
+        assert!(matches!(from_json(&repeated), Err(OpenError::Invalid)));
+        let no_points = r#"{"schema_version":1,"objects":[{"id":0,"style":{"color":[0,0,0],"width":1.0},"shape":{"stroke":{"points":[]}}}]}"#;
+        assert!(matches!(from_json(no_points), Err(OpenError::Invalid)));
+    }
+}

@@ -1,0 +1,284 @@
+//! The canvas: hands the pointer to the board, and paints the drawing.
+//!
+//! The view works in display pixels, egui in points; [`Map`] goes between them.
+
+use egui::{Color32, CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
+use ophanim_core::board::{Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
+use ophanim_core::drawing::{self, Style};
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::units::metric;
+use ophanim_core::view::{View, grid_step};
+
+use crate::app::App;
+use crate::theme;
+
+/// Zoom per point scrolled: a wheel's notch is about a tenth.
+const ZOOM_PER_POINT: f32 = 0.002;
+/// Lines thinner than this look broken on a projector, points.
+const THINNEST: f32 = 1.0;
+const HANDLE: f32 = 8.0;
+/// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
+/// would make it look wider than its line.
+const CAP_INSET: f32 = 0.35;
+
+/// Between the drawing and the window.
+struct Map {
+    view: View,
+    /// The canvas's bottom-left corner: where the floor starts.
+    corner: Pos2,
+    /// Pixels per point.
+    ppp: f64,
+}
+
+impl Map {
+    fn screen(&self, p: Pos2) -> Pt {
+        let v = p - self.corner;
+        pt(f64::from(v.x) * self.ppp, f64::from(v.y) * self.ppp)
+    }
+
+    fn world(&self, p: Pos2) -> Pt {
+        self.view.to_world(self.screen(p))
+    }
+
+    fn pos(&self, world: Pt) -> Pos2 {
+        let s = self.view.to_screen(world) * (1.0 / self.ppp);
+        self.corner + egui::vec2(s.x as f32, s.y as f32)
+    }
+
+    fn length(&self, mm: f64) -> f32 {
+        (mm * self.view.px_per_mm() / self.ppp) as f32
+    }
+
+    fn rect(&self, b: Bounds) -> Rect {
+        Rect::from_min_max(self.pos(b.min), self.pos(b.max))
+    }
+}
+
+pub fn show(app: &mut App, ui: &mut Ui) {
+    let rect = ui.max_rect();
+    let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+    let mut map = Map {
+        view: app.view,
+        corner: rect.left_bottom(),
+        ppp: f64::from(ui.pixels_per_point()),
+    };
+    navigate(app, ui, &resp, &mut map);
+    let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
+    draw(app, ui, &resp, &mut map, pan_key);
+
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, theme::CANVAS);
+    if app.board.grid {
+        grid(&painter, rect, &map);
+    }
+    floor(&painter, rect, &map);
+    for o in app.board.drawing().objects() {
+        object(&painter, &map, &o.shape, o.style);
+    }
+    if let Some(shape) = app.board.preview() {
+        object(&painter, &map, &shape, app.board.style);
+    }
+    selection(app, &painter, &map);
+    let thin = Stroke::new(1.0, theme::ACCENT);
+    for g in app.board.guides() {
+        painter.line_segment([map.pos(g.from), map.pos(g.to)], thin);
+    }
+    let Some(pointer) = resp.hover_pos().or_else(|| {
+        app.board
+            .is_dragging()
+            .then(|| ui.ctx().pointer_latest_pos())
+            .flatten()
+    }) else {
+        return;
+    };
+    size_label(app, &painter, pointer);
+    let cursor = match app.board.tool() {
+        _ if app.board.is_panning() => CursorIcon::Grabbing,
+        _ if pan_key => CursorIcon::Grab,
+        tool if tool == Tool::Eraser || app.board.is_erasing() => {
+            let radius = (ERASER_PX / map.ppp) as f32;
+            painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
+            CursorIcon::None
+        }
+        Tool::Select => CursorIcon::Default,
+        _ => CursorIcon::Crosshair,
+    };
+    ui.ctx().set_cursor_icon(cursor);
+}
+
+/// The wheel zooms at the pointer; Space and the left button pans.
+fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map) {
+    if let Some(p) = resp.hover_pos() {
+        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+        let factor = f64::from((scroll * ZOOM_PER_POINT).exp() * pinch);
+        if factor != 1.0 {
+            app.view.zoom_at(map.screen(p), factor);
+        }
+    }
+    let panning = resp.dragged_by(PointerButton::Primary)
+        && !app.board.is_dragging()
+        && ui.input(|i| i.key_down(egui::Key::Space));
+    if panning {
+        let d = resp.drag_delta();
+        app.view
+            .pan(pt(f64::from(d.x) * map.ppp, f64::from(d.y) * map.ppp));
+    }
+    map.view = app.view;
+}
+
+/// Every pointer event, in order: a frame can hold several, and a quick curve drawn from
+/// only the last of each would have corners.
+fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, pan_key: bool) {
+    let events = ui.input(|i| {
+        i.events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::PointerMoved(_) | Event::PointerButton { .. } | Event::PointerGone
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    });
+    let modifiers = ui.input(|i| i.modifiers);
+    let at = |map: &Map, p: Pos2| Pointer {
+        at: map.world(p),
+        px_per_mm: map.view.px_per_mm(),
+        constrain: modifiers.shift,
+        add: modifiers.command,
+    };
+    let mut last = app.pointer;
+    for e in events {
+        match e {
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                ..
+            } => {
+                let button = match button {
+                    PointerButton::Primary => Button::Draw,
+                    PointerButton::Secondary => Button::Erase,
+                    PointerButton::Middle => Button::Drag,
+                    _ => continue,
+                };
+                // Letting go counts anywhere, pressing only on the canvas.
+                if !pressed || (resp.contains_pointer() && !pan_key) {
+                    app.board.button(button, pressed, at(map, pos));
+                }
+                last = Some(pos);
+            }
+            Event::PointerMoved(pos) => {
+                if app.board.is_panning()
+                    && let Some(last) = last
+                {
+                    app.view.pan(map.screen(pos) - map.screen(last));
+                    map.view = app.view;
+                }
+                app.board.moved(at(map, pos));
+                last = Some(pos);
+            }
+            _ => {}
+        }
+    }
+    app.pointer = last;
+}
+
+/// The floor's line, where the view was moved so that it isn't the bottom edge.
+fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
+    let y = map.pos(Pt::default()).y;
+    if y < rect.max.y - 1.0 {
+        painter.hline(rect.x_range(), y, Stroke::new(1.0, theme::LINE));
+    }
+}
+
+fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
+    let step = grid_step(map.view.px_per_mm(), GRID_MIN_PX);
+    let (from, to) = (map.world(rect.min), map.world(rect.max));
+    let along = |a: f64, b: f64| (a / step).ceil() as i64..=(b / step).floor() as i64;
+    let side = (1.0 / map.ppp) as f32;
+    // One mesh: a big projection has thousands of dots.
+    let mut mesh = egui::Mesh::default();
+    for y in along(from.y, to.y) {
+        for x in along(from.x, to.x) {
+            let p = map.pos(pt(x as f64 * step, y as f64 * step));
+            // Every tenth stands out.
+            let r = if x % 10 == 0 && y % 10 == 0 { 1.5 } else { 1.0 };
+            let dot = Rect::from_center_size(p, egui::Vec2::splat(2.0 * r * side));
+            mesh.add_colored_rect(dot, theme::GRID_DOT);
+        }
+    }
+    painter.add(mesh);
+}
+
+fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Style) {
+    let width = map.length(style.width).max(THINNEST);
+    if !painter
+        .clip_rect()
+        .intersects(map.rect(shape.bounds()).expand(width))
+    {
+        return;
+    }
+    let [r, g, b] = style.color.0;
+    let color = Color32::from_rgb(r, g, b);
+    let stroke = Stroke::new(width, color);
+    let mut points: Vec<Pos2> = shape.outline().into_iter().map(|p| map.pos(p)).collect();
+    if matches!(
+        shape,
+        drawing::Shape::Rect { .. } | drawing::Shape::Symbol { .. }
+    ) {
+        points.pop();
+        painter.add(Shape::closed_line(points, stroke));
+        return;
+    }
+    // Round ends, which also make a single point a dot.
+    for end in [points.first(), points.last()].into_iter().flatten() {
+        painter.circle_filled(*end, width / 2.0 - CAP_INSET, color);
+    }
+    painter.add(Shape::line(points, stroke));
+}
+
+fn selection(app: &App, painter: &egui::Painter, map: &Map) {
+    let thin = Stroke::new(1.0, theme::ACCENT);
+    let outline = |b: Bounds| {
+        painter.rect_stroke(map.rect(b), 0.0, thin, egui::StrokeKind::Middle);
+    };
+    if let Some(b) = app.board.marquee() {
+        outline(b);
+    }
+    let Some(b) = app.board.selection_bounds() else {
+        return;
+    };
+    outline(b);
+    for c in b.corners() {
+        let handle = Rect::from_center_size(map.pos(c), egui::Vec2::splat(HANDLE));
+        painter.rect(handle, 0.0, theme::CANVAS, thin, egui::StrokeKind::Middle);
+    }
+}
+
+/// The size of what's being drawn or scaled, beside the pointer.
+fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
+    if !app.board.is_dragging() {
+        return;
+    }
+    let text = match app.board.preview() {
+        Some(drawing::Shape::Line { a, b }) => metric(a.dist(b)),
+        Some(drawing::Shape::Stroke { .. }) => return,
+        Some(s) => size(s.bounds()),
+        None => match app.board.selection_bounds() {
+            Some(b) if app.board.marquee().is_none() => size(b),
+            _ => return,
+        },
+    };
+    let font = egui::FontId::proportional(16.0);
+    let galley = painter.layout_no_wrap(text, font, theme::TEXT);
+    let at = pointer + egui::vec2(16.0, -16.0 - galley.size().y);
+    let back = Rect::from_min_size(at, galley.size()).expand(4.0);
+    painter.rect_filled(back, theme::RADIUS, theme::PANEL);
+    painter.galley(at, galley, theme::TEXT);
+}
+
+fn size(b: Bounds) -> String {
+    format!("{} × {}", metric(b.width()), metric(b.height()))
+}

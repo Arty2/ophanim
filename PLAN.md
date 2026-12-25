@@ -4,14 +4,14 @@ Ophanim draws at real size on a projected wall or floor. You draw with a Wii Rem
 mouse, calibrate once with a tape measure, and then a 2.4 m line is 2.4 m on the wall. It's
 for prototyping and comparing real sizes: furniture, openings, signs, artwork, rooms.
 
-Status: plan only, nothing is built. Figures marked † are from memory or community notes and
+Status: M0a and M1 are built ([`docs/status.md`](docs/status.md)). Figures marked † are from memory or community notes and
 are checked in M0.
 
 ## 1. What the MVP does
 
 | Area | In the MVP |
 |---|---|
-| Draw | Freehand pen, line, rectangle, ellipse. White on black by default; color picker, recent colors, line width in mm |
+| Draw | Freehand pen, line, rectangle; a person and a table at real size. White on black by default; three colors and a picker, line width in mm |
 | Erase | Rubs out parts of pen strokes and lines; removes other objects whole |
 | Edit | Select, move, scale, rotate, type an exact size, duplicate, delete, undo and redo |
 | Pictures | PNG, JPEG, WebP, BMP and SVG: drop or choose, then scale by corner, by typed size, or by naming a known length in the picture |
@@ -21,9 +21,9 @@ are checked in M0.
 | View | Vertical (wall) or Plan (floor); full screen; hide all controls |
 | Tray | Reusable shapes and the user's own pictures; save a selection to the tray |
 | Files | Save, open, autosave; export SVG (in mm) and PNG |
-| Input | Mouse always; Wii Remote or Remote Plus held in the hand, or fixed and watching an IR pen |
+| Input | Mouse always; Wii Remote or Remote Plus held in the hand |
 
-**Not in the MVP:** correcting a skewed projection, gyro tracking (MotionPlus), several
+**Not in the MVP:** correcting a skewed projection, gyro tracking (MotionPlus), an infrared pen, several
 remotes, joining projectors, layers, text, editing an imported SVG's paths, DXF/PDF,
 controls on a second display.
 
@@ -40,14 +40,21 @@ The remote has no idea where it is. Its front camera reports up to four infrared
 | Limit | The camera must keep seeing the bar, even when aiming at the far corner | Your body can block the pen |
 | Moving about | Calibration holds only near where you stood | Calibration holds until the remote or projector moves |
 
-For a 4 × 2.5 m wall and a bar in the middle, the hand-held remote must be about **7 m** away
-to reach the sides. With the bar at the top edge, reaching the bottom takes about **12 m**. The
-fixed remote also needs about 7 m, but the person drawing doesn't.
+**Decision (2026-12-25):** the hand-held remote comes first, used from a distance. The fixed mode
+shares its path (camera point → four-corner calibration → display pixel) and follows if wanted.
 
-**Decision:** build both. They share one path (camera point → four-corner calibration → display
-pixel), so the second mode adds little. Expect the pen to suit big walls and floors, and
-the hand-held remote to suit smaller projections, or picking and moving things from afar.
-M0 tests this before the rest of the remote work is built.
+### The largest projection: 11.13 × 3.50 m, 3782 × 1200 pixels
+
+- **Distance.** To reach both sides with one sensor bar in the middle, stand about **19 m** back. From
+  there the camera also sees about 3.9 m up and down, so the bar can sit just above or below the picture.
+- **The bar is the doubt.** Made for living rooms†, its lights may be too dim at 19 m, and 20 cm apart they are only
+  some 19 camera steps apart. Two stronger infrared lights 1 to 2 m apart are the likely answer.
+- **Precision.** One camera step is about 11 mm on the wall from 19 m, and a 0.1° tremble moves
+  the pointer 33 mm. Smoothing and snapping matter more than they would close by; freehand will be loose.
+- **Standing closer** needs the Remote Plus's gyro to carry on where the camera loses the bar. It's the
+  first thing after the MVP, and moves into it if M0b shows 19 m doesn't work.
+- **Pixels** are 2.94 mm across and 2.92 mm down, so the two directions are calibrated separately.
+- 3782 × 1200 looks like two joined projectors. If Windows shows them as two displays, full screen must span both (M2).
 
 ### Connecting on Windows
 
@@ -55,7 +62,7 @@ M0 tests this before the rest of the remote work is built.
   button that pairs from inside the app; M0 finds out if it works on Windows 11.
 - Remote Plus models named `RVL-CNT-01-TR` can switch off when written to, depending on the
   call used and whether they were paired with 1 + 2 or the red Sync button. Use `WriteFile`, pair with Sync.
-- **Fallback:** a Mayflash DolphinBar, a USB sensor bar that presents remotes as USB devices
+- **Later:** a Mayflash DolphinBar, a USB sensor bar that presents remotes as USB devices
   and needs no pairing†.
 
 ## 3. Two calibrations
@@ -78,7 +85,7 @@ both diagonals, and type them in.
 `pixels per mm × scale`. At 1:1 a 900 mm door is 900 mm on the wall; at 1:10 it's 90 mm. Measurements
 always read 900 mm. The current scale stays visible, with a clear "Not calibrated" until it is.
 
-One pixel is about 2 mm on a 4 m wide Full HD projection, which limits how exact anything can look.
+One pixel is about 3 mm on the largest projection, which limits how exact anything can look.
 
 ## 4. Vertical and Plan
 
@@ -86,9 +93,9 @@ One setting per drawing. It changes what's around the drawing, not the objects:
 
 | | Vertical | Plan |
 |---|---|---|
-| Origin | A floor line you can place; heights read from it | A corner or any point |
+| Origin | The bottom of the window is the floor; heights read from it | A corner or any point |
 | Turning | None | Turn the view in 90° steps, as people stand around it |
-| Tray | People, doors, windows, chairs from the front | Doors with swing, tables, beds, cars from above |
+| Tray | More people, doors, windows, chairs from the front | Doors with swing, tables, beds, cars from above |
 
 ## 5. Stack
 
@@ -119,13 +126,14 @@ but this lets development sessions run the app and take screenshots.
 
 - `ophanim-core`: pure Rust, no `unsafe`. Drawing, undo, geometry, snapping, measuring, calibration, smoothing,
   Wii Remote messages, SVG export, files.
-- `ophanim-win`: all Windows calls and `unsafe`. Finding, pairing, reading and writing the remote.
+- `ophanim-win` (from M0b): all Windows calls and `unsafe`. Finding, pairing, reading and writing the remote.
 - `ophanim-app`: the UI. Never waits on the remote; a thread sends it events.
 
 ## 6. How it works
 
-**Drawing.** A list of objects (stroke, line, rectangle, ellipse, picture, measurement), each with an id,
-style and position, in `f64` mm. Every edit is a command that can be undone.
+**Drawing.** A list of objects (stroke, line, rectangle, person or table, picture, measurement), each with an id,
+style and position, in `f64` mm. Undo keeps
+whole drawings, which share their unchanged objects, so each step costs little.
 
 **Input.** Mouse and remote both become the same pointer events (position in display pixels, buttons, source).
 
@@ -140,8 +148,16 @@ mouse ────────────────────────�
   buttons are large enough to hit from afar.
 - Raw remote messages can be recorded and replayed, so tests don't need the hardware.
 
-**Starting button layout** (hand-held): B uses the tool, A selects and moves, hold ↓ to erase, ← → change tool, ↑ opens the tray,
-− + change line width, 1 undo, 2 redo, Home shows or hides controls.
+**Buttons** (the owner's choice, 2026-12-25):
+
+| | Remote | Mouse |
+|---|---|---|
+| Use the tool, press the toolbar | A | Left |
+| Erase | B | Right |
+| Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
+
+The rest of the remote, to try in M3: ← → change tool, ↑ opens the tray, − + change line width, 1 undo, 2 redo, Home shows or hides controls.
+A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
 **Area.** A free shape closes when its ends meet. If its outline crosses itself, Ophanim says so rather
 than show a wrong area.
@@ -162,11 +178,11 @@ Each ends in something to try. M0b can run beside M1 and M2, which need only a m
 | | Build | Done when |
 |---|---|---|
 | **M0a Skeleton** | Workspace, CI, lints, `AGENTS.md`, black window | Checks pass; the window opens on Windows and Linux |
-| **M0b Remote test** | Small command-line tool: connect, show buttons and dots, record | Your remote connects twice in a row; steadiness and reach are measured in both modes; one is picked as default |
+| **M0b Remote test** | Small command-line tool: connect, show buttons and dots, record | Your remote connects twice in a row; steadiness and reach are measured in both modes; the sensor bar is tried from 19 m |
 | **M1 Draw** | Pen, shapes, erase, select, color, undo, grid, snapping, full screen, save and open | A sketch survives closing and reopening |
-| **M2 Real size** | Size calibration, scales, measurements and areas, Vertical and Plan | A 1 m line is within 5 mm of a tape on a squared-up projection |
-| **M3 Remote** | Connect screen, pointer calibration, both modes, smoothing, buttons, large toolbar | A whole sketch is drawn, erased and undone without the mouse |
-| **M4 Pictures and tray** | Import, scaling by known length, tray with starter shapes | A photo of a chair stands at its true height |
+| **M2 Real size** | Size calibration, scales, typed sizes, measurements and areas, Vertical and Plan, settings file, full screen across displays | A 1 m line is within 5 mm of a tape on a squared-up projection |
+| **M3 Remote** | Connect screen, pointer calibration, hand-held mode, smoothing, buttons, large toolbar | A whole sketch is drawn, erased and undone without the mouse |
+| **M4 Pictures and tray** | Import, scaling by known length, rotating, tray with starter shapes | A photo of a chair stands at its true height |
 | **M5 Export and polish** | SVG, PNG, autosave, first-run guide, zip release | The SVG opens at the right size in Inkscape |
 
 If time is short, M0a, M1 and M2 already make a useful mouse-only tool.
@@ -176,18 +192,22 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 
 ## 8. After the MVP
 
-1. Correct a skewed projection in software, from the four measured corners.
-2. A clean canvas on the projector, with controls on the laptop.
-3. MotionPlus gyro, to keep pointing when the sensor bar is out of view.
-4. Two fixed remotes, so one still sees the pen when you block the other.
-5. Text, layers, DXF.
+1. Gyro (MotionPlus), to keep pointing when the sensor bar is out of view.
+2. DolphinBar, for connecting without Bluetooth pairing.
+3. Correct a skewed projection in software, from the four measured corners.
+4. A clean canvas on the projector, with controls on the laptop.
+5. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
+6. Text, layers, DXF.
 
-## 9. Open questions
+## 9. Answered and open
 
-1. Mainly in the hand from a distance, or drawing at the wall with an IR pen?
-2. Which remote (is `RVL-CNT-01-TR` on its label?), and is there a sensor bar or DolphinBar?
-3. Typical projection size, and how far back can you stand?
-4. Is Windows 11 only right, as with Seraphim?
+Answered by the owner on 2026-12-25: drawing is from a distance, with the remote in the hand; there's a sensor bar;
+the largest projection is 11.13 × 3.50 m, and one can stand as far back as needed; Windows 11 only is fine.
+
+Open:
+
+1. Is the remote an `RVL-CNT-01-TR` (on its label)?
+2. Does Windows show the 3782 × 1200 projection as one display or two?
 
 ## Sources
 
