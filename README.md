@@ -9,7 +9,7 @@ export come next; see the [plan](PLAN.md) and [what works now](docs/status.md).
 
 | | |
 |---|---|
-| Tools | Select **V**, pen **P**, line **L**, rectangle **R**, person **F**, table **T**, eraser **E** |
+| Tools | Select **V**, pen **P**, line **L**, rectangle **R**, person **F**, person at a desk **D**, eraser **E** |
 | Mouse | Left draws, right erases, middle (or left and right together) drags an object, or the view where there's none |
 | Keep it regular | Hold **Shift**: 15° steps, squares, proportions |
 | Move around | Wheel to zoom, **Space** and drag to pan, **Ctrl+0** to reset |

@@ -79,7 +79,7 @@ fn buttons(app: &mut App, ui: &mut Ui, commands: &mut Vec<Command>) {
             Tool::Line => (Icon::HorizontalLineSolid, "tool-line"),
             Tool::Rect => (Icon::SquareOutline, "tool-rect"),
             Tool::Symbol(Symbol::Person) => (Icon::Person, "tool-person"),
-            Tool::Symbol(Symbol::Table) => (Icon::Table, "tool-table"),
+            Tool::Symbol(Symbol::Desk) => (Icon::Desk, "tool-desk"),
             Tool::Eraser => (Icon::Erase, "tool-eraser"),
         };
         if button(app, ui, icon, text, app.board.tool() == tool, true).clicked() {

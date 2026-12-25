@@ -60,7 +60,7 @@ pub enum Tool {
     Pen,
     Line,
     Rect,
-    /// Stands a person or a table on the floor, at its real size.
+    /// Stands a person, or one at a desk, on the floor, at its real size.
     Symbol(Symbol),
     Eraser,
 }
@@ -73,7 +73,7 @@ impl Tool {
         Self::Line,
         Self::Rect,
         Self::Symbol(Symbol::Person),
-        Self::Symbol(Symbol::Table),
+        Self::Symbol(Symbol::Desk),
         Self::Eraser,
     ];
 }

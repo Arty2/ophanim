@@ -33,7 +33,7 @@ pub enum Shape {
     Line { a: Pt, b: Pt },
     /// An upright rectangle between two opposite corners.
     Rect { a: Pt, b: Pt },
-    /// A person or a table, filling the rectangle between two opposite corners.
+    /// A person, standing or at a desk, filling the rectangle between two opposite corners.
     Symbol { symbol: Symbol, a: Pt, b: Pt },
 }
 
@@ -50,17 +50,25 @@ pub struct Object {
 }
 
 impl Shape {
-    /// The outline as straight pieces.
-    pub fn outline(&self) -> Vec<Pt> {
+    /// What's drawn, as lines through points. A closed one ends where it starts.
+    pub fn lines(&self) -> Vec<Vec<Pt>> {
         match self {
-            Shape::Stroke { points } => points.clone(),
-            Shape::Line { a, b } => vec![*a, *b],
+            Shape::Stroke { points } => vec![points.clone()],
+            Shape::Line { a, b } => vec![vec![*a, *b]],
             Shape::Rect { a, b } => {
                 let [p, q, r, s] = Bounds::of(*a, *b).corners();
-                vec![p, q, r, s, p]
+                vec![vec![p, q, r, s, p]]
             }
-            Shape::Symbol { symbol, a, b } => symbol.outline(Bounds::of(*a, *b)),
+            Shape::Symbol { symbol, a, b } => symbol.lines(Bounds::of(*a, *b)),
         }
+    }
+
+    /// Distance from `p` to the nearest line.
+    pub fn distance(&self, p: Pt) -> f64 {
+        self.lines()
+            .iter()
+            .map(|l| polyline_distance(p, l))
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The rectangle around it, without its line's width.
@@ -103,7 +111,7 @@ impl Shape {
 impl Object {
     /// Whether `p` is on the outline, give or take `slack`.
     pub fn hit(&self, p: Pt, slack: f64) -> bool {
-        polyline_distance(p, &self.shape.outline()) <= slack + self.style.width / 2.0
+        self.shape.distance(p) <= slack + self.style.width / 2.0
     }
 }
 

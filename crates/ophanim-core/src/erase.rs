@@ -15,17 +15,17 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
         .collect();
     drawing.replace_with(|o| {
         let reach = r + o.style.width / 2.0;
-        let outline = o.shape.outline();
+        let lines = o.shape.lines();
         if !circles
             .iter()
-            .any(|c| polyline_distance(*c, &outline) < reach)
+            .any(|c| lines.iter().any(|l| polyline_distance(*c, l) < reach))
         {
             return None;
         }
         if !matches!(o.shape, Shape::Stroke { .. } | Shape::Line { .. }) {
             return Some(Vec::new());
         }
-        let mut parts = vec![outline];
+        let mut parts = lines;
         for c in &circles {
             parts = parts.iter().flat_map(|p| cut(p, *c, reach)).collect();
         }

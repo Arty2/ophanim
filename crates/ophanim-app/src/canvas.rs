@@ -223,20 +223,23 @@ fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Sty
     let [r, g, b] = style.color.0;
     let color = Color32::from_rgb(r, g, b);
     let stroke = Stroke::new(width, color);
-    let mut points: Vec<Pos2> = shape.outline().into_iter().map(|p| map.pos(p)).collect();
-    if matches!(
-        shape,
-        drawing::Shape::Rect { .. } | drawing::Shape::Symbol { .. }
-    ) {
-        points.pop();
-        painter.add(Shape::closed_line(points, stroke));
-        return;
+    for line in shape.lines() {
+        let mut points: Vec<Pos2> = line.iter().map(|p| map.pos(*p)).collect();
+        // A stroke stays open even when its ends happen to meet.
+        let closed = points.len() > 2
+            && line.first() == line.last()
+            && !matches!(shape, drawing::Shape::Stroke { .. });
+        if closed {
+            points.pop();
+            painter.add(Shape::closed_line(points, stroke));
+            continue;
+        }
+        // Round ends, which also make a single point a dot.
+        for end in [points.first(), points.last()].into_iter().flatten() {
+            painter.circle_filled(*end, width / 2.0 - CAP_INSET, color);
+        }
+        painter.add(Shape::line(points, stroke));
     }
-    // Round ends, which also make a single point a dot.
-    for end in [points.first(), points.last()].into_iter().flatten() {
-        painter.circle_filled(*end, width / 2.0 - CAP_INSET, color);
-    }
-    painter.add(Shape::line(points, stroke));
 }
 
 fn selection(app: &App, painter: &egui::Painter, map: &Map) {

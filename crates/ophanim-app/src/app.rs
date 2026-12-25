@@ -301,7 +301,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
-        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Table))),
+        key(Key::D, Command::Tool(Tool::Symbol(Symbol::Desk))),
         key(Key::E, Command::Tool(Tool::Eraser)),
         key(Key::G, Command::Grid),
         key(Key::S, Command::Snap),
