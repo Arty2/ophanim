@@ -49,6 +49,9 @@ const RECORDINGS: &str = "recordings";
 /// The stick this far out runs.
 const RUNS: f64 = 0.95;
 const POINTER: f32 = 9.0;
+/// After the mouse was used, the remote takes the pointer back once it has moved this far,
+/// points: one that lies on the table in sight of the bar only trembles.
+const TAKES_OVER: f32 = 30.0;
 
 /// What the thread is asked for.
 enum Order {
@@ -101,6 +104,8 @@ pub struct Remote {
     /// When it last saw the bar.
     pointed: Option<Instant>,
     at: Option<Pos2>,
+    /// Where it pointed when the mouse was used last, until it takes over again.
+    yielded: Option<Pos2>,
     moved: Option<Instant>,
     gestures: Gestures,
     /// A and B, as the app was told.
@@ -146,6 +151,7 @@ impl Remote {
             seen: None,
             pointed: None,
             at: None,
+            yielded: None,
             moved: None,
             gestures: Gestures::default(),
             held: [false; 2],
@@ -227,6 +233,11 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
         None => return,
     };
     app.remote.pressed = false;
+    // Those are the mouse's: the remote's are added below.
+    let is_mouse = |e: &Event| matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. });
+    if raw.events.iter().any(is_mouse) && app.remote.held == [false; 2] {
+        app.remote.yielded = app.remote.at.or(Some(app.window.center()));
+    }
     for h in heard {
         match h {
             Heard::Connected => app.remote.state = State::Connected,
@@ -298,9 +309,16 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         // It points at all of the display, of which the window may be a part.
         let area = area.unwrap_or(window);
         let to = area.min + part * area.size();
+        let presses = input.buttons != was.buttons;
+        if remote
+            .yielded
+            .is_some_and(|from| presses || from.distance(to) > TAKES_OVER)
+        {
+            remote.yielded = None;
+        }
         remote.at = Some(to);
-        remote.moved = Some(at);
-        if !is_aiming {
+        if !is_aiming && remote.yielded.is_none() {
+            remote.moved = Some(at);
             raw.events.push(Event::PointerMoved(to));
         }
     } else if remote.pointed.is_none_or(|t| at - t > LOST) {
@@ -310,7 +328,9 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         }
         let stick = input.nunchuk.unwrap_or_default().stick;
         if stick != Pt::default() && !is_playing && !is_aiming {
-            let from = remote.at.or(app.pointer).unwrap_or(window.center());
+            // On from where the mouse left it.
+            let mouse = remote.yielded.take().and(app.pointer);
+            let from = mouse.or(remote.at).or(app.pointer).unwrap_or(window.center());
             // Slowly near the middle, to point at something small.
             let far = STEER * stick.len() * dt.min(0.1) * f64::from(window.height());
             let to = from + vec2((stick.x * far) as f32, (stick.y * far) as f32);
@@ -337,6 +357,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         let may = !is_playing && !is_aiming;
         if now && !before && may && !remote.held[i] && remote.at.is_some() {
             remote.held[i] = true;
+            remote.yielded = None;
             press(raw, remote.at, mouse, true);
         } else if !now && std::mem::take(&mut remote.held[i]) {
             press(raw, remote.at, mouse, false);

@@ -283,9 +283,13 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 return;
             };
             let objects = thing.placed(Pt::default(), size);
-            // On a wall they stand on the floor, unless they fly.
-            let stands = thing.group != Group::Plan && !app.board.plan;
-            let at = if stands && at.y > -STANDS {
+            // On a wall they stand on the floor, but for what's to play with: that can fall.
+            let stands = match thing.group {
+                Group::Wall => thing.id != "thing-window",
+                Group::Play => at.y > -STANDS,
+                Group::Plan => false,
+            };
+            let at = if stands && !app.board.plan {
                 pt(at.x, 0.0)
             } else {
                 at
@@ -305,7 +309,7 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
     }
 }
 
-/// A thing this near the floor stands on it, millimetres.
+/// A thing to play with this near the floor stands on it, millimetres.
 const STANDS: f64 = 500.0;
 
 /// Puts so many of it side by side, about `at`.
