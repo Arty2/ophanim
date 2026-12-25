@@ -341,9 +341,9 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
             tool(Icon::PicnicArea, "tool-desk", Tool::Symbol(Symbol::Desk)),
-            turn(Icon::OverflowMenuHorizontal, "more", Page::More),
+            turn(Icon::More, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
-            run(Icon::HorizontalLineDashed, "line-style", Command::NextDash),
+            run(Icon::DiagonalLineDashed, "line-style", Command::NextDash),
             run(Icon::Undo, "undo", Command::Undo),
             tool(Icon::Erase, "tool-eraser", Tool::Eraser),
             tool(Icon::Cursor1, "tool-select", Tool::Select),
@@ -392,10 +392,8 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     };
     ui.ctx().set_cursor_icon(CursorIcon::Default);
     let hot = pointer.and_then(|p| hot(app, window, p));
-    // Black, which a projector shows as nothing, only to keep the drawing from showing
-    // through.
     on.painter
-        .circle_filled(on.center, on.len(EDGE + 6.0), theme::CANVAS);
+        .circle_filled(on.center, on.len(EDGE + 6.0), theme::VEIL);
     if page == Page::Hues {
         hues(&on, hot);
         return;
@@ -418,12 +416,15 @@ fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
     }
     let line = Stroke::new(2.0 * on.scale, theme::color(app.board.style.color));
     on.painter
-        .circle(on.center, PUCK * on.scale, theme::CANVAS, line);
+        .circle(on.center, PUCK * on.scale, theme::VEIL, line);
     if let Some(icon) = tool_icon(app.board.tool()) {
         let at = Rect::from_center_size(on.center, Vec2::splat(ICON * on.scale));
         icon.paint(&on.painter, at, theme::DIAL);
     }
 }
+
+/// The rounding of the corners of what lights up a button, in the dial's units.
+const WEDGE_CORNER: f64 = 8.0;
 
 /// Paints in the dial's units and angles.
 struct Drawn {
@@ -455,6 +456,27 @@ impl Drawn {
         let stroke = Stroke::new(self.len(to - from), color);
         self.painter.add(Shape::line(points, stroke));
     }
+
+    /// A [`Self::band`] with corners rounded by `r`: a smaller one, gone around with a
+    /// round pen.
+    fn rounded_band(&self, [a, b]: [f64; 2], from: f64, to: f64, r: f64, color: Color32) {
+        let (inner, outer) = (from + r, to - r);
+        // How much of a turn the pen's center keeps from the sides.
+        let inset = |far: f64| (r / far).asin() / std::f64::consts::TAU;
+        let (near, wide) = (inset(inner), inset(outer));
+        self.band([a + near, b - near], inner, outer, color);
+        self.band([a + near, b - near], from, inner + r, color);
+        self.band([a + wide, b - wide], outer - r, to, color);
+        let pen = Stroke::new(self.len(2.0 * r), color);
+        for [p, q] in [
+            [self.at(a + near, inner), self.at(a + wide, outer)],
+            [self.at(b - near, inner), self.at(b - wide, outer)],
+        ] {
+            self.painter.line_segment([p, q], pen);
+            self.painter.circle_filled(p, self.len(r), color);
+            self.painter.circle_filled(q, self.len(r), color);
+        }
+    }
 }
 
 fn icons(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>) {
@@ -466,10 +488,11 @@ fn icons(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>) {
             Does::Turn(_) => (false, true),
         };
         if is_hot {
-            on.band(
+            on.rounded_band(
                 [turn(0.03), turn(0.97)],
                 COLORS_TO + 2.0,
                 EDGE - 2.0,
+                WEDGE_CORNER,
                 theme::DIAL,
             );
         }

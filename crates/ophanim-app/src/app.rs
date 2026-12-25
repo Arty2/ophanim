@@ -451,7 +451,11 @@ impl eframe::App for App {
             self.run(ctx, Command::Open(Some(path)));
         }
         let unsaved = if self.board.is_unsaved() { "• " } else { "" };
-        let title = format!("{unsaved}{} - Ophanim", self.name());
+        let title = format!(
+            "{unsaved}{} - Ophanim v{}",
+            self.name(),
+            env!("CARGO_PKG_VERSION")
+        );
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;

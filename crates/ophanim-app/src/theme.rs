@@ -7,6 +7,8 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke,
 use ophanim_core::drawing::Rgb;
 
 pub const CANVAS: Color32 = Color32::BLACK;
+/// Behind the puck and its dial: the drawing shows through, dimmed by half.
+pub const VEIL: Color32 = Color32::from_black_alpha(128);
 pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
 pub const PANEL: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 pub const HOVER: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);

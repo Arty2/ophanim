@@ -18,6 +18,8 @@ sizes beside lines and rectangles, typed over there, in the dial or while drawin
 - Core: unit and property tests.
 - The app was run on Linux with software drawing and a scripted mouse and keys, in a window and at 3782 × 1200: drawing, erasing,
   snapping, moving, undo, saving to and reopening a file, closing with unsaved changes, the puck, typed sizes, versions.
+- CI (`.github/workflows/ci.yml`, from Seraphim): its scripts and lints pass on Linux. The workflow itself **hasn't run on GitHub
+  yet**, so no build or release has been made with it.
 - Windows: lints pass for the Windows target. **Not run on Windows yet.** The file dialogs haven't been tried anywhere:
   the Linux container has none.
 

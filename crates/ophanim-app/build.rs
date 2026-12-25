@@ -32,13 +32,28 @@ fn generate_icons(assets: &Path) {
         .into_iter()
         .map(|(name, path)| (name, read(&path)))
         .collect();
-    // Carbon has no diagonal line, so its horizontal one is turned.
-    let line = files
-        .iter()
-        .find(|(name, _)| name == "horizontal-line--solid")
-        .map(|(_, svg)| svg.replacen("<path ", "<path transform=\"rotate(-45 16 16)\" ", 1))
-        .expect("the line's icon exists");
-    files.push(("diagonal-line--solid".to_owned(), line));
+    // What Carbon doesn't have as one icon is put together from its own.
+    let carbon = |name: &str| {
+        let found = files.iter().find(|(n, _)| n == name);
+        found.unwrap_or_else(|| panic!("no icon {name}")).1.clone()
+    };
+    let diagonal =
+        |name| carbon(name).replacen("<path ", "<path transform=\"rotate(-45 16 16)\" ", 1);
+    let brackets = carbon("array");
+    let dots = carbon("overflow-menu--horizontal");
+    let dots = &dots[dots.find("<circle").expect("dots")..];
+    // Drawn together, about the middle, to fit between the brackets.
+    let more = brackets.replace(
+        "</svg>",
+        &format!("<g transform=\"translate(16 16) scale(0.65) translate(-16 -16)\">{dots}")
+            .replace("</svg>", "</g></svg>"),
+    );
+    let made = [
+        ("diagonal-line--solid", diagonal("horizontal-line--solid")),
+        ("diagonal-line--dashed", diagonal("horizontal-line--dashed")),
+        ("more", more),
+    ];
+    files.extend(made.map(|(name, svg)| (name.to_owned(), svg)));
     let mut variants = String::new();
     let mut names = String::new();
     let mut svgs = String::new();
