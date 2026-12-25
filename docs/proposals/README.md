@@ -10,3 +10,4 @@ here is a promise to build it.
 | [Hand-drawn lines](hand-drawn-lines.md) | Wobbly and jittery lines beside the dashes, alive while the drawing plays | Small |
 | [Monitors](monitors.md) | A rectangle becomes a screen that shows what Seraphim shows | Medium, with a part in Seraphim |
 | [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large |
+| [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium |
