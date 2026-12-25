@@ -1,0 +1,54 @@
+//! The lines of text around the canvas.
+
+use egui::{Align2, Area, Context, Frame, Id};
+use ophanim_core::board::GRID_MIN_PX;
+use ophanim_core::units::metric;
+use ophanim_core::view::grid_step;
+
+use crate::app::App;
+use crate::theme;
+
+/// From the window's edges, points.
+const MARGIN: f32 = 12.0;
+
+/// The scale and the grid, at the top left.
+pub fn show(app: &App, ctx: &Context) {
+    Area::new(Id::unique("labels"))
+        .anchor(Align2::LEFT_TOP, [MARGIN, MARGIN])
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.colored_label(theme::WARNING, app.i18n.t("not-calibrated"));
+            let zoom = format!("{:.0}", app.view.zoom() * 100.0);
+            ui.colored_label(
+                theme::TEXT2,
+                app.i18n.t_args("zoom", &[("percent", zoom.into())]),
+            );
+            if app.board.grid {
+                let step = metric(grid_step(app.view.px_per_mm(), GRID_MIN_PX));
+                ui.colored_label(
+                    theme::TEXT2,
+                    app.i18n.t_args("grid-step", &[("step", step.into())]),
+                );
+            }
+        });
+}
+
+/// What went wrong last, until it's closed. Shown even while the controls are hidden.
+pub fn message(app: &mut App, ctx: &Context) {
+    let Some(text) = app.message.clone() else {
+        return;
+    };
+    Area::new(Id::unique("message"))
+        .anchor(Align2::CENTER_TOP, [0.0, MARGIN])
+        .show(ctx, |ui| {
+            Frame::window(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(text);
+                    if ui.button(app.i18n.t("close")).clicked() {
+                        app.message = None;
+                    }
+                });
+            });
+        });
+}

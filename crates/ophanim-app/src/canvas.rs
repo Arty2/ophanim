@@ -2,7 +2,7 @@
 //!
 //! The view works in display pixels, egui in points; [`Map`] goes between them.
 
-use egui::{Color32, CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
+use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use ophanim_core::board::{Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
 use ophanim_core::drawing::{self, Style};
 use ophanim_core::geom::{Bounds, Pt, pt};
@@ -54,7 +54,8 @@ impl Map {
     }
 }
 
-pub fn show(app: &mut App, ui: &mut Ui) {
+/// Shows the canvas. When the pointer is `taken` by the puck, it does nothing here.
+pub fn show(app: &mut App, ui: &mut Ui, taken: bool) {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map {
@@ -62,9 +63,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         corner: rect.left_bottom(),
         ppp: f64::from(ui.pixels_per_point()),
     };
-    navigate(app, ui, &resp, &mut map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
-    draw(app, ui, &resp, &mut map, pan_key);
+    if !taken {
+        navigate(app, ui, &resp, &mut map);
+    }
+    draw(app, ui, &resp, &mut map, taken || pan_key);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -82,6 +85,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let thin = Stroke::new(1.0, theme::ACCENT);
     for g in app.board.guides() {
         painter.line_segment([map.pos(g.from), map.pos(g.to)], thin);
+    }
+    if taken {
+        return;
     }
     let Some(pointer) = resp.hover_pos().or_else(|| {
         app.board
@@ -128,7 +134,7 @@ fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map) {
 
 /// Every pointer event, in order: a frame can hold several, and a quick curve drawn from
 /// only the last of each would have corners.
-fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, pan_key: bool) {
+fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere: bool) {
     let events = ui.input(|i| {
         i.events
             .iter()
@@ -164,7 +170,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, pan_key: b
                     _ => continue,
                 };
                 // Letting go counts anywhere, pressing only on the canvas.
-                if !pressed || (resp.contains_pointer() && !pan_key) {
+                if !pressed || (resp.contains_pointer() && !elsewhere) {
                     app.board.button(button, pressed, at(map, pos));
                 }
                 last = Some(pos);
@@ -220,8 +226,7 @@ fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Sty
     {
         return;
     }
-    let [r, g, b] = style.color.0;
-    let color = Color32::from_rgb(r, g, b);
+    let color = theme::color(style.color);
     let stroke = Stroke::new(width, color);
     for line in shape.lines() {
         let mut points: Vec<Pos2> = line.iter().map(|p| map.pos(*p)).collect();

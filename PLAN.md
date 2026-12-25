@@ -144,19 +144,21 @@ mouse ────────────────────────�
 
 - Smoothing is a One Euro filter: steady when slow, quick when fast. Strokes are simplified when finished.
 - If the dots disappear mid-stroke, the stroke ends; it never jumps.
-- The remote doesn't move the Windows pointer. Ophanim draws its own and passes presses to the toolbar, whose
-  buttons are large enough to hit from afar.
+- The remote doesn't move the Windows pointer. Ophanim draws its own and the puck and its dial are
+  large enough to hit from afar.
 - Raw remote messages can be recorded and replayed, so tests don't need the hardware.
 
 **Buttons** (the owner's choice, 2026-12-25):
 
 | | Remote | Mouse |
 |---|---|---|
-| Use the tool, press the toolbar | A | Left |
+| Use the tool, press or drag the puck | A | Left |
 | Erase | B | Right |
+| Undo, redo | ←, → | A, D |
+| Line thicker, thinner | ↑, ↓ | W, S |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-The rest of the remote, to try in M3: ← → change tool, ↑ opens the tray, − + change line width, 1 undo, 2 redo, Home shows or hides controls.
+The rest of the remote, to try in M3: Home brings the puck to where it points, − + zoom.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
 **Area.** A free shape closes when its ends meet. If its outline crosses itself, Ophanim says so rather
@@ -181,7 +183,7 @@ Each ends in something to try. M0b can run beside M1 and M2, which need only a m
 | **M0b Remote test** | Small command-line tool: connect, show buttons and dots, record | Your remote connects twice in a row; steadiness and reach are measured in both modes; the sensor bar is tried from 19 m |
 | **M1 Draw** | Pen, shapes, erase, select, color, undo, grid, snapping, full screen, save and open | A sketch survives closing and reopening |
 | **M2 Real size** | Size calibration, scales, typed sizes, measurements and areas, Vertical and Plan, settings file, full screen across displays | A 1 m line is within 5 mm of a tape on a squared-up projection |
-| **M3 Remote** | Connect screen, pointer calibration, hand-held mode, smoothing, buttons, large toolbar | A whole sketch is drawn, erased and undone without the mouse |
+| **M3 Remote** | Connect screen, pointer calibration, hand-held mode, smoothing, buttons, the puck | A whole sketch is drawn, erased and undone without the mouse |
 | **M4 Pictures and tray** | Import, scaling by known length, rotating, tray with starter shapes | A photo of a chair stands at its true height |
 | **M5 Export and polish** | SVG, PNG, autosave, first-run guide, zip release | The SVG opens at the right size in Inkscape |
 

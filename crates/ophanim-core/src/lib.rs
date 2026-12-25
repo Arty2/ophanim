@@ -4,6 +4,7 @@
 //! `y = 0` is the floor, so what stands above it has a negative y.
 
 pub mod board;
+pub mod dial;
 pub mod drawing;
 pub mod erase;
 pub mod file;

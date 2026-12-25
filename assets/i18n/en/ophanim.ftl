@@ -1,28 +1,28 @@
 # Tools
-tool-select = Select (V)
-tool-pen = Pen (P)
-tool-line = Line (L)
-tool-rect = Rectangle (R)
-tool-person = Person, 1.83 m (F)
-tool-desk = Person at a desk, 1.35 m (D)
-tool-eraser = Eraser (E)
-color = Other color
-width = Line width
+tool-select = Select
+tool-pen = Pen
+tool-line = Line
+tool-rect = Rectangle
+tool-person = Person
+tool-desk = At a desk
+tool-eraser = Eraser
+more = More
+back = Back
+color = Any color
 
 # Commands
 undo = Undo
 redo = Redo
-duplicate = Duplicate (Ctrl+D)
-delete = Delete (Del)
-grid = Grid (G)
-snap = Snapping (S)
-new = New (Ctrl+N)
-open = Open… (Ctrl+O)
-save-key = Save (Ctrl+S)
-full-screen = Full screen (F11)
+duplicate = Duplicate
+delete = Delete
+grid = Grid
+snap = Snapping
+new = New
+open = Open…
+full-screen = Full screen
+reset-view = Reset view
 
 # Around the canvas
-move-toolbar = Drag to move, double-click to put back
 not-calibrated = Not calibrated: sizes aren't real yet
 zoom = Zoom { $percent }%
 grid-step = Grid { $step }

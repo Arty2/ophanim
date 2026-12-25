@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use ophanim_core::board::{Board, Tool};
+use ophanim_core::dial::Palette;
 use ophanim_core::drawing::Drawing;
 use ophanim_core::geom::pt;
 use ophanim_core::symbol::Symbol;
@@ -11,12 +12,12 @@ use ophanim_core::view::View;
 
 use crate::files::{Done, Files, stem};
 use crate::i18n::I18n;
-use crate::{canvas, theme, toolbar};
+use crate::{canvas, labels, puck, theme};
 
 /// How far a duplicate lands from its original, pixels.
 const DUPLICATE_PX: f64 = 24.0;
 
-/// Something the user asked for, by key or button.
+/// Something the user asked for, by key or on the dial.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     New,
@@ -33,7 +34,10 @@ pub enum Command {
     Grid,
     Snap,
     FullScreen,
+    /// Show or hide the puck and labels.
     Controls,
+    Thicker,
+    Thinner,
     ResetView,
     Escape,
 }
@@ -51,10 +55,10 @@ pub struct App {
     pub board: Board,
     pub view: View,
     pub path: Option<PathBuf>,
-    /// Whether the toolbar and labels show.
+    /// Whether the puck and labels show.
     pub controls: bool,
-    /// Where the toolbar was dragged to; `None` leaves it at the top, in the middle.
-    pub toolbar_at: Option<egui::Pos2>,
+    pub puck: puck::Puck,
+    pub palette: Palette,
     pub message: Option<String>,
     /// Where the pointer last was, to pan by how far it moves.
     pub pointer: Option<egui::Pos2>,
@@ -77,7 +81,8 @@ impl App {
             view: View::default(),
             path: None,
             controls: true,
-            toolbar_at: None,
+            puck: puck::Puck::default(),
+            palette: Palette::default(),
             message: None,
             pointer: None,
             files: Files::default(),
@@ -97,6 +102,19 @@ impl App {
         self.path
             .as_deref()
             .map_or_else(|| self.i18n.t("untitled"), stem)
+    }
+
+    /// Whether what `command` switches is on, and whether it would do anything now.
+    pub fn state(&self, command: &Command) -> (bool, bool) {
+        match command {
+            Command::Tool(tool) => (self.board.tool() == *tool, true),
+            Command::Undo => (false, self.board.can_undo()),
+            Command::Redo => (false, self.board.can_redo()),
+            Command::Delete | Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Grid => (self.board.grid, true),
+            Command::Snap => (self.board.snap, true),
+            _ => (false, true),
+        }
     }
 
     pub fn run(&mut self, ctx: &Context, command: Command) {
@@ -119,11 +137,20 @@ impl App {
             Command::FullScreen => {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!is_full_screen(ctx)));
             }
-            Command::Controls => self.controls = !self.controls,
+            Command::Controls => {
+                puck::close(self);
+                self.controls = !self.controls;
+            }
+            Command::Thicker | Command::Thinner => {
+                puck::widen(self, command == Command::Thicker);
+                self.board.end_restyle();
+            }
             Command::ResetView => self.view = View::default(),
             // One thing at a time, the most recent first.
             Command::Escape => {
-                if self.board.is_dragging() {
+                if self.puck.is_open() {
+                    puck::close(self);
+                } else if self.board.is_dragging() {
                     self.board.cancel();
                 } else if !self.board.selection().is_empty() {
                     self.board.deselect();
@@ -142,6 +169,7 @@ impl App {
 
     /// Leaves this drawing, asking first if it has unsaved changes.
     fn leave(&mut self, ctx: &Context, to: Leaving) {
+        puck::close(self);
         self.board.cancel();
         if self.board.is_unsaved() {
             self.asking = Some(to);
@@ -250,10 +278,7 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &Context) {
-        if self.asking.is_some() || ctx.egui_wants_keyboard_input()
-            // Esc closes an open menu, and nothing else then takes keys.
-            || egui::Popup::is_any_open(ctx)
-        {
+        if self.asking.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
         for (shortcut, command) in shortcuts() {
@@ -301,10 +326,19 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
-        key(Key::D, Command::Tool(Tool::Symbol(Symbol::Desk))),
+        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Desk))),
+        // As on the remote: left and right undo and redo, up and down change the width.
+        key(Key::A, Command::Undo),
+        key(Key::D, Command::Redo),
+        key(Key::W, Command::Thicker),
+        key(Key::S, Command::Thinner),
+        key(Key::ArrowLeft, Command::Undo),
+        key(Key::ArrowRight, Command::Redo),
+        key(Key::ArrowUp, Command::Thicker),
+        key(Key::ArrowDown, Command::Thinner),
         key(Key::E, Command::Tool(Tool::Eraser)),
         key(Key::G, Command::Grid),
-        key(Key::S, Command::Snap),
+        key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
         key(Key::F11, Command::FullScreen),
         key(Key::Delete, Command::Delete),
@@ -343,13 +377,14 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        canvas::show(self, ui);
+        let window = ui.max_rect();
+        let taken = self.asking.is_none() && self.controls && puck::input(self, ui, window);
+        canvas::show(self, ui, taken);
         if self.controls {
-            for command in toolbar::show(self, &ctx) {
-                self.run(&ctx, command);
-            }
+            labels::show(self, &ctx);
+            puck::show(self, ui, window);
         }
-        toolbar::message(self, &ctx);
+        labels::message(self, &ctx);
         self.ask(&ctx);
     }
 

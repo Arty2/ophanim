@@ -6,15 +6,16 @@ mod canvas;
 mod files;
 mod i18n;
 mod icons;
+mod labels;
+mod puck;
 mod theme;
-mod toolbar;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};
 
 /// The window's size before it's made full screen, points.
 const WINDOW: [f32; 2] = [1280.0, 800.0];
-/// Small enough for a corner of a laptop, large enough for the toolbar.
-const WINDOW_MIN: [f32; 2] = [1070.0, 360.0];
+/// Small enough for a corner of a laptop, large enough for the dial.
+const WINDOW_MIN: [f32; 2] = [480.0, 360.0];
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()

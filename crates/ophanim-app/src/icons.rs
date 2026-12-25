@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
+use egui::{Color32, ColorImage, Context, Id, Painter, Rect, TextureHandle, TextureOptions};
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
@@ -13,18 +13,18 @@ impl Icon {
     /// Rasterised at exactly the drawn size in physical pixels, on whole pixels: drawing
     /// the SVG at its own 32 px size and scaling it down to 16–20 px blurs every edge.
     /// Each size is drawn once and kept.
-    pub fn paint(self, ui: &Ui, rect: Rect, color: Color32) {
+    pub fn paint(self, painter: &Painter, rect: Rect, color: Color32) {
         use egui::emath::GuiRounding as _;
-        let ppp = ui.ctx().pixels_per_point();
+        let ppp = painter.ctx().pixels_per_point();
         let rect = rect.round_to_pixels(ppp);
         let px = [
             (rect.width() * ppp).round().max(1.0) as u32,
             (rect.height() * ppp).round().max(1.0) as u32,
         ];
-        let Some(tex) = self.texture(ui.ctx(), px) else {
+        let Some(tex) = self.texture(painter.ctx(), px) else {
             return;
         };
-        ui.painter().image(
+        painter.image(
             tex.id(),
             rect,
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),

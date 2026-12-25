@@ -65,19 +65,6 @@ pub enum Tool {
     Eraser,
 }
 
-impl Tool {
-    /// In the toolbar's order.
-    pub const ALL: [Self; 7] = [
-        Self::Select,
-        Self::Pen,
-        Self::Line,
-        Self::Rect,
-        Self::Symbol(Symbol::Person),
-        Self::Symbol(Symbol::Desk),
-        Self::Eraser,
-    ];
-}
-
 /// A pointer's position and what's held with it.
 #[derive(Debug, Clone, Copy)]
 pub struct Pointer {
@@ -159,7 +146,7 @@ impl Board {
             tool: Tool::Pen,
             style: Style {
                 color: Rgb::WHITE,
-                width: 10.0,
+                width: 5.0,
             },
             grid: true,
             snap: true,
@@ -860,6 +847,7 @@ mod tests {
     #[test]
     fn dragging_a_slider_is_one_step_and_the_next_change_another() {
         let mut b = with_rect();
+        let width = b.style.width;
         b.select_all();
         for w in [11.0, 12.0, 13.0] {
             b.restyle(|s| s.width = w);
@@ -870,7 +858,7 @@ mod tests {
         b.undo();
         assert_eq!((style(&b).color, style(&b).width), (Rgb::WHITE, 13.0));
         b.undo();
-        assert_eq!(style(&b).width, 10.0);
+        assert_eq!(style(&b).width, width);
     }
 
     #[test]

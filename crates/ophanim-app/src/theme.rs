@@ -1,9 +1,10 @@
 //! Colors, sizes and egui's style. Change them here, nowhere else.
 //!
-//! The canvas is pure black, which a projector shows as no light at all, so controls keep
-//! dark backgrounds too.
+//! The canvas is pure black, which a projector shows as no light at all, so controls
+//! are white on black.
 
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use ophanim_core::drawing::Rgb;
 
 pub const CANVAS: Color32 = Color32::BLACK;
 pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
@@ -17,15 +18,15 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x33, 0xb1, 0xff);
 /// Not calibrated, unsaved (Carbon Yellow 30).
 pub const WARNING: Color32 = Color32::from_rgb(0xf1, 0xc2, 0x1b);
 
-/// A toolbar button's side, points: large, to hit with a remote from across the room.
-pub const BUTTON: f32 = 44.0;
-pub const ICON: f32 = 24.0;
-pub const GAP: f32 = 4.0;
+/// The puck's and dial's icons and text.
+pub const DIAL: Color32 = Color32::WHITE;
+/// What can't be used now, on the dial.
+pub const OFF: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
 pub const RADIUS: u8 = 6;
 
-/// Pen colors a click away: white, red and yellow, all bright on black. The picker has
-/// the rest.
-pub const SWATCHES: [[u8; 3]; 3] = [[0xff, 0xff, 0xff], [0xfa, 0x4d, 0x56], [0xf1, 0xc2, 0x1b]];
+pub fn color(Rgb([r, g, b]): Rgb) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
 
 pub fn apply(ctx: &egui::Context) {
     // Windows' own UI font; egui's built-in one stands in where it's missing.
