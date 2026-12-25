@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::symbol::Symbol;
 
@@ -21,6 +22,8 @@ pub struct Style {
     pub color: Rgb,
     /// Line width, millimetres.
     pub width: f64,
+    #[serde(default, skip_serializing_if = "Dash::is_solid")]
+    pub dash: Dash,
 }
 
 /// Straight pieces an ellipse is drawn with: under half a pixel off on the largest

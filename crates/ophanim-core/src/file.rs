@@ -11,8 +11,8 @@ use crate::drawing::{Drawing, Object};
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
-/// and polygons.
-const SCHEMA_VERSION: u32 = 3;
+/// and polygons; 4 adds dashed and dotted lines.
+const SCHEMA_VERSION: u32 = 4;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -122,6 +122,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dash::Dash;
     use crate::drawing::{Rgb, Shape, Style};
     use crate::geom::pt;
     use crate::symbol::Symbol;
@@ -131,6 +132,7 @@ mod tests {
         let style = Style {
             color: Rgb([1, 2, 3]),
             width: 0.1,
+            dash: Dash::DashDot,
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
         d.add(

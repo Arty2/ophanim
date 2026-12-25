@@ -2,6 +2,7 @@
 //!
 //! It knows nothing of mice or remotes: both only send positions, already in millimetres.
 
+use crate::dash::Dash;
 use crate::drawing::{Drawing, Object, ObjectId, Rgb, Shape, Style};
 use crate::erase::erase;
 use crate::geom::{Bounds, Pt, pt, simplify};
@@ -189,6 +190,7 @@ impl Board {
             style: Style {
                 color: Rgb::WHITE,
                 width: 5.0,
+                dash: Dash::Solid,
             },
             grid: true,
             snap: true,
@@ -711,6 +713,20 @@ impl Board {
         }
     }
 
+    /// How the first selected object's line is broken up, or else new objects'.
+    pub fn dash(&self) -> Dash {
+        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
+        selected.map_or(self.style, |o| o.style).dash
+    }
+
+    /// Gives new objects, and the selection, the next way to break up a line.
+    pub fn next_dash(&mut self) {
+        let dash = self.dash().next();
+        self.end_restyle();
+        self.restyle(|s| s.dash = dash);
+        self.end_restyle();
+    }
+
     /// Ends a run of restyles: the next one is an undo step of its own.
     pub fn end_restyle(&mut self) {
         self.restyling = false;
@@ -1064,6 +1080,18 @@ mod tests {
         assert!(matches!(shape(&b), Shape::Stroke { .. }));
         b.undo();
         assert!(b.drawing().objects().is_empty());
+    }
+
+    #[test]
+    fn line_styles_go_round_for_the_selection_each_an_undo_step() {
+        let mut b = with_rect();
+        b.select_all();
+        b.next_dash();
+        b.next_dash();
+        let drawn = |b: &Board| b.drawing().objects()[0].style.dash;
+        assert_eq!((drawn(&b), b.style.dash), (Dash::Dotted, Dash::Dotted));
+        b.undo();
+        assert_eq!(drawn(&b), Dash::Dashed);
     }
 
     #[test]

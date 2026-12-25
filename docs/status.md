@@ -5,7 +5,7 @@
 M0a and M1 of the [plan](../PLAN.md): a mouse-only drawing app.
 
 **Works:** left button draws, right erases, middle or both drag; pen, whose strokes become lines, circles, squares and so on when nearly those (can be switched off), line (key only), rectangle; a person (1.83 m, 2.26 m to the raised hand) and one writing at a desk (1.35 × 0.875 m), both standing on the floor; eraser (parts of strokes and lines, other shapes whole); select, move,
-scale by a corner, duplicate, delete; colors and line width, also for the selection; undo and redo; dot grid;
+scale by a corner, duplicate, delete; colors, line width and line style (solid, dashed, dotted, dot dash), also for the selection; undo and redo; dot grid;
 snapping to points, in line with other objects, and to the grid; zoom and pan; full screen; new, open, save, save as,
 drop a file; a question before losing changes; a puck that's dragged anywhere and opens into a dial of tools and colors
 (white, the last two other colors, a picker), at the pointer when the middle button is held still; versions A, B, C…;

@@ -40,6 +40,8 @@ pub enum Command {
     Squares,
     /// Whether pen strokes become the regular shapes they nearly are.
     Shapes,
+    /// The next line style: solid, dashed, dotted, dash and dot.
+    NextDash,
     AddVersion,
     NextVersion,
     PreviousVersion,
@@ -145,6 +147,7 @@ impl App {
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
             Command::Shapes => (self.board.shapes, true),
+            Command::NextDash => (!self.board.dash().is_solid(), true),
             _ => (false, true),
         }
     }
@@ -169,6 +172,7 @@ impl App {
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
             Command::Shapes => self.board.shapes = !self.board.shapes,
+            Command::NextDash => self.board.next_dash(),
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
@@ -415,6 +419,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::M, Command::Sizes),
         key(Key::Q, Command::Squares),
         key(Key::X, Command::Shapes),
+        key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),

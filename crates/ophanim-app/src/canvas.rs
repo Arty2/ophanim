@@ -276,6 +276,16 @@ fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Sty
     }
     let color = theme::color(style.color);
     let stroke = Stroke::new(width, color);
+    if !style.dash.is_solid() {
+        // By the width as seen, or hairlines' dots would run together.
+        let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
+        for line in shape.lines() {
+            for part in style.dash.parts(&line, unit) {
+                open_line(painter, part.iter().map(|p| map.pos(*p)).collect(), stroke);
+            }
+        }
+        return;
+    }
     for line in shape.lines() {
         let mut points: Vec<Pos2> = line.iter().map(|p| map.pos(*p)).collect();
         // A stroke stays open even when its ends happen to meet.
@@ -287,12 +297,16 @@ fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Sty
             painter.add(Shape::closed_line(points, stroke));
             continue;
         }
-        // Round ends, which also make a single point a dot.
-        for end in [points.first(), points.last()].into_iter().flatten() {
-            painter.circle_filled(*end, width / 2.0 - CAP_INSET, color);
-        }
-        painter.add(Shape::line(points, stroke));
+        open_line(painter, points, stroke);
     }
+}
+
+/// A line with round ends, which also make a single point a dot.
+pub fn open_line(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke) {
+    for end in [points.first(), points.last()].into_iter().flatten() {
+        painter.circle_filled(*end, stroke.width / 2.0 - CAP_INSET, stroke.color);
+    }
+    painter.add(Shape::line(points, stroke));
 }
 
 fn selection(app: &App, painter: &egui::Painter, map: &Map) {

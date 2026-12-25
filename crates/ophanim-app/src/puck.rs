@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 use egui::{Align2, Color32, Context, CursorIcon, Event, FontId, Id, LayerId, Order, Painter};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
 use ophanim_core::board::Tool;
+use ophanim_core::dash::Dash;
 use ophanim_core::dial::{self, COLORS, COLORS_TO, EDGE, HUB, Page, SECTORS, Spot};
 use ophanim_core::drawing::Rgb;
-use ophanim_core::geom::pt;
+use ophanim_core::geom::{Pt, pt};
 use ophanim_core::size;
 use ophanim_core::symbol::Symbol;
 
 use crate::app::{App, Command, is_full_screen};
+use crate::canvas::open_line;
 use crate::icons::Icon;
 use crate::sizes::{Editing, What};
 use crate::theme;
@@ -247,6 +249,7 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
                         | Command::Sizes
                         | Command::Squares
                         | Command::Shapes
+                        | Command::NextDash
                 ) {
                     close(app);
                 }
@@ -340,21 +343,21 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             tool(Icon::PicnicArea, "tool-desk", Tool::Symbol(Symbol::Desk)),
             turn(Icon::OverflowMenuHorizontal, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
-            run(Icon::Ruler, "sizes", Command::Sizes),
+            run(Icon::HorizontalLineDashed, "line-style", Command::NextDash),
             run(Icon::Undo, "undo", Command::Undo),
             tool(Icon::Erase, "tool-eraser", Tool::Eraser),
             tool(Icon::Cursor1, "tool-select", Tool::Select),
         ],
         Page::More => [
             run(Icon::Save, "save", Command::Save),
-            run(Icon::DocumentExport, "save-as", Command::SaveAs),
             run(Icon::Folder, "open", Command::Open(None)),
             run(Icon::Document, "new", Command::New),
             run(full_icon, "full-screen", Command::FullScreen),
             run(Icon::ZoomReset, "reset-view", Command::ResetView),
+            run(Icon::Copy, "duplicate", Command::Duplicate),
             turn(Icon::ArrowLeft, "back", Page::Tools),
             run(Icon::TrashCan, "delete", Command::Delete),
-            run(Icon::Copy, "duplicate", Command::Duplicate),
+            run(Icon::Ruler, "sizes", Command::Sizes),
             run(Icon::CenterCircle, "snap", Command::Snap),
             run(Icon::Grid, "grid", Command::Grid),
             run(Icon::Number1, "squares", Command::Squares),
@@ -550,7 +553,18 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
     };
     match hot {
         Some(Spot::Sector(i)) => {
-            let text = sectors(page, is_full_screen(ui.ctx()))[i].text;
+            let sector = &sectors(page, is_full_screen(ui.ctx()))[i];
+            let text = sector.text;
+            if matches!(sector.does, Does::Run(Command::NextDash)) {
+                write(
+                    SIZE_AT,
+                    &app.i18n.t(dash_name(app.board.dash())),
+                    theme::DIAL,
+                );
+                sample(app, ui, on);
+                write(WIDTH_AT, &app.i18n.t(text), theme::TEXT2);
+                return;
+            }
             write(0.0, &app.i18n.t(text), theme::DIAL);
             return;
         }
@@ -578,10 +592,36 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
         let width = format!("{} mm", app.board.style.width);
         write(WIDTH_AT, &width, shade(inside.is_some() && !on_size));
     }
+    sample(app, ui, on);
+}
+
+fn dash_name(dash: Dash) -> &'static str {
+    match dash {
+        Dash::Solid => "solid",
+        Dash::Dashed => "dashed",
+        Dash::Dotted => "dotted",
+        Dash::DashDot => "dash-dot",
+    }
+}
+
+/// A piece of the line as it'll be drawn, across the middle.
+fn sample(app: &App, ui: &Ui, on: &Drawn) {
     // To scale, as far as it fits.
     let wide = app.board.style.width * app.view.px_per_mm();
     let wide = (wide as f32 / ui.pixels_per_point()).clamp(1.0, 10.0 * on.scale);
     let half = 18.0 * on.scale;
+    let dash = app.board.dash();
+    if !dash.is_solid() {
+        // Thin enough for the whole pattern to show.
+        let wide = wide.min(1.5 * on.scale);
+        let ends = [pt(f64::from(-half), 0.0), pt(f64::from(half), 0.0)];
+        let stroke = Stroke::new(wide, theme::color(app.board.style.color));
+        for part in dash.parts(&ends, f64::from(1.5 * on.scale)) {
+            let at = |p: &Pt| on.center + vec2(p.x as f32, 3.0 * on.scale);
+            open_line(&on.painter, part.iter().map(at).collect(), stroke);
+        }
+        return;
+    }
     let color = theme::color(app.board.style.color);
     on.painter.hline(
         on.center.x - half..=on.center.x + half,

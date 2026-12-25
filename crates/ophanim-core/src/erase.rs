@@ -98,12 +98,14 @@ fn inside(a: Pt, b: Pt, c: Pt, r: f64) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dash::Dash;
     use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
 
     const STYLE: Style = Style {
         color: Rgb::WHITE,
         width: 2.0,
+        dash: Dash::Solid,
     };
 
     fn after(shape: Shape, from: Pt, to: Pt, r: f64) -> Vec<Shape> {
