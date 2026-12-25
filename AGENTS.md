@@ -9,17 +9,21 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 
 - `ophanim-core`: pure Rust, no system calls but files, builds on any OS. Everything that can be decided without a
   window goes here, with tests.
-- `ophanim-win` (not there yet): every Windows call and all `unsafe`, behind safe functions.
+- `ophanim-win`: every Windows call and all `unsafe`, behind safe functions.
 - `ophanim-app`: the UI. Never waits on a file, dialog or device.
 - Lengths are millimetres in the real world everywhere; pixels only in `core/view.rs` and the canvas.
 - Mouse and remote both drive `core/board.rs` through `Pointer`; tools never learn which it was.
-- No network requests, no telemetry.
+- The updater is the only network traffic (`ophanim-win/src/http.rs`, by Windows' own WinHTTP). No HTTP/TLS crates
+  (`deny.toml`), no telemetry. An update is installed only with a valid attestation (`core/update/`).
+- Files from others (pictures, drawings, the session) are read on a thread, with a limit on size, memory and time.
+- Debug's report holds nothing personal: no names, paths or serial numbers.
 
 ## Work
 
 - User files: write through a temporary file and a rename, with a `schema_version`; never overwrite one that couldn't be read.
 - Expected failures return `Result`; no `unwrap`/`expect` on fallible paths outside tests and build scripts.
 - What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Colors and sizes come from `theme.rs`.
+- Large features for later are proposals in `docs/proposals/`.
 - New UI is sketched in `design/mockups/` and agreed before it's built.
 - Icons are always IBM Carbon, from `assets/icons/carbon/`; never draw our own; `build.rs` turns or joins
   them where Carbon lacks one. Never `folder--open`.

@@ -5,18 +5,30 @@ use std::path::PathBuf;
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
 use ophanim_core::board::{Board, Tool};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, Order};
+use ophanim_core::drawing::Order;
+use ophanim_core::file::Document;
 use ophanim_core::geom::pt;
+use ophanim_core::session::{self, Session};
+use ophanim_core::settings::{self, Settings};
 use ophanim_core::symbol::Symbol;
 use ophanim_core::view::View;
 
+use crate::data::{LastRun, Running};
+use crate::debug::Debug;
 use crate::files::{Done, Files, stem};
 use crate::i18n::I18n;
+use crate::keeper::Keeper;
+use crate::pictures::{Pictures, Refused};
 use crate::sizes::{Editing, What};
-use crate::{canvas, labels, menu, puck, sizes, theme};
+use crate::updater::{News, Updates};
+use crate::{canvas, chrome, debug, labels, menu, pictures, puck, sizes, theme};
 
 /// How far a duplicate lands from its original, pixels.
 const DUPLICATE_PX: f64 = 24.0;
+/// The most pictures taken from one drop.
+const MOST_DROPPED: usize = 20;
+/// Between pictures dropped together, points.
+const DROPPED_APART: f32 = 24.0;
 
 /// Something the user asked for, by key or on the dial.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +41,8 @@ pub enum Command {
     Undo,
     Redo,
     Tool(Tool),
+    /// The tool used before this one, and back.
+    SwapTool,
     Delete,
     Duplicate,
     SelectAll,
@@ -54,7 +68,24 @@ pub enum Command {
     Controls,
     Thicker,
     Thinner,
+    Larger,
+    Smaller,
+    /// Shows a picture's dark parts light and the light ones dark.
+    Invert,
     ResetView,
+    /// Show or hide the Debug panel.
+    Debug,
+    Minimize,
+    /// Fill the display, or go back to the size before.
+    Maximize,
+    Quit,
+    /// The next step to a newer release: download it, or restart into it.
+    Update,
+    CheckUpdates,
+    CheckAtStart(bool),
+    /// Back to the version before the last update.
+    GoBack,
+    ReleasePage,
     Escape,
 }
 
@@ -64,6 +95,9 @@ enum Leaving {
     New,
     Open(Option<PathBuf>),
     Quit,
+    /// Restart into the update, or into the version before the last one.
+    Update,
+    GoBack,
 }
 
 pub struct App {
@@ -92,11 +126,47 @@ pub struct App {
     /// Closing was agreed to: don't ask again.
     quit: bool,
     title: String,
+    pub pictures: Pictures,
+    /// Where files were last dropped, and how many of them were placed since.
+    dropped: (Option<Pos2>, usize),
+    pub debug: Debug,
+    pub updates: Updates,
+    pub settings: Settings,
+    settings_file: Option<PathBuf>,
+    keeper: Keeper,
+    /// Held while this copy keeps the session.
+    running: Option<Running>,
+    pub last_run: LastRun,
+    folder: Option<PathBuf>,
+    /// The graphics card and its driver, for Debug.
+    pub graphics: String,
+    /// The first frame was shown.
+    is_up: bool,
+}
+
+/// What the app starts with.
+#[derive(Debug)]
+pub struct Start {
+    /// A drawing to open.
+    pub open: Option<PathBuf>,
+    /// The data folder.
+    pub folder: Option<PathBuf>,
+    pub running: Option<Running>,
+    pub last_run: LastRun,
+    pub graphics: String,
 }
 
 impl App {
-    pub fn new(ctx: &Context, open: Option<PathBuf>) -> Self {
+    pub fn new(ctx: &Context, start: Start) -> Self {
         theme::apply(ctx);
+        let mut settings_file = start.folder.as_ref().map(|f| f.join(settings::FILE));
+        let loaded = settings_file.as_deref().map(Settings::load);
+        let settings = loaded.unwrap_or(Ok(Settings::default()));
+        let settings = settings.unwrap_or_else(|e| {
+            tracing::warn!("the settings can't be read, and stay as they are: {e}");
+            settings_file = None;
+            Settings::default()
+        });
         let mut app = Self {
             i18n: I18n::english(),
             board: Board::default(),
@@ -115,11 +185,80 @@ impl App {
             after_save: None,
             quit: false,
             title: String::new(),
+            pictures: Pictures::default(),
+            dropped: (None, 0),
+            debug: Debug::default(),
+            updates: Updates::new(settings.check_updates),
+            settings,
+            settings_file,
+            keeper: Keeper::new(None, None),
+            running: start.running,
+            last_run: start.last_run,
+            folder: start.folder,
+            graphics: start.graphics,
+            is_up: false,
         };
-        if open.is_some() {
-            app.run(ctx, Command::Open(open));
+        app.restore();
+        if start
+            .open
+            .as_deref()
+            .is_some_and(|f| !pictures::is_drawing(f))
+        {
+            app.pictures.read(start.open);
+        } else if start.open.is_some() {
+            app.run(ctx, Command::Open(start.open));
+        } else if let Some(path) = app.path.clone() {
+            // It may have changed since, or be gone.
+            app.files.compare(ctx, path);
         }
         app
+    }
+
+    /// Puts back what was on the canvas, and keeps it from here on.
+    fn restore(&mut self) {
+        let (Some(folder), true) = (&self.folder, self.running.is_some()) else {
+            return;
+        };
+        let file = folder.join(session::FILE);
+        let found = if self.last_run.at_start {
+            // It may be what made it crash: not again.
+            Err(None)
+        } else {
+            Session::load(&file).map_err(Some)
+        };
+        let kept = match found {
+            Ok(kept) => kept,
+            Err(why) => {
+                if let Some(why) = &why {
+                    tracing::warn!("the last session can't be read: {why}");
+                }
+                if session::put_aside(&file).is_err() && file.exists() {
+                    // Never written over.
+                    return;
+                }
+                self.message = Some(self.i18n.t("session-put-aside"));
+                None
+            }
+        };
+        if let Some(kept) = kept.clone() {
+            self.board = Board::restored(kept.document, kept.shown, kept.is_unsaved);
+            self.path = kept.path;
+        }
+        self.keeper = Keeper::new(Some(file), kept);
+    }
+
+    fn session(&self) -> Session {
+        Session {
+            path: self.path.clone(),
+            is_unsaved: self.board.is_unsaved(),
+            shown: self.board.shown().0,
+            document: self.board.document(),
+        }
+    }
+
+    /// Whether what's on the canvas is there again after a restart.
+    pub fn keeps_session(&self) -> bool {
+        self.running.is_some() && self.keeper.is_on()
     }
 
     pub fn is_editing_size(&self) -> bool {
@@ -167,6 +306,12 @@ impl App {
             Command::Undo => self.board.undo(),
             Command::Redo => self.board.redo(),
             Command::Tool(tool) => self.board.set_tool(tool),
+            Command::SwapTool => self.board.swap_tool(),
+            Command::Larger | Command::Smaller => {
+                let at = canvas::pointer(self, ctx);
+                self.board.scale_by_step(command == Command::Larger, at);
+            }
+            Command::Invert => self.board.invert_selection(),
             Command::Delete => self.board.delete_selection(),
             Command::Duplicate => {
                 let by = self.view.to_mm(DUPLICATE_PX);
@@ -197,9 +342,36 @@ impl App {
                 self.board.end_restyle();
             }
             Command::ResetView => self.view = View::default(),
+            Command::Debug => self.debug.open = !self.debug.open,
+            Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Command::Maximize => {
+                let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+            }
+            Command::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Command::Update if self.updates.is_ready() => self.leave(ctx, Leaving::Update),
+            Command::Update => {
+                let news = self.updates.download(ctx);
+                self.hear(ctx, news);
+            }
+            Command::CheckUpdates => {
+                let news = self.updates.check(ctx);
+                self.hear(ctx, news);
+            }
+            Command::CheckAtStart(on) => {
+                self.settings.check_updates = on;
+                self.updates.look_by_itself(on);
+                self.save_settings();
+            }
+            Command::GoBack => self.leave(ctx, Leaving::GoBack),
+            Command::ReleasePage => {
+                ctx.open_url(egui::OpenUrl::new_tab(ophanim_core::update::release_page()));
+            }
             // One thing at a time, the most recent first.
             Command::Escape => {
-                if self.menu.is_some() {
+                if self.debug.open {
+                    self.debug.open = false;
+                } else if self.menu.is_some() {
                     menu::close(self);
                 } else if self.puck.is_open() {
                     puck::close(self);
@@ -216,8 +388,8 @@ impl App {
 
     fn save(&mut self, ctx: &Context, path: Option<PathBuf>) {
         let kind = self.i18n.t("file-kind");
-        let versions = self.board.all_versions();
-        self.files.save(ctx, versions, path, kind, self.name());
+        let document = self.board.document();
+        self.files.save(ctx, document, path, kind, self.name());
     }
 
     /// Leaves this drawing, asking first if it has unsaved changes.
@@ -225,7 +397,13 @@ impl App {
         puck::close(self);
         menu::close(self);
         self.board.cancel();
-        if self.board.is_unsaved() {
+        // What's on the canvas is there again after a restart: nothing to ask.
+        let restarts = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
+        let is_kept = restarts && self.running.is_some() && {
+            let session = self.session();
+            self.keeper.finish(session)
+        };
+        if self.board.is_unsaved() && !is_kept {
             self.asking = Some(to);
         } else {
             self.go(ctx, to);
@@ -234,7 +412,7 @@ impl App {
 
     fn go(&mut self, ctx: &Context, to: Leaving) {
         match to {
-            Leaving::New => self.show(None, Vec::new()),
+            Leaving::New => self.show(None, Document::default()),
             Leaving::Open(path) => {
                 let kind = self.i18n.t("file-kind");
                 self.files.open(ctx, path, kind);
@@ -243,12 +421,114 @@ impl App {
                 self.quit = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
+            Leaving::Update | Leaving::GoBack => {
+                // The new copy opens it itself where the session is kept.
+                let open = self.path.clone().filter(|_| !self.keeps_session());
+                // It takes the place of this one, which gives it up first.
+                self.end_run();
+                let started = if to == Leaving::Update {
+                    self.updates.install(ctx, open.as_deref())
+                } else {
+                    self.updates.go_back(open.as_deref())
+                };
+                match started {
+                    Ok(()) if to == Leaving::Update => {
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                    }
+                    Ok(()) => self.hear(ctx, Some(News::HandedOver)),
+                    Err(id) => self.hear(ctx, Some(News::TakenBack(id))),
+                }
+            }
         }
     }
 
-    fn show(&mut self, path: Option<PathBuf>, versions: Vec<Drawing>) {
+    fn end_run(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.end();
+        }
+    }
+
+    /// Does or says what the updater asks for.
+    fn hear(&mut self, ctx: &Context, news: Option<News>) {
+        match news {
+            None => {}
+            Some(News::Say(id)) => self.message = Some(self.i18n.t(id)),
+            Some(News::HandedOver) => {
+                self.quit = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Some(News::TakenBack(id)) => {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                self.running = self.folder.as_deref().and_then(Running::again);
+                self.message = Some(self.i18n.t(id));
+            }
+        }
+    }
+
+    fn save_settings(&self) {
+        let Some(file) = &self.settings_file else {
+            return;
+        };
+        if let Err(e) = self.settings.save(file) {
+            tracing::warn!("saving the settings: {e}");
+        }
+    }
+
+    /// Takes files dropped on the window: a drawing is opened, pictures are placed.
+    fn take_dropped(&mut self, ctx: &Context) {
+        let files: Vec<PathBuf> = ctx.input(|i| {
+            let files = i.raw.dropped_files.iter().take(MOST_DROPPED);
+            files.map(|f| f.path().to_owned()).collect()
+        });
+        if files.is_empty() || self.asking.is_some() {
+            return;
+        }
+        if let Some(drawing) = files.iter().find(|f| pictures::is_drawing(f)) {
+            self.run(ctx, Command::Open(Some(drawing.clone())));
+            return;
+        }
+        let at = ophanim_win::os::pointer().and_then(|(x, y)| {
+            let window = ctx.input(|i| i.viewport().inner_rect)?;
+            let at = egui::pos2(x as f32, y as f32) / ctx.pixels_per_point();
+            Some(at - window.min.to_vec2())
+        });
+        self.dropped = (at.or(self.pointer), 0);
+        self.pictures.read(files);
+    }
+
+    /// Places the pictures that are read, but not in the middle of a stroke.
+    fn place_pictures(&mut self, ctx: &Context) {
+        if self.board.is_dragging() || self.asking.is_some() {
+            return;
+        }
+        let Some((path, read)) = self.pictures.poll(ctx) else {
+            return;
+        };
+        match read {
+            Ok(read) => {
+                let (at, placed) = &mut self.dropped;
+                let apart = egui::Vec2::splat(DROPPED_APART * *placed as f32);
+                let at = at.map(|at| at + apart);
+                *placed += 1;
+                canvas::place(self, read, at, ctx.pixels_per_point());
+            }
+            Err(why) => {
+                let id = match why {
+                    Refused::Unreadable => "picture-unreadable",
+                    Refused::Unknown => "picture-unknown",
+                    Refused::TooLarge => "picture-too-large",
+                    Refused::TooSlow => "picture-too-slow",
+                };
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let args = [("name", name.into_owned().into())];
+                self.message = Some(self.i18n.t_args(id, &args));
+            }
+        }
+    }
+
+    fn show(&mut self, path: Option<PathBuf>, document: Document) {
         self.editing = None;
-        self.board.replace(versions);
+        self.board.replace(document);
         self.view = View::default();
         self.path = path;
         self.message = None;
@@ -261,7 +541,12 @@ impl App {
         let after_save = self.after_save.take();
         match done {
             Done::Cancelled => {}
-            Done::Opened(path, versions) => self.show(Some(path), versions),
+            Done::Opened(path, document) => self.show(Some(path), document),
+            Done::Compared(path, versions) => {
+                if self.path.as_ref() == Some(&path) {
+                    self.board.mark_saved(versions);
+                }
+            }
             Done::Saved(path, versions) => {
                 self.board.mark_saved(versions);
                 self.path = Some(path);
@@ -387,6 +672,7 @@ fn type_size(board: &mut Board, ctx: &Context) {
 /// The keys. A shortcut also matches with Shift held if none with Shift comes before it.
 fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
     let key = |k, c| (KeyboardShortcut::new(Modifiers::NONE, k), c);
+    let shift = |k, c| (KeyboardShortcut::new(Modifiers::SHIFT, k), c);
     let ctrl = |k, c| (KeyboardShortcut::new(Modifiers::COMMAND, k), c);
     let ctrl_shift = |k, c| {
         (
@@ -397,6 +683,15 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
     vec![
         ctrl_shift(Key::S, Command::SaveAs),
         ctrl_shift(Key::Z, Command::Redo),
+        // As with B held on the remote.
+        shift(Key::ArrowLeft, Command::PreviousVersion),
+        shift(Key::ArrowRight, Command::NextVersion),
+        shift(Key::ArrowUp, Command::Larger),
+        shift(Key::ArrowDown, Command::Smaller),
+        shift(Key::A, Command::PreviousVersion),
+        shift(Key::D, Command::NextVersion),
+        shift(Key::W, Command::Larger),
+        shift(Key::S, Command::Smaller),
         ctrl(Key::S, Command::Save),
         ctrl(Key::Z, Command::Undo),
         ctrl(Key::Y, Command::Redo),
@@ -415,18 +710,18 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
         key(Key::T, Command::Tool(Tool::Symbol(Symbol::Desk))),
-        // As on the remote: - and + undo and redo, left and right change the version, up and
-        // down the line's width.
+        // As on the remote: - and + undo and redo, left and right swap the last two tools, up
+        // and down change the line's width.
         key(Key::Minus, Command::Undo),
         key(Key::Equals, Command::Redo),
         key(Key::Plus, Command::Redo),
         key(Key::Home, Command::Puck),
-        key(Key::A, Command::PreviousVersion),
-        key(Key::D, Command::NextVersion),
+        key(Key::A, Command::SwapTool),
+        key(Key::D, Command::SwapTool),
         key(Key::W, Command::Thicker),
         key(Key::S, Command::Thinner),
-        key(Key::ArrowLeft, Command::PreviousVersion),
-        key(Key::ArrowRight, Command::NextVersion),
+        key(Key::ArrowLeft, Command::SwapTool),
+        key(Key::ArrowRight, Command::SwapTool),
         key(Key::ArrowUp, Command::Thicker),
         key(Key::ArrowDown, Command::Thinner),
         key(Key::E, Command::Tool(Tool::Eraser)),
@@ -439,6 +734,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
         key(Key::F11, Command::FullScreen),
+        key(Key::F12, Command::Debug),
         key(Key::Delete, Command::Delete),
         key(Key::Backspace, Command::Delete),
         key(Key::Escape, Command::Escape),
@@ -453,17 +749,19 @@ impl eframe::App for App {
                 // Closing now could cut a save short.
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.after_save = Some(Leaving::Quit);
-            } else if self.board.is_unsaved() {
+            } else {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.leave(ctx, Leaving::Quit);
             }
         }
         self.keys(ctx);
-        let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()));
-        if let Some(path) = dropped
-            && self.asking.is_none()
-        {
-            self.run(ctx, Command::Open(Some(path)));
+        self.take_dropped(ctx);
+        self.place_pictures(ctx);
+        let news = self.updates.poll(ctx);
+        self.hear(ctx, news);
+        if self.running.is_some() && !self.board.is_dragging() {
+            let session = self.session();
+            self.keeper.poll(ctx, session);
         }
         let unsaved = if self.board.is_unsaved() { "• " } else { "" };
         let title = format!(
@@ -482,18 +780,33 @@ impl eframe::App for App {
         let window = ui.max_rect();
         self.window = window;
         let taken = self.asking.is_none()
-            && self.controls
-            && (menu::input(self, ui, window) || puck::input(self, ui, window));
+            && (chrome::input(self, ui, window)
+                || self.controls
+                    && (menu::input(self, ui, window) || puck::input(self, ui, window)));
         let map = canvas::show(self, ui, taken);
         puck::hold(self, &ctx, window);
         if self.controls {
             labels::show(self, &ctx);
+            chrome::show(self, &ctx);
             puck::show(self, ui, window);
             menu::show(self, ui, window);
         }
         sizes::field(self, &ctx, &map, ui.painter());
         labels::message(self, &ctx);
+        debug::show(self, &ctx);
         self.ask(&ctx);
+        if !std::mem::replace(&mut self.is_up, true) {
+            self.updates.confirm();
+        }
+    }
+
+    fn on_exit(&mut self) {
+        if self.running.is_some() {
+            // Already kept, unless the window went without being asked to.
+            let session = self.session();
+            self.keeper.finish(session);
+            self.end_run();
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

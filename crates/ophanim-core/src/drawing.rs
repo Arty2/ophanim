@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
+use crate::picture::PictureId;
 use crate::symbol::Symbol;
 
 /// A color, red, green and blue.
@@ -38,14 +39,51 @@ pub enum Shape {
     Stroke { points: Vec<Pt> },
     /// A straight line.
     Line { a: Pt, b: Pt },
-    /// An upright rectangle between two opposite corners.
-    Rect { a: Pt, b: Pt },
-    /// A circle or ellipse, filling the rectangle between two opposite corners.
-    Ellipse { a: Pt, b: Pt },
+    /// A rectangle between two opposite corners, upright but for its `turn` about its middle:
+    /// degrees, clockwise.
+    Rect {
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+    },
+    /// A circle or ellipse, filling the rectangle between two opposite corners, turned as one.
+    Ellipse {
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+    },
     /// Straight sides between corners, closed.
     Polygon { points: Vec<Pt> },
-    /// A person, standing or at a desk, filling the rectangle between two opposite corners.
-    Symbol { symbol: Symbol, a: Pt, b: Pt },
+    /// A person, standing or at a desk, filling the rectangle between two opposite corners,
+    /// turned as one.
+    Symbol {
+        symbol: Symbol,
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+    },
+    /// A picture filling the rectangle between two opposite corners, turned as one.
+    Picture {
+        picture: PictureId,
+        a: Pt,
+        b: Pt,
+        #[serde(default, skip_serializing_if = "is_upright")]
+        turn: f64,
+        /// Dark is shown light and light dark: black lines can't be projected.
+        #[serde(default)]
+        inverted: bool,
+    },
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_upright(turn: &f64) -> bool {
+    *turn == 0.0
 }
 
 /// Names an object within its drawing. Never used again once its object is gone.
@@ -63,14 +101,26 @@ pub struct Object {
 impl Shape {
     /// What's drawn, as lines through points. A closed one ends where it starts.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
+        let mut lines = self.upright_lines();
+        let turn = self.turn();
+        if turn != 0.0 {
+            let middle = self.frame().center();
+            for p in lines.iter_mut().flatten() {
+                *p = p.turned(turn, middle);
+            }
+        }
+        lines
+    }
+
+    fn upright_lines(&self) -> Vec<Vec<Pt>> {
         match self {
             Shape::Stroke { points } => vec![points.clone()],
             Shape::Line { a, b } => vec![vec![*a, *b]],
-            Shape::Rect { a, b } => {
+            Shape::Rect { a, b, .. } | Shape::Picture { a, b, .. } => {
                 let [p, q, r, s] = Bounds::of(*a, *b).corners();
                 vec![vec![p, q, r, s, p]]
             }
-            Shape::Ellipse { a, b } => {
+            Shape::Ellipse { a, b, .. } => {
                 let b = Bounds::of(*a, *b);
                 let (c, r) = (b.center(), pt(b.width() / 2.0, b.height() / 2.0));
                 let at = |i: usize| {
@@ -84,7 +134,7 @@ impl Shape {
             Shape::Polygon { points } => {
                 vec![points.iter().chain(points.first()).copied().collect()]
             }
-            Shape::Symbol { symbol, a, b } => symbol.lines(Bounds::of(*a, *b)),
+            Shape::Symbol { symbol, a, b, .. } => symbol.lines(Bounds::of(*a, *b)),
         }
     }
 
@@ -96,36 +146,108 @@ impl Shape {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// The rectangle around it, without its line's width.
+    /// How far it's turned, degrees clockwise. Shapes made of points are never turned: their
+    /// points are where they are.
+    pub fn turn(&self) -> f64 {
+        match self {
+            Shape::Rect { turn, .. }
+            | Shape::Ellipse { turn, .. }
+            | Shape::Symbol { turn, .. }
+            | Shape::Picture { turn, .. } => *turn,
+            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => 0.0,
+        }
+    }
+
+    /// The upright rectangle around it, without its line's width.
     pub fn bounds(&self) -> Bounds {
+        if self.turn() == 0.0 {
+            return self.frame();
+        }
+        Bounds::around(self.lines().into_iter().flatten()).unwrap_or_else(|| self.frame())
+    }
+
+    /// The rectangle around it as it was before it was turned: its own width and height.
+    pub fn frame(&self) -> Bounds {
         match self {
             Shape::Stroke { points } | Shape::Polygon { points } => {
                 Bounds::around(points.iter().copied())
                     .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default()))
             }
             Shape::Line { a, b }
-            | Shape::Rect { a, b }
-            | Shape::Ellipse { a, b }
-            | Shape::Symbol { a, b, .. } => Bounds::of(*a, *b),
+            | Shape::Rect { a, b, .. }
+            | Shape::Ellipse { a, b, .. }
+            | Shape::Symbol { a, b, .. }
+            | Shape::Picture { a, b, .. } => Bounds::of(*a, *b),
         }
     }
 
-    /// The same shape with every point moved by `f`.
+    /// The same shape turned `by` degrees clockwise about `about`.
+    pub fn turned(&self, by: f64, about: Pt) -> Self {
+        let middle = self.frame().center();
+        let mut shape = match self {
+            Shape::Stroke { .. } | Shape::Line { .. } | Shape::Polygon { .. } => {
+                return self.map(|p| p.turned(by, about));
+            }
+            // It moves around, and then turns where it is.
+            _ => self.map(|p| p + middle.turned(by, about) - middle),
+        };
+        match &mut shape {
+            Shape::Rect { a, b, turn } | Shape::Ellipse { a, b, turn } => {
+                *turn = (*turn + by).rem_euclid(180.0);
+                // Upright again, with its sides swapped.
+                if *turn == 90.0 {
+                    *turn = 0.0;
+                    let (c, half) = (a.lerp(*b, 0.5), (*b - *a) * 0.5);
+                    (*a, *b) = (c - pt(half.y, half.x), c + pt(half.y, half.x));
+                }
+            }
+            Shape::Symbol { turn, .. } | Shape::Picture { turn, .. } => {
+                *turn = (*turn + by).rem_euclid(360.0);
+            }
+            _ => {}
+        }
+        shape
+    }
+
+    /// The same shape with every point moved by `f`. One that's turned must keep its
+    /// proportions.
     pub fn map(&self, f: impl Fn(Pt) -> Pt) -> Self {
         match self {
             Shape::Stroke { points } => Shape::Stroke {
                 points: points.iter().map(|p| f(*p)).collect(),
             },
             Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
-            Shape::Rect { a, b } => Shape::Rect { a: f(*a), b: f(*b) },
-            Shape::Ellipse { a, b } => Shape::Ellipse { a: f(*a), b: f(*b) },
+            Shape::Rect { a, b, turn } => Shape::Rect {
+                a: f(*a),
+                b: f(*b),
+                turn: *turn,
+            },
+            Shape::Ellipse { a, b, turn } => Shape::Ellipse {
+                a: f(*a),
+                b: f(*b),
+                turn: *turn,
+            },
             Shape::Polygon { points } => Shape::Polygon {
                 points: points.iter().map(|p| f(*p)).collect(),
             },
-            Shape::Symbol { symbol, a, b } => Shape::Symbol {
+            Shape::Symbol { symbol, a, b, turn } => Shape::Symbol {
                 symbol: *symbol,
                 a: f(*a),
                 b: f(*b),
+                turn: *turn,
+            },
+            Shape::Picture {
+                picture,
+                a,
+                b,
+                turn,
+                inverted,
+            } => Shape::Picture {
+                picture: *picture,
+                a: f(*a),
+                b: f(*b),
+                turn: *turn,
+                inverted: *inverted,
             },
         }
     }
@@ -134,10 +256,13 @@ impl Shape {
         match self {
             Shape::Polygon { points } => points.len() > 2 && points.iter().all(|p| p.is_finite()),
             Shape::Stroke { points } => !points.is_empty() && points.iter().all(|p| p.is_finite()),
-            Shape::Line { a, b }
-            | Shape::Rect { a, b }
-            | Shape::Ellipse { a, b }
-            | Shape::Symbol { a, b, .. } => a.is_finite() && b.is_finite(),
+            Shape::Line { a, b } => a.is_finite() && b.is_finite(),
+            Shape::Rect { a, b, turn }
+            | Shape::Ellipse { a, b, turn }
+            | Shape::Symbol { a, b, turn, .. }
+            | Shape::Picture { a, b, turn, .. } => {
+                a.is_finite() && b.is_finite() && turn.is_finite()
+            }
         }
     }
 }
@@ -149,8 +274,13 @@ impl Object {
         self.shape.bounds().meets(&o.shape.bounds(), slack)
     }
 
-    /// Whether `p` is on the outline, give or take `slack`.
+    /// Whether `p` is on the outline, or anywhere on a picture, give or take `slack`.
     pub fn hit(&self, p: Pt, slack: f64) -> bool {
+        if matches!(self.shape, Shape::Picture { .. }) {
+            let frame = self.shape.frame();
+            let p = p.turned(-self.shape.turn(), frame.center());
+            return frame.meets(&Bounds::of(p, p), slack);
+        }
         self.shape.distance(p) <= slack + self.style.width / 2.0
     }
 }
@@ -292,6 +422,14 @@ impl Drawing {
             .map(|o| o.id)
     }
 
+    /// The pictures it shows. One shown twice is there twice.
+    pub fn pictures(&self) -> impl Iterator<Item = PictureId> {
+        self.objects.iter().filter_map(|o| match o.shape {
+            Shape::Picture { picture, .. } => Some(picture),
+            _ => None,
+        })
+    }
+
     /// The rectangle around these objects; `None` if none of them is there.
     pub fn bounds_of(&self, ids: &[ObjectId]) -> Option<Bounds> {
         self.objects
@@ -323,7 +461,7 @@ mod tests {
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
-            d.add(style, Shape::Rect { a, b });
+            d.add(style, Shape::Rect { a, b, turn: 0.0 });
         }
         let ordered = |ids: &[u64], order: Order| {
             let mut d = d.clone();

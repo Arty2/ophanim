@@ -31,7 +31,7 @@ struct Row {
 }
 
 /// Front to back, then the rest, deleting last.
-fn rows() -> [Row; 6] {
+fn rows(app: &App) -> Vec<Row> {
     let row = |icon, text, command| Row {
         icon,
         text,
@@ -39,7 +39,7 @@ fn rows() -> [Row; 6] {
         apart: false,
     };
     let order = |icon, text, order| row(icon, text, Command::Order(order));
-    [
+    let mut rows = vec![
         order(Icon::BringToFront, "bring-to-front", Order::Front),
         order(Icon::BringForward, "bring-forward", Order::Forward),
         order(Icon::SendBackward, "send-backward", Order::Backward),
@@ -49,7 +49,19 @@ fn rows() -> [Row; 6] {
             ..row(Icon::Copy, "duplicate", Command::Duplicate)
         },
         row(Icon::TrashCan, "delete", Command::Delete),
-    ]
+    ];
+    if app.board.has_picture_selected() {
+        let invert = row(Icon::Contrast, "invert", Command::Invert);
+        rows.insert(
+            4,
+            Row {
+                apart: true,
+                ..invert
+            },
+        );
+        rows[5].apart = false;
+    }
+    rows
 }
 
 /// Opens it beside the pointer, for the selection.
@@ -64,9 +76,8 @@ pub fn close(app: &mut App) {
 }
 
 /// All of it, and each row, inside the window.
-fn places(at: Pos2, window: Rect) -> (Rect, Vec<Rect>) {
+fn places(rows: &[Row], at: Pos2, window: Rect) -> (Rect, Vec<Rect>) {
     let scale = puck::scale(window);
-    let rows = rows();
     let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
     let size = vec2(ROW.x, ROW.y * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD);
     let size = size * scale;
@@ -97,7 +108,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         close(app);
         return true;
     }
-    let (all, places) = places(at, window);
+    let rows = rows(app);
+    let (all, places) = places(&rows, at, window);
     for e in ui.input(|i| i.events.clone()) {
         let Event::PointerButton {
             pos,
@@ -111,7 +123,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         let row = places.iter().position(|r| r.contains(pos));
         match row {
             Some(i) if button == PointerButton::Primary => {
-                let row = &rows()[i];
+                let row = &rows[i];
                 if !app.state(&row.command).1 {
                     continue;
                 }
@@ -145,10 +157,11 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu")));
     let pointer = ui.ctx().pointer_latest_pos();
     ui.ctx().set_cursor_icon(CursorIcon::Default);
-    let (all, places) = places(at, window);
+    let rows = rows(app);
+    let (all, places) = places(&rows, at, window);
     let corner = CORNER * scale;
     painter.rect_filled(all, corner + PAD * scale, theme::VEIL);
-    for (row, place) in rows().iter().zip(places) {
+    for (row, place) in rows.iter().zip(places) {
         let enabled = app.state(&row.command).1;
         let is_hot = enabled && pointer.is_some_and(|p| place.contains(p));
         if is_hot {

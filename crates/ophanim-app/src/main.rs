@@ -3,14 +3,21 @@
 
 mod app;
 mod canvas;
+mod chrome;
+mod data;
+mod debug;
+mod errors;
 mod files;
 mod i18n;
 mod icons;
+mod keeper;
 mod labels;
 mod menu;
+mod pictures;
 mod puck;
 mod sizes;
 mod theme;
+mod updater;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};
 
@@ -23,17 +30,25 @@ const WINDOW: [f32; 2] = [1280.0, 800.0];
 const WINDOW_MIN: [f32; 2] = [480.0, 360.0];
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,ophanim=info".into()),
-        )
-        .with_writer(std::io::stderr)
-        .init();
+    errors::start_logging();
+    let folder = data::folder();
+    if let Some(folder) = &folder {
+        errors::report_crashes(data::logs(folder));
+    }
+    let (running, last_run) = folder.as_deref().and_then(data::Running::start).unzip();
     // A drawing given on the command line, as Windows does for "Open with".
     let open = std::env::args_os().nth(1).map(Into::into);
+    let mut start = app::Start {
+        open,
+        folder,
+        running,
+        last_run: last_run.unwrap_or_default(),
+        graphics: String::new(),
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("ophanim")
+        // The canvas is all of it: `chrome.rs` has the buttons and edges.
+        .with_decorations(false)
         .with_inner_size(WINDOW)
         .with_min_inner_size(WINDOW_MIN);
     match eframe::icon_data::from_png_bytes(APP_ICON_PNG) {
@@ -49,7 +64,16 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "Ophanim",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(&cc.egui_ctx, open)))),
+        Box::new(move |cc| {
+            if let Some(render) = &cc.wgpu_render_state {
+                let card = render.adapter.get_info();
+                start.graphics = format!(
+                    "{} ({}, {} {})",
+                    card.name, card.backend, card.driver, card.driver_info
+                );
+            }
+            Ok(Box::new(app::App::new(&cc.egui_ctx, start)))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("the window couldn't be opened: {e}"))
 }

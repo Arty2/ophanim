@@ -95,7 +95,7 @@ fn closed(points: &[Pt], size: f64) -> Option<Shape> {
     }
     if ellipse_stray(&ring, &bounds) <= ELLIPSE_STRAY {
         let (a, b) = evened(bounds.min, bounds.max);
-        return Some(Shape::Ellipse { a, b });
+        return Some(Shape::Ellipse { a, b, turn: 0.0 });
     }
     let corners = corners(&ring, size);
     let sides: Vec<Pt> = corners.iter().chain(corners.first()).copied().collect();
@@ -118,7 +118,7 @@ fn closed(points: &[Pt], size: f64) -> Option<Shape> {
             let min = pt(mid(xs[0], xs[1]), mid(ys[0], ys[1]));
             let max = pt(mid(xs[2], xs[3]), mid(ys[2], ys[3]));
             let (a, b) = evened(min, max);
-            Some(Shape::Rect { a, b })
+            Some(Shape::Rect { a, b, turn: 0.0 })
         }
         4 => Some(polygon(corners)),
         _ => None,

@@ -3,13 +3,14 @@
 //! The view works in display pixels, egui in points; [`Map`] goes between them.
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use ophanim_core::board::{Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
+use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
 use ophanim_core::drawing::{self, Style};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::size;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
+use crate::pictures::{Pictures, Read};
 use crate::{sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
@@ -17,6 +18,12 @@ const ZOOM_PER_POINT: f32 = 0.002;
 /// Lines thinner than this look broken on a projector, points.
 const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
+/// How far a notch of the wheel turns what's held, degrees.
+const TURN: f64 = 15.0;
+/// Scrolling that counts as a notch, points, for touchpads.
+const TURN_SCROLL: f32 = 50.0;
+/// The part of the window a picture with no size of its own is placed at.
+const PLACED: f64 = 0.5;
 /// The least side of a numbered square, pixels.
 const SQUARE_MIN_PX: f64 = 200.0;
 /// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
@@ -34,6 +41,14 @@ pub struct Map {
 }
 
 impl Map {
+    fn new(app: &App, canvas: Rect, ppp: f32) -> Self {
+        Self {
+            view: app.view,
+            corner: canvas.left_bottom(),
+            ppp: f64::from(ppp),
+        }
+    }
+
     fn screen(&self, p: Pos2) -> Pt {
         let v = p - self.corner;
         pt(f64::from(v.x) * self.ppp, f64::from(v.y) * self.ppp)
@@ -62,11 +77,7 @@ impl Map {
 pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-    let mut map = Map {
-        view: app.view,
-        corner: rect.left_bottom(),
-        ppp: f64::from(ui.pixels_per_point()),
-    };
+    let mut map = Map::new(app, rect, ui.pixels_per_point());
     let taken = taken || sizes::input(app, ui, &map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
@@ -84,8 +95,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     floor(&painter, rect, &map);
     for o in app.board.drawing().objects() {
-        object(&painter, &map, &o.shape, o.style);
+        if let drawing::Shape::Picture { .. } = o.shape {
+            picture(&mut app.pictures, &app.board, &painter, &map, &o.shape);
+        } else {
+            object(&painter, &map, &o.shape, o.style);
+        }
     }
+    app.pictures.tidy();
     if let Some(shape) = app.board.preview() {
         object(&painter, &map, &shape, app.board.style);
     }
@@ -126,7 +142,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
 
 /// The wheel zooms at the pointer; Space and the left button pans.
 fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map) {
-    if let Some(p) = resp.hover_pos() {
+    if app.board.holds_object() {
+        turn(app, ui, map);
+    } else if let Some(p) = resp.hover_pos() {
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
         let factor = f64::from((scroll * ZOOM_PER_POINT).exp() * pinch);
         if factor != 1.0 {
@@ -142,6 +160,110 @@ fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map) {
             .pan(pt(f64::from(d.x) * map.ppp, f64::from(d.y) * map.ppp));
     }
     map.view = app.view;
+}
+
+fn pointer_at(map: &Map, at: Pos2, modifiers: egui::Modifiers) -> Pointer {
+    Pointer {
+        at: map.world(at),
+        px_per_mm: map.view.px_per_mm(),
+        constrain: modifiers.shift,
+        add: modifiers.command,
+    }
+}
+
+/// Where the pointer is on the canvas, with no keys held.
+pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    Some(pointer_at(&map, app.pointer?, egui::Modifiers::NONE))
+}
+
+/// The wheel turns what's held, a step a notch: up is counterclockwise.
+fn turn(app: &mut App, ui: &Ui, map: &Map) {
+    let steps: f32 = ui.input(|i| {
+        let notches = i.events.iter().map(|e| match e {
+            Event::MouseWheel { unit, delta, .. } => match unit {
+                egui::MouseWheelUnit::Point => delta.y / TURN_SCROLL,
+                _ => delta.y,
+            },
+            _ => 0.0,
+        });
+        notches.sum()
+    });
+    if let (Some(at), true) = (app.pointer, steps != 0.0) {
+        let at = pointer_at(map, at, ui.input(|i| i.modifiers));
+        app.board.turn_held(-TURN * f64::from(steps), at);
+    }
+}
+
+/// Puts a picture that was read in the drawing, in the middle of `at`: at the size it says
+/// it has, or half the window's.
+pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
+    let map = Map::new(app, app.window, ppp);
+    let at = at.unwrap_or(app.window.center());
+    let window = Bounds::of(map.world(app.window.min), map.world(app.window.max));
+    let fits = |size: Pt, part: f64| {
+        let (w, h) = (window.width() * part, window.height() * part);
+        (w / size.x.max(1e-9)).min(h / size.y.max(1e-9))
+    };
+    let size = match read.real {
+        Some(real) if fits(real, 1.0) >= 1.0 => real,
+        _ => read.size * fits(read.size, PLACED),
+    };
+    // All of it in sight.
+    let half = size * 0.5;
+    let middle = map.world(at);
+    let within = |v: f64, from: f64, to: f64| v.min(to).max(from);
+    let middle = pt(
+        within(middle.x, window.min.x + half.x, window.max.x - half.x),
+        within(middle.y, window.min.y + half.y, window.max.y - half.y),
+    );
+    let at = Bounds::of(middle - half, middle + half);
+    app.board.add_picture(read.data, at, read.inverted);
+}
+
+/// A picture, or its outline until it can be shown.
+fn picture(
+    pictures: &mut Pictures,
+    board: &Board,
+    painter: &egui::Painter,
+    map: &Map,
+    shape: &drawing::Shape,
+) {
+    let drawing::Shape::Picture {
+        picture, inverted, ..
+    } = shape
+    else {
+        return;
+    };
+    if !painter.clip_rect().intersects(map.rect(shape.bounds())) {
+        return;
+    }
+    let frame = shape.frame();
+    let px = frame.width().max(frame.height()) * map.view.px_per_mm();
+    let texture = board
+        .pictures()
+        .get(*picture)
+        .and_then(|data| pictures.texture(painter.ctx(), (*picture, *inverted), data, px));
+    let corners = frame
+        .corners()
+        .map(|p| map.pos(p.turned(shape.turn(), frame.center())));
+    let Some(texture) = texture else {
+        let thin = Stroke::new(1.0, theme::LINE);
+        painter.add(Shape::closed_line(corners.to_vec(), thin));
+        return;
+    };
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let parts = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    for (pos, (u, v)) in corners.into_iter().zip(parts) {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: egui::pos2(u, v),
+            color: egui::Color32::WHITE,
+        });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
 }
 
 /// Every pointer event, in order: a frame can hold several, and a quick curve drawn from
@@ -160,12 +282,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
             .collect::<Vec<_>>()
     });
     let modifiers = ui.input(|i| i.modifiers);
-    let at = |map: &Map, p: Pos2| Pointer {
-        at: map.world(p),
-        px_per_mm: map.view.px_per_mm(),
-        constrain: modifiers.shift,
-        add: modifiers.command,
-    };
+    let at = |map: &Map, p: Pos2| pointer_at(map, p, modifiers);
     let mut last = app.pointer;
     for e in events {
         match e {
@@ -338,6 +455,11 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
         }
         Some(drawing::Shape::Stroke { .. }) => return,
         Some(s) => size_of(s.bounds()),
+        None if app.board.held_turn().is_some() => {
+            let turn = app.board.held_turn().unwrap_or_default();
+            // Counterclockwise is up, as with lines' angles.
+            format!("{:+.0}°", 180.0 - (turn + 180.0).rem_euclid(360.0))
+        }
         None => match app.board.selection_bounds() {
             Some(b) if app.board.marquee().is_none() => size_of(b),
             _ => return,

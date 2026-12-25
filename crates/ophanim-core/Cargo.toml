@@ -12,6 +12,15 @@ rust-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The updater: a release zip's hash, its attestation (base64, X.509, ECDSA P-256/P-384) and
+# unpacking its zip (inflate, CRC-32).
+sha2 = { version = "0.10", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+x509-cert = { version = "0.2", default-features = false, features = ["std"] }
+base64 = "0.22"
+miniz_oxide = "0.8"
+crc32fast = "1"
 
 [dev-dependencies]
 proptest = "1"

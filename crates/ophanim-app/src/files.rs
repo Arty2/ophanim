@@ -5,15 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 use ophanim_core::drawing::Drawing;
-use ophanim_core::file::{self, EXTENSION, OpenError};
+use ophanim_core::file::{self, Document, EXTENSION, OpenError};
 
 /// How a job ended.
 #[derive(Debug)]
 pub enum Done {
     /// The dialog was closed without a choice.
     Cancelled,
-    Opened(PathBuf, Vec<Drawing>),
+    Opened(PathBuf, Document),
     Saved(PathBuf, Vec<Drawing>),
+    /// What's in the file now, or nothing if it can't be read.
+    Compared(PathBuf, Vec<Drawing>),
     OpenFailed(PathBuf, OpenError),
     SaveFailed(PathBuf, std::io::Error),
 }
@@ -48,9 +50,17 @@ impl Files {
                 return Done::Cancelled;
             };
             match file::open(&path) {
-                Ok(versions) => Done::Opened(path, versions),
+                Ok(document) => Done::Opened(path, document),
                 Err(e) => Done::OpenFailed(path, e),
             }
+        });
+    }
+
+    /// Reads the file at `path`, to tell whether what's on the canvas is what's in it.
+    pub fn compare(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.run(ctx, move || {
+            let versions = file::open(&path).map_or_else(|_| Vec::new(), |d| d.versions);
+            Done::Compared(path, versions)
         });
     }
 
@@ -58,7 +68,7 @@ impl Files {
     pub fn save(
         &mut self,
         ctx: &egui::Context,
-        versions: Vec<Drawing>,
+        document: Document,
         path: Option<PathBuf>,
         kind: String,
         name: String,
@@ -72,8 +82,8 @@ impl Files {
             let Some(path) = path.or_else(ask) else {
                 return Done::Cancelled;
             };
-            match file::save(&versions, &path) {
-                Ok(()) => Done::Saved(path, versions),
+            match file::save(&document, &path) {
+                Ok(()) => Done::Saved(path, document.versions),
                 Err(e) => Done::SaveFailed(path, e),
             }
         });

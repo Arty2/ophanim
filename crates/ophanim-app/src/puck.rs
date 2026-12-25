@@ -182,7 +182,7 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
         since: Instant::now(),
         over: false,
     });
-    hold.over |= hold.from.distance(at) > HOLD_STILL;
+    hold.over |= hold.from.distance(at) > HOLD_STILL || app.board.held_turn().is_some();
     if hold.over {
         return;
     }

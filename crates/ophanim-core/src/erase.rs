@@ -6,7 +6,7 @@ use crate::geom::{Pt, polyline_distance};
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
 ///
 /// Strokes and lines lose the part under the eraser; other shapes go whole when it
-/// touches their outline.
+/// touches their outline, and pictures stay.
 pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     // Circles this close together leave scallops of under 4 % of the radius.
     let steps = (from.dist(to) / (r * 0.5)).ceil().max(1.0);
@@ -14,6 +14,10 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
         .map(|i| from.lerp(to, f64::from(i) / steps))
         .collect();
     drawing.replace_with(|o| {
+        // Something to draw over: rubbing out a line on it mustn't take it away.
+        if matches!(o.shape, Shape::Picture { .. }) {
+            return None;
+        }
         let reach = r + o.style.width / 2.0;
         let lines = o.shape.lines();
         if !circles
@@ -164,6 +168,7 @@ mod tests {
         let rect = Shape::Rect {
             a: pt(0.0, 0.0),
             b: pt(100.0, 100.0),
+            turn: 0.0,
         };
         let inside = pt(50.0, 50.0);
         assert_eq!(after(rect.clone(), inside, inside, 5.0).len(), 1);

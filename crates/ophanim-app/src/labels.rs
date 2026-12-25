@@ -6,17 +6,18 @@ use ophanim_core::units::metric;
 use ophanim_core::view::grid_step;
 
 use crate::app::App;
+use crate::chrome::{self, MARGIN};
 use crate::theme;
 
-/// From the window's edges, points.
-const MARGIN: f32 = 12.0;
+/// Under the top row.
+const TOP: f32 = MARGIN + chrome::ROW + 4.0;
 /// The versions' letters, large enough to read from afar.
 const VERSION: f32 = 32.0;
 
 /// The version shown, the scale and the grid, at the top left.
 pub fn show(app: &App, ctx: &Context) {
     Area::new(Id::unique("labels"))
-        .anchor(Align2::LEFT_TOP, [MARGIN, MARGIN])
+        .anchor(Align2::LEFT_TOP, [MARGIN, TOP])
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_width(400.0);
@@ -31,6 +32,9 @@ pub fn show(app: &App, ctx: &Context) {
                 });
             }
             ui.colored_label(theme::WARNING, app.i18n.t("not-calibrated"));
+            if app.pictures.is_reading() {
+                ui.colored_label(theme::TEXT2, app.i18n.t("reading-pictures"));
+            }
             let zoom = format!("{:.0}", app.view.zoom() * 100.0);
             ui.colored_label(
                 theme::TEXT2,
@@ -52,7 +56,7 @@ pub fn message(app: &mut App, ctx: &Context) {
         return;
     };
     Area::new(Id::unique("message"))
-        .anchor(Align2::CENTER_TOP, [0.0, MARGIN])
+        .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {

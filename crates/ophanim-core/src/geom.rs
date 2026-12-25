@@ -65,6 +65,13 @@ impl Pt {
     }
 
     /// Whether both coordinates are ordinary numbers.
+    /// Where it goes when the world turns `by` degrees clockwise about `about`.
+    pub fn turned(self, by: f64, about: Pt) -> Pt {
+        let (sin, cos) = by.to_radians().sin_cos();
+        let d = self - about;
+        about + pt(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
+    }
+
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }

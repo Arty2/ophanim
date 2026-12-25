@@ -23,17 +23,17 @@ pub fn of(shape: &Shape) -> Option<String> {
         Shape::Stroke { .. } => None,
         Shape::Line { a, b } => Some(text(a.dist(*b))),
         Shape::Ellipse { .. } if is_circle(shape) => {
-            Some(format!("Ø {}", text(shape.bounds().width())))
+            Some(format!("Ø {}", text(shape.frame().width())))
         }
         _ => {
-            let b = shape.bounds();
+            let b = shape.frame();
             Some(text_of(pt(b.width(), b.height())))
         }
     }
 }
 
 fn is_circle(shape: &Shape) -> bool {
-    let b = shape.bounds();
+    let b = shape.frame();
     matches!(shape, Shape::Ellipse { .. }) && (b.width() - b.height()).abs() < 0.5
 }
 
@@ -96,11 +96,21 @@ pub fn rect_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
 
 /// `shape` with the size typed.
 ///
-/// A line keeps its first point and direction, a person where they stand, and the others
-/// their bottom-left corner. One number is a circle's diameter, a person's height (the
-/// proportions stay) and a rectangle's width.
+/// A line keeps its first point and direction, a person or picture where it stands, and the
+/// others their bottom-left corner. One number is a circle's diameter, a person's or
+/// picture's height (the proportions stay) and a rectangle's width. What's turned stays about its middle.
 pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
-    let b = shape.bounds();
+    let new = resized(shape, text)?;
+    if shape.turn() == 0.0 {
+        return Some(new);
+    }
+    let by = shape.frame().center() - new.frame().center();
+    Some(new.map(|p| p + by))
+}
+
+fn resized(shape: &Shape, text: &str) -> Option<Shape> {
+    let b = shape.frame();
+    let turn = shape.turn();
     match shape {
         Shape::Stroke { .. } => None,
         Shape::Line { a, b } => Some(Shape::Line {
@@ -110,7 +120,11 @@ pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
         Shape::Rect { .. } => {
             let from = pt(b.min.x, b.max.y);
             let to = rect_end(from, pt(b.max.x, b.min.y), text)?;
-            Some(Shape::Rect { a: from, b: to })
+            Some(Shape::Rect {
+                a: from,
+                b: to,
+                turn,
+            })
         }
         Shape::Ellipse { .. } | Shape::Polygon { .. } => {
             let text = text.trim().trim_start_matches(['Ø', 'ø']);
@@ -128,17 +142,19 @@ pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
                 )
             }))
         }
-        Shape::Symbol { symbol, .. } => {
+        Shape::Symbol { .. } | Shape::Picture { .. } => {
             let size = match parse(text) {
                 Some(h) => pt(b.width() * h / b.height().max(1e-9), h),
                 None => rect_end(Pt::default(), pt(b.width(), b.height()), text)?,
             };
-            let x = b.center().x - size.x / 2.0;
-            Some(Shape::Symbol {
-                symbol: *symbol,
-                a: pt(x, b.max.y - size.y),
-                b: pt(x + size.x, b.max.y),
-            })
+            let foot = pt(b.center().x, b.max.y);
+            let (across, up) = (size.x / b.width().max(1e-9), size.y / b.height().max(1e-9));
+            Some(shape.map(|p| {
+                pt(
+                    foot.x + (p.x - foot.x) * across,
+                    foot.y + (p.y - foot.y) * up,
+                )
+            }))
         }
     }
 }
@@ -197,6 +213,7 @@ mod tests {
         let rect = Shape::Rect {
             a: pt(0.0, -50.0),
             b: pt(100.0, 0.0),
+            turn: 0.0,
         };
         let b = retyped(&rect, "900 × 2100").unwrap().bounds();
         near(b.min, pt(0.0, -2100.0));
@@ -209,6 +226,7 @@ mod tests {
         let circle = Shape::Ellipse {
             a: pt(0.0, -100.0),
             b: pt(100.0, 0.0),
+            turn: 0.0,
         };
         assert_eq!(of(&circle).unwrap(), "Ø 100");
         for typed in ["Ø 600", "600"] {
@@ -227,6 +245,7 @@ mod tests {
             symbol: Symbol::Person,
             a: at.min,
             b: at.max,
+            turn: 0.0,
         };
         let b = retyped(&person, "1130").unwrap().bounds();
         assert!((b.width() - at.width() / 2.0).abs() < 1e-6);

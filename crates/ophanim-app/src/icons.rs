@@ -84,7 +84,7 @@ const GUARD_TEXEL: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 1);
 /// are all exactly (0, 0, 0, 0) when it's filled in one upload, as egui's are (it shows
 /// as red or garbage blocks inside icons; gfx-rs/wgpu#10651, #3552). A texel of alpha
 /// 1/255 can't be told from clear on screen, and no block is all zeros any more.
-fn guard_transparent(img: &mut ColorImage) {
+pub fn guard_transparent(img: &mut ColorImage) {
     for p in &mut img.pixels {
         if *p == Color32::TRANSPARENT {
             *p = GUARD_TEXEL;

@@ -116,7 +116,7 @@ From Seraphim, at the same versions, so fixes carry across:
 
 Copied over and trimmed: theme, controls, icon build, translations, safe file writing. Code is copied, not
 shared: a common crate can wait until both apps need the same change twice. Left out: tray icon, global shortcuts,
-remote server, updater, sound, capture. Same licence, GPL-3.0-only.
+remote server, sound, capture. The updater and crash reports came over in 0.1.1. Same licence, GPL-3.0-only.
 
 **No HID crate.** Talking to the remote takes a few Windows calls, and Seraphim's rule keeps
 all of those in one crate. `hidapi` stays the way out if M0 shows trouble.
@@ -128,7 +128,7 @@ but this lets development sessions run the app and take screenshots.
 
 - `ophanim-core`: pure Rust, no `unsafe`. Drawing, undo, geometry, snapping, measuring, calibration, smoothing,
   Wii Remote messages, SVG export, files.
-- `ophanim-win` (from M0b): all Windows calls and `unsafe`. Finding, pairing, reading and writing the remote.
+- `ophanim-win`: all Windows calls and `unsafe`. Downloads, crash records, displays and devices; from M0b, finding, pairing, reading and writing the remote.
 - `ophanim-app`: the UI. Never waits on the remote; a thread sends it events.
 
 ## 6. How it works
@@ -157,20 +157,24 @@ mouse ────────────────────────�
 | Use the tool, press or drag the puck | A | Left |
 | Erase | B | Right |
 | Undo, redo | −, + | -, + |
-| Previous, next version | ←, → | A, D |
+| Swap the last two tools | ←, → | ←, → or A, D |
+| Previous, next version | B held, with ←, → | Shift with ←, → or A, D |
+| Scale the selected object, or the one pointed at | B held, with ↑, ↓ | Shift with ↑, ↓ or W, S |
 | Open the puck at the pointer | Home, or A and B held still where there's no object | Home, or the middle button held still there |
 | Order, duplicate or delete an object | A and B held still on it | The middle button held still on it |
 | Line thicker, thinner | ↑, ↓ | W, S |
+| Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
-The rest of the remote, 1 and 2, is free.
+The rest of the remote, 1 and 2, is free. B held with an arrow doesn't erase. The hand's roll comes from the
+remote's accelerometer.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.
 
 **Area.** A free shape closes when its ends meet. If its outline crosses itself, Ophanim says so rather
 than show a wrong area.
 
 **Pictures.** Originals are kept in the drawing; SVGs are redrawn sharp at their shown size. An SVG with real units comes in at
-that size. Anything else asks for one known length.
+that size. Anything else comes in at half the window, and later asks for one known length.
 
 **Export.** SVG is written in mm with pictures embedded. PNG is that same SVG drawn by `resvg`, so
 the two always match; choose its resolution, and a black or clear background.
@@ -204,6 +208,9 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 3. A clean canvas on the projector, with controls on the laptop.
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
 5. PDF plans and patterns at real size, layers, DXF.
+
+Larger ideas are drafts in [`docs/proposals/`](docs/proposals/README.md): moving pictures, a monitor that shows
+Seraphim, and things that move and can be played with.
 
 ## 9. Answered and open
 

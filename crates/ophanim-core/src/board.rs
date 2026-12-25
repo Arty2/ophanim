@@ -2,11 +2,15 @@
 //!
 //! It knows nothing of mice or remotes: both only send positions, already in millimetres.
 
+use std::sync::Arc;
+
 use crate::dash::Dash;
 use crate::drawing::{Drawing, Object, ObjectId, Order, Rgb, Shape, Style};
 use crate::erase::erase;
+use crate::file::Document;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::history::History;
+use crate::picture::Pictures;
 use crate::recognize::recognize;
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
@@ -29,6 +33,8 @@ const CLICK_PX: f64 = 3.0;
 const SHAPE_PX: f64 = 40.0;
 /// Directions a constrained line can take, per full turn (every 15°).
 const DIRECTIONS: f64 = 24.0;
+/// How much larger one press makes the selection.
+const SCALE_STEP: f64 = 1.05;
 /// The smallest a selection can be scaled to, of its size.
 const MIN_SCALE: f64 = 0.01;
 
@@ -116,6 +122,8 @@ enum Drag {
     Move {
         from: Pt,
         moved: bool,
+        /// How far it was turned while held, degrees clockwise, before it snaps.
+        turn: f64,
     },
     Scale {
         fixed: Pt,
@@ -129,7 +137,7 @@ enum Drag {
 }
 
 /// The most versions of a drawing: A to Z.
-const MAX_VERSIONS: usize = 26;
+pub const MAX_VERSIONS: usize = 26;
 
 /// A drawing being worked on, in one or several versions to compare, with its tools,
 /// selection and history.
@@ -142,8 +150,12 @@ pub struct Board {
     versions: Vec<(Drawing, History)>,
     shown: usize,
     saved: Vec<Drawing>,
+    /// Every picture placed since the drawing was opened, for undo to bring back.
+    pictures: Pictures,
     selection: Vec<ObjectId>,
     tool: Tool,
+    /// The tool before this one.
+    last_tool: Tool,
     pub style: Style,
     pub grid: bool,
     pub snap: bool,
@@ -185,8 +197,10 @@ impl Board {
                 .map(|d| (d, History::default()))
                 .collect(),
             shown: 0,
+            pictures: Pictures::default(),
             selection: Vec::new(),
             tool: Tool::Pen,
+            last_tool: Tool::Select,
             style: Style {
                 color: Rgb::WHITE,
                 width: 5.0,
@@ -205,17 +219,35 @@ impl Board {
         }
     }
 
+    /// A board as it was left: these versions with the one at `shown` showing, and whether
+    /// they have changes that aren't in a file.
+    pub fn restored(document: Document, shown: usize, is_unsaved: bool) -> Self {
+        let mut board = Self::default();
+        board.replace(document);
+        let shown = shown.min(board.versions.len() - 1);
+        if shown != board.shown {
+            board.show_version(shown);
+        }
+        if is_unsaved {
+            // Nothing is the same as no versions at all.
+            board.saved.clear();
+        }
+        board
+    }
+
     /// Puts another drawing on the board; the tool and settings stay.
-    pub fn replace(&mut self, versions: Vec<Drawing>) {
+    pub fn replace(&mut self, document: Document) {
         *self = Self {
+            pictures: document.pictures,
             tool: self.tool,
+            last_tool: self.last_tool,
             style: self.style,
             grid: self.grid,
             snap: self.snap,
             sizes: self.sizes,
             squares: self.squares,
             shapes: self.shapes,
-            ..Self::new(versions)
+            ..Self::new(document.versions)
         };
     }
 
@@ -233,10 +265,18 @@ impl Board {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.cancel();
+        if tool != self.tool {
+            self.last_tool = self.tool;
+        }
         self.tool = tool;
         if tool != Tool::Select {
             self.selection.clear();
         }
+    }
+
+    /// Goes back to the tool before this one; again, to this one.
+    pub fn swap_tool(&mut self) {
+        self.set_tool(self.last_tool);
     }
 
     /// The lines showing what's being lined up with.
@@ -267,11 +307,57 @@ impl Board {
         }
     }
 
-    /// Every version, for saving.
-    pub fn all_versions(&self) -> Vec<Drawing> {
-        (0..self.versions.len())
+    /// Every version with the pictures they show, for saving.
+    pub fn document(&self) -> Document {
+        let versions: Vec<Drawing> = (0..self.versions.len())
             .map(|i| self.version(i).clone())
-            .collect()
+            .collect();
+        let pictures = self
+            .pictures
+            .only(versions.iter().flat_map(Drawing::pictures));
+        Document { versions, pictures }
+    }
+
+    pub fn pictures(&self) -> &Pictures {
+        &self.pictures
+    }
+
+    /// Puts a picture in the drawing, in front of the others, and selects it.
+    pub fn add_picture(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool) {
+        self.set_tool(Tool::Select);
+        let before = self.drawing.clone();
+        let shape = Shape::Picture {
+            picture: self.pictures.add(data),
+            a: at.min,
+            b: at.max,
+            turn: 0.0,
+            inverted,
+        };
+        self.selection = vec![self.drawing.add(self.style, shape)];
+        self.keep(before);
+    }
+
+    /// Whether a picture is selected.
+    pub fn has_picture_selected(&self) -> bool {
+        self.selection
+            .iter()
+            .any(|id| is_picture(&self.drawing, *id))
+    }
+
+    /// Shows the selected pictures' dark parts light and the light ones dark, or as they are.
+    pub fn invert_selection(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            let Some(mut shape) = before.get(*id).map(|o| o.shape.clone()) else {
+                continue;
+            };
+            if let Shape::Picture { inverted, .. } = &mut shape {
+                *inverted = !*inverted;
+                self.drawing.set_shape(*id, shape);
+            }
+        }
+        self.keep(before);
     }
 
     /// Which version is shown, of how many.
@@ -404,6 +490,49 @@ impl Board {
         self.press.is_some_and(|p| p.button == Button::Drag)
     }
 
+    /// Whether an object is held, to move or turn.
+    pub fn holds_object(&self) -> bool {
+        matches!(self.drag, Some((Drag::Move { .. }, _)))
+    }
+
+    /// Turns what's held `by` more degrees clockwise about where it's held, in steps of 15°.
+    /// `false` if nothing is.
+    pub fn turn_held(&mut self, by: f64, p: Pointer) -> bool {
+        let Some((Drag::Move { turn, .. }, _)) = &mut self.drag else {
+            return false;
+        };
+        *turn += by;
+        self.moved(p);
+        true
+    }
+
+    /// How far what's held was turned, degrees clockwise; `None` if it isn't.
+    pub fn held_turn(&self) -> Option<f64> {
+        match &self.drag.as_ref()?.0 {
+            Drag::Move { turn, .. } => Some(snapped_turn(*turn)).filter(|t| *t != 0.0),
+            _ => None,
+        }
+    }
+
+    /// Makes the selection a step larger or smaller, from the middle of its bottom edge, so
+    /// that what stands on the floor stays on it. With nothing selected, the object at `p`.
+    pub fn scale_by_step(&mut self, larger: bool, p: Option<Pointer>) {
+        self.cancel();
+        if self.selection.is_empty() {
+            let hit = p.and_then(|p| self.drawing.hit(p.at, p.mm(PICK_PX)));
+            self.selection.extend(hit);
+        }
+        let Some(b) = self.selection_bounds() else {
+            return;
+        };
+        let fixed = pt(b.center().x, b.max.y);
+        let k = if larger { SCALE_STEP } else { 1.0 / SCALE_STEP };
+        let before = self.drawing.clone();
+        self.reshape(&before, |q| fixed + (q - fixed) * k);
+        self.leave_selection();
+        self.keep(before);
+    }
+
     /// Ends what the buttons held down are doing, as if it never happened. Letting go of
     /// them then does nothing.
     pub fn drop_press(&mut self) {
@@ -414,7 +543,7 @@ impl Board {
     /// Lets go of what the drag button holds and leaves it selected, as if it was only
     /// pointed at; `false` if it holds no object. See [`Self::leave_selection`].
     pub fn point_out(&mut self) -> bool {
-        let holds = matches!(self.drag, Some((Drag::Move { .. }, _)));
+        let holds = self.holds_object();
         let selection = std::mem::take(&mut self.selection);
         self.drop_press();
         if holds {
@@ -488,7 +617,12 @@ impl Board {
             self.selection = vec![id];
         }
         let from = p.at;
-        self.drag = Some((Drag::Move { from, moved: false }, self.drawing.clone()));
+        let held = Drag::Move {
+            from,
+            moved: false,
+            turn: 0.0,
+        };
+        self.drag = Some((held, self.drawing.clone()));
         true
     }
 
@@ -548,6 +682,7 @@ impl Board {
         Drag::Move {
             from: p.at,
             moved: false,
+            turn: 0.0,
         }
     }
 
@@ -580,10 +715,20 @@ impl Board {
                 erase(&mut self.drawing, *last, p.at, p.mm(ERASER_PX));
                 *last = p.at;
             }
-            Drag::Move { from, moved } => {
+            Drag::Move { from, moved, turn } => {
                 *moved |= from.dist(p.at) > p.mm(CLICK_PX);
-                if *moved {
-                    self.move_selection(&before, *from, p);
+                let turn = snapped_turn(*turn);
+                if *moved || turn != 0.0 {
+                    let mut turned = before.clone();
+                    for id in &self.selection {
+                        if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
+                            turned.set_shape(*id, o.shape.turned(turn, *from));
+                        }
+                    }
+                    let from = if *moved { *from } else { p.at };
+                    self.move_selection(&turned, from, p);
+                } else {
+                    self.drawing = before.clone();
                 }
             }
             Drag::Scale { fixed, corner } => {
@@ -851,7 +996,12 @@ impl Board {
             factor(size.x, to.x - fixed.x),
             factor(size.y, to.y - fixed.y),
         );
-        if p.constrain {
+        // Stretched one way, what's turned would no longer be its own shape, and pictures are
+        // only ever wanted in their proportions.
+        let keeps = |id: &ObjectId| {
+            is_picture(before, *id) || before.get(*id).is_some_and(|o| o.shape.turn() != 0.0)
+        };
+        if p.constrain || self.selection.iter().any(keeps) {
             let both = if size.x.abs() > size.y.abs() {
                 k.x
             } else {
@@ -877,19 +1027,31 @@ impl Board {
     }
 }
 
+fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
+    let shape = drawing.get(id).map(|o| &o.shape);
+    matches!(shape, Some(Shape::Picture { .. }))
+}
+
 fn symbol_in(symbol: Symbol, at: Bounds) -> Shape {
     Shape::Symbol {
         symbol,
         a: at.min,
         b: at.max,
+        turn: 0.0,
     }
 }
 
 fn shape_of(tool: Tool, a: Pt, b: Pt) -> Shape {
     match tool {
-        Tool::Rect => Shape::Rect { a, b },
+        Tool::Rect => Shape::Rect { a, b, turn: 0.0 },
         _ => Shape::Line { a, b },
     }
+}
+
+/// The nearest of the [`DIRECTIONS`] to a turn, degrees.
+fn snapped_turn(turn: f64) -> f64 {
+    let step = 360.0 / DIRECTIONS;
+    (turn / step).round() * step
 }
 
 fn constrained(tool: Tool, from: Pt, to: Pt) -> Pt {
@@ -1157,7 +1319,7 @@ mod tests {
         b.undo();
         assert!(!b.can_undo());
         assert_eq!(b.drawing().objects().len(), 1);
-        assert_eq!(b.all_versions().len(), 2);
+        assert_eq!(b.document().versions.len(), 2);
     }
 
     #[test]
@@ -1172,7 +1334,7 @@ mod tests {
         b.cycle_version(true);
         assert_eq!(b.shown(), (1, 2));
         assert!(!b.drawing().objects().is_empty());
-        b.mark_saved(b.all_versions());
+        b.mark_saved(b.document().versions);
         assert!(!b.is_unsaved());
         b.cycle_version(true);
         assert!(!b.is_unsaved(), "looking at another version isn't a change");
@@ -1202,11 +1364,90 @@ mod tests {
     fn undoing_back_to_the_saved_drawing_leaves_nothing_to_save() {
         let mut b = with_rect();
         assert!(b.is_unsaved());
-        b.mark_saved(b.all_versions());
+        b.mark_saved(b.document().versions);
         b.set_tool(Tool::Pen);
         drag(&mut b, at(0.0, 0.0), at(9.0, 9.0));
         assert!(b.is_unsaved());
         b.undo();
         assert!(!b.is_unsaved());
+    }
+
+    fn only(b: &Board) -> &Shape {
+        &b.drawing().objects()[0].shape
+    }
+
+    #[test]
+    fn turning_what_is_held_snaps_and_keeps_its_size() {
+        let mut b = board();
+        b.set_tool(Tool::Rect);
+        drag(&mut b, at(0.0, 0.0), at(900.0, 2100.0));
+        assert!(!b.turn_held(45.0, at(0.0, 0.0)), "nothing is held");
+        b.button(Button::Drag, true, at(0.0, 1000.0));
+        assert!(b.turn_held(20.0, at(0.0, 1000.0)));
+        assert!(b.turn_held(20.0, at(0.0, 1000.0)));
+        assert_eq!(b.held_turn(), Some(45.0));
+        b.button(Button::Drag, false, at(0.0, 1000.0));
+        assert_eq!(only(&b).turn(), 45.0);
+        assert_eq!(crate::size::of(only(&b)).unwrap(), "900 × 2100");
+        // Still under the pointer where it was held.
+        assert!(only(&b).distance(pt(0.0, 1000.0)) < 1e-6);
+        b.undo();
+        assert_eq!(only(&b).turn(), 0.0);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_sides_and_a_whole_one_changes_nothing() {
+        let mut b = board();
+        b.set_tool(Tool::Rect);
+        drag(&mut b, at(0.0, 0.0), at(900.0, 2100.0));
+        let before = only(&b).clone();
+        let turned = before.turned(90.0, pt(0.0, 0.0));
+        assert_eq!(turned.turn(), 0.0);
+        assert_eq!(crate::size::of(&turned).unwrap(), "2100 × 900");
+        let bounds = turned.bounds();
+        assert!(bounds.min.dist(pt(-2100.0, 0.0)) < 1e-6, "{bounds:?}");
+        b.button(Button::Drag, true, at(0.0, 1000.0));
+        b.turn_held(90.0, at(0.0, 1000.0));
+        b.turn_held(-90.0, at(0.0, 1000.0));
+        b.button(Button::Drag, false, at(0.0, 1000.0));
+        assert_eq!(*only(&b), before);
+    }
+
+    #[test]
+    fn scaling_by_steps_keeps_things_on_the_floor() {
+        let mut b = board();
+        b.set_tool(Tool::Symbol(Symbol::Person));
+        drag(&mut b, at(500.0, -900.0), at(500.0, -900.0));
+        b.select_all();
+        let before = b.selection_bounds().unwrap();
+        b.scale_by_step(true, None);
+        let after = b.selection_bounds().unwrap();
+        assert_eq!(after.max.y, 0.0);
+        assert!((after.height() / before.height() - SCALE_STEP).abs() < 1e-9);
+        assert!((after.center().x - before.center().x).abs() < 1e-9);
+        b.scale_by_step(false, None);
+        assert!((b.selection_bounds().unwrap().height() - before.height()).abs() < 1e-6);
+        b.undo();
+        b.undo();
+        assert_eq!(b.selection_bounds().unwrap(), before);
+        // Pointed at rather than selected, with another tool.
+        b.set_tool(Tool::Pen);
+        b.scale_by_step(true, Some(at(-500.0, -900.0)));
+        assert_eq!(b.drawing().objects()[0].shape.bounds(), before);
+        let on_it = b.drawing().objects()[0].shape.lines()[0][0];
+        b.scale_by_step(true, Some(at(on_it.x, on_it.y)));
+        assert!(b.drawing().objects()[0].shape.bounds().height() > before.height());
+        assert_eq!(b.selection_bounds(), None);
+    }
+
+    #[test]
+    fn the_last_two_tools_swap() {
+        let mut b = board();
+        b.set_tool(Tool::Rect);
+        b.set_tool(Tool::Rect);
+        b.swap_tool();
+        assert_eq!(b.tool(), Tool::Pen);
+        b.swap_tool();
+        assert_eq!(b.tool(), Tool::Rect);
     }
 }

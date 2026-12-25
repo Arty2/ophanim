@@ -1,6 +1,7 @@
 # cargo-deny configuration. Run: cargo deny check advisories bans licenses
 #
-# Ophanim makes no network requests, so no HTTP or TLS crate may enter the dependency tree.
+# The updater uses Windows' own HTTP (WinHTTP), so no HTTP or TLS crate may enter the
+# dependency tree.
 
 [graph]
 targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]

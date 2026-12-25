@@ -4,16 +4,23 @@
 
 Please don't open a public issue for a security problem. Report it privately through
 GitHub instead: the repository's **Security** tab → **Report a vulnerability**. Say what
-you found, which version (in the window's title bar), and how to reproduce it.
+you found, which version (beside the name, at the top left of the window), and how to reproduce it.
 
 ## What counts
 
 Ophanim runs on your own computer with your own rights. A security problem is anything that
 breaks one of these:
 
-- **Network.** Ophanim makes no network requests and listens for none.
-- **Files.** Ophanim reads the drawings you open and writes the ones you save. A drawing that
-  runs code, or makes Ophanim write to any other file, is a security problem.
+- **Network.** Ophanim asks GitHub for the list of releases once at each start (this can be turned
+  off under Debug), and downloads one when you ask for it. It makes no other request, sends
+  nothing about you, and listens for nothing.
+- **Updates.** A download is installed only if its SHA-256 has a signed proof that this
+  repository's release workflow built it from the tag it claims. Anything else that gets
+  installed is a security problem.
+- **Files.** Ophanim reads the drawings and pictures you open or drop, and writes the drawings you save.
+  It keeps its own files in `%LOCALAPPDATA%\Ophanim`: settings, what's on the canvas, and crash
+  reports, which stay on your computer. A drawing or picture that runs code, reads another file, reaches the
+  network, or makes Ophanim write anywhere else is a security problem.
 - **Downloads.** GitHub shows the SHA-256 of each release's zip, and builds carry a signed
   provenance attestation (`gh attestation verify <file>.zip --repo Arty2/ophanim`).
 

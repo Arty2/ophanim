@@ -26,22 +26,38 @@ pub const DIAL: Color32 = Color32::WHITE;
 pub const OFF: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
 pub const RADIUS: u8 = 6;
 
+/// The font of the wordmark.
+pub fn light() -> FontFamily {
+    FontFamily::Name("light".into())
+}
+
 pub fn color(Rgb([r, g, b]): Rgb) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
 pub fn apply(ctx: &egui::Context) {
     // Windows' own UI font; egui's built-in one stands in where it's missing.
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        let mut fonts = FontDefinitions::default();
+    let mut fonts = FontDefinitions::default();
+    let usual = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(light(), usual);
+    for (family, file) in [
+        (FontFamily::Proportional, "segoeui.ttf"),
+        (light(), "segoeuisl.ttf"),
+    ] {
+        let path = std::path::Path::new(r"C:\Windows\Fonts").join(file);
+        let (Ok(bytes), Some(list)) = (std::fs::read(path), fonts.families.get_mut(&family)) else {
+            continue;
+        };
+        list.insert(0, file.to_owned());
         fonts
             .font_data
-            .insert("segoe".into(), FontData::from_owned(bytes).into());
-        if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
-            list.insert(0, "segoe".into());
-        }
-        ctx.set_fonts(fonts);
+            .insert(file.to_owned(), FontData::from_owned(bytes).into());
     }
+    ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.all_styles_mut(|style| {
