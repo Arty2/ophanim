@@ -15,7 +15,7 @@ pub enum Symbol {
     /// 1.83 m tall and 2.26 m to the raised hand, the heights of Le Corbusier's Modulor.
     /// The figure is Ophanim's own drawing: his is under copyright.
     Person,
-    /// Someone sitting on the catalog's chair, seen from the side: 1.35 m tall and 0.84 m
+    /// Someone sitting on the catalog's chair, seen from the side: 1.35 m tall and 0.85 m
     /// deep.
     // Earlier drawings have a desk or a table here.
     #[serde(alias = "desk", alias = "table")]
@@ -106,33 +106,33 @@ const SITTING: &[(f64, f64)] = &[
     (0.0, 84.0),
     (4.0, 66.0),
     (3.0, 54.0),
-    (5.0, 46.0),
-    (36.0, 47.5),
-    (42.0, 41.0),
-    (40.0, 28.0),
-    (43.0, 10.0),
-    (38.0, 3.0),
-    (38.0, 0.0),
-    (54.0, 0.0),
-    (54.0, 3.0),
-    (48.0, 9.0),
-    (48.0, 24.0),
-    (51.0, 37.0),
-    (53.0, 24.0),
-    (60.0, 9.0),
-    (57.0, 3.0),
-    (57.0, 0.0),
-    (73.0, 0.0),
-    (73.0, 3.0),
-    (66.0, 9.0),
-    (63.0, 26.0),
-    (60.0, 46.0),
-    (62.0, 54.0),
-    (61.0, 60.0),
-    (54.0, 65.0),
-    (47.0, 66.0),
-    (33.0, 72.0),
-    (26.0, 80.0),
+    (5.0, 44.6),
+    (40.5, 46.3),
+    (46.5, 41.0),
+    (44.5, 28.0),
+    (47.5, 10.0),
+    (42.5, 3.0),
+    (42.5, 0.0),
+    (58.5, 0.0),
+    (58.5, 3.0),
+    (52.5, 9.0),
+    (52.5, 24.0),
+    (55.5, 37.0),
+    (57.5, 24.0),
+    (64.5, 9.0),
+    (61.5, 3.0),
+    (61.5, 0.0),
+    (77.5, 0.0),
+    (77.5, 3.0),
+    (70.5, 9.0),
+    (67.5, 26.0),
+    (64.5, 46.0),
+    (66.5, 54.0),
+    (65.5, 60.0),
+    (58.5, 65.0),
+    (51.5, 66.0),
+    (36.8, 72.0),
+    (28.0, 80.0),
     (22.0, 96.0),
     (18.0, 108.0),
     (19.0, 112.0),
@@ -141,42 +141,54 @@ const SITTING: &[(f64, f64)] = &[
 
 /// The near arm's lower edge, inside the sitting person's outline.
 const ARM: &[(f64, f64)] = &[
-    (57.0, 57.0),
-    (48.0, 60.0),
-    (31.0, 64.0),
+    (61.5, 57.0),
+    (52.5, 60.0),
+    (34.2, 64.0),
     (18.0, 72.0),
     (11.0, 97.0),
 ];
 
-/// The chair, on its own and under the sitting person: plain planks, in the manner of Enzo
-/// Mari's Autoprogettazione (1974).
+/// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia 1
+/// of his Autoprogettazione (1974), of planks 20 and strips 5 wide, all 2.5 thick. The legs
+/// are as high as the sides, the seat falls 2.5 to the back, and the back leans on the legs.
 pub(crate) const CHAIR: &[&[(f64, f64)]] = &[
-    &[(9.6, 34.0), (7.0, 0.0), (12.0, 0.0), (14.6, 34.0)],
-    &[(10.3, 43.0), (13.5, 85.0), (8.5, 85.0), (5.3, 43.0)],
     &[
-        (43.0, 0.0),
-        (48.0, 0.0),
-        (48.0, 34.0),
-        (43.0, 34.0),
-        (43.0, 0.0),
+        (2.5, 24.0),
+        (49.5, 24.0),
+        (49.5, 44.0),
+        (2.5, 44.0),
+        (2.5, 24.0),
     ],
     &[
-        (5.0, 34.0),
-        (52.0, 34.0),
-        (52.0, 43.0),
-        (5.0, 43.0),
-        (5.0, 34.0),
+        (0.0, 21.5),
+        (2.5, 21.5),
+        (2.5, 41.5),
+        (0.0, 41.5),
+        (0.0, 21.5),
     ],
-    &[(11.0, 43.0), (52.0, 45.0), (52.0, 47.5), (11.0, 45.5)],
-    &[(12.3, 60.0), (14.8, 60.0), (15.7, 71.0), (13.0, 71.0)],
-    &[(13.2, 74.0), (15.9, 74.0), (16.7, 84.0), (13.9, 84.0)],
-    &[(13.0, 12.0), (43.0, 12.0)],
-    &[(13.4, 17.0), (43.0, 17.0)],
+    &[
+        (49.5, 24.0),
+        (52.0, 24.0),
+        (52.0, 44.0),
+        (49.5, 44.0),
+        (49.5, 24.0),
+    ],
+    &[(2.5, 0.0), (7.5, 0.0), (7.5, 24.0), (2.5, 24.0), (2.5, 0.0)],
+    &[
+        (44.5, 0.0),
+        (49.5, 0.0),
+        (49.5, 24.0),
+        (44.5, 24.0),
+        (44.5, 0.0),
+    ],
+    &[(0.0, 41.5), (0.0, 44.0), (52.0, 46.5), (52.0, 44.0)],
+    &[(7.4, 44.4), (0.4, 84.1), (5.3, 85.0), (12.5, 44.6)],
+    &[(8.8, 65.3), (11.2, 65.7), (7.8, 85.4), (5.3, 85.0)],
 ];
 
 /// How far left of the sitting person's zero the chair's is: their back is at its planks and
 /// their knees are at the edge of the seat.
-const CHAIR_LEFT: f64 = 16.0;
+const CHAIR_LEFT: f64 = 7.8;
 
 /// A symbol's lines, millimetres, and the rectangle around them.
 struct Figure {
@@ -256,7 +268,7 @@ mod tests {
             assert!((b.height() - height).abs() < 1e-6, "{symbol:?}");
             assert!((b.center().x - 500.0).abs() < 1e-6, "{symbol:?}");
         }
-        assert!((Symbol::Sitting.size().x - 840.0).abs() < 1e-6);
+        assert!((Symbol::Sitting.size().x - 853.0).abs() < 1e-6);
     }
 
     #[test]

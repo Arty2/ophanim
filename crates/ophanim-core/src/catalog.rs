@@ -106,7 +106,6 @@ const CHAIR_PARTS: &[Part] = &[
     Line(CHAIR[5]),
     Line(CHAIR[6]),
     Line(CHAIR[7]),
-    Line(CHAIR[8]),
 ];
 
 /// Everything there is.
@@ -153,17 +152,23 @@ pub const THINGS: &[Thing] = &[
         "thing-table",
         &["table", "desk"],
         Group::Wall,
-        // Of plain planks, in the manner of Enzo Mari's Autoprogettazione (1974): the braces
-        // carry the beam under its middle.
+        // After Enzo Mari's Autoprogettazione (1974), of planks 20 and strips 5 wide: two
+        // rails under the top make a truss with the strips between them.
         &[
             Frame(0.0, 72.0, 200.0, 2.5),
-            Frame(12.0, 62.0, 176.0, 10.0),
-            Frame(20.0, 0.0, 10.0, 62.0),
-            Frame(170.0, 0.0, 10.0, 62.0),
-            Line(&[(30.0, 21.0), (88.0, 62.0)]),
-            Line(&[(30.0, 12.0), (100.0, 61.5)]),
-            Line(&[(170.0, 21.0), (112.0, 62.0)]),
-            Line(&[(170.0, 12.0), (100.0, 61.5)]),
+            Frame(18.0, 0.0, 5.0, 72.0),
+            Frame(177.0, 0.0, 5.0, 72.0),
+            Frame(23.0, 67.0, 154.0, 5.0),
+            Frame(23.0, 47.0, 154.0, 5.0),
+            Frame(36.0, 52.0, 5.0, 15.0),
+            Frame(97.5, 52.0, 5.0, 15.0),
+            Frame(159.0, 52.0, 5.0, 15.0),
+            Line(&[(41.0, 67.0), (63.0, 52.0)]),
+            Line(&[(49.0, 67.0), (69.2, 53.2), (89.5, 67.0)]),
+            Line(&[(97.5, 67.0), (75.5, 52.0)]),
+            Line(&[(102.5, 67.0), (124.5, 52.0)]),
+            Line(&[(110.5, 67.0), (130.8, 53.2), (151.0, 67.0)]),
+            Line(&[(159.0, 67.0), (137.0, 52.0)]),
         ],
     ),
     still(
@@ -217,20 +222,17 @@ pub const THINGS: &[Thing] = &[
         ],
     ),
     still(
-        "thing-window",
-        &["window"],
-        Group::Wall,
-        &[
-            Frame(0.0, 0.0, 120.0, 120.0),
-            Frame(6.0, 6.0, 51.0, 108.0),
-            Frame(63.0, 6.0, 51.0, 108.0),
-        ],
-    ),
-    still(
         "thing-wall",
-        &["wall"],
+        &["movable wall", "wall", "partition"],
         Group::Wall,
-        &[Frame(0.0, 0.0, 400.0, 260.0)],
+        // On castors: 160 long, 300 high and 80 deep.
+        &[
+            Frame(0.0, 12.0, 160.0, 288.0),
+            Round(14.0, 5.0, 5.0),
+            Line(&[(8.0, 12.0), (14.0, 5.0), (20.0, 12.0)]),
+            Round(146.0, 5.0, 5.0),
+            Line(&[(140.0, 12.0), (146.0, 5.0), (152.0, 12.0)]),
+        ],
     ),
     still(
         "thing-car",
@@ -449,13 +451,32 @@ pub const THINGS: &[Thing] = &[
         "thing-chair-plan",
         &["chair from above"],
         Group::Plan,
+        // The seat's two planks between the sides, and the back's across them.
         &[
-            Frame(0.0, 0.0, 50.0, 41.0),
-            Line(&[(0.0, 13.7), (50.0, 13.7)]),
-            Line(&[(0.0, 27.3), (50.0, 27.3)]),
-            Frame(0.0, 41.0, 50.0, 3.0),
-            Frame(5.0, 44.0, 5.0, 6.0),
-            Frame(40.0, 44.0, 5.0, 6.0),
+            Frame(5.0, 0.0, 20.0, 40.8),
+            Frame(25.0, 0.0, 20.0, 40.8),
+            Line(&[(5.0, 0.0), (0.0, 0.0), (0.0, 40.8)]),
+            Line(&[(45.0, 0.0), (50.0, 0.0), (50.0, 40.8)]),
+            Line(&[(0.0, 2.5), (5.0, 2.5)]),
+            Line(&[(45.0, 2.5), (50.0, 2.5)]),
+            Line(&[(2.5, 2.5), (2.5, 40.8)]),
+            Line(&[(47.5, 2.5), (47.5, 40.8)]),
+            Frame(0.0, 40.8, 50.0, 5.9),
+            Line(&[(0.0, 44.2), (50.0, 44.2)]),
+            Line(&[(5.0, 46.7), (5.0, 52.0), (45.0, 52.0), (45.0, 46.7)]),
+            Line(&[(25.0, 46.7), (25.0, 52.0)]),
+        ],
+    ),
+    still(
+        "thing-wall-plan",
+        &["movable wall from above", "wall from above"],
+        Group::Plan,
+        &[
+            Frame(0.0, 0.0, 160.0, 80.0),
+            Frame(9.0, 8.0, 10.0, 4.0),
+            Frame(141.0, 8.0, 10.0, 4.0),
+            Frame(9.0, 68.0, 10.0, 4.0),
+            Frame(141.0, 68.0, 10.0, 4.0),
         ],
     ),
     still(

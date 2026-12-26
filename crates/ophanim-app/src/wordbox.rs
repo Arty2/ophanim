@@ -418,7 +418,7 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
             let objects = thing.placed(Pt::default(), size);
             // On a wall they stand on the floor, but for what's to play with: that can fall.
             let stands = match thing.group {
-                Group::Wall => thing.id != "thing-window",
+                Group::Wall => true,
                 Group::Play => at.y > -STANDS,
                 Group::Plan => false,
             };
