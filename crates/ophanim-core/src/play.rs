@@ -71,7 +71,7 @@ const CALMS: f64 = 20.0;
 pub struct Controls {
     /// -1 is left, 1 right.
     pub across: f64,
-    /// Only seen from above: -1 is up, 1 down.
+    /// Seen from above, and in a tree: -1 is up, 1 down.
     pub along: f64,
     pub run: bool,
     pub jump: bool,
@@ -190,7 +190,7 @@ fn real(v: f64) -> f32 {
 fn is_only_seen(what: Use) -> bool {
     matches!(
         what,
-        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke
+        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke | Use::Push
     )
 }
 
@@ -320,14 +320,18 @@ impl Play {
                 InteractionGroups::all()
             });
         let (body, _) = self.world.insert(body, collider);
-        if let Some(role) = role.filter(|r| !matches!(r.what, Use::Behind | Use::Tree | Use::Walk))
-        {
+        let role = role.and_then(|r| match r.what {
+            Use::Tree => trunk(o),
+            Use::Behind | Use::Walk => None,
+            _ => Some(r),
+        });
+        if let Some(role) = role {
             self.uses.push((o.id, body, role, o.shape.bounds()));
             if is_still && !is_only_seen(role.what) {
                 self.add_top(o, body, role, home);
             }
         }
-        let is_driven = role.is_some_and(|r| matches!(r.what, Use::Drive | Use::Ride));
+        let is_driven = role.is_some_and(|r| matches!(r.what, Use::Drive | Use::Ride | Use::Push));
         if moves || is_driven {
             let b = o.shape.bounds();
             self.movers.push(Mover {
@@ -569,8 +573,10 @@ impl Play {
     pub fn posed(&self) -> Drawing {
         let mut drawing = self.moved();
         // Only while it plays: a door is drawn closed again.
-        if !self.doors.is_empty() || !self.pets.is_empty() {
-            drawing.repose(|o| Some((self.changed(o)?, o.traits)));
+        let mut figures = self.figures.iter().flatten();
+        let is_climbed = figures.any(|f| f.climbs().is_some());
+        if !self.doors.is_empty() || !self.pets.is_empty() || is_climbed {
+            drawing.repose(|o| Some((self.changed(o).or_else(|| self.rustled(o))?, o.traits)));
         }
         drawing
     }
@@ -697,6 +703,21 @@ fn posed(o: &Object, home: Pt, pose: &Pose, is_mirrored: bool) -> Option<(Shape,
         shape.turned(turn, home).map(|p| p + at - home),
         o.traits.map(f),
     ))
+}
+
+/// Where a tree is climbed: from the foot of its trunk up to where one can sit in it.
+fn trunk(o: &Object) -> Option<Role> {
+    let b = o.shape.bounds();
+    let low = b.max.y - b.height() * 0.02;
+    let lines = o.shape.lines();
+    let foot = Bounds::around(lines.iter().flatten().copied().filter(|p| p.y >= low))?;
+    let x = foot.center().x;
+    let high = b.height() * walker::TREETOP;
+    Some(Role {
+        what: Use::Tree,
+        from: pt(x, b.max.y),
+        to: pt(x, b.max.y - high),
+    })
 }
 
 /// An object as physics sees it, about its middle; `None` if nothing's left of it.

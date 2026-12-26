@@ -1,12 +1,14 @@
 //! The figures the players walk about: walking, jumping onto things, sitting, lying down,
 //! driving, and how they come and go.
 
-use rapier2d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier2d::control::{
+    CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
+};
 use rapier2d::prelude::{Collider, QueryFilter};
 
 use super::deeds::{Carried, Spot};
 use super::*;
-use crate::body::{Body, Doing, How, Rest, during, eased, mix};
+use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, DRAWN};
 use crate::drawing::Style;
 
@@ -51,6 +53,27 @@ const BELOW_WINDOW: f64 = 0.27;
 /// Of the bicycle, from its saddle to its handlebar and to its pedals, as the catalog has it.
 const TO_BAR: Pt = pt(48.0, 7.0);
 const TO_PEDALS: Pt = pt(22.0, -66.0);
+
+/// How fast someone climbs, metres a second, how long they take to sit down up there and at
+/// which part of the tree's height, and how far from the trunk's middle they hold on, in parts
+/// of their own height.
+const CLIMBS_BY: f64 = 0.85;
+const SITS_DOWN: f64 = 0.7;
+pub(super) const TREETOP: f64 = 0.58;
+const HOLDS_ON: f64 = 0.15;
+/// How fast someone leaps from a tree, upwards, metres a second.
+const LEAPS: f64 = 2.4;
+/// From this fast on a bed or sofa throws them up again, how much of it is left then, more if
+/// they jump, and the most. Metres a second.
+const BOUNCES: f64 = 1.4;
+const BOUNCED: (f64, f64, f64) = (0.62, 1.3, 5.2);
+/// How fast someone walks with a wall on castors, of the usual.
+const HAULS: f64 = 0.6;
+/// How long they go to its side at most, seconds.
+const REACHES_WALL: f64 = 1.0;
+/// What's kicked is at most this large, metres, and flies ahead and up, metres a second.
+const KICKED: f32 = 0.35;
+const KICK: (f64, f64) = (5.0, 2.4);
 
 /// Someone seen from above.
 #[derive(Debug, Clone)]
@@ -149,6 +172,11 @@ pub(super) struct Figure {
     pub(super) carries: Option<Carried>,
     pub(super) spot: Option<Spot>,
     is_pushing: bool,
+    /// What they push about on its castors.
+    hauls: Option<Hauled>,
+    is_running: bool,
+    /// How fast they're thrown up by what they landed on, metres a second.
+    bounce: f64,
     /// Upwards, metres a second.
     rising: f64,
     pub(super) is_grounded: bool,
@@ -177,6 +205,17 @@ pub(super) struct Figure {
     is_airy: bool,
 }
 
+/// Something on castors that's pushed about.
+#[derive(Debug, Clone, Copy)]
+struct Hauled {
+    body: RigidBodyHandle,
+    /// Where they stand to push it, and since when they go there, metres and seconds.
+    x: f64,
+    goes: f64,
+    /// They have their hands on it.
+    is_held: bool,
+}
+
 /// What someone's on.
 #[derive(Debug, Clone, Copy)]
 struct Using {
@@ -189,6 +228,8 @@ struct Using {
     along: f64,
     /// Its speed to the right, metres a second.
     speed: f64,
+    /// How far they've sat down in a tree, from 0 to 1.
+    sits: f64,
     /// What kind of body it was, to be that again.
     was: RigidBodyType,
 }
@@ -222,9 +263,21 @@ impl Figure {
         self.height
     }
 
+    /// Whether they don't walk where they're told, for what they do.
+    fn is_busy(&self) -> bool {
+        self.looks.is_busy() || self.carries.is_some_and(|c| !c.is_held())
+    }
+
+    /// The tree they're in.
+    pub(super) fn climbs(&self) -> Option<ObjectId> {
+        let using = self.using.filter(|u| u.role.what == Use::Tree)?;
+        Some(using.id)
+    }
+
     /// Whether they stand there with nothing to do.
     pub(super) fn is_free(&self) -> bool {
         self.using.is_none()
+            && self.hauls.is_none()
             && self.carries.is_none()
             && self.leaving.is_none()
             && self.air == 0.0
@@ -362,6 +415,7 @@ impl Play {
         };
         figure.leaving.get_or_insert(0.0);
         self.release(&mut figure, false, 0.0);
+        self.stop_hauling(&mut figure);
         if let Some(using) = figure.using {
             self.let_go(&using, figure.is_grounded);
         }
@@ -507,6 +561,9 @@ impl Play {
             carries: None,
             spot: None,
             is_pushing: false,
+            hauls: None,
+            is_running: false,
+            bounce: 0.0,
             rising: 0.0,
             is_grounded: true,
             is_crouched: false,
@@ -556,6 +613,7 @@ impl Play {
         }
         if figure.air > 0.05 {
             self.release(figure, false, 0.0);
+            self.stop_hauling(figure);
             figure.spot = None;
         }
         if figure.air >= 1.0 {
@@ -571,6 +629,10 @@ impl Play {
         figure.acted = controls.act;
         if let Some(using) = figure.using {
             let may_leave = figure.is_grounded || !using.is_driven();
+            if using.role.what == Use::Tree {
+                self.climb(figure, using, controls, acts);
+                return;
+            }
             if acts && may_leave || controls.jump && !using.is_driven() {
                 self.get_off(figure, using);
                 // The same press isn't a jump too.
@@ -579,20 +641,28 @@ impl Play {
                 self.stay_on(figure, using, controls, gravity, forces);
                 return;
             }
-        } else if acts && figure.carries.is_some() {
+        } else if figure.hauls.is_some() {
+            if acts {
+                self.stop_hauling(figure);
+            }
+            (controls.jump, controls.crouch, controls.run) = (false, false, false);
+        } else if acts && controls.crouch && figure.carries.is_some_and(|c| c.is_held()) {
+            self.put_down(figure);
+            controls = Controls::default();
+        } else if acts && figure.carries.is_some_and(|c| c.is_held()) {
             let speed = if figure.is_moving {
                 WALKS * if controls.run { RUNS } else { 1.0 }
             } else {
                 0.0
             };
-            self.release(figure, !controls.crouch, speed);
-        } else if figure.looks.is_busy() {
+            self.release(figure, true, speed);
+        } else if figure.is_busy() {
             // Until that's done.
             controls = Controls::default();
         } else if acts && figure.is_grounded && !self.is_plan && self.get_on(figure) {
             return;
         }
-        if !figure.looks.is_busy() {
+        if !figure.is_busy() {
             figure.spot = None;
         }
         self.walk(figure, controls, gravity, forces);
@@ -633,17 +703,23 @@ impl Play {
             let mover = self.movers.iter().find(|m| m.id == *id);
             // A door that swings, or a cat that falls, does that already.
             let is_loose = mover.is_some_and(|m| m.motion != Motion::Fixed);
-            let is_still = matches!(role.what, Use::Open | Use::Stroke);
+            let is_still = matches!(role.what, Use::Open | Use::Stroke | Use::Tree | Use::Push);
             if role.what == Use::Stand || taken.contains(id) || is_still && is_loose {
                 continue;
             }
             let corners = bounds.corners().map(|p| self.now(*id, *body, *bounds, p));
             let xs = corners.map(|c| f64::from(c.x));
             let ys = corners.map(|c| f64::from(c.y));
-            let (left, right) = (
-                xs.into_iter().fold(f64::MAX, f64::min),
-                xs.into_iter().fold(f64::MIN, f64::max),
-            );
+            let (left, right) = if role.what == Use::Tree {
+                // Its crown is wider than what one can hold on to.
+                let trunk = f64::from(to_metres(role.from).x);
+                (trunk - 0.1 * k, trunk + 0.1 * k)
+            } else {
+                (
+                    xs.into_iter().fold(f64::MAX, f64::min),
+                    xs.into_iter().fold(f64::MIN, f64::max),
+                )
+            };
             let (low, high) = (
                 ys.into_iter().fold(f64::MAX, f64::min),
                 ys.into_iter().fold(f64::MIN, f64::max),
@@ -674,7 +750,9 @@ impl Play {
                     role: *role,
                     bounds: *bounds,
                     along,
-                    speed: 0.0,
+                    // Up the tree at once.
+                    speed: 1.0,
+                    sits: 0.0,
                     was,
                 };
                 best = Some((far, using));
@@ -694,6 +772,11 @@ impl Play {
         match using.role.what {
             Use::Open => {
                 self.open(using.id);
+                figure.looks.open();
+                return false;
+            }
+            Use::Push => {
+                self.haul(figure, using);
                 return false;
             }
             Use::Stroke => {
@@ -701,6 +784,13 @@ impl Play {
                 return false;
             }
             _ => {}
+        }
+        let using = Using {
+            speed: if using.is_driven() { 0.0 } else { using.speed },
+            ..using
+        };
+        if using.role.what == Use::Tree {
+            figure.looks_left = to_metres(using.role.from).x < foot.x;
         }
         figure.using = Some(using);
         figure.is_crouched = false;
@@ -720,6 +810,134 @@ impl Play {
             figure.apart = foot - there;
         }
         true
+    }
+
+    /// Takes hold of something on castors.
+    fn haul(&mut self, figure: &mut Figure, using: Using) {
+        let Some(x) = self
+            .world
+            .bodies
+            .get(figure.body)
+            .map(|b| b.translation().x)
+        else {
+            return;
+        };
+        if let Some(body) = self.world.bodies.get_mut(using.body) {
+            body.set_body_type(RigidBodyType::KinematicPositionBased, true);
+            // At the nearer of its sides, as far off as the arms reach.
+            let middle = f64::from(body.translation().x);
+            let half = using.bounds.width() / 2000.0 + 0.36 * figure.height;
+            let is_right = f64::from(x) > middle;
+            figure.hauls = Some(Hauled {
+                body: using.body,
+                x: middle + if is_right { half } else { -half },
+                goes: 0.0,
+                is_held: false,
+            });
+        }
+    }
+
+    fn stop_hauling(&mut self, figure: &mut Figure) {
+        let hauled = figure.hauls.take();
+        if let Some(body) = hauled.and_then(|h| self.world.bodies.get_mut(h.body)) {
+            body.set_body_type(RigidBodyType::Fixed, true);
+        }
+    }
+
+    /// Climbs a tree for one step: up until they sit in it, and down again when asked.
+    fn climb(&mut self, figure: &mut Figure, mut using: Using, controls: Controls, acts: bool) {
+        let dt = 1.0 / STEPS;
+        let k = figure.scale();
+        if controls.jump && controls.along >= 0.0 {
+            // With a leap, the way they're told to go.
+            self.climb_off(figure, using);
+            figure.rising = LEAPS * k.sqrt();
+            return;
+        }
+        if acts {
+            using.speed = -using.speed;
+        } else if controls.along < -0.3 {
+            using.speed = 1.0;
+        } else if controls.along > 0.3 || controls.crouch {
+            using.speed = -1.0;
+        }
+        let up = using.speed > 0.0;
+        let before = using.along;
+        // Not before they've got hold of it, nor while they get up from where they sit.
+        if figure.looks.rests() >= 0.9 && (up || using.sits == 0.0) {
+            let high = f64::from(to_metres(using.role.to).y - to_metres(using.role.from).y);
+            let high = (high - CLIMBS * figure.height).max(0.1);
+            let by = CLIMBS_BY * k.sqrt() * dt / high;
+            using.along = (using.along + if up { by } else { -by }).clamp(0.0, 1.0);
+        }
+        let sits = up && using.along >= 1.0;
+        using.sits = (using.sits + if sits { dt } else { -dt } / SITS_DOWN).clamp(0.0, 1.0);
+        if !up && using.along <= 0.0 {
+            self.climb_off(figure, using);
+            return;
+        }
+        let was = self.place(figure, using).0;
+        figure.using = Some(using);
+        let gone = f64::from(
+            was.y
+                - self
+                    .place(
+                        figure,
+                        Using {
+                            along: before,
+                            ..using
+                        },
+                    )
+                    .0
+                    .y,
+        );
+        // What looks for them finds them up there.
+        let middle = was + Vector::new(0.0, real(figure.height / 2.0));
+        if let Some(body) = self.world.bodies.get_mut(figure.body) {
+            body.set_next_kinematic_translation(middle);
+        }
+        let rest = self.rest(figure, using);
+        figure.is_moving = false;
+        figure.looks.advance(
+            dt,
+            Doing {
+                gone: gone * 1.5 / figure.height,
+                is_moving: gone != 0.0,
+                is_grounded: true,
+                looks_left: figure.looks_left,
+                rest: Some(rest),
+                ..Doing::default()
+            },
+        );
+    }
+
+    /// Lets go of a tree, wherever they are in it.
+    fn climb_off(&mut self, figure: &mut Figure, using: Using) {
+        let foot = self.place(figure, using).0;
+        let middle = foot + Vector::new(0.0, real(figure.height / 2.0 + THIN * 2.0));
+        if let Some(body) = self.world.bodies.get_mut(figure.body) {
+            body.set_translation(middle, true);
+        }
+        figure.using = None;
+        figure.apart = Vector::ZERO;
+        figure.is_grounded = using.along < 0.02;
+        figure.rising = 0.0;
+    }
+
+    /// Whether a figure that goes this far has come down on a bed or a sofa.
+    fn is_on_springs(&self, figure: &Figure, moved: Vector) -> bool {
+        let Some(foot) = self.foot(figure).map(|foot| foot + to_mm(moved)) else {
+            return false;
+        };
+        self.uses.iter().any(|(id, body, role, bounds)| {
+            if !matches!(role.what, Use::Lie | Use::SitFront) {
+                return false;
+            }
+            let [a, b] = [role.from, role.to].map(|p| self.now(*id, *body, *bounds, p));
+            let [a, b] = [to_mm(a), to_mm(b)];
+            let (left, right) = (a.x.min(b.x), a.x.max(b.x));
+            (foot.y - a.y).abs() < 80.0 && (left..right).contains(&foot.x)
+        })
     }
 
     /// Half the size of what's used, metres.
@@ -780,6 +998,10 @@ impl Play {
     }
 
     fn get_off(&mut self, figure: &mut Figure, using: Using) {
+        if using.role.what == Use::Tree {
+            self.climb_off(figure, using);
+            return;
+        }
         let was = self.foot(figure).map(to_metres);
         self.let_go(&using, figure.is_grounded);
         figure.using = None;
@@ -880,6 +1102,16 @@ impl Play {
 
     /// The feet of someone on a thing, and their hips, metres.
     fn place(&self, figure: &Figure, using: Using) -> (Vector, Vector) {
+        if using.role.what == Use::Tree {
+            let [from, to] = [using.role.from, using.role.to].map(to_metres);
+            // Where they sit, but for a tree that's lower than they are.
+            let hip = real(CLIMBS * figure.height);
+            let high = (to.y - from.y - hip).max(0.0) * real(using.along);
+            let way = if figure.looks_left { 1.0 } else { -1.0 };
+            let off = way * HOLDS_ON * figure.height * (1.0 - eased(using.sits));
+            let foot = from + Vector::new(real(off), high);
+            return (foot, foot + Vector::new(0.0, hip));
+        }
         let at = |p: Pt| self.now(using.id, using.body, using.bounds, p);
         let line = at(using.role.from.lerp(using.role.to, using.along));
         let height = real(figure.height);
@@ -907,10 +1139,12 @@ impl Play {
                 Use::Lie => How::Lies,
                 Use::Drive => How::Drives,
                 Use::Ride => How::Rides,
+                Use::Tree => How::Climbs,
                 _ => How::Sits,
             },
             up: f64::from(hip.y - foot.y) / figure.height,
             pedals: TO_PEDALS * (k / height) - pt(0.0, 0.045),
+            sits: eased(using.sits),
         }
     }
 
@@ -1040,6 +1274,7 @@ impl Play {
             let high = f64::from(c.compute_aabb().maxs.y - at.translation.y);
             body.is_some_and(|b| b.is_dynamic()) && high > -0.1 * figure.height && by.x != 0.0
         });
+        self.kick(figure, &met, by);
         let world = &mut self.world;
         let mut pipeline = world.broad_phase.as_query_pipeline_mut(
             world.narrow_phase.query_dispatcher(),
@@ -1058,6 +1293,38 @@ impl Play {
             body.set_next_kinematic_translation(at.translation + moved.translation);
         }
         moved.translation
+    }
+
+    /// Kicks something small that a running figure met.
+    fn kick(&mut self, figure: &mut Figure, met: &[CharacterCollision], by: Vector) {
+        if !figure.is_running || !figure.is_grounded || by.x == 0.0 {
+            return;
+        }
+        let bodies = met
+            .iter()
+            .filter_map(|m| self.world.colliders.get(m.handle)?.parent());
+        let is_small = |m: &&Mover| m.motion == Motion::Loose && m.size.max_element() <= KICKED;
+        let small: Vec<_> = self
+            .movers
+            .iter()
+            .filter(is_small)
+            .map(|m| m.body)
+            .collect();
+        let is_free = |b: &RigidBodyHandle| {
+            let body = self.world.bodies.get(*b);
+            small.contains(b) && body.is_some_and(|b| b.is_dynamic())
+        };
+        let Some(met) = bodies.into_iter().find(is_free) else {
+            return;
+        };
+        if figure.looks.kick()
+            && let Some(body) = self.world.bodies.get_mut(met)
+        {
+            let way = f64::from(by.x.signum());
+            let k = figure.scale().sqrt();
+            body.set_linvel(Vector::new(real(way * KICK.0 * k), real(KICK.1 * k)), true);
+            body.set_angvel(real(-way * 8.0), true);
+        }
     }
 
     fn walk(&mut self, figure: &mut Figure, controls: Controls, gravity: f64, forces: &Forces) {
@@ -1086,20 +1353,32 @@ impl Play {
         if figure.is_crouched {
             speed *= 0.5;
         }
+        if figure.hauls.is_some_and(|h| h.is_held) {
+            speed *= HAULS;
+        }
+        figure.is_running = controls.run && !figure.is_crouched;
         let mut across = controls.across.clamp(-1.0, 1.0) * speed;
         if let Some(spot) = figure.spot {
             // To where they're needed, and no farther.
             across = ((spot.x - f64::from(at.x)) / 0.12).clamp(-1.0, 1.0) * speed;
+        }
+        if let Some(hauled) = figure.hauls.as_mut().filter(|h| !h.is_held) {
+            hauled.goes += dt;
+            let off = hauled.x - f64::from(at.x);
+            hauled.is_held = off.abs() < 0.03 || hauled.goes > REACHES_WALL;
+            across = (off / 0.12).clamp(-1.0, 1.0) * speed;
         }
         let mut wanted = Vector::new(real(across * dt), 0.0);
         if self.is_plan {
             wanted.y = real(-controls.along.clamp(-1.0, 1.0) * speed * dt);
         } else {
             if figure.is_grounded {
+                let bounce = std::mem::take(&mut figure.bounce);
                 figure.rising = if controls.jump {
-                    (2.0 * GRAVITY * JUMP * k).sqrt()
+                    let more = (bounce / BOUNCED.0 * BOUNCED.1).min(BOUNCED.2 * k.sqrt());
+                    (2.0 * GRAVITY * JUMP * k).sqrt().max(more)
                 } else {
-                    0.0
+                    bounce
                 };
             }
             figure.rising -= gravity.max(GRAVITY * 0.05) * dt;
@@ -1113,7 +1392,24 @@ impl Play {
             wanted.y = real(figure.rising * dt);
         }
         let shape = figure.shape(1.0);
+        let fell = -figure.rising;
         let moved = self.slide(figure, &shape, wanted, WEIGHT, None);
+        if figure.is_grounded
+            && fell > BOUNCES
+            && !self.is_plan
+            && self.is_on_springs(figure, moved)
+        {
+            figure.bounce = fell * BOUNCED.0;
+        }
+        let held = figure.hauls.filter(|h| h.is_held);
+        let mut backwards = false;
+        if let Some(body) = held.and_then(|h| self.world.bodies.get_mut(h.body)) {
+            let to = body.translation() + Vector::new(moved.x, 0.0);
+            body.set_next_kinematic_translation(to);
+            // They look at it, and walk backwards when they pull it.
+            figure.looks_left = to.x < at.x;
+            backwards = figure.looks_left == (moved.x > 0.0);
+        }
         // Seen from above, they're always on the ground, and walk any way.
         let gone = if self.is_plan {
             f64::from(moved.length())
@@ -1124,7 +1420,7 @@ impl Play {
         self.carry(figure, moved);
         if let Some(spot) = figure.spot {
             figure.looks_left = spot.looks_left;
-        } else if across != 0.0 {
+        } else if across != 0.0 && held.is_none() {
             figure.looks_left = across < 0.0;
         }
         if let Some(above) = &mut figure.above {
@@ -1133,17 +1429,17 @@ impl Play {
         figure.looks.advance(
             dt,
             Doing {
-                gone: gone / figure.height,
+                gone: if backwards { -gone } else { gone } / figure.height,
                 // Full of air they hang there, facing us.
                 is_moving: figure.is_moving && figure.air == 0.0,
-                is_running: controls.run && !figure.is_crouched,
+                is_running: figure.is_running,
                 is_crouched: figure.is_crouched,
                 is_grounded: figure.is_grounded || figure.air > 0.0,
                 looks_left: figure.looks_left,
                 rising: figure.rising,
                 rest: None,
-                is_carrying: figure.carries.is_some(),
-                is_pushing: figure.is_pushing && across != 0.0,
+                is_carrying: figure.carries.is_some_and(|c| c.is_taken()),
+                is_pushing: held.is_some() || figure.is_pushing && across != 0.0,
             },
         );
     }
@@ -1230,30 +1526,59 @@ fn above(lines: Vec<Vec<Pt>>, height: f64) -> Vec<Vec<Pt>> {
     parts
 }
 
-/// Someone filled with so much air, from 0 to 1.
-fn blown(mut lines: Vec<Vec<Pt>>, air: f64, seconds: f64, is_above: bool) -> Vec<Vec<Pt>> {
+/// How large someone is who's as full of air as they get, in parts of their height.
+const BALLOON: f64 = 0.4;
+const BALLOON_ABOVE: f64 = 0.3;
+/// The longest straight piece of someone who's blown up, so that they get round.
+const PIECE: f64 = 0.03;
+
+/// Someone filled with so much air, from 0 to 1: rounder and rounder, until they're a ball.
+fn blown(lines: Vec<Vec<Pt>>, air: f64, seconds: f64, is_above: bool) -> Vec<Vec<Pt>> {
     // More and more unsteady.
     let shakes = 0.014 * air.powi(3) * (seconds * 75.0).sin();
-    for p in lines.iter_mut().flatten() {
-        // The middle more than the ends, as a balloon does.
-        let up = p.y - MIDDLE.y;
-        let round = 1.0 - (up / 0.75).powi(2).min(1.0);
-        let wide = 1.0 + air * mix(0.15, 1.1, round);
-        let high = if is_above { wide } else { 1.0 + 0.1 * air };
-        *p = pt(p.x * wide + shakes, MIDDLE.y + up * high);
+    // Quite round a while before they burst.
+    let round = eased(air * 1.12);
+    let full = if is_above { BALLOON_ABOVE } else { BALLOON };
+    if round >= 1.0 {
+        let sides = 72;
+        let corner = |i: i32| {
+            let (sin, cos) = (f64::from(i) / f64::from(sides) * std::f64::consts::TAU).sin_cos();
+            MIDDLE + pt(cos, sin) * full + pt(shakes, 0.0)
+        };
+        return vec![(0..=sides).map(corner).collect()];
     }
-    lines
+    let place = |p: Pt| {
+        // The middle grows first, as a belly does.
+        let out = p - MIDDLE;
+        let belly = 1.0 - (out.y / 0.6).powi(2).min(1.0);
+        let fat = pt(out.x * (1.0 + 1.6 * round * belly), out.y);
+        let far = fat.len().max(1e-6);
+        MIDDLE + fat * mix(1.0, full / far, round) + pt(shakes, 0.0)
+    };
+    let mut blown = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let mut points = Vec::with_capacity(line.len());
+        for w in line.windows(2) {
+            let n = (w[0].dist(w[1]) / PIECE).ceil().max(1.0) as u32;
+            points.extend((0..n).map(|i| place(w[0].lerp(w[1], f64::from(i) / f64::from(n)))));
+        }
+        points.extend(line.last().map(|p| place(*p)));
+        blown.push(points);
+    }
+    blown
 }
 
 /// Someone so many seconds after they burst: in pieces that fly off.
 fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt>> {
     let slows = 1.0 - (-since * 4.0).exp();
     let small = 1.0 - 0.5 * eased(since / 0.8);
-    let pieces = lines.iter().flat_map(|l| l.windows(2)).enumerate();
+    // A few of the short pieces a ball is made of hold together.
+    let pieces = lines.iter().flat_map(|l| l.chunks(5));
+    let pieces = pieces.filter(|l| l.len() > 1).enumerate();
     pieces
         .map(|(i, w)| {
             let random = |k: u64| hash(i as u64 ^ k << 32);
-            let at = w[0].lerp(w[1], 0.5);
+            let at = w[0].lerp(w[w.len() - 1], 0.5);
             let out = at - MIDDLE;
             let away = out * (1.0 / out.len().max(0.05)) * mix(0.15, 0.5, random(1)) * slows;
             let falls = if is_above { 0.0 } else { -0.55 };
@@ -1313,6 +1638,91 @@ mod tests {
 
     fn foot(play: &Play) -> Pt {
         play.foot(play.figures[0].as_ref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn someone_climbs_a_tree_sits_in_it_and_leaps_off() {
+        let (mut play, tree) = beside("tree", 200.0);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 4.0, NONE);
+        let f = play.figures[0].as_ref().unwrap();
+        assert_eq!(f.climbs(), Some(tree));
+        assert_eq!(f.using.unwrap().sits, 1.0);
+        let high = foot(&play);
+        assert!((-2500.0..-1200.0).contains(&high.y), "{high:?}");
+        assert!(play.figure_at(0).unwrap().y < high.y);
+        // Down again by the same button.
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 4.0, NONE);
+        assert!(play.figures[0].as_ref().unwrap().using.is_none());
+        assert!(foot(&play).y.abs() < 40.0);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 1.5, NONE);
+        let leap = Controls {
+            jump: true,
+            ..RIGHT
+        };
+        let before = foot(&play);
+        run(&mut play, 0.1, leap);
+        assert!(play.figures[0].as_ref().unwrap().using.is_none());
+        run(&mut play, 2.0, RIGHT);
+        assert!(foot(&play).y.abs() < 40.0 && foot(&play).x > before.x + 1000.0);
+    }
+
+    #[test]
+    fn a_bed_throws_up_who_jumps_on_it() {
+        let (mut play, _) = beside("bed", 0.0);
+        let jump = Controls { jump: true, ..NONE };
+        let mut top = 0.0_f64;
+        for _ in 0..360 {
+            play.step([jump, NONE], &Forces::default());
+            top = top.min(foot(&play).y);
+        }
+        // Higher than from the floor, and not endlessly.
+        assert!((-2200.0..-1300.0).contains(&top), "{top}");
+        run(&mut play, 4.0, NONE);
+        assert!((foot(&play).y + 520.0).abs() < 60.0, "{:?}", foot(&play));
+    }
+
+    #[test]
+    fn a_wall_on_castors_is_pushed_and_left_there() {
+        let (mut play, wall) = beside("wall", 600.0);
+        let x = |play: &Play| play.kept().get(wall).unwrap().shape.bounds().center().x;
+        let was = x(&play);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 3.0, RIGHT);
+        let there = x(&play);
+        assert!(there > was + 700.0, "{was} {there}");
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 2.0, RIGHT);
+        assert!((x(&play) - there).abs() < 20.0);
+    }
+
+    #[test]
+    fn who_runs_into_a_ball_kicks_it() {
+        let (mut play, ball) = beside("ball", 1500.0);
+        let runs = Controls { run: true, ..RIGHT };
+        run(&mut play, 1.0, runs);
+        let at = play.posed().get(ball).unwrap().shape.bounds().center();
+        assert!(at.x > foot(&play).x + 200.0, "{at:?}");
+    }
+
+    #[test]
+    fn who_is_full_of_air_is_round() {
+        let (mut play, _) = beside("ball", 5000.0);
+        let mut wide = Vec::new();
+        for _ in 0..5 {
+            play.fill(0, true);
+            run(&mut play, 0.52, NONE);
+            let f = play.figures[0].as_ref().unwrap();
+            let shape = play.drawn(f).unwrap();
+            let b = shape.bounds();
+            let far = shape.lines().concat();
+            let far = far.iter().map(|p| p.dist(b.center()));
+            wide.push(far.clone().fold(f64::MAX, f64::min) / far.fold(0.0, f64::max));
+        }
+        assert!(wide.is_sorted(), "{wide:?}");
+        assert!(wide[4] > 0.99);
     }
 
     #[test]

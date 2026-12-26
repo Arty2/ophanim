@@ -123,6 +123,17 @@ const LANDED: Pose = Pose {
 const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
 /// Pushing something that's in the way.
 const PUSHING: [[f64; 2]; 2] = [[78.0, 12.0], [88.0, 8.0]];
+/// How long someone takes to bend down and come up again, when their hands are down there, and
+/// the hands' place then, ahead of the feet. Seconds, and parts of their height.
+pub(crate) const BENDS: f64 = 1.15;
+pub(crate) const GRASPS: f64 = 0.5;
+pub(crate) const REACHES: f64 = 0.3;
+/// How long a throw, a kick and a push at a door take, seconds.
+const THROWS: f64 = 0.55;
+const KICKS: f64 = 0.45;
+const OPENS: f64 = 0.7;
+/// The hip of someone climbing above their feet.
+pub(crate) const CLIMBS: f64 = 0.4;
 /// How long two take to slap hands, and to stroke a cat, seconds.
 const GREETS: f64 = 1.1;
 const STROKES: f64 = 1.5;
@@ -279,6 +290,46 @@ impl Pose {
             arms: [[34.0 - 12.0 * swing, 50.0], [46.0 + 12.0 * swing, 44.0]],
             ..STANDING
         }
+    }
+
+    /// With the hands on something: on the floor if `low` is 1, or at the height of a table.
+    fn bending(low: f64) -> Self {
+        let mut down = Self::crouching(0.0, 0.0);
+        down.lean = 58.0;
+        down.nod = -22.0;
+        down.arms = [[37.0, 2.0], [43.0, 6.0]];
+        let reaches = Self {
+            lean: 22.0,
+            nod: 4.0,
+            arms: [[58.0, 14.0], [64.0, 10.0]],
+            ..STANDING
+        };
+        reaches.mixed(down, low)
+    }
+
+    /// Up or down a trunk before them, at a part of a stride, or sitting in the tree if
+    /// `sits` is 1.
+    fn climbing(at: f64, sits: f64) -> Self {
+        let turn = (at * std::f64::consts::TAU).sin();
+        let limbs = [turn, -turn];
+        let climbs = Self {
+            lean: 6.0,
+            nod: -16.0,
+            legs: limbs.map(|by| {
+                let [hip, knee] = reach(pt(0.1, -0.27 + 0.085 * by));
+                [hip, knee, 14.0]
+            }),
+            arms: limbs.map(|by| [98.0 - 30.0 * by, 62.0 + 24.0 * by]),
+            ..STANDING
+        };
+        let dangles = Self {
+            lean: 2.0,
+            nod: 6.0,
+            legs: [[74.0, 78.0, -14.0], [82.0, 70.0, -18.0]],
+            arms: [[-16.0, 10.0], [30.0, 40.0]],
+            ..STANDING
+        };
+        climbs.mixed(dangles, sits)
     }
 
     /// Its outline, with its feet on the floor, or in the air by a part from 0 to 1. It
@@ -498,6 +549,7 @@ impl Pose {
                 arms: [[8.0, 30.0], [4.0, 20.0]],
                 ..STANDING
             },
+            How::Climbs => Self::climbing(turn, rest.sits),
         }
     }
 }
@@ -510,6 +562,7 @@ pub enum How {
     Drives,
     Rides,
     Lies,
+    Climbs,
 }
 
 /// On what they use, in parts of their height.
@@ -520,6 +573,8 @@ pub struct Rest {
     pub up: f64,
     /// Of a bicycle: where the pedals turn about, from the hip.
     pub pedals: Pt,
+    /// Of who climbs: how far they've sat down up there, from 0 to 1.
+    pub sits: f64,
 }
 
 /// The hip forward and the knee bent for a leg from the hip to an ankle.
@@ -606,6 +661,13 @@ pub struct Body {
     /// Seconds since they began to slap hands with someone, and to stroke a cat.
     greeted: f64,
     stroked: f64,
+    /// Seconds since they began to bend down, and how low.
+    bent: f64,
+    low: f64,
+    /// Seconds since they threw or kicked something, or pushed a door.
+    threw: f64,
+    kicked: f64,
+    opened: f64,
     /// Seconds they've been on what they use.
     settled: f64,
     /// How they're built.
@@ -635,6 +697,11 @@ impl Default for Body {
             pushes: 0.0,
             greeted: GREETS,
             stroked: STROKES,
+            bent: BENDS,
+            low: 0.0,
+            threw: THROWS,
+            kicked: KICKS,
+            opened: OPENS,
             settled: 0.0,
             build: DRAWN,
         }
@@ -667,9 +734,43 @@ impl Body {
         self.still = 0.0;
     }
 
+    /// Bends down for something, to the floor if `low` is 1, and comes up again.
+    pub fn bend(&mut self, low: f64) {
+        self.bent = 0.0;
+        self.low = low.clamp(0.0, 1.0);
+        // It takes both hands.
+        self.waved = front::WAVE;
+        self.still = 0.0;
+    }
+
+    pub fn throw(&mut self) {
+        self.threw = 0.0;
+        self.still = 0.0;
+    }
+
+    /// Kicks something, unless they still do.
+    pub fn kick(&mut self) -> bool {
+        let is_free = self.kicked >= KICKS;
+        if is_free {
+            self.kicked = 0.0;
+        }
+        is_free
+    }
+
+    /// Puts a hand to a door.
+    pub fn open(&mut self) {
+        self.opened = 0.0;
+        self.still = 0.0;
+    }
+
+    /// How much they walk or climb now, from 0 to 1.
+    pub fn moves(&self) -> f64 {
+        self.moves
+    }
+
     /// Whether they're busy with that, and don't walk.
     pub fn is_busy(&self) -> bool {
-        self.greeted < GREETS || self.stroked < STROKES
+        self.greeted < GREETS || self.stroked < STROKES || self.bent < BENDS
     }
 
     /// Turns to the front, without waiting first.
@@ -710,6 +811,10 @@ impl Body {
         self.waved += dt;
         self.greeted += dt;
         self.stroked += dt;
+        self.bent += dt;
+        self.threw += dt;
+        self.kicked += dt;
+        self.opened += dt;
         to(&mut self.carries, doing.is_carrying, 12.0);
         to(&mut self.pushes, doing.is_pushing, 9.0);
         if self.is_busy() || doing.is_carrying {
@@ -798,6 +903,25 @@ impl Body {
             mix(pose.arms[1][0], 128.0, greets),
             mix(pose.arms[1][1], 8.0, greets),
         ];
+        let bends = during(self.bent, 0.0, GRASPS - 0.04, GRASPS + 0.06, BENDS);
+        if bends > 0.0 {
+            pose = pose.mixed(Pose::bending(self.low), bends);
+        }
+        // The arms come over the head and down, and the back goes along.
+        let threw = eased(self.threw / 0.08) * (1.0 - eased((self.threw - 0.2) / (THROWS - 0.2)));
+        let over = mix(150.0, 62.0, eased(self.threw / 0.28));
+        for (arm, by) in pose.arms.iter_mut().zip([-6.0, 6.0]) {
+            *arm = [mix(arm[0], over + by, threw), mix(arm[1], 12.0, threw)];
+        }
+        pose.lean += 12.0 * threw;
+        let kicks = during(self.kicked, 0.0, 0.12, 0.2, KICKS);
+        pose.legs[0] = std::array::from_fn(|i| mix(pose.legs[0][i], [62.0, 8.0, 6.0][i], kicks));
+        pose.lean -= 10.0 * kicks;
+        let opens = during(self.opened, 0.0, 0.18, 0.35, OPENS);
+        pose.arms[1] = [
+            mix(pose.arms[1][0], 76.0, opens),
+            mix(pose.arms[1][1], 6.0, opens),
+        ];
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
         let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front * 1.5));
         let part = self.rests();
@@ -811,7 +935,19 @@ impl Body {
                 let at = self.settled.rem_euclid(9.0);
                 rests.nod += 0.8 * breath - 9.0 * during(at, 4.0, 4.6, 5.6, 6.4);
             }
-            hello(&mut rests, 1.0);
+            if rest.how == How::Climbs {
+                for (leg, by) in rests.legs.iter_mut().zip([0.0, 1.9]) {
+                    leg[1] += 13.0 * rest.sits * (self.settled * 2.4 + by).sin();
+                }
+            }
+            hello(
+                &mut rests,
+                if rest.how == How::Climbs {
+                    rest.sits
+                } else {
+                    1.0
+                },
+            );
             pose = pose.mixed(rests, part);
             if rest.how == How::SitsFront {
                 angle *= 1.0 - part;

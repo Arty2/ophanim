@@ -82,7 +82,7 @@ impl Motion {
 pub enum Use {
     /// It's in the background: everyone passes in front of it.
     Behind,
-    /// So is this, and it sways. Seen from above, its line has a length.
+    /// So is this, and it sways and can be climbed. Seen from above, its line has a length.
     Tree,
     /// Its top is there to stand on, for who jumps onto it.
     Stand,
@@ -103,6 +103,8 @@ pub enum Use {
     Open,
     /// An animal to stroke.
     Stroke,
+    /// Something on castors, to push about.
+    Push,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.

@@ -5,14 +5,15 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::walker::TALL;
 use super::*;
-use crate::body::{during, eased};
+use crate::body::{BENDS, GRASPS, REACHES, during, eased};
 
 /// How near something must be to reach it, metres.
 const NEAR: f64 = 0.45;
 /// The largest thing one carries, metres.
 const LARGEST: f64 = 0.7;
-/// How long it takes to pick up, and a door to open, seconds.
-const LIFTS: f64 = 0.3;
+/// How long someone goes at most to where they pick something up, and a door takes to open,
+/// seconds.
+const GOES: f64 = 0.6;
 const OPENS: f64 = 0.6;
 /// How far a door opens, degrees.
 const AJAR: f64 = 74.0;
@@ -30,9 +31,21 @@ pub(super) struct Carried {
     body: RigidBodyHandle,
     /// Half its size, metres.
     half: Vector,
-    from: Vector,
-    /// How far it's picked up, from 0 to 1.
-    lifted: f64,
+    /// Where it was picked up, or is put.
+    at: Vector,
+    now: Held,
+}
+
+/// What's done with it now, for how many seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Held {
+    /// They go to it.
+    Goes(f64),
+    /// They bend down, take it, and come up.
+    Lifts(f64),
+    Carries,
+    /// They bend down with it.
+    Lowers(f64),
 }
 
 /// Where someone goes and which way they look while they're busy with something.
@@ -70,6 +83,25 @@ impl Carried {
     pub(super) fn body(&self) -> RigidBodyHandle {
         self.body
     }
+
+    /// How much farther from it one stands, metres: a large thing is taken by its near side.
+    fn wider(&self) -> f64 {
+        (f64::from(self.half.x) - 0.12).max(0.0)
+    }
+
+    /// Whether it's in their hands, and they're free to walk with it.
+    pub(super) fn is_held(&self) -> bool {
+        self.now == Held::Carries
+    }
+
+    /// Whether they've got hold of it.
+    pub(super) fn is_taken(&self) -> bool {
+        match self.now {
+            Held::Goes(_) => false,
+            Held::Lifts(t) => t >= GRASPS,
+            Held::Carries | Held::Lowers(_) => true,
+        }
+    }
 }
 
 impl Play {
@@ -97,6 +129,15 @@ impl Play {
         let up = (pet.since * std::f64::consts::TAU * 1.3).sin().abs();
         let high = o.shape.bounds().height() * 0.16 * up * glad;
         Some(o.shape.map(|p| p - pt(0.0, high)))
+    }
+
+    /// A tree that rustles, as someone climbs it.
+    pub(super) fn rustled(&self, o: &Object) -> Option<Shape> {
+        let mut figures = self.figures.iter().flatten();
+        let f = figures.find(|f| f.climbs() == Some(o.id))?;
+        let much = 0.9 * f.looks.moves();
+        let time = self.steps as f64 / STEPS;
+        (much > 0.01).then(|| crate::grown::swaying(&o.shape, false, much, 0.0, time * 2.0))
     }
 
     pub(super) fn open(&mut self, id: ObjectId) {
@@ -166,8 +207,8 @@ impl Play {
             let carried = Carried {
                 body: mover.body,
                 half: mover.size * 0.5,
-                from: at,
-                lifted: 0.0,
+                at,
+                now: Held::Goes(0.0),
             };
             offer(off, Deed::Carry(carried));
         }
@@ -197,6 +238,15 @@ impl Play {
                 }
                 self.let_touch(carried.body, false);
                 figure.carries = Some(carried);
+                if let Some(x) = self.x_of(figure) {
+                    // As far as the arms reach, on the side where they are.
+                    let is_right = x > f64::from(carried.at.x);
+                    let off = REACHES * figure.height() + carried.wider();
+                    figure.spot = Some(Spot {
+                        x: f64::from(carried.at.x) + if is_right { off } else { -off },
+                        looks_left: is_right,
+                    });
+                }
             }
             Deed::Greet(i) => {
                 let Some(x) = self.x_of(figure) else {
@@ -251,22 +301,69 @@ impl Play {
         let Some(mut carried) = figure.carries else {
             return;
         };
-        carried.lifted = (carried.lifted + 1.0 / STEPS / LIFTS).min(1.0);
-        figure.carries = Some(carried);
+        let dt = 1.0 / STEPS;
         let Some(to) = self.hands(figure, &carried) else {
             return;
         };
+        // How far it's from where it lies to their hands.
+        let up = match &mut carried.now {
+            Held::Goes(t) => {
+                *t += dt;
+                let far = figure.spot.zip(self.x_of(figure));
+                if *t > GOES || far.is_none_or(|(spot, x)| (spot.x - x).abs() < 0.03) {
+                    let up = self.foot(figure).map(to_metres);
+                    let up = up.map_or(0.0, |foot| f64::from(carried.at.y - foot.y));
+                    figure.looks.bend(1.2 - up / figure.height() * 1.5);
+                    carried.now = Held::Lifts(0.0);
+                }
+                0.0
+            }
+            Held::Lifts(t) => {
+                *t += dt;
+                let up = eased((*t - GRASPS) / (BENDS - GRASPS));
+                if *t >= BENDS {
+                    carried.now = Held::Carries;
+                }
+                up
+            }
+            Held::Carries => 1.0,
+            Held::Lowers(t) => {
+                *t += dt;
+                if *t >= GRASPS {
+                    self.release(figure, false, 0.0);
+                    return;
+                }
+                1.0 - eased(*t / GRASPS)
+            }
+        };
+        figure.carries = Some(carried);
         let Some(body) = self.world.bodies.get_mut(carried.body) else {
             return;
         };
         // From one side to the other when they turn, rather than at once.
         let now = body.translation();
-        let to = if carried.lifted < 1.0 {
-            carried.from.lerp(to, real(eased(carried.lifted)))
+        let to = if up < 1.0 {
+            carried.at.lerp(to, real(up))
         } else {
             Vector::new(now.x + (to.x - now.x) * 0.35, to.y)
         };
         body.set_next_kinematic_translation(to + gone);
+    }
+
+    /// Bends down to put what's carried on the floor.
+    pub(super) fn put_down(&mut self, figure: &mut Figure) {
+        let Some(foot) = self.foot(figure).map(to_metres) else {
+            return;
+        };
+        let way = if figure.looks_left { -1.0 } else { 1.0 };
+        let ahead = real(way * REACHES * figure.height());
+        if let Some(carried) = &mut figure.carries {
+            let ahead = ahead + real(way * carried.wider());
+            let up = carried.half.y + real(THIN);
+            carried.at = foot + Vector::new(ahead, up);
+            carried.now = Held::Lowers(0.0);
+            figure.looks.bend(1.0);
+        }
     }
 
     /// Lets go of what's carried: thrown ahead, or put down.
@@ -302,6 +399,9 @@ impl Play {
         body.set_body_type(RigidBodyType::Dynamic, true);
         if is_stuck {
             body.set_translation(Vector::new(real(x), at.y), true);
+        }
+        if is_thrown {
+            figure.looks.throw();
         }
         let k = figure.scale().sqrt();
         let thrown = if is_thrown && !is_stuck {
@@ -403,7 +503,10 @@ mod tests {
     fn a_ball_is_picked_up_carried_and_thrown() {
         let (mut play, ball) = beside("ball", 350.0);
         run(&mut play, 0.1, ACT);
-        run(&mut play, 1.0, NONE);
+        // It stays on the floor until they've bent down.
+        run(&mut play, 0.2, NONE);
+        assert!(bounds(&play, ball).max.y > -30.0);
+        run(&mut play, 1.8, NONE);
         let held = bounds(&play, ball);
         assert!((-1400.0..-700.0).contains(&held.center().y), "{held:?}");
         let right = Controls {
@@ -445,7 +548,7 @@ mod tests {
             across: 1.0,
             ..NONE
         };
-        run(&mut play, 1.5, right);
+        run(&mut play, 3.0, right);
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, NONE);
         let at = bounds(&play, ball);
@@ -466,7 +569,7 @@ mod tests {
     fn what_someone_holds_is_not_in_the_others_way() {
         let (mut play, _) = beside("ball", 350.0);
         run(&mut play, 0.1, ACT);
-        run(&mut play, 0.5, NONE);
+        run(&mut play, 2.0, NONE);
         play.join(STYLE);
         let step = |play: &mut Play, across: f64| {
             let second = Controls { across, ..NONE };
@@ -482,7 +585,7 @@ mod tests {
     fn what_a_leaving_player_holds_falls() {
         let (mut play, ball) = beside("ball", 350.0);
         run(&mut play, 0.1, ACT);
-        run(&mut play, 1.0, NONE);
+        run(&mut play, 2.0, NONE);
         play.leave(0);
         run(&mut play, 3.0, NONE);
         assert!(bounds(&play, ball).max.y > -30.0);

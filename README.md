@@ -148,12 +148,16 @@ the one nearest to the middle:
 | Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | Stick down, <kbd>LT</kbd> | <kbd>B</kbd> |
 
 People pass in front of trees, doors, walls and furniture, and can jump onto furniture. Lines, ramps
-and rooms that you draw stay in the way. **Use** does what is nearest:
+and rooms that you draw stay in the way. Beds and sofas are springy, and running into a small thing kicks
+it. **Use** does what is nearest:
 
 - Sits on a chair, a stool or a sofa, lies on a bed, drives the car or rides the bicycle, and gets up
   or out again.
 - Picks up a loose thing no larger than 70 cm, such as the ball or the box. Again, it throws it;
   while crouching, it puts it down.
+- Climbs a tree and sits in it, and climbs down again. In the tree, <kbd>W</kbd> and <kbd>S</kbd> go up and
+  down, and jumping leaps off.
+- Takes hold of a wall on castors, to push and pull it.
 - Opens or closes a door, strokes the cat or the dog, or slaps hands with the other player.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
