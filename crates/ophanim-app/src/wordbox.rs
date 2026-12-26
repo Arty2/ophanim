@@ -95,6 +95,11 @@ fn hear(own: &[String], stop: &AtomicBool) -> Heard {
 }
 
 impl WordBox {
+    /// The keys on the screen, for the remote's buttons.
+    pub fn keys(&mut self) -> &mut Keyboard {
+        &mut self.keys
+    }
+
     /// Takes what was heard: it's written, and waits to be confirmed.
     fn hear(&mut self) {
         let Some(hearing) = &self.hearing else {

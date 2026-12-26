@@ -76,6 +76,9 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>2</kbd> held | Laser pointer. While playing, the second player |
 | <kbd>Home</kbd> | The dial. Twice, the Command Palette |
 
+While text is being written, <kbd>B</kbd> erases the letter before the cursor. In the Command Palette, which has keys on the screen, the
+arrows move from key to key and <kbd>A</kbd> presses the one they are on. Pointing somewhere else makes <kbd>A</kbd> click there again.
+
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
 shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
 
@@ -255,7 +258,7 @@ turns the sounds of rain, thunder and other events on or off. **Reduce motion** 
 flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
 
 A box can be moved by its title, or from anywhere on it with the middle button, or with <kbd>A</kbd> and <kbd>B</kbd> held on the
-remote.
+remote. While text is being written, press <kbd>A</kbd> first.
 
 ### Updates and Debug
 

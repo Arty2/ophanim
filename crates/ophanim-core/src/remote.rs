@@ -282,6 +282,30 @@ pub enum Act {
     Play,
 }
 
+impl Act {
+    /// Whether it comes from B or an arrow, which do something else while text is written.
+    pub fn is_of_b_or_arrows(self) -> bool {
+        match self {
+            Self::Erase(_)
+            | Self::TakeBack
+            | Self::SwapTool
+            | Self::PreviousVersion
+            | Self::NextVersion
+            | Self::Larger
+            | Self::Smaller
+            | Self::Thicker
+            | Self::Thinner => true,
+            Self::Draw(_)
+            | Self::Undo
+            | Self::Redo
+            | Self::Laser(_)
+            | Self::Dial
+            | Self::Words
+            | Self::Play => false,
+        }
+    }
+}
+
 /// Home pressed twice within this is one thing.
 const TWICE: Duration = Duration::from_millis(400);
 

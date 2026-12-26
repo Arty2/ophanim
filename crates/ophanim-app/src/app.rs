@@ -1109,8 +1109,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &Context, raw: &mut egui::RawInput) {
-        remote::feed(self, raw);
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        remote::feed(self, ctx, raw);
     }
 
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
