@@ -47,7 +47,7 @@ hand-clean = Clean
 hand-wobbly = Wobbly
 hand-jittery = Jittery
 play = Play
-words = Words
+words = Command Palette
 
 # The menu of an object
 arrange = Arrange
@@ -94,7 +94,7 @@ type-object-name = Name of the object
 type-no-sense = This value is not valid.
 ok = OK
 
-# Words
+# Command Palette
 words-hint = 3 red balls, rain
 keys-english = English
 keys-greek = Ελληνικά
@@ -240,7 +240,7 @@ key-scales = Scale 1:1 to 1:50, or typed
 key-guides = Grid, snapping, sizes, squares, areas
 key-plan = Top view, turn view
 key-laser = Laser pointer (hold)
-key-words = Words
+key-words = Command Palette
 key-play = Play
 key-lock = Lock, fade
 key-full = Full screen, all displays

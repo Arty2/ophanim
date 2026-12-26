@@ -144,6 +144,9 @@ pub fn inside<T>(
     ui.label(RichText::new(title).size(TITLE));
     ui.add_space(GAP);
     let Buttons { left, right } = body(ui);
+    if left.is_empty() && right.is_empty() {
+        return None;
+    }
     ui.add_space(2.0 * GAP);
     let mut answer = None;
     ui.horizontal(|ui| {

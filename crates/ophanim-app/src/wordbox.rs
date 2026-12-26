@@ -153,28 +153,34 @@ pub fn show(app: &mut App, ctx: &Context) {
         let part = t.elapsed().as_secs_f32() / SHAKES.as_secs_f32();
         (part * 6.0 * std::f32::consts::TAU / 2.0).sin() * SHAKE * (1.0 - part)
     });
-    let mut said = enter.then(|| b.text.clone());
+    let mut said = None;
+    let mut is_closed = false;
+    // As wide as the microphone, which is under it.
+    let close = egui::vec2(high(ctx), 36.0);
     let area = Area::new(Id::unique("words"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [by, 0.0])
         .show(ctx, |ui| {
-            dialog::frame(ui.style())
-                .show(ui, |ui| {
-                    dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
-                        write(app, ui, &mut b, &own);
-                        said = said.take().or(offered(app, ui, &b, &found));
-                        if letters(app, ui, &mut b) {
-                            said = said.take().or_else(|| Some(b.text.clone()));
-                        }
-                        if b.lists {
-                            lists(ui, &own, &mut said);
-                        }
-                        Buttons::new()
-                            .main(app.i18n.t("ok"), true, true)
-                            .then(app.i18n.t("cancel"), false)
-                    })
-                })
-                .inner
+            dialog::frame(ui.style()).show(ui, |ui| {
+                dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
+                    dialog::corner(ui, |ui| {
+                        is_closed =
+                            button(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
+                    });
+                    write(app, ui, &mut b, &own);
+                    // Only now: what was typed just before Enter is in it too.
+                    said = enter.then(|| b.text.clone());
+                    said = said.take().or(offered(app, ui, &b, &found));
+                    if letters(app, ui, &mut b) {
+                        said = said.take().or_else(|| Some(b.text.clone()));
+                    }
+                    if b.lists {
+                        lists(ui, &own, &mut said);
+                    }
+                    // Enter does it; there's no need for buttons.
+                    Buttons::<()>::new()
+                });
+            });
         });
     // A click elsewhere closes it, but not the one that opened it.
     let elsewhere = b.opened != ctx.cumulative_pass_nr()
@@ -182,17 +188,20 @@ pub fn show(app: &mut App, ctx: &Context) {
         && ctx
             .pointer_latest_pos()
             .is_some_and(|p| !area.response.rect.contains(p));
-    if elsewhere || area.inner == Some(false) {
+    if elsewhere || is_closed {
         return;
-    }
-    if area.inner == Some(true) {
-        said = said.or_else(|| Some(b.text.clone()));
     }
     if let Some(text) = said {
         say(app, ctx, b, &text, &own);
     } else {
         app.words = Some(b);
     }
+}
+
+/// The height of the line of text.
+fn high(ctx: &Context) -> f32 {
+    let padding = ctx.global_style().spacing.button_padding.y;
+    ctx.fonts_mut(|f| f.row_height(&FontId::proportional(TEXT))) + 2.0 * padding
 }
 
 /// The line of text, and at its right the microphone.
@@ -205,8 +214,7 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
     let hint = RichText::new(app.i18n.t(hint)).size(TEXT);
     ui.horizontal(|ui| {
         let gap = ui.spacing().item_spacing.x;
-        let high = ui.fonts_mut(|f| f.row_height(&FontId::proportional(TEXT)))
-            + 2.0 * ui.spacing().button_padding.y;
+        let high = high(ui.ctx());
         let field = TextEdit::singleline(&mut b.text)
             .font(FontId::proportional(TEXT))
             .hint_text(hint)
@@ -223,7 +231,12 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
             b.hearing = None;
         }
         let size = egui::Vec2::splat(field.rect.height());
-        if microphone(app, ui, size, b.hearing.is_some()) {
+        let (icon, color) = if b.hearing.is_some() {
+            (Icon::MicrophoneFilled, theme::ACCENT)
+        } else {
+            (Icon::Microphone, theme::TEXT)
+        };
+        if button(ui, size, icon, color, &app.i18n.t("voice")) {
             b.trouble = None;
             b.hearing = if b.hearing.is_some() {
                 None
@@ -236,21 +249,20 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
     });
 }
 
-/// Whether it was clicked.
-fn microphone(app: &App, ui: &mut Ui, size: egui::Vec2, is_on: bool) -> bool {
+/// An icon to click. Whether it was.
+fn button(ui: &mut Ui, size: egui::Vec2, icon: Icon, color: egui::Color32, name: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
     }
-    let (icon, color) = if is_on {
-        (Icon::MicrophoneFilled, theme::ACCENT)
-    } else {
-        (Icon::Microphone, theme::TEXT)
-    };
-    icon.paint(ui.painter(), rect.shrink(size.y * 0.22), color);
-    let name = app.i18n.t("voice");
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-    resp.on_hover_text(&name).clicked()
+    let part = egui::Vec2::splat(size.y * 0.56);
+    icon.paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), part),
+        color,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    resp.on_hover_text(name).clicked()
 }
 
 /// The matches, the nearest word to an unknown one, or the words used last.

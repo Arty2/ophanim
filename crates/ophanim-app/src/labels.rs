@@ -19,7 +19,7 @@ const VERSION: f32 = 32.0;
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
     let top = if is_full { MARGIN } else { TOP };
-    let labels = Area::new(Id::unique("labels"))
+    Area::new(Id::unique("labels"))
         .anchor(Align2::LEFT_TOP, [MARGIN, top])
         .interactable(false)
         .show(ctx, |ui| {
@@ -40,33 +40,35 @@ pub fn show(app: &mut App, ctx: &Context) {
             if app.pictures.is_reading() {
                 ui.colored_label(theme::TEXT2, app.i18n.t("reading-pictures"));
             }
-            let scale = app.view.scale_text();
-            ui.colored_label(
-                theme::TEXT2,
-                app.i18n.t_args("scale-now", &[("scale", scale.into())]),
-            );
-            if app.board.grid {
-                let step = app
-                    .board
-                    .unit
-                    .text(grid_step(app.view.px_per_mm(), GRID_MIN_PX));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let scale = app.view.scale_text();
                 ui.colored_label(
                     theme::TEXT2,
-                    app.i18n.t_args("grid-step", &[("step", step.into())]),
+                    app.i18n.t_args("scale-now", &[("scale", scale.into())]),
                 );
-            }
+                if app.board.grid {
+                    let step = app
+                        .board
+                        .unit
+                        .text(grid_step(app.view.px_per_mm(), GRID_MIN_PX));
+                    ui.colored_label(
+                        theme::TEXT2,
+                        app.i18n.t_args("grid-step", &[("step", step.into())]),
+                    );
+                }
+            });
         });
     if is_full || app.screen.is_calibrated() {
         return;
     }
-    // On its own, to be clicked.
-    let under = labels.response.rect.left_bottom() + egui::vec2(0.0, 6.0);
+    // At the bottom, in the middle, to be clicked.
     let mut calibrate = false;
     Area::new(Id::unique("not calibrated"))
-        .fixed_pos(under)
+        .anchor(Align2::CENTER_BOTTOM, [0.0, -MARGIN])
         .show(ctx, |ui| {
             let text = egui::RichText::new(app.i18n.t("not-calibrated")).color(theme::WARNING);
-            calibrate = ui.add(egui::Button::new(text).small()).clicked();
+            calibrate = ui.add(egui::Button::new(text)).clicked();
         });
     if calibrate {
         app.run(ctx, Command::Calibrate);

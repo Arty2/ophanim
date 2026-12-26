@@ -74,7 +74,7 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
 | <kbd>1</kbd> | Play, or stop |
 | <kbd>2</kbd> held | Laser pointer |
-| <kbd>Home</kbd> | The dial. Twice, the box of words |
+| <kbd>Home</kbd> | The dial. Twice, the Command Palette |
 
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
 shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
@@ -122,16 +122,16 @@ or from above. **Add to objects** in the menu of an object adds it. You can also
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
-### Write words
+### Command Palette
 
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens a box. Write what should appear, such as `chair`,
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens it. Write what should appear, such as `chair`,
 `3 red balls` or `table 1.8m`, or what should happen, such as `rain`, `snow`, `night`, `earthquake`
 or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
 The keys on the screen write too, for use without a keyboard. The globe key switches between English
 and Greek. Ophanim's own words are in English; Greek is for the names of your own objects.
 
 The microphone beside the text listens for one phrase in English, such as "three red balls" or
-"heavy rain", and writes it. <kbd>Enter</kbd> or **OK** then does it. Windows' own speech recognition is used. It
+"heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
 runs on the computer, and nothing that is said is sent or stored.
 
 ### Play
@@ -223,7 +223,7 @@ off there.
 | Order | <kbd>]</kbd> to front, <kbd>[</kbd> to back, <kbd>Ctrl</kbd>+<kbd>]</kbd> forward, <kbd>Ctrl</kbd>+<kbd>[</kbd> backward, for the selection |
 | Lock, fade | <kbd>Shift</kbd>+<kbd>L</kbd>, <kbd>Shift</kbd>+<kbd>F</kbd>, for the selection |
 | Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
-| Words | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Command Palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
