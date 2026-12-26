@@ -302,7 +302,7 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
             said(app, ui, c, made.as_ref());
         });
         let is_made = made.is_some();
-        Buttons::new()
+        Buttons::new(t("close"), Some(Done::Cancel))
             .apart(t("remote"), Some(Done::Remote))
             .main(t("save"), made.map(Done::Save), is_made)
             .then(t("cancel"), Some(Done::Cancel))

@@ -253,7 +253,8 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, and the check for updates. **Action sounds**
+The gear at the top left opens the settings: calibration, the Wii Remote, units, and the check for updates. Changes count once they're
+saved. **Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops earthquakes from shaking, lightning from
 flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
 

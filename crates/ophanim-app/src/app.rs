@@ -222,6 +222,7 @@ pub struct App {
     /// The check card shows.
     pub card: bool,
     pub panel: Option<Panel>,
+    pub changes: panels::Changes,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -305,6 +306,7 @@ impl App {
             aiming: None,
             card: false,
             panel: None,
+            changes: panels::Changes::default(),
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -893,7 +895,7 @@ impl App {
         let modal = egui::Modal::new(id).area(area).frame(frame);
         let modal = modal.show(ctx, |ui| {
             dialog::inside(ui, &title, dialog::SMALL, |_| {
-                Buttons::new()
+                Buttons::new(t("close"), Answer::Cancel)
                     .main(t("save"), Answer::Save, true)
                     .then(t("dont-save"), Answer::Discard)
                     .then(t("cancel"), Answer::Cancel)

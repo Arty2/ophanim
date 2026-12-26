@@ -30,6 +30,8 @@ const CAMERA_PART: f32 = 0.25;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     Close,
+    /// Keeps the settings' changes.
+    Save,
     OpenFolder,
     /// The objects from the top, or from the front.
     View {
@@ -44,6 +46,10 @@ pub enum Press {
 
 pub fn show(app: &mut App, ctx: &Context) {
     app.remote.watch(app.panel == Some(Panel::Remote));
+    if app.panel != Some(Panel::Settings) {
+        // Closed without saving them.
+        app.changes = Changes::default();
+    }
     let Some(panel) = app.panel else {
         return;
     };
@@ -71,6 +77,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     match answer {
         None => {}
         Some(Press::Close) => close(app),
+        Some(Press::Save) => {
+            save(app, ctx);
+            close(app);
+        }
         Some(Press::OpenFolder) => tray::open_folder(app),
         Some(Press::View { is_top }) => app.tray.is_top = Some(is_top),
         Some(Press::Pair) => app.remote.pair(),
@@ -109,9 +119,7 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
             ui.colored_label(theme::TEXT2, t("remote-how"));
         });
         let is_free = app.remote.state != State::Pairing;
-        return Buttons::new()
-            .main(t("remote-pair"), Press::Pair, is_free)
-            .then(t("close"), Press::Close);
+        return Buttons::new(t("close"), Press::Close).main(t("remote-pair"), Press::Pair, is_free);
     }
     let is_aimed = app.settings.aim(app.screen.key()).is_some();
     readings(app, ui, is_aimed);
@@ -130,10 +138,9 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
     } else {
         "remote-record"
     };
-    Buttons::new()
+    Buttons::new(t("close"), Press::Close)
         .apart(t(record), Press::Record)
         .main(t("remote-aim"), Press::Align, true)
-        .then(t("close"), Press::Close)
 }
 
 /// What the remote reports, in two columns.
@@ -178,7 +185,7 @@ fn dots_missing(app: &App) -> bool {
 fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let Some(mut b) = app.board.background else {
         ui.label(app.i18n.t("background-how"));
-        return Buttons::new().then(app.i18n.t("close"), Press::Close);
+        return Buttons::new(app.i18n.t("close"), Press::Close);
     };
     ui.horizontal(|ui| {
         for (fit, id) in [
@@ -199,9 +206,28 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     }
     dialog::check(ui, &mut b.inverted, app.i18n.t("invert"));
     app.board.background = Some(b);
-    Buttons::new()
+    Buttons::new(app.i18n.t("close"), Press::Close)
         .apart(app.i18n.t("remove"), Press::RemoveBackground)
-        .then(app.i18n.t("close"), Press::Close)
+}
+
+/// What was changed in the settings, until it's saved.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Changes {
+    unit: Option<Unit>,
+    sounds: Option<bool>,
+    calm: Option<bool>,
+    check_updates: Option<bool>,
+}
+
+fn save(app: &mut App, ctx: &Context) {
+    let changes = std::mem::take(&mut app.changes);
+    app.board.unit = changes.unit.unwrap_or(app.board.unit);
+    app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
+    app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
+    if let Some(on) = changes.check_updates {
+        app.run(ctx, Command::CheckAtStart(on));
+    }
+    app.save_settings();
 }
 
 /// What's set once, then what's switched on and off.
@@ -246,6 +272,8 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         dialog::choice(ui, app.i18n.t(name), |ui| {
             let button = egui::Button::new(app.i18n.t(button)).min_size(vec2(SET_UP, 0.0));
             if ui.add(button).clicked() {
+                // It's on to the next box, not back.
+                save(app, &ctx);
                 close(app);
                 app.run(&ctx, command);
             }
@@ -253,33 +281,48 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             ui.colored_label(color, app.i18n.t(state));
         });
     }
+    let mut unit = app.changes.unit.unwrap_or(app.board.unit);
     dialog::choice(ui, app.i18n.t("units"), |ui| {
-        for (unit, id) in [
+        for (this, id) in [
             (Unit::Mm, "unit-mm"),
             (Unit::Cm, "unit-cm"),
             (Unit::M, "unit-m"),
             (Unit::Feet, "unit-feet"),
         ] {
-            dialog::pick(ui, &mut app.board.unit, unit, app.i18n.t(id));
+            dialog::pick(ui, &mut unit, this, app.i18n.t(id));
         }
     });
+    if unit != app.changes.unit.unwrap_or(app.board.unit) {
+        app.changes.unit = Some(unit);
+    }
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    let mut now = (app.settings.sounds, app.settings.calm);
-    let sounds = dialog::check(ui, &mut now.0, app.i18n.t("sounds"));
-    let calm = dialog::check(ui, &mut now.1, app.i18n.t("calm"));
-    if sounds || calm {
-        (app.settings.sounds, app.settings.calm) = now;
-        app.save_settings();
-    }
-    if app.updates.is_release() {
-        let mut on = app.settings.check_updates;
-        if dialog::check(ui, &mut on, app.i18n.t("check-at-start")) {
-            app.run(&ctx, Command::CheckAtStart(on));
+    let is_release = app.updates.is_release();
+    let App {
+        i18n,
+        settings,
+        changes,
+        ..
+    } = app;
+    for (id, change, was, is_shown) in [
+        ("sounds", &mut changes.sounds, settings.sounds, true),
+        ("calm", &mut changes.calm, settings.calm, true),
+        (
+            "check-at-start",
+            &mut changes.check_updates,
+            settings.check_updates,
+            is_release,
+        ),
+    ] {
+        let mut on = change.unwrap_or(was);
+        if is_shown && dialog::check(ui, &mut on, i18n.t(id)) {
+            *change = Some(on);
         }
     }
-    Buttons::new().then(app.i18n.t("close"), Press::Close)
+    Buttons::new(i18n.t("close"), Press::Close)
+        .main(i18n.t("save"), Press::Save, true)
+        .then(i18n.t("cancel"), Press::Close)
 }
 
 /// The width of the buttons beside each other's rows, points.
@@ -309,7 +352,7 @@ fn keys(app: &App, ui: &mut Ui) -> Buttons<Press> {
                 }
             });
         });
-    Buttons::new().then(app.i18n.t("close"), Press::Close)
+    Buttons::new(app.i18n.t("close"), Press::Close)
 }
 
 /// A row: each key in an outline of its own, then what they do.

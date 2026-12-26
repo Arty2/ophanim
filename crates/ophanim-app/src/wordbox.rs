@@ -167,7 +167,6 @@ pub fn show(app: &mut App, ctx: &Context) {
     let mut said = None;
     let mut is_closed = false;
     // As wide as the microphone, which is under it.
-    let close = egui::vec2(high(ctx), dialog::CLOSE);
     let id = Id::unique("words");
     let area = Area::new(id)
         .order(Order::Foreground)
@@ -177,11 +176,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         )
         .show(ctx, |ui| {
             dialog::frame(ui.style()).show(ui, |ui| {
-                dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
-                    dialog::corner(ui, |ui| {
-                        is_closed =
-                            dialog::icon(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
-                    });
+                let answer = dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
                     write(app, ui, &mut b, &own);
                     // Only now: what was typed just before Enter is in it too.
                     said = enter.then(|| b.text.clone());
@@ -193,8 +188,9 @@ pub fn show(app: &mut App, ctx: &Context) {
                         lists(ui, &own, app.settings.greek_keys, &mut said);
                     }
                     // Enter does it; there's no need for buttons.
-                    Buttons::<()>::new()
+                    Buttons::new(app.i18n.t("close"), ())
                 });
+                is_closed = answer.is_some();
             });
         });
     dialog::follow(ctx, id, &area.response);
