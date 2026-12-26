@@ -1,10 +1,11 @@
 //! The one look all boxes and panels share, as Windows' own dialogs have it: a title, what
 //! it's about, and the buttons at the bottom right. What goes on comes first there, what
-//! leaves comes last. Buttons at the bottom left don't close it.
+//! leaves comes last. Buttons at the bottom left don't close it. A box is moved by its title, or
+//! anywhere with the middle button or both others, which are A and B on the remote.
 
 use egui::{
-    Align, Align2, Area, Color32, Context, Frame, Id, Key, Layout, Order, Rect, RichText, Stroke,
-    TextStyle, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Frame, Id, Key, Layout, Order, PointerButton, Rect,
+    Response, RichText, Sense, Stroke, TextStyle, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use crate::icons::Icon;
@@ -134,15 +135,72 @@ fn show_at<T>(
     width: f32,
     body: impl FnOnce(&mut Ui) -> Buttons<T>,
 ) -> Option<T> {
-    Area::new(Id::unique(id))
+    let id = Id::unique(id);
+    let shown = Area::new(id)
         .order(Order::Foreground)
-        .anchor(align, [0.0, down])
+        .anchor(align, vec2(0.0, down) + moved(ctx, id))
         .show(ctx, |ui| {
             frame(ui.style())
                 .show(ui, |ui| inside(ui, title, width, body))
                 .inner
-        })
-        .inner
+        });
+    follow(ctx, id, &shown.response);
+    shown.inner
+}
+
+/// Where a box was moved to, while it's open.
+#[derive(Debug, Clone, Copy, Default)]
+struct Moved {
+    by: Vec2,
+    /// It's held by its title.
+    by_title: bool,
+    /// The buttons went down on it.
+    is_held: bool,
+    /// The frame it was last shown in. Closed since, it opens in its usual place.
+    shown: u64,
+}
+
+/// How far the box was moved. For its area, before it's shown.
+pub fn moved(ctx: &Context, id: Id) -> Vec2 {
+    let now = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let its = d.get_temp_mut_or_default::<Moved>(id);
+        if its.shown + 1 < now {
+            *its = Moved::default();
+        }
+        its.shown = now;
+        its.by
+    })
+}
+
+/// Moves the box with the pointer that holds it. For its area, once it's shown.
+pub fn follow(ctx: &Context, id: Id, area: &Response) {
+    let (delta, holds, pressed) = ctx.input(|i| {
+        let p = &i.pointer;
+        let both = p.primary_down() && p.secondary_down();
+        (p.delta(), p.middle_down() || both, p.any_pressed())
+    });
+    let at = ctx.pointer_latest_pos();
+    let is_on = pressed && at.and_then(|at| ctx.layer_id_at(at)) == Some(area.layer_id);
+    let mut its = ctx.data(|d| d.get_temp::<Moved>(id)).unwrap_or_default();
+    its.is_held = holds && (its.is_held || is_on);
+    if (its.is_held || its.by_title) && delta != Vec2::ZERO {
+        its.by += kept_in(area.rect, delta, ctx.content_rect());
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, its));
+}
+
+/// As much of `delta` as leaves the box in the window.
+fn kept_in(rect: Rect, delta: Vec2, window: Rect) -> Vec2 {
+    let along = |low: f32, high: f32, by: f32, from: f32, to: f32| {
+        // One that's larger than the window stays where it is.
+        by.clamp((from - low).min(0.0), (to - high).max(0.0))
+    };
+    vec2(
+        along(rect.min.x, rect.max.x, delta.x, window.min.x, window.max.x),
+        along(rect.min.y, rect.max.y, delta.y, window.min.y, window.max.y),
+    )
 }
 
 pub fn frame(style: &egui::Style) -> Frame {
@@ -161,7 +219,16 @@ pub fn inside<T>(
     let is_free = ui.memory(|m| m.focused().is_none()) || ui.ctx().text_edit_focused();
     let enter = is_free && ui.input(|i| i.key_pressed(Key::Enter));
     ui.set_width(width.min(ui.ctx().content_rect().width() - 64.0));
-    ui.label(RichText::new(title).size(TITLE));
+    let title = egui::Label::new(RichText::new(title).size(TITLE)).selectable(false);
+    let title = ui.add(title).rect;
+    // Up to the frame's edges. What's added later, such as an × there, goes before it.
+    let bar = Rect::from_min_max(title.min, pos2(ui.max_rect().right(), title.max.y));
+    let bar = bar.expand(f32::from(theme::PAD.top));
+    let bar = bar.with_max_y(title.max.y + GAP / 2.0);
+    let area = ui.layer_id().id;
+    let held = ui.interact(bar, area.with("title"), Sense::drag());
+    let by_title = held.dragged_by(PointerButton::Primary);
+    ui.data_mut(|d| d.get_temp_mut_or_default::<Moved>(area).by_title = by_title);
     ui.add_space(GAP);
     let Buttons { left, right } = body(ui);
     if left.is_empty() && right.is_empty() {
@@ -297,4 +364,21 @@ fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {
     shown = shown.min_size(vec2(BUTTON, 0.0));
     let is_clicked = ui.add_enabled(button.is_on, shown).clicked();
     (is_clicked || (enter && button.is_main && button.is_on)).then_some(button.answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_stays_in_the_window() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(400.0, 300.0));
+        let by = |x, y| kept_in(rect, vec2(x, y), window);
+        assert_eq!(by(50.0, -20.0), vec2(50.0, -20.0));
+        assert_eq!(by(900.0, 900.0), vec2(300.0, 200.0));
+        assert_eq!(by(-900.0, -900.0), vec2(-100.0, -100.0));
+        let large = Rect::from_min_size(pos2(-10.0, 0.0), vec2(820.0, 300.0));
+        assert_eq!(kept_in(large, vec2(5.0, 0.0), window), vec2(0.0, 0.0));
+    }
 }

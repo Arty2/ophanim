@@ -2,6 +2,7 @@
 tool-select = Select
 tool-pen = Pen
 shapes = Shapes
+tool-line = Line
 tool-rect = Rectangle
 tool-person = Person
 tool-text = Text
@@ -274,26 +275,33 @@ fit-tile = Tiles
 brightness = Brightness
 tile-width = Tile width
 
-# The guide
-guide = Welcome to Ophanim
-guide-calibrate = Set the real size
-guide-remote = Draw from across the room
-guide-draw = Place an object, or just draw
-calm = Reduce flashing and shaking
-sounds = Sounds of rain, thunder and other events
-key-puck = Dial of tools (or hold the middle button)
-key-tools = Pen, line, rectangle, eraser, select
-key-more-tools = Text, measure, person, sitting person
-key-undo = Undo, redo
-key-calibrate = Calibrate, check card
-key-scales = Scale 1:1 to 1:50, or typed
-key-guides = Grid, snapping, sizes, squares, areas
-key-plan = Top view, turn view
+# Settings
+settings = Settings
+settings-size = Real size
+settings-calibrate = Calibrate
+settings-connect = Connect
+settings-calibrated = Calibrated
+settings-not-calibrated = Not calibrated
+settings-no-remote = Not connected
+unit-mm = mm
+unit-cm = cm
+unit-m = m
+unit-feet = ft in
+sounds = Action sounds
+calm = Reduce motion
+
+# The keyboard shortcuts
+shortcuts = Keyboard shortcuts
+keys-tools = Tools
+keys-edit = Edit
+keys-size = Real size
+keys-view = View
+keys-open = Open
+key-puck = Dial of tools
 key-laser = Laser pointer (hold)
-key-words = Command Palette
-key-play = Play
-key-lock = Lock, fade
-key-full = Full screen, all displays
+key-card = Check card
+key-scales = Scale 1:1 to 1:50
+key-scale = Type a scale
 key-hide = Hide the controls
 
 # Debug and updates

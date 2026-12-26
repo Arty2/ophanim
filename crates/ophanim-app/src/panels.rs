@@ -1,7 +1,9 @@
-//! The panels, one at a time: the tray, the remote, exporting, the background and the guide.
+//! The panels, one at a time: the tray, the remote, exporting, the background, the settings and
+//! the keyboard shortcuts.
 
-use egui::{Context, Slider, Ui, vec2};
+use egui::{Context, Frame, RichText, Slider, Stroke, Ui, vec2};
 use ophanim_core::file::{Fit, TILES};
+use ophanim_core::units::Unit;
 use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
@@ -15,7 +17,9 @@ pub enum Panel {
     Remote,
     Export,
     Background,
-    Guide,
+    Settings,
+    /// The keyboard shortcuts.
+    Keys,
 }
 
 /// As much of the window's height as the camera's picture may take: a low window still
@@ -48,10 +52,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Remote => "remote",
         Panel::Export => "export",
         Panel::Background => "background",
-        Panel::Guide => "guide",
+        Panel::Settings => "settings",
+        Panel::Keys => "shortcuts",
     };
     let width = match panel {
-        Panel::Tray => dialog::WIDE,
+        Panel::Tray | Panel::Keys => dialog::WIDE,
         _ => dialog::MEDIUM,
     };
     let title = app.i18n.t(title);
@@ -60,7 +65,8 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Remote => remote_panel(app, ui),
         Panel::Export => exporting::panel(app, ui),
         Panel::Background => background(app, ui),
-        Panel::Guide => guide(app, ui),
+        Panel::Settings => settings(app, ui),
+        Panel::Keys => keys(app, ui),
     });
     match answer {
         None => {}
@@ -79,7 +85,7 @@ pub fn show(app: &mut App, ctx: &Context) {
 }
 
 pub fn close(app: &mut App) {
-    if app.panel.take() == Some(Panel::Guide) && !app.settings.guide_seen {
+    if app.panel.take() == Some(Panel::Settings) && !app.settings.guide_seen {
         app.settings.guide_seen = true;
         app.save_settings();
     }
@@ -198,70 +204,199 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         .then(app.i18n.t("close"), Press::Close)
 }
 
-/// How to start, and the keys.
-fn guide(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
+/// What's set once, then what's switched on and off.
+fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let ctx = ui.ctx().clone();
-    // In columns, the buttons as wide as each other.
-    egui::Grid::new("start").num_columns(2).show(ui, |ui| {
-        for (id, button, command) in [
-            ("guide-calibrate", "calibrate", Command::Calibrate),
-            ("guide-remote", "remote", Command::Panel(Panel::Remote)),
-            ("guide-draw", "tray", Command::Panel(Panel::Tray)),
-        ] {
-            let name = egui::Button::new(app.i18n.t(button)).min_size(vec2(96.0, 0.0));
-            if ui.add(name).clicked() {
+    let set_up = |is_done| {
+        if is_done {
+            theme::TEXT2
+        } else {
+            theme::WARNING
+        }
+    };
+    let is_calibrated = app.screen.is_calibrated();
+    let is_connected = app.remote.is_connected();
+    let size = if is_calibrated {
+        "settings-calibrated"
+    } else {
+        "settings-not-calibrated"
+    };
+    let remote = if is_connected {
+        "remote-connected"
+    } else {
+        "settings-no-remote"
+    };
+    for (name, button, command, state, color) in [
+        (
+            "settings-size",
+            "settings-calibrate",
+            Command::Calibrate,
+            size,
+            set_up(is_calibrated),
+        ),
+        (
+            "remote",
+            "settings-connect",
+            Command::Panel(Panel::Remote),
+            remote,
+            // It's not needed.
+            theme::TEXT2,
+        ),
+    ] {
+        dialog::choice(ui, app.i18n.t(name), |ui| {
+            let button = egui::Button::new(app.i18n.t(button)).min_size(vec2(SET_UP, 0.0));
+            if ui.add(button).clicked() {
                 close(app);
                 app.run(&ctx, command);
             }
-            ui.label(app.i18n.t(id));
-            ui.end_row();
+            ui.add_space(4.0);
+            ui.colored_label(color, app.i18n.t(state));
+        });
+    }
+    dialog::choice(ui, app.i18n.t("units"), |ui| {
+        for (unit, id) in [
+            (Unit::Mm, "unit-mm"),
+            (Unit::Cm, "unit-cm"),
+            (Unit::M, "unit-m"),
+            (Unit::Feet, "unit-feet"),
+        ] {
+            dialog::pick(ui, &mut app.board.unit, unit, app.i18n.t(id));
         }
     });
     ui.add_space(8.0);
-    let high = ctx.content_rect().height() * 0.45;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .max_height(high)
-        .show(ui, |ui| {
-            egui::Grid::new("keys").num_columns(2).show(ui, |ui| {
-                for (keys, id) in KEYS {
-                    ui.colored_label(theme::TEXT, *keys);
-                    ui.colored_label(theme::TEXT2, app.i18n.t(id));
-                    ui.end_row();
-                }
-            });
-        });
-    ui.add_space(8.0);
-    let mut calm = app.settings.calm;
-    if dialog::check(ui, &mut calm, app.i18n.t("calm")) {
-        app.settings.calm = calm;
+    ui.separator();
+    ui.add_space(4.0);
+    let mut now = (app.settings.sounds, app.settings.calm);
+    let sounds = dialog::check(ui, &mut now.0, app.i18n.t("sounds"));
+    let calm = dialog::check(ui, &mut now.1, app.i18n.t("calm"));
+    if sounds || calm {
+        (app.settings.sounds, app.settings.calm) = now;
         app.save_settings();
     }
-    let mut sounds = app.settings.sounds;
-    if dialog::check(ui, &mut sounds, app.i18n.t("sounds")) {
-        app.settings.sounds = sounds;
-        app.save_settings();
+    if app.updates.is_release() {
+        let mut on = app.settings.check_updates;
+        if dialog::check(ui, &mut on, app.i18n.t("check-at-start")) {
+            app.run(&ctx, Command::CheckAtStart(on));
+        }
     }
     Buttons::new().then(app.i18n.t("close"), Press::Close)
 }
 
-/// The keys, the ones most needed first.
-const KEYS: &[(&str, &str)] = &[
-    ("Home", "key-puck"),
-    ("P  L  R  E  V", "key-tools"),
-    ("I  Y  F  T", "key-more-tools"),
-    ("Ctrl Z  Ctrl Y", "key-undo"),
-    ("Ctrl K  K", "key-calibrate"),
-    ("1 – 6  0", "key-scales"),
-    ("G  N  M  Q  Shift M", "key-guides"),
-    ("U", "units"),
-    ("Shift G  Shift T", "key-plan"),
-    ("Z", "key-laser"),
-    ("O", "tray"),
-    ("Ctrl Shift P", "key-words"),
-    ("F5", "key-play"),
-    ("Shift L  Shift F", "key-lock"),
-    ("Ctrl E", "export"),
-    ("F11  Shift F11", "key-full"),
-    ("H", "key-hide"),
+/// The width of the buttons beside each other's rows, points.
+const SET_UP: f32 = 96.0;
+/// Room for the keys, before what they do.
+const KEYS_WIDE: f32 = 116.0;
+/// The most of the window's height that the shortcuts take.
+const KEYS_PART: f32 = 0.7;
+
+/// The keyboard shortcuts, in two columns of groups.
+fn keys(app: &App, ui: &mut Ui) -> Buttons<Press> {
+    let high = ui.ctx().content_rect().height() * KEYS_PART;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .max_height(high)
+        .show(ui, |ui| {
+            dialog::halves(ui, |left, right| {
+                for (ui, groups) in [(left, LEFT), (right, RIGHT)] {
+                    for (title, rows) in groups {
+                        let title = RichText::new(app.i18n.t(title)).color(theme::ACCENT);
+                        ui.label(title);
+                        for (keys, id) in *rows {
+                            shortcut(ui, keys, app.i18n.t(id));
+                        }
+                        ui.add_space(8.0);
+                    }
+                }
+            });
+        });
+    Buttons::new().then(app.i18n.t("close"), Press::Close)
+}
+
+/// A row: each key in an outline of its own, then what they do.
+fn shortcut(ui: &mut Ui, keys: &str, does: String) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let start = ui.cursor().min.x;
+        for key in keys.split(' ') {
+            if key == "–" {
+                ui.colored_label(theme::TEXT2, key);
+                continue;
+            }
+            Frame::new()
+                .stroke(Stroke::new(1.0, theme::LINE))
+                .corner_radius(3)
+                .inner_margin(egui::Margin::symmetric(5, 0))
+                .show(ui, |ui| ui.label(RichText::new(key).size(12.0)));
+        }
+        ui.add_space((start + KEYS_WIDE - ui.cursor().min.x).max(0.0));
+        ui.colored_label(theme::TEXT2, does);
+    });
+}
+
+/// Groups of shortcuts: the keys of each, and what they do.
+type Groups = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+
+const LEFT: Groups = &[
+    (
+        "keys-tools",
+        &[
+            ("V", "tool-select"),
+            ("P", "tool-pen"),
+            ("L", "tool-line"),
+            ("R", "tool-rect"),
+            ("I", "tool-text"),
+            ("Y", "tool-measure"),
+            ("E", "tool-eraser"),
+            ("F", "tool-person"),
+            ("Z", "key-laser"),
+            ("Home", "key-puck"),
+        ],
+    ),
+    (
+        "keys-edit",
+        &[
+            ("Ctrl Z", "undo"),
+            ("Ctrl Y", "redo"),
+            ("Ctrl D", "duplicate"),
+            ("Del", "delete"),
+            ("Shift L", "lock"),
+            ("Shift F", "fade"),
+            ("C", "add-version"),
+        ],
+    ),
+];
+
+const RIGHT: Groups = &[
+    (
+        "keys-size",
+        &[
+            ("Ctrl K", "calibrate"),
+            ("K", "key-card"),
+            ("1 – 6", "key-scales"),
+            ("0", "key-scale"),
+            ("U", "units"),
+        ],
+    ),
+    (
+        "keys-view",
+        &[
+            ("G", "grid"),
+            ("N", "snap"),
+            ("M", "sizes"),
+            ("Shift G", "plan"),
+            ("Shift T", "turn-view"),
+            ("F11", "full-screen"),
+            ("H", "key-hide"),
+        ],
+    ),
+    (
+        "keys-open",
+        &[
+            ("Ctrl Shift P", "words"),
+            ("O", "tray"),
+            ("F5", "play"),
+            ("Ctrl E", "export"),
+            ("Ctrl ,", "settings"),
+        ],
+    ),
 ];

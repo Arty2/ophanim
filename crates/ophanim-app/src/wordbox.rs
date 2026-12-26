@@ -163,9 +163,13 @@ pub fn show(app: &mut App, ctx: &Context) {
     let mut is_closed = false;
     // As wide as the microphone, which is under it.
     let close = egui::vec2(high(ctx), dialog::CLOSE);
-    let area = Area::new(Id::unique("words"))
+    let id = Id::unique("words");
+    let area = Area::new(id)
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, [by, 0.0])
+        .anchor(
+            Align2::CENTER_CENTER,
+            egui::vec2(by, 0.0) + dialog::moved(ctx, id),
+        )
         .show(ctx, |ui| {
             dialog::frame(ui.style()).show(ui, |ui| {
                 dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
@@ -188,6 +192,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                 });
             });
         });
+    dialog::follow(ctx, id, &area.response);
     // A click elsewhere closes it, but not the one that opened it.
     let elsewhere = b.opened != ctx.cumulative_pass_nr()
         && ctx.input(|i| i.pointer.any_pressed())
@@ -419,7 +424,8 @@ fn command(deed: Deed) -> Command {
         Deed::Units => Command::Units,
         Deed::HandDrawn => Command::NextHand,
         Deed::SelectAll => Command::SelectAll,
-        Deed::Help => Command::Panel(crate::panels::Panel::Guide),
+        Deed::Settings => Command::Panel(crate::panels::Panel::Settings),
+        Deed::Help => Command::Panel(crate::panels::Panel::Keys),
     }
 }
 

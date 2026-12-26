@@ -143,7 +143,7 @@ With `behind`, people pass in front of it; with `stand`, they can also jump onto
 or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
 The keys on the screen write too, for use without a keyboard. The globe key switches between English
 and Greek. Words can be written in English or Greek, such as `3 κόκκινες μπάλες` or `βροχή`. Rain, thunder and other
-events have sounds, which the guide (<kbd>F1</kbd>) can turn off.
+events have sounds, which can be turned off in Settings.
 
 The microphone at the end of the line listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
@@ -248,6 +248,15 @@ the one shown. Switching between them shows each in the same place on the wall.
 <kbd>Ctrl</kbd>+<kbd>E</kbd> exports the version shown to an SVG in millimetres, or to a PNG, on black,
 on the background picture, or on a transparent background.
 
+### Settings
+
+The gear at the top left opens the settings: calibration, the Wii Remote, units, and the check for updates. **Action sounds**
+turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops earthquakes from shaking, lightning from
+flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
+
+A box can be moved by its title, or from anywhere on it with the middle button, or with <kbd>A</kbd> and <kbd>B</kbd> held on the
+remote.
+
 ### Updates and Debug
 
 Ophanim asks GitHub once at each start whether there is a newer version, and shows a button at the
@@ -281,7 +290,7 @@ off there.
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
 | Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |
-| Help | <kbd>F1</kbd> guide, <kbd>F12</kbd> Debug |
+| Help | <kbd>F1</kbd> keyboard shortcuts, <kbd>Ctrl</kbd>+<kbd>,</kbd> settings, <kbd>F12</kbd> Debug |
 
 ## Limitations
 
@@ -289,7 +298,6 @@ off there.
   does not connect or points badly, **Record** in its panel saves a file that helps to
   find out why.
 - The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
-- Lightning, rain and shaking can be calmed in the guide (<kbd>F1</kbd>), and the sounds turned off.
 - Exports show a video as a still picture. Which videos play depends on what Windows can decode; MP4 with H.264 does.
 - Windows only, 11 24H2 or later, x64.
 - Windows may say the program is unknown, as it isn't signed: choose <kbd>More info</kbd>, then

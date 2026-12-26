@@ -89,10 +89,6 @@ pub fn show(app: &mut App, ctx: &Context) {
                     }
                 }
             });
-            let mut on = app.settings.check_updates;
-            if dialog::check(ui, &mut on, t("check-at-start")) {
-                asked.push(Command::CheckAtStart(on));
-            }
         }
         ScrollArea::vertical()
             .max_height(high)

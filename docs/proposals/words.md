@@ -66,5 +66,5 @@ enough to hit from afar; the matches keep it to two or three letters a word.
 
 ## Open
 
-1. Should events make sound? They do; the guide turns it off.
+1. Should events make sound? They do; Settings turns them off.
 2. Should words from the room's language work, such as Greek, along with English? Greek does, but only typed.

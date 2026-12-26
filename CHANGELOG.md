@@ -18,8 +18,8 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Rectangles become screens with their diagonal in inches, and step through the usual proportions
 - Screens join Seraphim as devices and show what it shows: timers, messages, pictures, masks and patterns
 - A laser pointer whose trail fades (hold Z, or 2 on the remote), and full screen across all displays (Shift+F11)
-- All boxes look alike, with their buttons in Windows' order, and an object's menu is short: arranging and pictures have their own
-- Colors, line, unit and the puck's place are kept, and a guide shows how to start (F1)
+- All boxes look alike and can be dragged, with their buttons in Windows' order, and an object's menu is short: arranging and pictures have their own
+- Colors, line, unit and the puck's place are kept. Settings, the keyboard shortcuts (F1) and Debug each have a button at the top left
 
 ## v0.1.1 · unreleased
 

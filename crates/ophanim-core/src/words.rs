@@ -43,6 +43,7 @@ pub enum Deed {
     Units,
     HandDrawn,
     SelectAll,
+    Settings,
     Help,
 }
 
@@ -73,7 +74,8 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Units, &["units"]),
     (Deed::HandDrawn, &["hand drawn", "wobbly", "jittery"]),
     (Deed::SelectAll, &["select all"]),
-    (Deed::Help, &["help", "words"]),
+    (Deed::Settings, &["settings", "options"]),
+    (Deed::Help, &["help", "words", "keys", "shortcuts"]),
 ];
 
 pub(crate) const EVENTS: &[(Kind, &[&str])] = &[

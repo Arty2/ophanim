@@ -329,7 +329,7 @@ impl App {
         }
         // Only where it can be noted that it was seen.
         if !app.settings.guide_seen && app.settings_file.is_some() {
-            app.panel = Some(Panel::Guide);
+            app.panel = Some(Panel::Settings);
         }
         if start
             .open
@@ -888,7 +888,10 @@ impl App {
         let title = self.i18n.t_args("unsaved-question", &name);
         let frame = dialog::frame(&ctx.global_style());
         let id = egui::Id::unique("unsaved");
-        let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
+        let area = egui::Modal::default_area(id);
+        let area = area.anchor(egui::Align2::CENTER_CENTER, dialog::moved(ctx, id));
+        let modal = egui::Modal::new(id).area(area).frame(frame);
+        let modal = modal.show(ctx, |ui| {
             dialog::inside(ui, &title, dialog::SMALL, |_| {
                 Buttons::new()
                     .main(t("save"), Answer::Save, true)
@@ -896,6 +899,7 @@ impl App {
                     .then(t("cancel"), Answer::Cancel)
             })
         });
+        dialog::follow(ctx, id, &modal.response);
         let leaves = modal.should_close().then_some(Answer::Cancel);
         let answer = modal.inner.or(leaves);
         let Some(answer) = answer else {
@@ -1019,6 +1023,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl_shift(Key::P, Command::Words),
         ctrl(Key::K, Command::Calibrate),
         ctrl(Key::E, Command::Panel(Panel::Export)),
+        ctrl(Key::Comma, Command::Panel(Panel::Settings)),
         shift(Key::F5, Command::KeepPlay),
         shift(Key::F11, Command::AllDisplays),
         shift(Key::M, Command::Areas),
@@ -1093,7 +1098,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::Num5, Command::Scale(SCALES[4])),
         key(Key::Num6, Command::Scale(SCALES[5])),
         key(Key::Num0, Command::TypeScale),
-        key(Key::F1, Command::Panel(Panel::Guide)),
+        key(Key::F1, Command::Panel(Panel::Keys)),
         key(Key::F5, Command::Play),
         key(Key::F11, Command::FullScreen),
         key(Key::F12, Command::Debug),

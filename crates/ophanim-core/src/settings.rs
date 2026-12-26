@@ -34,7 +34,7 @@ pub struct Settings {
     pub sounds: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
-    /// The guide was shown once.
+    /// The settings were shown once, at the first start.
     pub guide_seen: bool,
     pub unit: Unit,
     /// What new objects look like; `None` until it's changed.

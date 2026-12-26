@@ -9,6 +9,7 @@ use egui::{ViewportCommand, vec2};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
+use crate::panels::Panel;
 use crate::screen::is_full_screen;
 use crate::theme;
 use crate::updater::Offer;
@@ -115,9 +116,29 @@ pub fn show(app: &mut App, ctx: &Context) {
                 } else {
                     (theme::TEXT2, "debug")
                 };
-                if button(ui, Icon::Debug, color, &app.i18n.t(tip)).clicked() {
-                    asked.push(Command::Debug);
-                }
+                // Icons side by side, without the gap that's between texts.
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (icon, color, tip, command) in [
+                        (
+                            Icon::Settings,
+                            theme::TEXT2,
+                            "settings",
+                            Command::Panel(Panel::Settings),
+                        ),
+                        (
+                            Icon::Keyboard,
+                            theme::TEXT2,
+                            "shortcuts",
+                            Command::Panel(Panel::Keys),
+                        ),
+                        (Icon::Debug, color, tip, Command::Debug),
+                    ] {
+                        if button(ui, icon, color, &app.i18n.t(tip)).clicked() {
+                            asked.push(command);
+                        }
+                    }
+                });
                 update(app, ui, &mut asked);
             });
         });

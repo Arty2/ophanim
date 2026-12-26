@@ -26,14 +26,14 @@ Windows may say that the program is unknown. If it does, choose "More info", the
   F5                 plays the drawing: things fall and people walk
   O                  opens the objects
   Ctrl+Shift+P       opens the Command Palette
-  F1                 shows the guide
+  F1                 lists the keyboard shortcuts
   F11                full screen
   F12                Debug: what to put in a bug report
 
 All the keys are in the README on the project's page.
 
 Ophanim needs Windows 11 24H2 or later. Once at each start it asks
-GitHub whether there is a newer version; this can be turned off under Debug.
+GitHub whether there is a newer version; this can be turned off in Settings.
 
 CHECK THE DOWNLOAD
 ------------------
