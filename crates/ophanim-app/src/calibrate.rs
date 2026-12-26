@@ -29,6 +29,8 @@ const RULERS: [f64; 6] = [1000.0, 500.0, 200.0, 100.0, 50.0, 20.0];
 const RULER_PART: f64 = 0.85;
 /// Where the bars are, as parts of the canvas: the level one down, the upright one across.
 const BARS: (f64, f64) = (0.86, 0.12);
+/// How far up the upright one stands, so low that it's measured from the floor.
+const FOOT: f64 = 0.07;
 /// The shortest a bar is made, pixels.
 const SHORTEST: f64 = 20.0;
 /// How much faster it goes with Shift.
@@ -159,17 +161,11 @@ impl Calibrating {
         let y = -high * (1.0 - BARS.0);
         let half = across * k / 2.0;
         let up = held(true).unwrap_or_else(|| fits(high).min(across));
-        let (x, reach) = (all.x * BARS.1, up * k / 2.0);
+        let (x, foot) = (all.x * BARS.1, -high * FOOT);
         let middle = all.x / 2.0;
         Some(Bars {
             level: (across, [on(pt(middle - half, y)), on(pt(middle + half, y))]),
-            upright: (
-                up,
-                [
-                    on(pt(x, -high / 2.0 + reach)),
-                    on(pt(x, -high / 2.0 - reach)),
-                ],
-            ),
+            upright: (up, [on(pt(x, foot)), on(pt(x, foot - up * k))]),
         })
     }
 
@@ -204,8 +200,9 @@ impl Calibrating {
         let at = warp.undo(pt(to.x.into(), to.y.into()));
         let all = size(window);
         if self.is_upright {
-            let half = (at.y / self.down + all.y / 2.0).abs();
-            self.set_length(bars.upright.0, 2.0 * half * ppp);
+            // Its foot stays where it is.
+            let long = -at.y / self.down - all.y * FOOT;
+            self.set_length(bars.upright.0, long * ppp);
         } else {
             let half = (at.x - all.x / 2.0).abs();
             self.set_length(bars.level.0, 2.0 * half * ppp);
@@ -257,10 +254,14 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
                     .min_by(|a, b| near(a).total_cmp(&near(b)));
                 let nearest = nearest.filter(|it| near(it) <= REACH);
                 c.held = nearest.map(|(held, at)| (held, at - pos));
-                match c.held {
+                match nearest {
                     Some((Held::Corner(i), _)) => c.chosen = Some(i),
-                    Some((Held::Bar(is_upright, _), _)) => {
+                    Some((Held::Bar(is_upright, _), at)) => {
                         (c.chosen, c.is_upright) = (None, is_upright);
+                        // The foot of the upright bar is chosen, but stays where it is.
+                        if is_upright && bars.is_some_and(|b| b.upright.1[0] == at) {
+                            c.held = None;
+                        }
                     }
                     None => {}
                 }

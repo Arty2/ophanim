@@ -48,7 +48,7 @@ the second page of the dial. The window fills the display and shows a grid and t
 2. Hold a tape against the level bar, and press <kbd>−</kbd> or <kbd>+</kbd> until it is as long as it
    says: 1 m where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
    the bar's ends can be dragged. The size of a pixel is shown as it changes. If the upright bar is
-   not right then, click its end and correct it in the same way.
+   not right then, click its upper end and correct it in the same way.
 3. After saving, a check card shows a ruler and a square. Hold the tape against them.
    <kbd>K</kbd> shows the card again.
 

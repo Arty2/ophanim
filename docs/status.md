@@ -18,7 +18,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Fire: how the flames flow, what burns and what puts it out | `core/fire.rs`, `app/burning.rs` |
 | Tsunami and tornado: how the water flows, and where things are swept | `core/water.rs`, `core/sweep.rs`, `app/sweeping.rs` |
-| The controls, with the remote and the gamepad drawn | `app/controls.rs` |
+| The controls, with the remote and the gamepad drawn from lines traced from 3D models | `app/controls.rs`, `app/outlines.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |

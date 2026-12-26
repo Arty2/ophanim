@@ -8,6 +8,7 @@ use egui::{
 
 use crate::i18n::I18n;
 use crate::icons::Icon;
+use crate::outlines::{self, Line, Outline};
 use crate::theme;
 
 /// The most of the window's height that they take.
@@ -17,12 +18,14 @@ const COLUMNS: [f32; 2] = [190.0, 226.0];
 const KEYS: [f32; 2] = [78.0, 112.0];
 const BETWEEN: f32 = 12.0;
 /// The pictures' size.
-const REMOTE: Vec2 = vec2(348.0, 500.0);
-const GAMEPAD: Vec2 = vec2(404.0, 372.0);
+const REMOTE: Vec2 = vec2(328.0, 500.0);
+const GAMEPAD: Vec2 = vec2(424.0, 320.0);
 const TEXT: f32 = 13.0;
 const SMALL: f32 = 11.0;
 /// Between what a button does and what it does while playing.
 const LINE: f32 = 16.0;
+/// Between a button's name and what it does.
+const AFTER_NAME: f32 = 6.0;
 
 /// Groups of shortcuts: the keys of each, and what they do.
 type Groups = &'static [(&'static str, &'static [(&'static str, &'static str)])];
@@ -261,43 +264,53 @@ impl Page<'_> {
         );
     }
 
-    /// A filled outline, which hides what's behind it.
-    fn body(&self, points: &[Pos2], color: Color32) {
-        let points: Vec<Pos2> = points.iter().map(|p| self.at(*p)).collect();
-        // Not every one is convex: its inside is filled by triangles about its middle.
-        let middle = points.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / points.len() as f32;
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(middle.to_pos2(), theme::PANEL);
-        for p in &points {
-            mesh.colored_vertex(*p, theme::PANEL);
+    /// Draws an outline about a place, with this many points in a millimetre.
+    fn outline(&self, of: &Outline, middle: Pos2, scale: f32) {
+        let line = |points: Line, color: Color32| {
+            let points = points
+                .iter()
+                .map(|(x, y)| {
+                    let p = vec2(f32::from(*x), f32::from(*y)) * (scale / 10.0);
+                    self.at(middle + p)
+                })
+                .collect();
+            self.painter.line(points, Stroke::new(1.0, color));
+        };
+        for points in of.body {
+            line(points, theme::EDGE);
         }
-        let many = points.len() as u32;
-        for i in 0..many {
-            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % many);
+        for points in of.buttons {
+            line(points, theme::TEXT);
         }
-        self.painter.add(mesh);
-        self.painter
-            .add(Shape::closed_line(points, Stroke::new(1.0, color)));
     }
 
-    fn round(&self, p: Pos2, radius: f32, name: &str) {
-        self.painter.circle(
-            self.at(p),
-            radius,
-            theme::PANEL,
-            Stroke::new(1.0, theme::TEXT),
-        );
+    /// Writes a button's name with its edge here, and gives how much room it took.
+    fn button_name(&self, p: Pos2, align: Align2, name: &str) -> f32 {
         if name == HOME {
-            let place = egui::Rect::from_center_size(self.at(p), Vec2::splat(radius * 1.3));
-            Icon::Home.paint(&self.painter, place, theme::TEXT);
-        } else {
-            self.name(p, name);
+            let place = align.anchor_size(self.at(p), Vec2::splat(TEXT));
+            Icon::Home.paint(&self.painter, place, theme::TEXT2);
+            return TEXT + AFTER_NAME;
         }
+        if name.is_empty() {
+            return 0.0;
+        }
+        let font = FontId::proportional(TEXT);
+        let place = self
+            .painter
+            .text(self.at(p), align, name, font, theme::TEXT2);
+        place.width() + AFTER_NAME
     }
 
-    /// The line from a button `reach` large to its text, which turns by 45° and nothing else,
-    /// and the text.
-    fn point(&self, p: Pos2, reach: f32, to: To, does: Does) {
+    /// The line from a button to its text, which turns by 45° and nothing else, and the text.
+    /// The button is round, with half its width and height as its `reach`.
+    fn point(&self, button: &Button) {
+        let Button {
+            at: p,
+            reach,
+            name,
+            to,
+            does,
+        } = *button;
         let (knee, end) = match to {
             To::Left(x, y) => (pos2(p.x - (y - p.y).abs(), y), pos2(x + 5.0, y)),
             To::Right(x, y) => (pos2(p.x + (y - p.y).abs(), y), pos2(x - 5.0, y)),
@@ -306,18 +319,23 @@ impl Page<'_> {
                 (pos2(x, p.y + up * (x - p.x).abs()), pos2(x, y))
             }
         };
-        let aside = knee.distance(p) / std::f32::consts::SQRT_2;
+        // How far aside its text is, as a part of the button.
+        let aside = match to {
+            To::Left(..) | To::Right(..) => (knee.y - p.y) / reach.y,
+            To::Along(..) => (knee.x - p.x) / reach.x,
+        };
         // So near that it's straight, from a little beside the button's middle.
-        let is_straight = aside <= reach;
+        let is_straight = aside.abs() <= 1.0;
         let start = if is_straight {
-            let along = (reach * reach - aside * aside).sqrt();
+            let along = (1.0 - aside * aside).sqrt();
             match to {
-                To::Left(_, y) => pos2(p.x - along, y),
-                To::Right(_, y) => pos2(p.x + along, y),
-                To::Along(x, y) => pos2(x, p.y + along * (y - p.y).signum()),
+                To::Left(_, y) => pos2(p.x - along * reach.x, y),
+                To::Right(_, y) => pos2(p.x + along * reach.x, y),
+                To::Along(x, y) => pos2(x, p.y + along * reach.y * (y - p.y).signum()),
             }
         } else {
-            p + (knee - p).normalized() * reach
+            let way = (knee - p).normalized();
+            p + way / (way / reach).length()
         };
         let line = Stroke::new(1.0, theme::EDGE.gamma_multiply(0.6));
         let mut points = vec![self.at(start)];
@@ -332,12 +350,18 @@ impl Page<'_> {
             .into_iter()
             .filter_map(|(id, color)| Some((id?, color)));
         let many = texts.clone().count() as f32;
+        // Its name is at the line's end, before what it does.
+        let after = match to {
+            To::Left(x, y) => self.button_name(pos2(x, y), Align2::RIGHT_CENTER, name),
+            To::Right(x, y) => self.button_name(pos2(x, y), Align2::LEFT_CENTER, name),
+            To::Along(..) => 0.0,
+        };
         for (i, (id, color)) in texts.enumerate() {
             let along = i as f32 * LINE;
             let middle = along - (many - 1.0) * LINE / 2.0;
             let (at, align) = match to {
-                To::Left(x, y) => (pos2(x, y + middle), Align2::RIGHT_CENTER),
-                To::Right(x, y) => (pos2(x, y + middle), Align2::LEFT_CENTER),
+                To::Left(x, y) => (pos2(x - after, y + middle), Align2::RIGHT_CENTER),
+                To::Right(x, y) => (pos2(x + after, y + middle), Align2::LEFT_CENTER),
                 To::Along(x, y) if y < p.y => (
                     pos2(x, y - 4.0 + along - (many - 1.0) * LINE),
                     Align2::CENTER_BOTTOM,
@@ -349,399 +373,229 @@ impl Page<'_> {
     }
 }
 
-/// Something solid, turned by three quarters: its front, and its side with what's at its back.
-struct Solid {
-    /// Where the middle of its front is, and how large a millimetre.
+/// A button on a picture: where it is, half its width and height, and what's written of it.
+struct Button {
     at: Pos2,
-    scale: f32,
+    reach: Vec2,
+    name: &'static str,
+    to: To,
+    does: Does,
 }
 
-impl Solid {
-    /// How much of the front's width is still seen, and of its depth.
-    const FRONT: f32 = 0.82;
-    const SIDE: f32 = 0.57;
-    /// The back is a little lower, as it's seen from above.
-    const DOWN: f32 = 0.16;
+/// A button's middle and half its size on an outline, millimetres, and what's written of it.
+type OnOutline = ([f32; 2], [f32; 2], &'static str, To, Does);
 
-    /// Right, down and to the back, millimetres.
-    fn pos(&self, x: f32, y: f32, z: f32) -> Pos2 {
-        let across = x * Self::FRONT + z * Self::SIDE;
-        self.at + vec2(across, y + z * Self::DOWN) * self.scale
+/// Draws an outline and points at its buttons.
+fn drawn(page: &Page<'_>, of: &Outline, middle: Pos2, scale: f32, buttons: &[OnOutline]) {
+    page.outline(of, middle, scale);
+    for (at, reach, name, to, does) in buttons {
+        page.point(&Button {
+            at: middle + Vec2::from(*at) * scale,
+            reach: Vec2::from(*reach) * scale,
+            name,
+            to: *to,
+            does: *does,
+        });
     }
-
-    /// A rectangle with round corners, about a place at a depth.
-    fn plate(&self, [x, y, z]: [f32; 3], [wide, high]: [f32; 2], round: f32) -> Vec<Pos2> {
-        let (w, h) = (wide / 2.0 - round, high / 2.0 - round);
-        let corners = [(w, h), (-w, h), (-w, -h), (w, -h)];
-        let mut points = Vec::with_capacity(28);
-        for (i, (cx, cy)) in corners.into_iter().enumerate() {
-            for k in 0..=6 {
-                let turn = (i as f32 + k as f32 / 6.0) * std::f32::consts::FRAC_PI_2;
-                let (dx, dy) = (turn.cos() * round, turn.sin() * round);
-                points.push(self.pos(x + cx + dx, y + cy + dy, z));
-            }
-        }
-        points
-    }
-
-    /// The outline of a block between two plates.
-    fn block(
-        &self,
-        [x, y]: [f32; 2],
-        [from, to]: [f32; 2],
-        size: [f32; 2],
-        round: f32,
-    ) -> Vec<Pos2> {
-        let mut points = self.plate([x, y, from], size, round);
-        points.extend(self.plate([x, y, to], size, round));
-        hull(points)
-    }
-}
-
-/// The tightest outline without dents around points.
-fn hull(mut points: Vec<Pos2>) -> Vec<Pos2> {
-    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    let half = |points: &mut dyn Iterator<Item = Pos2>| {
-        let mut line: Vec<Pos2> = Vec::new();
-        for p in points {
-            while let [.., a, b] = line.as_slice()
-                && (*b - *a).rot90().dot(p - *b) >= 0.0
-            {
-                line.pop();
-            }
-            line.push(p);
-        }
-        line.pop();
-        line
-    };
-    let mut all = half(&mut points.iter().copied());
-    all.extend(half(&mut points.iter().rev().copied()));
-    all
-}
-
-/// A plus sign about a place on the front of something.
-fn plus(solid: &Solid, y: f32, long: f32) -> Vec<Pos2> {
-    let (l, w) = (long / 2.0, long / 6.0);
-    let corners = [
-        (-w, -l),
-        (w, -l),
-        (w, -w),
-        (l, -w),
-        (l, w),
-        (w, w),
-        (w, l),
-        (-w, l),
-        (-w, w),
-        (-l, w),
-        (-l, -w),
-        (-w, -w),
-    ];
-    corners.map(|(x, d)| solid.pos(x, y + d, 0.0)).to_vec()
 }
 
 fn remote(page: &Page<'_>) {
     page.title(pos2(0.0, 8.0), Align2::LEFT_CENTER, "remote");
-    let solid = Solid {
-        at: pos2(166.0, 172.0),
-        scale: 1.78,
-    };
-    // Its trigger sticks out at the back.
-    let trigger = solid.block([2.0, -40.0], [24.0, 50.0], [24.0, 24.0], 8.0);
-    page.body(&trigger, theme::TEXT);
-    let back = solid.pos(14.0, -40.0, 43.0);
-    page.body(
-        &solid.block([0.0, 0.0], [0.0, 29.0], [36.0, 148.0], 5.0),
-        theme::EDGE,
-    );
-    page.body(
-        &solid.plate([0.0, 0.0, 0.0], [36.0, 148.0], 5.0),
-        theme::EDGE,
-    );
-    page.name(back, "B");
-    let on = |x: f32, y: f32| solid.pos(x, y, 0.0);
-    page.body(&plus(&solid, -54.0, 21.0), theme::TEXT);
-    let (left, right) = (122.0, 252.0);
-    for (at, reach, name, to, what) in [
+    let (left, right) = (126.0, 232.0);
+    let small = [1.7, 2.8];
+    let buttons = [
         (
-            on(-10.5, -54.0),
-            1.0,
+            [12.6, -46.8],
+            [5.1, 8.6],
             "",
-            To::Left(left, 76.0),
+            To::Left(left, 86.0),
             does("does-swap-width", "does-walk-sideways"),
         ),
         (
-            on(0.0, -31.0),
-            10.0,
+            [-14.9, -35.1],
+            [2.2, 2.9],
+            "B",
+            To::Left(left, 124.0),
+            does("does-erase", "does-use"),
+        ),
+        (
+            [12.2, -25.2],
+            [3.4, 5.6],
             "A",
-            To::Left(left, 122.0),
+            To::Right(right, 116.0),
             does("does-draw", "does-jump"),
         ),
         (
-            on(-10.5, -4.0),
-            5.5,
+            [7.2, 0.0],
+            small,
             "−",
-            To::Left(left, 170.0),
+            To::Left(left, 172.0),
             does("undo", "does-who"),
         ),
         (
-            on(0.0, -4.0),
-            5.5,
+            [11.9, -2.2],
+            small,
             HOME,
-            To::Right(right, 134.0),
+            To::Right(right, 196.0),
             draws("does-dial"),
         ),
         (
-            on(10.5, -4.0),
-            5.5,
+            [16.8, -4.3],
+            small,
             "+",
-            To::Right(right, 176.0),
+            To::Right(right, 158.0),
             does("redo", "does-who"),
         ),
         (
-            on(0.0, 38.0),
-            8.0,
+            [12.2, 34.8],
+            [2.4, 3.6],
             "1",
-            To::Left(left, 236.0),
+            To::Left(left, 235.0),
             does("play", "does-first"),
         ),
         (
-            on(0.0, 51.0),
-            8.0,
+            [12.2, 46.9],
+            [2.4, 3.6],
             "2",
-            To::Right(right, 266.0),
+            To::Right(right, 256.0),
             does("does-laser", "does-second"),
         ),
-    ] {
-        page.point(at, reach, to, what);
-        if !name.is_empty() {
-            page.round(at, reach, name);
-        }
-    }
-    page.point(
-        back,
-        8.0,
-        To::Right(right, 92.0),
-        does("does-erase", "does-use"),
-    );
-    let both = page.i18n.t("does-both");
+    ];
+    drawn(page, &outlines::REMOTE, pos2(174.0, 172.0), 1.8, &buttons);
     page.write(
-        pos2(172.0, 328.0),
+        pos2(178.0, 328.0),
         Align2::CENTER_CENTER,
-        both,
+        page.i18n.t("does-both"),
         TEXT,
         theme::TEXT,
     );
 
-    let solid = Solid {
-        at: pos2(160.0, 420.0),
-        scale: 1.3,
-    };
     page.title(pos2(0.0, 356.0), Align2::LEFT_CENTER, "controls-nunchuk");
-    // Its two buttons are at the back too, one above the other.
-    let c = solid.pos(13.0, -33.0, 43.0);
-    let z = solid.pos(13.0, -14.0, 45.0);
-    page.body(
-        &solid.block([4.0, -33.0], [22.0, 50.0], [18.0, 14.0], 6.8),
-        theme::TEXT,
-    );
-    page.body(
-        &solid.block([4.0, -14.0], [22.0, 52.0], [20.0, 19.0], 5.0),
-        theme::TEXT,
-    );
-    // Narrower at its lower end, where it's held.
-    let mut body = Vec::new();
-    for z in [0.0, 27.0] {
-        body.extend(solid.plate([0.0, -24.0, z], [38.0, 56.0], 18.0));
-        body.extend(solid.plate([0.0, 30.0, z], [25.0, 50.0], 12.0));
-    }
-    page.body(&hull(body), theme::EDGE);
-    let mut front = solid.plate([0.0, -24.0, 0.0], [38.0, 56.0], 18.0);
-    front.extend(solid.plate([0.0, 30.0, 0.0], [25.0, 50.0], 12.0));
-    page.body(&hull(front), theme::EDGE);
-    page.name(c, "C");
-    page.name(z, "Z");
-    let stick = solid.pos(0.0, -26.0, 0.0);
-    page.point(stick, 14.0, To::Left(left, stick.y), plays("does-walk"));
-    page.round(stick, 14.0, "");
-    page.round(stick, 8.0, "");
-    page.point(c, 7.0, To::Right(right, c.y - 8.0), plays("does-crouch"));
-    page.point(z, 7.0, To::Right(right, z.y + 8.0), plays("does-run"));
+    let buttons = [
+        (
+            [16.8, -21.5],
+            [5.1, 7.2],
+            "",
+            To::Right(right, 405.0),
+            plays("does-walk"),
+        ),
+        (
+            [-1.5, -49.1],
+            [4.7, 3.0],
+            "C",
+            To::Right(right, 358.0),
+            plays("does-crouch"),
+        ),
+        (
+            [-12.2, -47.2],
+            [8.0, 4.8],
+            "Z",
+            To::Left(left, 380.0),
+            plays("does-run"),
+        ),
+    ];
+    drawn(page, &outlines::NUNCHUK, pos2(174.0, 432.0), 1.25, &buttons);
 }
 
 fn gamepad(page: &Page<'_>) {
     page.title(pos2(0.0, 8.0), Align2::LEFT_CENTER, "controls-gamepad");
-    let middle = 190.0;
-    let at = |x: f32, y: f32| pos2(middle + x, y);
-    // The shoulders are behind it.
-    let flat = |x: f32, y: f32, size: [f32; 2], round: f32| {
-        let solid = Solid {
-            at: at(x, y),
-            scale: 1.0,
-        };
-        let straight = solid.plate([0.0; 3], [size[0] / Solid::FRONT, size[1]], round);
-        page.body(&straight, theme::EDGE);
-    };
-    for side in [-1.0, 1.0] {
-        flat(side * 74.0, 79.0, [36.0, 26.0], 6.0);
-        flat(side * 78.0, 107.0, [52.0, 24.0], 7.0);
-    }
-    // One half of its outline, from the top's middle to the bottom's.
-    let curves = [
-        [(0.0, 107.0), (45.0, 107.0), (68.0, 106.0), (84.0, 116.0)],
-        [
-            (84.0, 116.0),
-            (116.0, 130.0),
-            (132.0, 220.0),
-            (131.0, 262.0),
-        ],
-        [(131.0, 262.0), (128.0, 298.0), (98.0, 292.0), (78.0, 258.0)],
-        [(78.0, 258.0), (66.0, 238.0), (54.0, 236.0), (0.0, 236.0)],
-    ];
-    let mut half = Vec::new();
-    for [a, b, c, d] in curves {
-        for i in 0..14 {
-            let t = i as f32 / 14.0;
-            let s = 1.0 - t;
-            let of = |a: f32, b: f32, c: f32, d: f32| {
-                s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
-            };
-            half.push((of(a.0, b.0, c.0, d.0), of(a.1, b.1, c.1, d.1)));
-        }
-    }
-    let right = half.iter().map(|(x, y)| at(*x, *y));
-    let left = half.iter().skip(1).rev().map(|(x, y)| at(-x, *y));
-    let outline: Vec<Pos2> = right.chain([at(0.0, 236.0)]).chain(left).collect();
-    page.body(&outline, theme::EDGE);
-
-    let cross = Solid {
-        at: at(-37.0, 204.0),
-        scale: 1.0,
-    };
-    let straight = plus(&cross, 0.0, 34.0);
-    let middle_x = cross.at.x;
-    let straight: Vec<Pos2> = straight
-        .into_iter()
-        .map(|p| pos2(middle_x + (p.x - middle_x) / Solid::FRONT, p.y))
-        .collect();
-    page.body(&straight, theme::TEXT);
-    page.round(at(-19.0, 150.0), 5.0, "");
-    let (left, right) = (78.0, 304.0);
-    let (far_left, far_right) = (52.0, 330.0);
-    for (p, reach, name, to, what) in [
+    let (left, right) = (100.0, 326.0);
+    let (button, stick) = ([5.1, 5.1], [9.2, 6.3]);
+    let buttons = [
         (
-            at(-92.0, 79.0),
-            0.0,
-            "",
-            To::Left(left, 66.0),
+            [-46.1, -44.0],
+            [3.0, 3.0],
+            "LT",
+            To::Left(left, 94.0),
             does("does-slow", "does-crouch"),
         ),
         (
-            at(-104.0, 107.0),
-            0.0,
-            "",
-            To::Left(left, 107.0),
+            [-40.0, -37.0],
+            [3.0, 3.0],
+            "LB",
+            To::Left(left, 132.0),
             does("undo", "does-who"),
         ),
         (
-            at(92.0, 79.0),
-            0.0,
-            "",
-            To::Right(right, 66.0),
+            [46.1, -44.0],
+            [3.0, 3.0],
+            "RT",
+            To::Right(right, 82.0),
             draws("does-laser"),
         ),
         (
-            at(104.0, 107.0),
-            0.0,
-            "",
-            To::Right(right, 107.0),
+            [40.0, -37.0],
+            [3.0, 3.0],
+            "RB",
+            To::Right(right, 116.0),
             does("redo", "does-who"),
         ),
         (
-            at(-79.0, 156.0),
-            17.0,
+            [-39.0, -12.9],
+            stick,
             "",
-            To::Left(far_left, 156.0),
+            To::Left(left, 170.0),
             does("does-pointer", "does-walk"),
         ),
         (
-            at(-37.0, 221.0),
-            0.0,
+            [-20.0, 13.3],
+            [11.8, 11.3],
             "",
-            To::Along(92.0, 312.0),
+            To::Along(112.0, 280.0),
             does("does-swap-width", "does-walk"),
         ),
         (
-            at(37.0, 204.0),
-            17.0,
+            [20.0, 9.5],
+            stick,
             "",
-            To::Right(far_right, 238.0),
+            To::Right(right, 244.0),
             draws("does-turn"),
         ),
         (
-            at(71.0, 136.0),
-            10.0,
-            "Y",
-            To::Right(far_right, 136.0),
+            [39.2, -20.4],
+            button,
+            "",
+            To::Right(right, 150.0),
             draws("does-dial"),
         ),
         (
-            at(93.0, 156.0),
-            10.0,
-            "B",
-            To::Right(far_right, 166.0),
+            [49.5, -11.1],
+            button,
+            "",
+            To::Right(right, 180.0),
             does("does-erase", "does-use"),
         ),
         (
-            at(71.0, 176.0),
-            10.0,
-            "A",
-            To::Right(far_right, 204.0),
+            [39.2, -0.7],
+            button,
+            "",
+            To::Right(right, 214.0),
             does("does-draw", "does-jump"),
         ),
         (
-            at(49.0, 156.0),
-            10.0,
-            "X",
-            To::Along(196.0, 312.0),
+            [28.9, -10.2],
+            button,
+            "",
+            To::Along(222.0, 280.0),
             does("does-drag", "does-run"),
         ),
         (
-            at(19.0, 150.0),
-            5.0,
+            [11.1, -9.9],
+            [3.3, 3.3],
             "",
-            To::Along(middle, 62.0),
+            To::Along(226.0, 96.0),
             does("play", "does-second"),
         ),
+    ];
+    let (middle, scale) = (pos2(213.0, 180.0), 1.25);
+    drawn(page, &outlines::GAMEPAD, middle, scale, &buttons);
+    // These are large enough for their names.
+    for (at, name) in [
+        ([39.2, -20.4], "Y"),
+        ([49.5, -11.1], "B"),
+        ([39.2, -0.7], "A"),
+        ([28.9, -10.2], "X"),
     ] {
-        page.point(p, reach, to, what);
-        if reach > 0.0 {
-            page.round(p, reach, name);
-        }
-        if reach > 15.0 {
-            page.round(p, 9.0, "");
-        }
-    }
-    for (p, name) in [
-        (at(-74.0, 79.0), "LT"),
-        (at(74.0, 79.0), "RT"),
-        (at(-88.0, 107.0), "LB"),
-        (at(88.0, 107.0), "RB"),
-    ] {
-        page.name(p, name);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_hull_has_the_corners_and_nothing_within() {
-        let square = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
-        let within = [(2.0, 2.0), (1.0, 3.0), (2.0, 0.0)];
-        let points = square.iter().chain(&within);
-        let around = hull(points.map(|(x, y)| pos2(*x, *y)).collect());
-        assert_eq!(around.len(), 4);
-        assert!(square.iter().all(|(x, y)| around.contains(&pos2(*x, *y))));
+        page.name(middle + Vec2::from(at) * scale, name);
     }
 }
