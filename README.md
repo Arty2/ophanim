@@ -130,7 +130,7 @@ or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help
 The keys on the screen write too, for use without a keyboard. The globe key switches between English
 and Greek. Ophanim's own words are in English; Greek is for the names of your own objects.
 
-The microphone beside the text listens for one phrase in English, such as "three red balls" or
+The microphone at the end of the line listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
 runs on the computer, and nothing that is said is sent or stored.
 

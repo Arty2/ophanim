@@ -6,6 +6,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::Ui;
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{Align2, Area, Button, Context, FontId, Id, Key, Order, RichText, TextEdit};
 use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
@@ -22,6 +24,8 @@ use crate::{happening, playing, theme, tray};
 
 const TEXT: f32 = 32.0;
 const MATCH: f32 = 18.0;
+/// The height of their line, points.
+const OFFERS: f32 = 30.0;
 /// How long an unknown word shakes the box, and how far, points.
 const SHAKES: Duration = Duration::from_millis(400);
 const SHAKE: f32 = 12.0;
@@ -40,6 +44,8 @@ pub struct WordBox {
     /// All words are listed.
     lists: bool,
     keys: Keyboard,
+    /// The text as the line of text left it.
+    written: String,
     /// The microphone's on.
     hearing: Option<Hearing>,
     /// Why nothing was heard.
@@ -204,7 +210,7 @@ fn high(ctx: &Context) -> f32 {
     ctx.fonts_mut(|f| f.row_height(&FontId::proportional(TEXT))) + 2.0 * padding
 }
 
-/// The line of text, and at its right the microphone.
+/// The line of text, with the microphone in it at the right.
 fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
     let hint = if b.hearing.is_some() {
         "voice-listening"
@@ -212,41 +218,57 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
         "words-hint"
     };
     let hint = RichText::new(app.i18n.t(hint)).size(TEXT);
-    ui.horizontal(|ui| {
-        let gap = ui.spacing().item_spacing.x;
-        let high = high(ui.ctx());
-        let field = TextEdit::singleline(&mut b.text)
-            .font(FontId::proportional(TEXT))
-            .hint_text(hint)
-            .desired_width(ui.available_width() - high - gap);
-        let field = ui.add(field);
-        // Letters clicked below go on at its end.
-        if !field.has_focus() {
-            field.request_focus();
-        }
-        if field.changed() {
-            b.offer = None;
-            b.trouble = None;
-            // Who types doesn't speak.
-            b.hearing = None;
-        }
-        let size = egui::Vec2::splat(field.rect.height());
-        let (icon, color) = if b.hearing.is_some() {
-            (Icon::MicrophoneFilled, theme::ACCENT)
+    let padding = ui.spacing().button_padding;
+    let mut margin = egui::Margin::symmetric(padding.x as i8, padding.y as i8);
+    // The text ends before the microphone.
+    margin.right = high(ui.ctx()) as i8;
+    let id = Id::unique("the line of words");
+    // Text that came from elsewhere is gone on with at its end.
+    if b.text != b.written {
+        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor::new(b.text.chars().count());
+        state.cursor.set_char_range(Some(CCursorRange::one(end)));
+        state.store(ui.ctx(), id);
+    }
+    let field = TextEdit::singleline(&mut b.text)
+        .id(id)
+        .font(FontId::proportional(TEXT))
+        .hint_text(hint)
+        .margin(margin)
+        .desired_width(ui.available_width());
+    let field = ui.add(field);
+    b.written.clone_from(&b.text);
+    if !field.has_focus() {
+        field.request_focus();
+    }
+    if field.changed() {
+        b.offer = None;
+        b.trouble = None;
+        // Who types doesn't speak.
+        b.hearing = None;
+    }
+    let (icon, color) = if b.hearing.is_some() {
+        (Icon::MicrophoneFilled, theme::ACCENT)
+    } else {
+        (Icon::Microphone, theme::TEXT)
+    };
+    let mut end = field.rect;
+    end.min.x = end.max.x - end.height();
+    // Clear of the line around the text.
+    let end = end.shrink(4.0);
+    let place = egui::UiBuilder::new().max_rect(end);
+    let voice = app.i18n.t("voice");
+    let mut place = ui.new_child(place);
+    if dialog::icon(&mut place, end.size(), icon, color, &voice) {
+        b.trouble = None;
+        b.hearing = if b.hearing.is_some() {
+            None
         } else {
-            (Icon::Microphone, theme::TEXT)
+            b.text.clear();
+            b.offer = None;
+            Some(Hearing::start(ui.ctx(), own.to_vec()))
         };
-        if dialog::icon(ui, size, icon, color, &app.i18n.t("voice")) {
-            b.trouble = None;
-            b.hearing = if b.hearing.is_some() {
-                None
-            } else {
-                b.text.clear();
-                b.offer = None;
-                Some(Hearing::start(ui.ctx(), own.to_vec()))
-            };
-        }
-    });
+    }
 }
 
 /// The matches, the nearest word to an unknown one, or the words used last.
@@ -259,6 +281,8 @@ fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<Stri
         }
     };
     ui.horizontal_wrapped(|ui| {
+        // As high without any, so that the keys under it stay where they are.
+        ui.set_min_height(OFFERS);
         if let Some(trouble) = b.trouble {
             let text = RichText::new(app.i18n.t(trouble)).color(theme::WARNING);
             ui.label(text);

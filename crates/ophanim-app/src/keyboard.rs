@@ -16,8 +16,9 @@ const SMALL_TEXT: f32 = 15.0;
 
 const NUMBERS: &str = "1234567890";
 const ENGLISH: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
-/// The last of the middle row puts the accent on the letter before.
-const GREEK: [&str; 3] = ["ςερτυθιοπ", "ασδφγηξκλ΄", "ζχψωβνμ"];
+/// Each letter is where it is on an English keyboard, ς on W. The first, on Q, puts the accent
+/// on the letter before.
+const GREEK: [&str; 3] = ["΄ςερτυθιοπ", "ασδφγηξκλ", "ζχψωβνμ"];
 const SYMBOLS: [&str; 3] = ["+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?"];
 const TONOS: char = '΄';
 const ACCENTED: [(char, char); 14] = [
@@ -79,7 +80,6 @@ fn rows(is_greek: bool, has_symbols: bool) -> [Vec<Placed>; 5] {
         (false, false) => ENGLISH,
     };
     let free = |letters: &str| ACROSS - letters.chars().count() as f32;
-    // A short upper row ends at the right, under the 0, a short middle one is in the middle.
     let mut last = row(lower, 1.5);
     if !has_symbols {
         last.insert(0, (Key::Shift, 0.0, 1.35));
@@ -87,7 +87,7 @@ fn rows(is_greek: bool, has_symbols: bool) -> [Vec<Placed>; 5] {
     last.push((Key::Erase, 8.65, 1.35));
     [
         row(NUMBERS, 0.0),
-        row(upper, free(upper)),
+        row(upper, 0.0),
         row(middle, free(middle) / 2.0),
         last,
         vec![
@@ -228,8 +228,13 @@ mod tests {
                 assert!(x + wide <= ACROSS + 1e-4, "{row:?}");
             }
         }
-        // The short Greek row ends at the right.
-        assert_eq!(rows(true, false)[1][0], (Key::Letter('ς'), 1.0, 1.0));
+        // The same places in both languages.
+        let places = |is_greek| {
+            let place = |(_, x, wide): Placed| (x.to_bits(), wide.to_bits());
+            rows(is_greek, false).map(|row| row.into_iter().map(place).collect::<Vec<_>>())
+        };
+        assert_eq!(places(true), places(false));
+        assert_eq!(rows(true, false)[1][1], (Key::Letter('ς'), 1.0, 1.0));
     }
 
     #[test]
