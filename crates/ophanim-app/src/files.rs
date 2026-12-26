@@ -6,12 +6,16 @@ use std::sync::mpsc::{Receiver, channel};
 
 use ophanim_core::file::{self, Document, EXTENSION, OpenError};
 
+use crate::pictures::is_plan;
+
 /// How a job ended.
 #[derive(Debug)]
 pub enum Done {
     /// The dialog was closed without a choice.
     Cancelled,
     Opened(PathBuf, Document),
+    /// A plan was chosen, which isn't read here.
+    Plan(PathBuf),
     Saved(PathBuf, Document),
     /// What's in the file now, or nothing if it can't be read.
     Compared(PathBuf, Document),
@@ -42,12 +46,20 @@ impl Files {
         Some(done)
     }
 
-    /// Opens `path`, or asks for a file.
-    pub fn open(&mut self, ctx: &egui::Context, path: Option<PathBuf>, kind: String) {
+    /// Opens `path`, or asks for a file: a drawing, or a plan. `kinds` names both.
+    pub fn open(&mut self, ctx: &egui::Context, path: Option<PathBuf>, kinds: [String; 2]) {
         self.run(ctx, move || {
-            let Some(path) = path.or_else(|| dialog(&kind).pick_file()) else {
+            let [kind, plan] = kinds;
+            let ask = || {
+                let dialog = dialog(&kind).add_filter(plan, &[ophanim_core::plan::EXTENSION]);
+                dialog.pick_file()
+            };
+            let Some(path) = path.or_else(ask) else {
                 return Done::Cancelled;
             };
+            if is_plan(&path) {
+                return Done::Plan(path);
+            }
             match file::open(&path) {
                 Ok(document) => Done::Opened(path, document),
                 Err(e) => Done::OpenFailed(path, e),

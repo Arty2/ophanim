@@ -49,8 +49,8 @@ the second page of the dial. The window fills the display and shows a grid and t
    says: 1 m where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
    the bar's ends can be dragged. The size of a pixel is shown as it changes. If the upright bar is
    not right then, click its upper end and correct it in the same way.
-3. After saving, a check card shows a ruler and a square. Hold the tape against them.
-   <kbd>K</kbd> shows the card again.
+3. After saving, a check card shows a ruler, a square and the outline of an A4 sheet. Hold the tape against
+   them. A sheet of paper held against its outline is a rough check without a tape. <kbd>K</kbd> shows the card again.
 
 Each display keeps its own calibration. Calibrate again when the projector is moved.
 
@@ -77,6 +77,9 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>1</kbd> | Play |
 | <kbd>2</kbd> held | Laser pointer. While playing, the second player |
 | <kbd>Home</kbd> | The dial. Twice, the Command Palette |
+
+While text is being written, <kbd>B</kbd> erases the letter before the cursor. In the Command Palette, which has keys on the screen, the
+arrows move from key to key and <kbd>A</kbd> presses the one they are on. Pointing somewhere else makes <kbd>A</kbd> click there again.
 
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
 shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
@@ -148,6 +151,19 @@ the file is moved, the picture is shown. The file must be on the same computer.
 
 In a picture's menu, **Picture > Set real length** scales it: drag along something in it whose real length
 you know, and type that length. **Use as background**, beside it, makes it the background of the projection.
+
+### Place a plan
+
+Drop a PDF on the window, or choose it with **Open**, to draw over an architect's plan at real size.
+
+1. **Previous** and **Next** go to another page.
+2. Pick the scale the plan was drawn at, or type one. A PDF states the size of its paper, so Ophanim shows how large the plan
+   comes out. This is wrong if the PDF was made with *Fit to page*.
+3. **Place** lays the page behind the drawing, faint and locked, and switches to the view from above. Dark lines on light paper are shown
+   light on black.
+
+If the scale is not known, choose **Set real length** instead, drag along something whose length you know, such as a door, and type that
+length. A PDF that needs a password cannot be read. The drawing keeps only the chosen page.
 
 ### Place objects
 
@@ -286,6 +302,7 @@ on the background picture, or on a transparent background.
 ### Settings
 
 The gear at the top left opens the settings: calibration, the Wii Remote, units, the scale, the floor and the ceiling, the grid, and the check for updates.
+Changes count once they're saved.
 
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
 are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
@@ -307,7 +324,7 @@ Nunchuk and a gamepad does: white while drawing, and in the accent color while t
 Under the drawing's name is how much of the processor and memory Ophanim uses.
 
 A box can be moved by its title, or from anywhere on it with the middle button, or with <kbd>A</kbd> and <kbd>B</kbd> held on the
-remote.
+remote. While text is being written, press <kbd>A</kbd> first.
 
 ### Updates and Debug
 

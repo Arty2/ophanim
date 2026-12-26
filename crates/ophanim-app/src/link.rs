@@ -659,10 +659,9 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
                 let text = egui::RichText::new(print.to_string()).monospace();
                 ui.label(text);
             });
-            return Buttons::new()
+            return Buttons::new(t("close"), Answer::Cancel)
                 .main(t("link-same"), Answer::Same, true)
-                .then(t("cancel"), Answer::Cancel)
-                .closes(t("close"), Answer::Cancel);
+                .then(t("cancel"), Answer::Cancel);
         }
         let is_idle = matches!(joining.step, Step::Asks);
         let field = |ui: &mut egui::Ui, name: &str, text: &mut String, example: &str| {
@@ -693,10 +692,9 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
             ui.colored_label(color, text);
         });
         let has_pin = !links.pin.trim().is_empty();
-        Buttons::new()
+        Buttons::new(t("close"), Answer::Cancel)
             .main(t("link-connect"), Answer::Go, is_idle && has_pin)
             .then(t("cancel"), Answer::Cancel)
-            .closes(t("close"), Answer::Cancel)
     })
 }
 

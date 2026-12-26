@@ -34,6 +34,7 @@ GitHub Actions makes every build ([the workflow](.github/workflows/ci.yml) says 
 | A test build of any branch | Actions → CI → **Run workflow** |
 | A beta | **Run workflow** with a release tag like `v0.1.0-beta`, or push that tag. The branch needs all of `main` |
 | A release | The same, with a tag like `v0.1.0` |
+| A draft of a release | **Run workflow** with a release tag and **Draft**. Publish it on the Releases page |
 
 The tag must match the version in `Cargo.toml`. A release's notes come from that version's
 section of `CHANGELOG.md`.

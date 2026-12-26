@@ -161,12 +161,11 @@ pub fn guide(app: &mut App, ctx: &Context) {
                 ui.colored_label(color, text);
             }
         });
+        let buttons = Buttons::new(t("close"), ());
         if is_check {
-            Buttons::new()
-                .main(t("ok"), (), true)
-                .closes(t("close"), ())
+            buttons
         } else {
-            Buttons::new().closes(t("close"), ())
+            buttons.then(t("cancel"), ())
         }
     });
     if answer.is_some() {

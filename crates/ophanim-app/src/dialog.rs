@@ -1,6 +1,7 @@
 //! The one look all boxes and panels share, as Windows' own dialogs have it: a title, what
-//! it's about, an × at the top right that closes it, and the buttons at the bottom right. What
-//! goes on comes first there, and Cancel last; there's no button that only closes. Buttons at the bottom left don't close it. A box is moved by its title, or
+//! it's about, an × at the top right, and the buttons at the bottom right. What goes on comes
+//! first there, and Cancel last, if there's something to cancel: the × does the same. One that
+//! has nothing to cancel is closed by its × alone. Buttons at the bottom left don't close it. A box is moved by its title, or
 //! anywhere with the middle button or both others, which are A and B on the remote.
 
 use egui::{
@@ -19,7 +20,6 @@ pub const MEDIUM: f32 = 400.0;
 pub const LARGE: f32 = 480.0;
 /// For what goes from left to right: the objects.
 pub const WIDE: f32 = 640.0;
-
 /// For the controls: keys beside pictures.
 pub const WIDEST: f32 = 1212.0;
 
@@ -27,8 +27,8 @@ const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
 const BUTTON: f32 = 80.0;
 const GAP: f32 = 8.0;
-/// The height of the × at the top right, points.
-pub const CLOSE: f32 = 36.0;
+/// As wide and high as the × at the top right is, points.
+const CLOSE: f32 = 36.0;
 /// Room for the names of choices.
 const NAMES: f32 = 96.0;
 /// How far a low one is from the bottom, of the window's height.
@@ -36,10 +36,11 @@ const LOW: f32 = 0.08;
 
 /// The buttons, each with what it stands for.
 pub struct Buttons<T> {
+    /// The name of the ×, and its answer.
+    close: (String, T),
+    answer: Option<T>,
     left: Vec<Button<T>>,
     right: Vec<Button<T>>,
-    /// The × at the top right: its name, and what it answers.
-    close: Option<(String, T)>,
 }
 
 struct Button<T> {
@@ -53,11 +54,13 @@ struct Button<T> {
 }
 
 impl<T> Buttons<T> {
-    pub fn new() -> Self {
+    /// Only the × yet, with its name and what it stands for.
+    pub fn new(close: String, answer: T) -> Self {
         Self {
+            close: (close, answer),
+            answer: None,
             left: Vec::new(),
             right: Vec::new(),
-            close: None,
         }
     }
 
@@ -73,12 +76,6 @@ impl<T> Buttons<T> {
         self
     }
 
-    /// The × at the top right. Every box has one.
-    pub fn closes(mut self, name: String, answer: T) -> Self {
-        self.close = Some((name, answer));
-        self
-    }
-
     /// The next one at the right.
     pub fn then(mut self, text: String, answer: T) -> Self {
         self.right.push(Button {
@@ -88,6 +85,21 @@ impl<T> Buttons<T> {
             is_main: false,
             is_picked: false,
         });
+        self
+    }
+
+    /// The next one at the right, which can only be pressed if it `is_on`.
+    pub fn then_if(self, text: String, answer: T, is_on: bool) -> Self {
+        let mut all = self.then(text, answer);
+        if let Some(button) = all.right.last_mut() {
+            button.is_on = is_on;
+        }
+        all
+    }
+
+    /// Something in the box itself was pressed, which is the answer.
+    pub fn answered(mut self, answer: T) -> Self {
+        self.answer = Some(answer);
         self
     }
 
@@ -231,9 +243,14 @@ pub fn inside<T>(
     let is_free = ui.memory(|m| m.focused().is_none()) || ui.ctx().text_edit_focused();
     let enter = is_free && ui.input(|i| i.key_pressed(Key::Enter));
     ui.set_width(width.min(ui.ctx().content_rect().width() - 64.0));
-    let title = egui::Label::new(RichText::new(title).size(TITLE)).selectable(false);
-    let title = ui.add(title).rect;
-    // Up to the frame's edges. What's added later, such as an × there, goes before it.
+    let text = egui::Label::new(RichText::new(title).size(TITLE)).selectable(false);
+    let title = ui.scope(|ui| {
+        // Beside the ×.
+        ui.set_max_width(ui.available_width() - CLOSE);
+        ui.add(text).rect
+    });
+    let title = title.inner;
+    // Up to the frame's edges. What's added later, such as the × there, goes before it.
     let bar = Rect::from_min_max(title.min, pos2(ui.max_rect().right(), title.max.y));
     let bar = bar.expand(f32::from(theme::PAD.top));
     let bar = bar.with_max_y(title.max.y + GAP / 2.0);
@@ -242,17 +259,14 @@ pub fn inside<T>(
     let by_title = held.dragged_by(PointerButton::Primary);
     ui.data_mut(|d| d.get_temp_mut_or_default::<Moved>(area).by_title = by_title);
     ui.add_space(GAP);
-    let Buttons { left, right, close } = body(ui);
-    let mut answer = None;
-    if let Some((name, closes)) = close {
-        let layout = Layout::right_to_left(Align::Center);
-        let place = Rect::from_center_size(bar.center(), vec2(bar.width(), CLOSE));
-        let place = place.translate(vec2(0.0, title.center().y - bar.center().y));
-        let place = place.with_max_x(ui.max_rect().right());
-        let ui = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
-        if icon(ui, Vec2::splat(CLOSE), Icon::Close, theme::TEXT, &name) {
-            answer = Some(closes);
-        }
+    let Buttons {
+        close,
+        mut answer,
+        left,
+        right,
+    } = body(ui);
+    if cross(ui, title, &close.0) {
+        answer = Some(close.1);
     }
     if left.is_empty() && right.is_empty() {
         return answer;
@@ -272,17 +286,14 @@ pub fn inside<T>(
     answer
 }
 
-/// What goes at the right of the title. To be called before anything else in the box.
-pub fn corner(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    // As high above the title's middle as below it.
-    let below = GAP + ui.spacing().item_spacing.y;
-    let title = Rect::from_min_max(
-        ui.min_rect().min,
-        pos2(ui.max_rect().right(), ui.cursor().top() - below),
-    )
-    .expand2(vec2(0.0, below));
-    let layout = Layout::right_to_left(Align::Center);
-    add(&mut ui.new_child(UiBuilder::new().max_rect(title).layout(layout)));
+/// The × at the right of the title's first line. Whether it was pressed.
+fn cross(ui: &mut Ui, title: Rect, name: &str) -> bool {
+    let line = title.height().min(TITLE * 1.5);
+    let right = ui.max_rect().right();
+    let middle = pos2(right - CLOSE / 2.0, title.top() + line / 2.0);
+    let at = Rect::from_center_size(middle, Vec2::splat(CLOSE));
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
+    icon(&mut ui, at.size(), Icon::Close, theme::TEXT, name)
 }
 
 /// Two columns, as wide as each other, all across.

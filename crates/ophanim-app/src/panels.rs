@@ -2,6 +2,7 @@
 //! the controls.
 
 use egui::{Context, Slider, Ui, vec2};
+use ophanim_core::board::Board;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::units::Unit;
 use ophanim_core::view::SCALES;
@@ -32,6 +33,8 @@ const CAMERA_PART: f32 = 0.25;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     Close,
+    /// Keeps the settings' changes.
+    Save,
     OpenFolder,
     /// The objects from the top, or from the front.
     View {
@@ -46,6 +49,10 @@ pub enum Press {
 
 pub fn show(app: &mut App, ctx: &Context) {
     app.remote.watch(app.panel == Some(Panel::Remote));
+    if app.panel != Some(Panel::Settings) {
+        // Closed without saving them.
+        app.changes = Changes::default();
+    }
     let Some(panel) = app.panel else {
         return;
     };
@@ -71,12 +78,16 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Settings => settings(app, ui),
         Panel::Keys => {
             controls::panel(&app.i18n, ui);
-            Buttons::new().closes(app.i18n.t("close"), Press::Close)
+            Buttons::new(app.i18n.t("close"), Press::Close)
         }
     });
     match answer {
         None => {}
         Some(Press::Close) => close(app),
+        Some(Press::Save) => {
+            save(app, ctx);
+            close(app);
+        }
         Some(Press::OpenFolder) => tray::open_folder(app),
         Some(Press::View { is_top }) => app.tray.is_top = Some(is_top),
         Some(Press::Pair) => app.remote.pair(),
@@ -115,9 +126,7 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
             ui.colored_label(theme::TEXT2, t("remote-how"));
         });
         let is_free = app.remote.state != State::Pairing;
-        return Buttons::new()
-            .main(t("remote-pair"), Press::Pair, is_free)
-            .closes(t("close"), Press::Close);
+        return Buttons::new(t("close"), Press::Close).main(t("remote-pair"), Press::Pair, is_free);
     }
     let is_aimed = app.settings.aim(app.screen.key()).is_some();
     readings(app, ui, is_aimed);
@@ -136,10 +145,9 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
     } else {
         "remote-record"
     };
-    Buttons::new()
+    Buttons::new(t("close"), Press::Close)
         .apart(t(record), Press::Record)
         .main(t("remote-aim"), Press::Align, true)
-        .closes(t("close"), Press::Close)
 }
 
 /// What the remote reports, in two columns.
@@ -184,7 +192,7 @@ fn dots_missing(app: &App) -> bool {
 fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let Some(mut b) = app.board.background else {
         ui.label(app.i18n.t("background-how"));
-        return Buttons::new().closes(app.i18n.t("close"), Press::Close);
+        return Buttons::new(app.i18n.t("close"), Press::Close);
     };
     ui.horizontal(|ui| {
         for (fit, id) in [
@@ -205,9 +213,44 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     }
     dialog::check(ui, &mut b.inverted, app.i18n.t("invert"));
     app.board.background = Some(b);
-    Buttons::new()
+    Buttons::new(app.i18n.t("close"), Press::Close)
         .apart(app.i18n.t("remove"), Press::RemoveBackground)
-        .closes(app.i18n.t("close"), Press::Close)
+}
+
+/// What was changed in the settings, until it's saved.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Changes {
+    unit: Option<Unit>,
+    sounds: Option<bool>,
+    calm: Option<bool>,
+    check_updates: Option<bool>,
+    scale: Option<f64>,
+    /// The floor's and the ceiling's heights.
+    edges: Option<[f64; 2]>,
+    /// Whether the grid shows, and how far apart its dots are.
+    grid: Option<(bool, f64)>,
+}
+
+fn save(app: &mut App, ctx: &Context) {
+    let changes = std::mem::take(&mut app.changes);
+    app.board.unit = changes.unit.unwrap_or(app.board.unit);
+    app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
+    app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
+    if let Some(on) = changes.check_updates {
+        app.run(ctx, Command::CheckAtStart(on));
+    }
+    if let Some(scale) = changes.scale {
+        app.set_scale(ctx, scale);
+    }
+    if let Some(edges) = changes.edges {
+        [app.settings.floor, app.settings.ceiling] = edges;
+    }
+    if let Some((is_shown, step)) = changes.grid {
+        app.board.grid = is_shown;
+        app.settings.grid = step;
+        app.board.grid_mm = step;
+    }
+    app.save_settings();
 }
 
 /// What's set once, then what's switched on and off.
@@ -252,6 +295,8 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         dialog::choice(ui, app.i18n.t(name), |ui| {
             let button = egui::Button::new(app.i18n.t(button)).min_size(vec2(SET_UP, 0.0));
             if ui.add(button).clicked() {
+                // It's on to the next box, not back.
+                save(app, &ctx);
                 close(app);
                 app.run(&ctx, command);
             }
@@ -259,17 +304,70 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             ui.colored_label(color, app.i18n.t(state));
         });
     }
+    let mut unit = app.changes.unit.unwrap_or(app.board.unit);
     dialog::choice(ui, app.i18n.t("units"), |ui| {
-        for (unit, id) in [
+        for (this, id) in [
             (Unit::Mm, "unit-mm"),
             (Unit::Cm, "unit-cm"),
             (Unit::M, "unit-m"),
             (Unit::Feet, "unit-feet"),
         ] {
-            dialog::pick(ui, &mut app.board.unit, unit, app.i18n.t(id));
+            dialog::pick(ui, &mut unit, this, app.i18n.t(id));
         }
     });
-    let scale_now = app.view.scale_text();
+    if unit != app.changes.unit.unwrap_or(app.board.unit) {
+        app.changes.unit = Some(unit);
+    }
+    scale_row(app, ui);
+    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
+    let was = [app.settings.floor, app.settings.ceiling];
+    let was = app.changes.edges.unwrap_or(was);
+    let mut edges = was;
+    for (i, id) in ["floor", "ceiling"].into_iter().enumerate() {
+        // The two never pass each other.
+        let most = (high - edges[1 - i]).max(0.0);
+        dialog::choice(ui, app.i18n.t(id), |ui| {
+            length(ui, &mut edges[i], unit, most, &app.i18n);
+        });
+    }
+    if edges != was {
+        app.changes.edges = Some(edges);
+    }
+    grid_row(app, ui, unit);
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+    let is_release = app.updates.is_release();
+    let App {
+        i18n,
+        settings,
+        changes,
+        ..
+    } = app;
+    for (id, change, was, is_shown) in [
+        ("sounds", &mut changes.sounds, settings.sounds, true),
+        ("calm", &mut changes.calm, settings.calm, true),
+        (
+            "check-at-start",
+            &mut changes.check_updates,
+            settings.check_updates,
+            is_release,
+        ),
+    ] {
+        let mut on = change.unwrap_or(was);
+        if is_shown && dialog::check(ui, &mut on, i18n.t(id)) {
+            *change = Some(on);
+        }
+    }
+    Buttons::new(i18n.t("close"), Press::Close)
+        .main(i18n.t("save"), Press::Save, true)
+        .then(i18n.t("cancel"), Press::Close)
+}
+
+fn scale_row(app: &mut App, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let picked = app.changes.scale.map(|s| format!("1:{s}"));
+    let scale_now = picked.unwrap_or_else(|| app.view.scale_text());
     let scales = SCALES.map(|s| (s, format!("1:{s}")));
     dialog::choice(ui, app.i18n.t("scale"), |ui| {
         // All of them beside each other.
@@ -278,7 +376,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         for (scale, text) in &scales {
             let mut picked = scale_now.clone();
             if dialog::pick(ui, &mut picked, text.clone(), text.clone()) {
-                app.set_scale(&ctx, *scale);
+                app.changes.scale = Some(*scale);
             }
         }
         // Another one, typed or zoomed to.
@@ -286,59 +384,40 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         let other = if is_other { &*scale_now } else { "…" };
         let mut shown = is_other;
         if dialog::pick(ui, &mut shown, true, other) {
+            // It's on to the box where it's typed.
+            save(app, &ctx);
+            close(app);
             app.run(&ctx, Command::TypeScale);
         }
     });
-    let (unit, was) = (app.board.unit, [app.settings.floor, app.settings.ceiling]);
-    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
-    let mut edges = was;
-    let mut is_done = false;
-    for (i, id) in ["floor", "ceiling"].into_iter().enumerate() {
-        // The two never pass each other.
-        let most = (high - edges[1 - i]).max(0.0);
-        dialog::choice(ui, app.i18n.t(id), |ui| {
-            is_done |= length(ui, &mut edges[i], unit, most, &app.i18n);
-        });
-    }
-    [app.settings.floor, app.settings.ceiling] = edges;
+}
+
+/// How far apart the grid's dots are, or that there are none.
+fn grid_row(app: &mut App, ui: &mut Ui, unit: Unit) {
+    let was = app.changes.grid;
+    let was = was.unwrap_or((app.board.grid, app.settings.grid));
+    let (is_shown, mm) = was;
     dialog::choice(ui, app.i18n.t("grid"), |ui| {
-        // How far apart its dots are, or that there are none.
-        let picked = app.board.grid.then_some(app.settings.grid > 0.0);
-        let mut now = picked;
+        let mut now = is_shown.then_some(mm > 0.0);
         dialog::pick(ui, &mut now, None, app.i18n.t("grid-none"));
-        if dialog::pick(ui, &mut now, Some(false), app.i18n.t("grid-auto")) {
-            app.settings.grid = 0.0;
+        dialog::pick(ui, &mut now, Some(false), app.i18n.t("grid-auto"));
+        let own = if now == Some(false) { 0.0 } else { mm };
+        let shown = if own > 0.0 {
+            own
+        } else {
+            Board::automatic_step(app.view.px_per_mm())
+        };
+        let mut step = shown;
+        length(ui, &mut step, unit, GRID_MOST, &app.i18n);
+        let now = if step == shown {
+            (now.is_some(), own)
+        } else {
+            (true, step.max(GRID_LEAST))
+        };
+        if now != was {
+            app.changes.grid = Some(now);
         }
-        let mut step = app.board.grid_step(app.view.px_per_mm());
-        let typed = length(ui, &mut step, unit, GRID_MOST, &app.i18n);
-        if typed || step != app.board.grid_step(app.view.px_per_mm()) {
-            now = Some(true);
-            app.settings.grid = step.max(GRID_LEAST);
-        }
-        app.board.grid = now.is_some();
-        app.board.grid_mm = app.settings.grid;
-        is_done |= typed || now != picked;
     });
-    if is_done {
-        app.save_settings();
-    }
-    ui.add_space(8.0);
-    ui.separator();
-    ui.add_space(4.0);
-    let mut now = (app.settings.sounds, app.settings.calm);
-    let sounds = dialog::check(ui, &mut now.0, app.i18n.t("sounds"));
-    let calm = dialog::check(ui, &mut now.1, app.i18n.t("calm"));
-    if sounds || calm {
-        (app.settings.sounds, app.settings.calm) = now;
-        app.save_settings();
-    }
-    if app.updates.is_release() {
-        let mut on = app.settings.check_updates;
-        if dialog::check(ui, &mut on, app.i18n.t("check-at-start")) {
-            app.run(&ctx, Command::CheckAtStart(on));
-        }
-    }
-    Buttons::new().closes(app.i18n.t("close"), Press::Close)
 }
 
 /// What goes after a length: feet are written with their marks.
@@ -352,8 +431,8 @@ pub fn unit_name(unit: Unit, i18n: &I18n) -> String {
     name.map_or(String::new(), |id| format!(" {}", i18n.t(id)))
 }
 
-/// A length to drag, or to click and type. Whether it's set now: not while it's dragged.
-fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool {
+/// A length to drag, or to click and type.
+fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) {
     let name = unit_name(unit, i18n);
     let field = egui::DragValue::new(mm)
         .range(0.0..=most)
@@ -363,8 +442,7 @@ fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool
         .update_while_editing(false)
         .custom_formatter(|mm, _| unit.text(mm) + &name)
         .custom_parser(|text| unit.parse_from_none(text));
-    let field = ui.add_sized(vec2(SET_UP, ui.spacing().interact_size.y), field);
-    field.drag_stopped() || field.changed() && !field.dragged()
+    ui.add_sized(vec2(SET_UP, ui.spacing().interact_size.y), field);
 }
 
 /// The finest and widest grid, millimetres.

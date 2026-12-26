@@ -616,17 +616,32 @@ impl Board {
         self.set_tool(Tool::Select);
         let before = self.drawing.clone();
         let picture = self.pictures.add(data);
-        let shape = Shape::Picture {
-            picture,
-            a: at.min,
-            b: at.max,
-            turn: 0.0,
-            mirrored: false,
-            inverted,
-        };
+        let shape = picture_in(picture, at, inverted);
         self.selection = vec![self.drawing.add(self.style, shape)];
         self.keep(before);
         picture
+    }
+
+    /// Lays a plan behind everything, faint and locked, to be drawn over and seen from above.
+    /// One whose scale isn't known is measured next: a length in it is asked for.
+    pub fn add_plan(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool, is_known: bool) {
+        self.set_tool(Tool::Select);
+        let before = self.drawing.clone();
+        let picture = self.pictures.add(data);
+        let traits = Traits {
+            locked: true,
+            faded: true,
+            ..Traits::default()
+        };
+        let shape = picture_in(picture, at, inverted);
+        let id = self.drawing.add_with(self.style, shape, traits);
+        self.drawing.reorder(&[id], Order::Back);
+        self.selection.clear();
+        self.keep(before);
+        self.plan = true;
+        if !is_known {
+            self.set_tool(Tool::Known(id));
+        }
     }
 
     /// Says that a picture stands for the video in this file.
@@ -1364,7 +1379,7 @@ impl Board {
     /// How far apart the grid's dots are now, millimetres.
     pub fn grid_step(&self, px_per_mm: f64) -> f64 {
         if self.grid_mm <= 0.0 {
-            return grid_step(px_per_mm, GRID_MIN_PX);
+            return Self::automatic_step(px_per_mm);
         }
         // From afar only every second, fifth or tenth is shown, and so on.
         let least = GRID_LEAST_PX / px_per_mm / self.grid_mm;
@@ -1374,6 +1389,11 @@ impl Board {
             } else {
                 grid_step(1.0, least)
             }
+    }
+
+    /// The same for a grid that has no size of its own.
+    pub fn automatic_step(px_per_mm: f64) -> f64 {
+        grid_step(px_per_mm, GRID_MIN_PX)
     }
 
     fn snapping(&self, p: Pointer) -> Option<Snapping> {
@@ -1558,7 +1578,7 @@ impl Board {
     }
 
     /// Makes a picture as large as it is once what measured `drawn` in it is `real` long. It
-    /// stays where it stands.
+    /// stays where it stands, or where its middle is if it's seen from above.
     pub fn scale_known(&mut self, picture: ObjectId, drawn: f64, real: f64) {
         self.cancel();
         let before = self.drawing.clone();
@@ -1572,7 +1592,8 @@ impl Board {
             return;
         }
         let foot = pt(b.center().x, b.max.y);
-        let shape = shape.map(|p| foot + (p - foot) * k);
+        let fixed = if self.plan { b.center() } else { foot };
+        let shape = shape.map(|p| fixed + (p - fixed) * k);
         self.drawing.reshape(picture, shape);
         self.keep(before);
     }
@@ -1849,6 +1870,17 @@ impl Board {
                 self.drawing.set_paint(*id, o.painted(&f));
             }
         }
+    }
+}
+
+fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
+    Shape::Picture {
+        picture,
+        a: at.min,
+        b: at.max,
+        turn: 0.0,
+        mirrored: false,
+        inverted,
     }
 }
 
@@ -2428,6 +2460,28 @@ mod tests {
         b.cycle_version(false);
         b.undo();
         assert_eq!(b.background, theirs);
+    }
+
+    #[test]
+    fn a_plan_lies_behind_and_is_measured_if_need_be() {
+        let mut b = with_rect();
+        let around = Bounds::of(pt(0.0, -2000.0), pt(4000.0, 0.0));
+        b.add_plan(b"p".as_slice().into(), around, true, false);
+        let plan = Arc::clone(&b.drawing().objects()[0]);
+        assert!(is_picture(b.drawing(), plan.id));
+        assert!(plan.traits.locked && plan.traits.faded && b.plan);
+        assert_eq!(b.tool(), Tool::Known(plan.id));
+        drag(&mut b, at(1000.0, -500.0), at(1400.0, -500.0));
+        let Some(Ask::Known { picture, drawn }) = b.take_ask() else {
+            panic!("nothing asked");
+        };
+        b.scale_known(picture, drawn, 4000.0);
+        let real = b.drawing().get(plan.id).unwrap().shape.bounds();
+        assert!((real.width() - 40_000.0).abs() < 1e-6);
+        assert!(real.center().dist(around.center()) < 1e-6);
+        b.undo();
+        b.undo();
+        assert_eq!(b.drawing().objects().len(), 1);
     }
 
     #[test]

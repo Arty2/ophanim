@@ -488,7 +488,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         fetch(app, &ctx, own, None);
         app.panel = None;
     }
-    Buttons::new()
+    Buttons::new(app.i18n.t("close"), Press::Close)
         .apart(app.i18n.t("open-objects-folder"), Press::OpenFolder)
         .pick(
             app.i18n.t("group-wall"),
@@ -500,7 +500,6 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             Press::View { is_top: true },
             is_top,
         )
-        .closes(app.i18n.t("close"), Press::Close)
 }
 
 /// The names of the user's own objects, in columns. Gives the one clicked.

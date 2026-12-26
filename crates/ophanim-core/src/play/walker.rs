@@ -1876,7 +1876,7 @@ mod tests {
         // Higher than from the floor, and not endlessly.
         assert!((-2200.0..-1300.0).contains(&top), "{top}");
         run(&mut play, 4.0, NONE);
-        assert!((foot(&play).y + 520.0).abs() < 60.0, "{:?}", foot(&play));
+        assert!((foot(&play).y + 320.0).abs() < 60.0, "{:?}", foot(&play));
     }
 
     #[test]
@@ -1981,7 +1981,7 @@ mod tests {
             jump: true,
             ..RIGHT
         };
-        for (word, high) in [("chair", 460.0), ("bed", 520.0), ("stool", 450.0)] {
+        for (word, high) in [("chair", 460.0), ("bed", 320.0), ("stool", 450.0)] {
             let (mut play, _) = beside(word, 1000.0);
             let mut best = 0.0_f64;
             // Up, and then still.

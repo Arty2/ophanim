@@ -25,7 +25,7 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 
 - User files: write through a temporary file and a rename, with a `schema_version`; never overwrite one that couldn't be read.
 - Expected failures return `Result`; no `unwrap`/`expect` on fallible paths outside tests and build scripts.
-- What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Short sentences: tips and messages say it in one or two. Colors and sizes come from `theme.rs`, boxes from `dialog.rs`: the main button first at the right, Cancel last. Every box has an × at the top right (`Buttons::closes`), and none has a Close button.
+- What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Short sentences: tips and messages say it in one or two. Colors and sizes come from `theme.rs`, boxes from `dialog.rs`: an × at the top right closes each, so none has a Close button; the main button first at the right, Cancel last.
 - Large features for later are proposals in `docs/proposals/`.
 - New UI is sketched in `design/mockups/` and agreed before it's built.
 - Icons are always IBM Carbon, from `assets/icons/carbon/`; never draw our own; `build.rs` turns or joins
