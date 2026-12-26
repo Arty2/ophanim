@@ -395,8 +395,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let mut own = None;
     let mut is_top = app.tray.is_top.unwrap_or(app.board.plan);
     dialog::corner(ui, |ui| {
-        ui.selectable_value(&mut is_top, true, app.i18n.t("group-plan"));
-        ui.selectable_value(&mut is_top, false, app.i18n.t("group-wall"));
+        dialog::pick(ui, &mut is_top, true, app.i18n.t("group-plan"));
+        dialog::pick(ui, &mut is_top, false, app.i18n.t("group-wall"));
     });
     app.tray.is_top = Some(is_top);
     let [front, top, toys] = [Group::Wall, Group::Plan, Group::Play].map(|group| {
@@ -488,7 +488,7 @@ fn cells(app: &App, ui: &Ui, things: &[&'static Thing]) -> Vec<Cell> {
         let name = app.i18n.t(thing.id);
         let name = ui
             .painter()
-            .layout_no_wrap(name, font.clone(), theme::TEXT2);
+            .layout_no_wrap(name, font.clone(), egui::Color32::PLACEHOLDER);
         let size = vec2(bounds.width() as f32, bounds.height() as f32) * SCALE;
         let wide = size.x.max(name.size().x) + 2.0 * AROUND;
         Some(Cell {
@@ -532,12 +532,15 @@ struct Cell {
 fn cell(ui: &mut Ui, c: &Cell, high: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(c.wide, high), Sense::click());
     let painter = ui.painter();
-    if resp.hovered() {
-        painter.rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
+    // The thing itself is lit, not the place around it.
+    let (shape, name) = if resp.hovered() {
+        (theme::ACCENT, theme::ACCENT)
+    } else {
+        (theme::DIAL, theme::TEXT2)
+    };
     let floor = rect.center_bottom() - vec2(0.0, AROUND + UNDER);
     let foot = pt(c.bounds.center().x, c.bounds.max.y);
-    let line = Stroke::new(1.0, theme::DIAL);
+    let line = Stroke::new(1.0, shape);
     for points in &c.lines {
         let at = |p: &Pt| {
             let v = *p - foot;
@@ -546,7 +549,7 @@ fn cell(ui: &mut Ui, c: &Cell, high: f32) -> bool {
         painter.add(Paint::line(points.iter().map(at).collect(), line));
     }
     let left = floor + vec2(-c.name.size().x / 2.0, UNDER - c.name.size().y);
-    painter.galley(left, std::sync::Arc::clone(&c.name), theme::TEXT2);
+    painter.galley(left, std::sync::Arc::clone(&c.name), name);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.name.text()));
     resp.clicked()
 }

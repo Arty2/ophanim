@@ -3,8 +3,8 @@
 //! leaves comes last. Buttons at the bottom left don't close it.
 
 use egui::{
-    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, Rect, RichText, TextStyle, Ui,
-    UiBuilder, pos2, vec2,
+    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, Rect, RichText, Stroke, TextStyle,
+    Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::theme;
@@ -221,11 +221,41 @@ pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {
-    let mut shown = egui::Button::new(button.text).min_size(vec2(BUTTON, 0.0));
-    if button.is_main && button.is_on {
-        shown = shown.fill(theme::MAIN);
+/// One of several to pick from: the picked one is outlined, as keys on the keyboard are.
+pub fn pick<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, text: impl Into<String>) {
+    let text = RichText::new(text);
+    let button = if *value == this {
+        egui::Button::new(text.color(theme::ACCENT)).stroke(Stroke::new(1.0, theme::ACCENT))
+    } else {
+        egui::Button::new(text)
+    };
+    if ui.add(button).clicked() {
+        *value = this;
     }
+}
+
+/// On or off. Whether it was changed.
+pub fn check(ui: &mut Ui, value: &mut bool, text: String) -> bool {
+    ui.scope(|ui| {
+        let looks = &mut ui.visuals_mut().widgets;
+        for look in [&mut looks.inactive, &mut looks.hovered, &mut looks.active] {
+            look.bg_fill = theme::CANVAS;
+            look.fg_stroke.color = theme::ACCENT;
+        }
+        ui.checkbox(value, text).changed()
+    })
+    .inner
+}
+
+fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {
+    let is_lit = button.is_main && button.is_on;
+    let text = RichText::new(button.text);
+    let mut shown = if is_lit {
+        egui::Button::new(text.color(theme::ACCENT)).stroke(Stroke::new(1.0, theme::ACCENT))
+    } else {
+        egui::Button::new(text)
+    };
+    shown = shown.min_size(vec2(BUTTON, 0.0));
     let is_clicked = ui.add_enabled(button.is_on, shown).clicked();
     (is_clicked || (enter && button.is_main && button.is_on)).then_some(button.answer)
 }

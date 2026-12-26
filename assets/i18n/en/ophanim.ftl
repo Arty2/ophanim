@@ -96,8 +96,8 @@ ok = OK
 
 # Words
 words-hint = 3 red balls, rain
-word-space = space
-word-erase = erase
+keys-english = English
+keys-greek = Ελληνικά
 voice = Speak
 voice-listening = Listening…
 voice-nothing = Nothing was understood. Click the microphone and try again.

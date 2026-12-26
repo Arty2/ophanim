@@ -10,17 +10,18 @@ pub const CANVAS: Color32 = Color32::BLACK;
 /// Behind the puck and its dial: the drawing shows through, dimmed by half.
 pub const VEIL: Color32 = Color32::from_black_alpha(128);
 pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
-pub const PANEL: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
-pub const HOVER: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+/// Boxes and menus are black too: their edges set them apart.
+pub const PANEL: Color32 = Color32::BLACK;
+pub const HOVER: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 pub const LINE: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
 pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
-/// Selection, guides and what's switched on (Carbon Cyan 40, as in Seraphim).
-pub const ACCENT: Color32 = Color32::from_rgb(0x33, 0xb1, 0xff);
-/// The button that Enter presses.
-pub const MAIN: Color32 = Color32::from_rgb(0x0b, 0x5a, 0x8a);
-/// Not calibrated, unsaved (Carbon Yellow 30).
-pub const WARNING: Color32 = Color32::from_rgb(0xf1, 0xc2, 0x1b);
+/// The edges of boxes and buttons.
+pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
+/// Selection, guides, what's switched on, and the button that Enter presses.
+pub const ACCENT: Color32 = Color32::from_rgb(0xea, 0xe0, 0x64);
+/// Not calibrated, or something's wrong (Carbon Orange 40): apart from the accent.
+pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 
 /// The laser pointer.
 pub const LASER: Color32 = Color32::from_rgb(0xff, 0x2d, 0x2d);
@@ -72,8 +73,10 @@ pub fn apply(ctx: &egui::Context) {
         v.override_text_color = Some(TEXT);
         v.panel_fill = CANVAS;
         v.window_fill = PANEL;
-        v.window_stroke = Stroke::new(1.0, LINE);
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+        v.window_stroke = Stroke::new(1.0, EDGE);
+        v.extreme_bg_color = CANVAS;
+        v.text_cursor.stroke.color = ACCENT;
+        v.selection.bg_fill = ACCENT.gamma_multiply(0.3);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         for w in [
             &mut v.widgets.inactive,
@@ -83,7 +86,12 @@ pub fn apply(ctx: &egui::Context) {
         ] {
             w.corner_radius = CornerRadius::same(RADIUS);
         }
+        v.widgets.inactive.weak_bg_fill = CANVAS;
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, EDGE);
         v.widgets.hovered.weak_bg_fill = HOVER;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, DIAL);
+        v.widgets.active.weak_bg_fill = HOVER;
+        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
         style.visuals = v;
         style.interaction.selectable_labels = false;
         style.interaction.tooltip_delay = 0.4;

@@ -90,7 +90,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                 }
             });
             let mut on = app.settings.check_updates;
-            if ui.checkbox(&mut on, t("check-at-start")).changed() {
+            if dialog::check(ui, &mut on, t("check-at-start")) {
                 asked.push(Command::CheckAtStart(on));
             }
         }

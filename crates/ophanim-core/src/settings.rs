@@ -29,6 +29,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// No flashes or shaking.
     pub calm: bool,
+    /// The keys on the screen are Greek.
+    pub greek_keys: bool,
     /// The guide was shown once.
     pub guide_seen: bool,
     pub unit: Unit,
@@ -49,6 +51,7 @@ impl Default for Settings {
             schema_version: SCHEMA_VERSION,
             check_updates: true,
             calm: false,
+            greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
             style: None,
@@ -147,7 +150,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm guide_seen unit style palette puck);
+        take!(check_updates calm greek_keys guide_seen unit style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

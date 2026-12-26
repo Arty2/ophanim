@@ -334,7 +334,7 @@ fn paint(app: &App, ui: &Ui, placed: &Placed, more: Option<More>, pointer: Optio
         placed.all,
         around,
         theme::PANEL,
-        Stroke::new(1.0, theme::LINE),
+        Stroke::new(1.0, theme::EDGE),
         StrokeKind::Inside,
     );
     for (row, place) in placed.rows.iter().zip(&placed.places) {

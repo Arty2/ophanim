@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::Ui;
-use egui::{Align2, Area, Button, Color32, Context, FontId, Id, Key, Order, RichText, TextEdit};
+use egui::{Align2, Area, Button, Context, FontId, Id, Key, Order, RichText, TextEdit};
 use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
@@ -17,17 +17,16 @@ use ophanim_win::speech::{Failed, listen};
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
 use crate::icons::Icon;
+use crate::keyboard::{self, Keyboard, Pressed};
 use crate::{happening, playing, theme, tray};
 
 const TEXT: f32 = 32.0;
 const MATCH: f32 = 18.0;
-const LETTER: f32 = 24.0;
 /// How long an unknown word shakes the box, and how far, points.
 const SHAKES: Duration = Duration::from_millis(400);
 const SHAKE: f32 = 12.0;
 /// The words used last that are offered.
 const RECENT: usize = 8;
-const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 /// Several things stand this far apart, of their own width.
 const APART: f64 = 1.15;
 
@@ -40,6 +39,7 @@ pub struct WordBox {
     offer: Option<String>,
     /// All words are listed.
     lists: bool,
+    keys: Keyboard,
     /// The microphone's on.
     hearing: Option<Hearing>,
     /// Why nothing was heard.
@@ -160,10 +160,12 @@ pub fn show(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             dialog::frame(ui.style())
                 .show(ui, |ui| {
-                    dialog::inside(ui, &app.i18n.t("words"), dialog::MEDIUM, |ui| {
+                    dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
                         write(app, ui, &mut b, &own);
                         said = said.take().or(offered(app, ui, &b, &found));
-                        letters(app, ui, &mut b);
+                        if letters(app, ui, &mut b) {
+                            said = said.take().or_else(|| Some(b.text.clone()));
+                        }
                         if b.lists {
                             lists(ui, &own, &mut said);
                         }
@@ -279,35 +281,30 @@ fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<Stri
     said
 }
 
-/// To write without a keyboard: large enough to point at from afar.
-fn letters(app: &App, ui: &mut Ui, b: &mut WordBox) {
+/// To write without a keyboard. Whether Enter was clicked there.
+fn letters(app: &mut App, ui: &mut Ui, b: &mut WordBox) -> bool {
     ui.add_space(8.0);
-    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-    ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
-    ui.horizontal_wrapped(|ui| {
-        let key = |ui: &mut Ui, text: String| {
-            let label = RichText::new(text).size(LETTER).color(theme::TEXT2);
-            ui.add(Button::new(label).fill(Color32::TRANSPARENT))
-                .clicked()
-        };
-        for letter in LETTERS.chars() {
-            if key(ui, letter.to_string()) {
-                b.text.push(letter);
-                b.offer = None;
-                b.trouble = None;
-                b.hearing = None;
-            }
-        }
-        if key(ui, app.i18n.t("word-space")) {
-            b.text.push(' ');
-        }
-        if key(ui, app.i18n.t("word-erase")) {
-            b.text.pop();
+    let is_greek = app.settings.greek_keys;
+    let language = if is_greek {
+        "keys-greek"
+    } else {
+        "keys-english"
+    };
+    let language = app.i18n.t(language);
+    match keyboard::show(ui, &mut b.keys, is_greek, &language, &mut b.text) {
+        Some(Pressed::Wrote) => {
             b.offer = None;
             b.trouble = None;
             b.hearing = None;
         }
-    });
+        Some(Pressed::Language) => {
+            app.settings.greek_keys = !is_greek;
+            app.save_settings();
+        }
+        Some(Pressed::Enter) => return true,
+        None => {}
+    }
+    false
 }
 
 fn lists(ui: &mut Ui, own: &[String], said: &mut Option<String>) {

@@ -17,6 +17,7 @@ mod helper;
 mod i18n;
 mod icons;
 mod keeper;
+mod keyboard;
 mod labels;
 mod laser;
 mod menu;

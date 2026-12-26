@@ -127,7 +127,8 @@ as in `poster 700mm.png`, sets the size.
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens a box. Write what should appear, such as `chair`,
 `3 red balls` or `table 1.8m`, or what should happen, such as `rain`, `snow`, `night`, `earthquake`
 or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
-Letters can also be clicked, for use without a keyboard.
+The keys on the screen write too, for use without a keyboard. The globe key switches between English
+and Greek. Ophanim's own words are in English; Greek is for the names of your own objects.
 
 The microphone beside the text listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> or **OK** then does it. Windows' own speech recognition is used. It

@@ -58,17 +58,17 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let t = |id| app.i18n.t(id);
     let c = &mut app.exporting.choice;
     dialog::choice(ui, t("export-format"), |ui| {
-        ui.selectable_value(&mut c.is_png, false, "SVG");
-        ui.selectable_value(&mut c.is_png, true, "PNG");
+        dialog::pick(ui, &mut c.is_png, false, "SVG");
+        dialog::pick(ui, &mut c.is_png, true, "PNG");
     });
     dialog::choice(ui, t("background"), |ui| {
-        ui.selectable_value(&mut c.is_black, true, t("export-black"));
-        ui.selectable_value(&mut c.is_black, false, t("export-clear"));
+        dialog::pick(ui, &mut c.is_black, true, t("export-black"));
+        dialog::pick(ui, &mut c.is_black, false, t("export-clear"));
     });
     if c.is_png {
         dialog::choice(ui, t("export-width"), |ui| {
             for width in WIDTHS {
-                ui.selectable_value(&mut c.width, width, width.to_string());
+                dialog::pick(ui, &mut c.width, width, width.to_string());
             }
         });
     }

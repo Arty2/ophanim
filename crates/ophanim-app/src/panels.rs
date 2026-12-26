@@ -176,7 +176,7 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             (Fit::Stretch, "fit-stretch"),
             (Fit::Tile, "fit-tile"),
         ] {
-            ui.selectable_value(&mut b.fit, fit, app.i18n.t(id));
+            dialog::pick(ui, &mut b.fit, fit, app.i18n.t(id));
         }
     });
     ui.add(Slider::new(&mut b.brightness, 0.0..=1.0).text(app.i18n.t("brightness")));
@@ -186,7 +186,7 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             .suffix(" mm");
         ui.add(tile.text(app.i18n.t("tile-width")));
     }
-    ui.checkbox(&mut b.inverted, app.i18n.t("invert"));
+    dialog::check(ui, &mut b.inverted, app.i18n.t("invert"));
     app.board.background = Some(b);
     Buttons::new()
         .apart(app.i18n.t("remove"), Press::RemoveBackground)
@@ -228,7 +228,7 @@ fn guide(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         });
     ui.add_space(8.0);
     let mut calm = app.settings.calm;
-    if ui.checkbox(&mut calm, app.i18n.t("calm")).changed() {
+    if dialog::check(ui, &mut calm, app.i18n.t("calm")) {
         app.settings.calm = calm;
         app.save_settings();
     }
