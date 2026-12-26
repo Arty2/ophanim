@@ -73,4 +73,5 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 ## Next action
 
-M0b's checks above, on a Windows 11 PC.
+1. Build [the map, and petting plants](proposals/map-and-petting.md).
+2. M0b's checks above, on a Windows 11 PC.
