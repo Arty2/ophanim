@@ -591,14 +591,16 @@ pub fn page(ctx: &Context, pdf: Arc<[u8]>, page: usize) -> std::io::Result<Readi
             (Answer::Refused(why), _) => return Err(why),
             _ => return Err(Refused::Unreadable),
         };
-        let [w, h] = about.real.ok_or(Refused::Unreadable)?;
+        // The helper reads what others made: what it says is checked again.
+        let paper = about.real.and_then(|[w, h]| plan::real(pt(w, h), 1.0));
+        let paper = paper.ok_or(Refused::Unreadable)?;
         if svg.len() > MAX_BYTES {
             return Err(Refused::TooLarge);
         }
         Ok(Page {
             id: PictureId::of(&svg),
             svg: svg.into(),
-            paper: pt(w, h),
+            paper,
             inverted: about.inverted,
         })
     };
