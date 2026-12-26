@@ -21,6 +21,8 @@ const HIP: f64 = THIGH + CALF + 0.038;
 const STRIDE: f64 = 0.84;
 const RUN_STRIDE: f64 = 1.35;
 /// How far apart the hips and the shoulders are from the middle.
+/// How far around the shoulder the nearer arm runs into the body, without a line.
+const OPENING: f64 = 0.042;
 const HIPS: f64 = 0.075;
 const SHOULDERS: f64 = 0.148;
 /// How high up the back the arms are, and how much of its leaning they go against.
@@ -401,14 +403,15 @@ impl Pose {
 
     /// Its parts, the nearest last as [`outline`] takes them, with its feet on the floor, or
     /// in the air by a part from 0 to 1. It looks to the right at 90 degrees, to the front at
-    /// 0 and to the left at -90.
+    /// 0 and to the left at -90. With them, where the shoulder of the nearest arm is, if that
+    /// arm is before the body.
     fn layers(
         &self,
         angle: f64,
         in_air: f64,
         rest: Option<(Rest, f64)>,
         build: &Build,
-    ) -> Vec<Vec<Vec<Pt>>> {
+    ) -> (Vec<Vec<Vec<Pt>>>, Option<Pt>) {
         let (side, front) = angle.to_radians().sin_cos();
         // What's so far forward, up and to their left, as it's seen.
         let seen = |ahead: f64, up: f64, left: f64| pt(ahead * side + left * front, up);
@@ -470,8 +473,8 @@ impl Pose {
                 .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
                 .collect();
             vec![
-                limb(hip, knee, thick([0.1, 0.06])),
-                limb(knee, ankle, thick([0.064, 0.036])),
+                limb(hip, knee, thick([0.1, 0.062])),
+                limb(knee, ankle, thick([0.062, 0.036])),
                 hull(&foot),
             ]
         });
@@ -487,19 +490,21 @@ impl Pose {
         let head_up = toward(180.0 - tilt, 0.0, 1.0);
         let base = neck + head_up * 0.022;
         let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
+        let shoulder = |i: usize| {
+            hip + spine * (SHOULDER + self.breath)
+                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i])
+        };
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * ALONG;
-            let shoulder = hip
-                + spine * (SHOULDER + self.breath)
-                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i]);
+            let shoulder = shoulder(i);
             let elbow = shoulder + toward(forward, upper, ways[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, ways[i]);
             let wrist = elbow + along * FOREARM;
             let hand = mix(0.04, 0.075, front.abs());
             vec![
-                limb(shoulder, elbow, thick([0.056, 0.042])),
-                limb(elbow, wrist, thick([0.044, 0.028])),
+                limb(shoulder, elbow, thick([0.056, 0.043])),
+                limb(elbow, wrist, thick([0.043, 0.028])),
                 limb(
                     wrist,
                     wrist + along * hand,
@@ -554,7 +559,8 @@ impl Pose {
             ((left_leg, left_arm), (right_leg, right_arm))
         };
         body.extend(near.0);
-        let mut layers = if side.abs() < 0.35 {
+        let is_apart = side.abs() >= 0.35;
+        let mut layers = if !is_apart {
             body.extend(far.0);
             body.extend(far.1);
             body.extend(near.1);
@@ -562,10 +568,12 @@ impl Pose {
         } else {
             vec![far.1, far.0, body, near.1]
         };
+        let placed = |p: Pt| p.turned(lies, hip) + pt(0.0, lift);
         for p in layers.iter_mut().flatten().flatten() {
-            *p = p.turned(lies, hip) + pt(0.0, lift);
+            *p = placed(*p);
         }
-        layers
+        let nearest = usize::from(side < 0.0);
+        (layers, is_apart.then(|| placed(shoulder(nearest))))
     }
 
     /// The brush in the hand of who paints. `side` is 1 if they look to the right.
@@ -676,6 +684,56 @@ pub struct Rest {
     pub bar: Pt,
     /// Of who climbs: how far they've sat down up there, from 0 to 1.
     pub sits: f64,
+}
+
+/// `lines` without what's nearer than `r` to `middle`.
+fn opened(lines: Vec<Vec<Pt>>, middle: Pt, r: f64) -> Vec<Vec<Pt>> {
+    let mut left = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.iter().all(|p| p.dist(middle) > 4.0 * r) {
+            left.push(line);
+            continue;
+        }
+        let is_closed = line.len() > 2 && line.first() == line.last();
+        let from = left.len();
+        let mut goes_on = false;
+        for w in line.windows(2) {
+            let (a, along) = (w[0] - middle, w[1] - w[0]);
+            let (long, much) = (
+                along.x * along.x + along.y * along.y,
+                a.x * along.x + a.y * along.y,
+            );
+            if long <= 0.0 {
+                continue;
+            }
+            let root = much * much - long * (a.x * a.x + a.y * a.y - r * r);
+            let [first, last] = if root > 0.0 {
+                [-1.0, 1.0].map(|way| ((way * root.sqrt() - much) / long).clamp(0.0, 1.0))
+            } else {
+                [1.0, 1.0]
+            };
+            let joins = std::mem::take(&mut goes_on);
+            for (start, to) in [(0.0, first), (last, 1.0)] {
+                if to - start < 1e-6 {
+                    continue;
+                }
+                let [p, q] = [start, to].map(|t| w[0].lerp(w[1], t));
+                match left.last_mut() {
+                    Some(line) if joins && start == 0.0 => line.push(q),
+                    _ => left.push(vec![p, q]),
+                }
+                goes_on = to == 1.0;
+            }
+        }
+        // Where a closed line starts is no end.
+        if is_closed && left.len() > from + 1 && left[from].first() == left[left.len() - 1].last() {
+            let start = left.remove(from);
+            if let Some(end) = left.last_mut() {
+                end.extend(start.into_iter().skip(1));
+            }
+        }
+    }
+    left
 }
 
 /// How long ago the book was taken out, as it's held: before it's put away it all goes back.
@@ -906,6 +964,8 @@ struct Layers {
     /// How they're on something, and how much.
     rest: Option<(Rest, f64)>,
     brush: Vec<Vec<Pt>>,
+    /// The nearer arm's, if that's before the body.
+    shoulder: Option<Pt>,
 }
 
 /// The figure over time: from one pose into the next, never at once.
@@ -1352,11 +1412,15 @@ impl Body {
             angle,
             rest,
             brush,
+            shoulder,
         }) = self.layers()
         else {
             return self.facing_us();
         };
         let mut lines = outline(&parts);
+        if let Some(shoulder) = shoulder {
+            lines = opened(lines, shoulder, OPENING * self.build.limbs);
+        }
         lines.extend(brush);
         if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
             let side = angle.to_radians().sin().signum();
@@ -1577,7 +1641,7 @@ impl Body {
         pose.nod += self.gaze * (1.0 - eased(self.front));
         let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
         let since = since_taken(self.read());
-        let mut parts = pose.layers(angle, self.in_air, rest, &self.build);
+        let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
         if self.reads > 0.3 && since > TAKEN && part >= 1.0 {
             // Behind the arm that's nearer to us.
             let last = parts.len() - usize::from(parts.len() > 1);
@@ -1587,6 +1651,7 @@ impl Body {
             parts,
             angle,
             rest,
+            shoulder,
             brush: if is_in_hand {
                 pose.brush(angle.to_radians().sin())
             } else {
@@ -1706,7 +1771,7 @@ mod tests {
     #[test]
     fn the_head_is_never_flat_while_they_turn() {
         for angle in (-90..=90).step_by(5) {
-            let lines = outline(&STANDING.layers(f64::from(angle), 0.0, None, &DRAWN));
+            let lines = outline(&STANDING.layers(f64::from(angle), 0.0, None, &DRAWN).0);
             assert!(width(&lines, 0.9) > 0.085, "{angle}");
         }
     }
