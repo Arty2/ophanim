@@ -36,6 +36,7 @@ const LOW: f32 = 0.08;
 pub struct Buttons<T> {
     /// The name of the ×, and its answer.
     close: (String, T),
+    answer: Option<T>,
     left: Vec<Button<T>>,
     right: Vec<Button<T>>,
 }
@@ -55,6 +56,7 @@ impl<T> Buttons<T> {
     pub fn new(close: String, answer: T) -> Self {
         Self {
             close: (close, answer),
+            answer: None,
             left: Vec::new(),
             right: Vec::new(),
         }
@@ -81,6 +83,21 @@ impl<T> Buttons<T> {
             is_main: false,
             is_picked: false,
         });
+        self
+    }
+
+    /// The next one at the right, which can only be pressed if it `is_on`.
+    pub fn then_if(self, text: String, answer: T, is_on: bool) -> Self {
+        let mut all = self.then(text, answer);
+        if let Some(button) = all.right.last_mut() {
+            button.is_on = is_on;
+        }
+        all
+    }
+
+    /// Something in the box itself was pressed, which is the answer.
+    pub fn answered(mut self, answer: T) -> Self {
+        self.answer = Some(answer);
         self
     }
 
@@ -240,8 +257,15 @@ pub fn inside<T>(
     let by_title = held.dragged_by(PointerButton::Primary);
     ui.data_mut(|d| d.get_temp_mut_or_default::<Moved>(area).by_title = by_title);
     ui.add_space(GAP);
-    let Buttons { close, left, right } = body(ui);
-    let mut answer = cross(ui, title, &close.0).then_some(close.1);
+    let Buttons {
+        close,
+        mut answer,
+        left,
+        right,
+    } = body(ui);
+    if cross(ui, title, &close.0) {
+        answer = Some(close.1);
+    }
     if left.is_empty() && right.is_empty() {
         return answer;
     }

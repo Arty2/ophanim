@@ -13,10 +13,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use ophanim_core::drawing::ObjectId;
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::part::{self, Part};
 use ophanim_core::picture::{self, MAX_BYTES, PictureId};
+use ophanim_core::plan;
 use ophanim_win::helper::Limits;
 
-use crate::helper::{self, About, Answer, LARGEST, Refused, Task};
+pub use crate::helper::Refused;
+use crate::helper::{self, About, Answer, LARGEST, Task};
 use crate::video::{self, Player};
 
 const SMALLEST: u32 = 64;
@@ -37,6 +42,11 @@ const VIDEOS: usize = 3;
 const AT_ONCE: usize = 2;
 /// A picture not seen for this long is let go of.
 const KEEP: Duration = Duration::from_secs(10);
+
+/// How many very large pictures have the part in sight drawn sharply: each takes up to 64 MB.
+const PIECES: usize = 4;
+/// The view stands still for this long before such a part is drawn.
+const SETTLED: Duration = Duration::from_millis(150);
 
 /// A picture ready to be placed.
 #[derive(Debug)]
@@ -136,6 +146,16 @@ struct Shown {
     seen: Instant,
 }
 
+/// The part of a very large picture that's in sight, drawn sharply.
+struct Piece {
+    key: Key,
+    /// What's drawn, and nothing if it couldn't be.
+    drawn: Option<(Part, Option<TextureHandle>)>,
+    /// What's needed, and since when.
+    wanted: (Part, Instant),
+    seen: Instant,
+}
+
 /// A moving picture's frames, and the one shown.
 struct Film {
     frames: Vec<(Arc<ColorImage>, Duration)>,
@@ -185,6 +205,9 @@ pub struct Pictures {
     filming: Option<(Key, u32, Job<Option<Frames>>)>,
     films: HashMap<Key, Film>,
     failed: HashMap<Key, (u32, Instant)>,
+    /// The parts in sight of very large ones, by the object, and the one being drawn.
+    pieces: HashMap<ObjectId, Piece>,
+    cutting: Option<(ObjectId, Key, Part, Job<Option<ColorImage>>)>,
     videos: HashMap<Key, Player>,
 }
 
@@ -271,6 +294,69 @@ impl Pictures {
             }
         }
         self.shown.get(&key)?.texture.clone()
+    }
+
+    /// The part of an object's picture that's in `sight`, sharper than [`Self::texture`] can be,
+    /// and its place in the picture. For one that's `whole` pixels large in all, which is more
+    /// than that; `None` until it's ready, and for one that isn't drawn of lines.
+    pub fn part(
+        &mut self,
+        ctx: &Context,
+        of: ObjectId,
+        key: Key,
+        data: &Arc<[u8]>,
+        (sight, whole): (Bounds, Pt),
+    ) -> Option<(TextureHandle, Bounds)> {
+        if whole.x.max(whole.y) <= f64::from(LARGEST) || image::guess_format(data).is_ok() {
+            return None;
+        }
+        if let Some((its, its_key, part, job)) = &self.cutting
+            && *its == of
+            && let Some(result) = job.poll(ctx)
+        {
+            let (key, part) = (*its_key, *part);
+            self.cutting = None;
+            let image = result.ok().flatten();
+            let name = format!("part of {}", key.0);
+            let texture = image.map(|i| ctx.load_texture(name, i, TextureOptions::LINEAR));
+            if let Some(piece) = self.pieces.get_mut(&of).filter(|p| p.key == key) {
+                piece.drawn = Some((part, texture));
+            }
+        }
+        let now = Instant::now();
+        let wanted = part::wanted(sight, whole, LARGEST);
+        if self.pieces.get(&of).is_none_or(|p| p.key != key) {
+            if !self.pieces.contains_key(&of) && self.pieces.len() >= PIECES {
+                return None;
+            }
+            let piece = Piece {
+                key,
+                drawn: None,
+                wanted: (wanted, now),
+                seen: now,
+            };
+            self.pieces.insert(of, piece);
+        }
+        let piece = self.pieces.get_mut(&of)?;
+        piece.seen = now;
+        if piece.wanted.0 != wanted {
+            piece.wanted = (wanted, now);
+        }
+        let serves = |(part, _): &(Part, _)| part.serves(sight, whole, LARGEST);
+        if !piece.drawn.as_ref().is_some_and(serves) && self.cutting.is_none() {
+            let left = SETTLED.saturating_sub(piece.wanted.1.elapsed());
+            if left.is_zero() {
+                let data = Arc::clone(data);
+                let work = move |h: &Helper| cut(&data, wanted, key.1, h);
+                let job = Job::start(ctx, PATIENCE, work);
+                self.cutting = job.ok().map(|job| (of, key, wanted, job));
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
+        let (part, texture) = piece.drawn.as_ref()?;
+        let texture = texture.as_ref().filter(|_| part.suits(whole))?;
+        Some((texture.clone(), part.at))
     }
 
     /// A video's frame for now, for a longest side of `px` pixels. `None` before the first and if
@@ -362,6 +448,9 @@ impl Pictures {
         self.films.retain(|_, f| f.seen.elapsed() < KEEP);
         self.videos.retain(|_, v| v.seen.elapsed() < KEEP);
         self.failed.retain(|_, (_, seen)| seen.elapsed() < KEEP);
+        self.pieces.retain(|_, p| p.seen.elapsed() < KEEP);
+        self.cutting
+            .take_if(|(.., job)| job.since.elapsed() >= PATIENCE + KEEP);
         self.filming
             .take_if(|(_, _, job)| job.since.elapsed() >= PATIENCE + KEEP);
     }
@@ -371,6 +460,12 @@ impl Pictures {
 pub fn is_drawing(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(ophanim_core::file::EXTENSION))
+}
+
+/// Whether it's a plan, by its name.
+pub fn is_plan(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(plan::EXTENSION))
 }
 
 /// Starts a helper on `task` with `data`. Its limits hold as long as they're kept.
@@ -419,11 +514,97 @@ fn ask(task: Task, data: &[u8], most: u64, helper: &Helper) -> std::io::Result<(
     answer
 }
 
-fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
-    let unreadable = |e: std::io::Error| {
-        tracing::warn!("reading a picture: {e}");
-        Refused::Unreadable
+fn unreadable(e: std::io::Error) -> Refused {
+    tracing::warn!("reading a picture: {e}");
+    Refused::Unreadable
+}
+
+/// All of a file that isn't too large.
+fn whole(file: std::fs::File) -> Result<Vec<u8>, Refused> {
+    if file.metadata().map_err(unreadable)?.len() > MAX_BYTES as u64 {
+        return Err(Refused::TooLarge);
+    }
+    let mut data = Vec::new();
+    // It may be growing.
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(unreadable)?;
+    if data.len() > MAX_BYTES {
+        return Err(Refused::TooLarge);
+    }
+    Ok(data)
+}
+
+/// A page of a PDF, as an SVG.
+pub struct Page {
+    pub svg: Arc<[u8]>,
+    pub id: PictureId,
+    /// The size of the paper, millimetres.
+    pub paper: Pt,
+    /// Light paper is shown dark, and its lines light.
+    pub inverted: bool,
+}
+
+/// A PDF with one of its pages.
+pub struct Sheet {
+    pub pdf: Arc<[u8]>,
+    pub page: Result<Page, Refused>,
+    /// How many pages it has.
+    pub of: usize,
+}
+
+/// Where a PDF is.
+pub enum Source {
+    File(PathBuf),
+    Read(Arc<[u8]>),
+}
+
+/// A page being read.
+pub struct SheetJob(Job<Result<Sheet, Refused>>);
+
+impl SheetJob {
+    /// The page, once it's there.
+    pub fn poll(&self, ctx: &Context) -> Option<Result<Sheet, Refused>> {
+        Some(self.0.poll(ctx)?.unwrap_or_else(Err))
+    }
+}
+
+/// Reads a page of a PDF, counted from nothing.
+pub fn sheet(ctx: &Context, source: Source, page: usize) -> std::io::Result<SheetJob> {
+    let work = move |helper: &Helper| read_sheet(source, page, helper);
+    Job::start(ctx, PATIENCE, work).map(SheetJob)
+}
+
+fn read_sheet(source: Source, page: usize, helper: &Helper) -> Result<Sheet, Refused> {
+    let pdf: Arc<[u8]> = match source {
+        Source::File(path) => {
+            let file = std::fs::File::open(path).map_err(unreadable)?;
+            whole(file)?.into()
+        }
+        Source::Read(pdf) => pdf,
     };
+    let answer = ask(Task::Page { page }, &pdf, MAX_ANSWER, helper);
+    let (about, of, svg) = match answer.map_err(unreadable)? {
+        (Answer::Page { about, of }, svg) => (about, of, svg),
+        (Answer::Refused(why), _) => return Err(why),
+        _ => return Err(Refused::Unreadable),
+    };
+    let page = about.and_then(|about| {
+        let [w, h] = about.real.ok_or(Refused::Unreadable)?;
+        if svg.len() > MAX_BYTES {
+            return Err(Refused::TooLarge);
+        }
+        Ok(Page {
+            id: PictureId::of(&svg),
+            svg: svg.into(),
+            paper: pt(w, h),
+            inverted: about.inverted,
+        })
+    });
+    Ok(Sheet { pdf, page, of })
+}
+
+fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
     let file = std::fs::File::open(path).map_err(unreadable)?;
     let about = file.metadata().map_err(unreadable)?;
     if !about.is_file() {
@@ -445,17 +626,7 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
             _ => Err(Refused::Unreadable),
         };
     }
-    if about.len() > MAX_BYTES as u64 {
-        return Err(Refused::TooLarge);
-    }
-    let mut data = Vec::new();
-    // It may be growing.
-    file.take(MAX_BYTES as u64 + 1)
-        .read_to_end(&mut data)
-        .map_err(unreadable)?;
-    if data.len() > MAX_BYTES {
-        return Err(Refused::TooLarge);
-    }
+    let data = whole(file)?;
     match ask(Task::Read, &data, MAX_ANSWER, helper).map_err(unreadable)? {
         (Answer::Refused(why), _) => Err(why),
         (Answer::Read(_), smaller) if smaller.len() > MAX_BYTES => Err(Refused::TooLarge),
@@ -479,6 +650,27 @@ fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<Stil
         Ok(_) => None,
         Err(e) => {
             tracing::warn!("drawing a picture: {e}");
+            None
+        }
+    }
+}
+
+fn cut(data: &[u8], part: Part, inverted: bool, helper: &Helper) -> Option<ColorImage> {
+    let task = Task::Part {
+        from: [part.at.min.x, part.at.min.y],
+        to: [part.at.max.x, part.at.max.y],
+        size: part.size,
+        inverted,
+    };
+    match ask(task, data, MAX_ANSWER, helper) {
+        Ok((Answer::Drawn { size, .. }, pixels))
+            if is_size(size) && pixels.len() == size[0] * size[1] * 4 =>
+        {
+            Some(ColorImage::from_rgba_premultiplied(size, &pixels))
+        }
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!("drawing a part of a picture: {e}");
             None
         }
     }

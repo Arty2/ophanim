@@ -24,6 +24,7 @@ mod link;
 mod menu;
 mod panels;
 mod pictures;
+mod plans;
 mod playing;
 mod puck;
 mod remote;

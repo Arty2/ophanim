@@ -97,6 +97,18 @@ type-object-name = Name of the object
 type-no-sense = This value is not valid.
 ok = OK
 
+# A plan from a PDF
+plan-title = Plan
+plan-previous = Previous
+plan-next = Next
+plan-page = Page { $n } of { $of }
+plan-reading = Reading the page…
+plan-page-unreadable = This page cannot be read.
+plan-too-detailed = This page has too many lines.
+plan-tip = The size is right if the PDF was made at this scale, without “Fit to page”. If you are not sure, set a real length.
+plan-place = Place
+plan-locked = “{ $name }” needs a password. Save a copy without one.
+
 # A screen that joins Seraphim
 link-title = Connect to Seraphim
 link-address = Address
@@ -157,7 +169,7 @@ calibrate-skew = The diagonals differ by { $off }.
 calibrate-no-sense = These lengths do not form a rectangle.
 calibrate-reset = Reset corners
 calibrate-remove = Remove calibration
-card = Measure these to check the calibration. Click to close.
+card = Measure these to check the calibration, or hold a sheet of paper against the A4. Click to close.
 
 # The remote
 remote = Wii Remote
@@ -331,6 +343,7 @@ update-go-back-restart = The earlier version is back. Start Ophanim again.
 # Files
 untitled = Untitled
 file-kind = Ophanim drawing
+plan-kind = PDF plan
 unsaved-question = Save changes to “{ $name }”?
 save = Save
 dont-save = Don't save
@@ -343,7 +356,7 @@ open-failed-newer = “{ $name }” needs a newer version of Ophanim.
 open-failed-format = “{ $name }” is damaged or not an Ophanim drawing.
 session-put-aside = The last drawing may have caused a crash. It was saved as { $name } in %LOCALAPPDATA%\Ophanim.
 picture-unreadable = “{ $name }” cannot be read.
-picture-unknown = “{ $name }” is not a supported picture. Use SVG, PNG, JPEG, GIF, WebP, BMP or MP4.
+picture-unknown = “{ $name }” is not a supported picture. Use SVG, PNG, JPEG, GIF, WebP, BMP, MP4 or PDF.
 video-elsewhere = “{ $name }” is on another computer. Copy it to this one first.
 picture-too-large = “{ $name }” is too large.
 picture-too-slow = “{ $name }” took too long to read.

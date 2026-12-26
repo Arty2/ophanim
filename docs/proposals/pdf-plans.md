@@ -5,6 +5,10 @@ Asked for on 2026-12-26, for the version after 0.2.0: drop an architect's PDF on
 Studios such as [Walk Your Plans](https://wypseattle.com/) and [Walk The Plan](https://walktheplan.in/) project their
 clients' plans on the floor at 1:1, and it's what people already have. Until now a plan has to be made into a picture first.
 
+Built for 0.2.0, all three steps. What came out otherwise than below: the box shows one page at a time, large enough to read, instead of all of
+them small; the scale is always asked for, and *Set real length* is a button beside it; plans aren't solid while the drawing plays. Colors
+still turn with *Invert*. No architect's PDF was tried yet.
+
 ## What it is
 
 1. **Drop a PDF**, or choose it with Open. With more than one page, a box shows them small, to pick one. One page needs no question.
