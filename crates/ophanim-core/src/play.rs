@@ -151,7 +151,7 @@ pub struct Play {
     /// What there is to use, with its role as it's drawn.
     uses: Vec<(ObjectId, RigidBodyHandle, Role, Bounds)>,
     /// Where a guest comes, if nobody else is there.
-    middle: f64,
+    middle: Pt,
     /// Time that wasn't enough for a step yet, seconds.
     left: f64,
     steps: u64,
@@ -206,7 +206,7 @@ impl Play {
             figures: [None, None],
             uses: Vec::new(),
             walker: None,
-            middle: 0.0,
+            middle: Pt::default(),
             left: 0.0,
             steps: 0,
             was_slippery: false,
@@ -244,7 +244,10 @@ impl Play {
         if self.is_plan {
             sides.extend([(all.min, -Vector::Y), (all.max, Vector::Y)]);
         }
-        self.middle = sight.center().x;
+        self.middle = sight.center();
+        if !self.is_plan {
+            self.middle.y = 0.0;
+        }
         for (at, inwards) in sides {
             let wall = ColliderBuilder::new(SharedShape::halfspace(inwards));
             self.world

@@ -78,6 +78,8 @@ pub(super) struct Figure {
     /// How full of air they are, from 0 to 1, and whether more comes in.
     air: f64,
     is_filling: bool,
+    /// Things don't touch them: they've just got off one that stands around them, or leave.
+    is_airy: bool,
 }
 
 /// What someone's on.
@@ -185,8 +187,9 @@ impl Play {
         };
         figure.leaving.get_or_insert(0.0);
         if let Some(using) = figure.using {
-            self.let_go(&using);
+            self.let_go(&using, figure.is_grounded);
         }
+        self.be_airy(&mut figure, true);
         self.figures[player] = Some(figure);
     }
 
@@ -218,7 +221,7 @@ impl Play {
         let first = self.figures[0].as_ref().filter(|f| f.leaving.is_none());
         let (height, beside) = match first.and_then(|f| Some((f.height, self.foot(f)?))) {
             Some((height, foot)) => (height, to_metres(foot)),
-            None => (TALL, to_metres(pt(self.middle, 0.0))),
+            None => (TALL, to_metres(self.middle)),
         };
         let apart = real(if first.is_some() {
             BESIDE * height / TALL
@@ -304,6 +307,7 @@ impl Play {
             leaving: None,
             air: 0.0,
             is_filling: false,
+            is_airy: false,
         }
     }
 
@@ -346,7 +350,8 @@ impl Play {
         let acts = controls.act && !figure.acted;
         figure.acted = controls.act;
         if let Some(using) = figure.using {
-            if acts || controls.jump && !using.is_driven() {
+            let may_leave = figure.is_grounded || !using.is_driven();
+            if acts && may_leave || controls.jump && !using.is_driven() {
                 self.get_off(figure, using);
                 // The same press isn't a jump too.
                 controls.jump = false;
@@ -478,18 +483,49 @@ impl Play {
         }
     }
 
-    /// Something that was driven is as it was before.
-    fn let_go(&mut self, using: &Using) {
+    /// Something that was driven is as it was before. In the air it falls.
+    fn let_go(&mut self, using: &Using, is_grounded: bool) {
         if using.is_driven()
             && let Some(body) = self.world.bodies.get_mut(using.body)
         {
-            body.set_body_type(using.was, true);
+            let is_still = using.was == RigidBodyType::Fixed;
+            body.set_body_type(
+                if is_still && !is_grounded {
+                    RigidBodyType::Dynamic
+                } else {
+                    using.was
+                },
+                true,
+            );
         }
+    }
+
+    /// Whether loose things pass through a figure instead of being thrown off.
+    fn be_airy(&mut self, figure: &mut Figure, is_airy: bool) {
+        figure.is_airy = is_airy;
+        let body = self.world.bodies.get(figure.body);
+        let collider = body.and_then(|b| b.colliders().first().copied());
+        if let Some(c) = collider.and_then(|c| self.world.colliders.get_mut(c)) {
+            c.set_collision_groups(if is_airy {
+                InteractionGroups::none()
+            } else {
+                InteractionGroups::all()
+            });
+        }
+    }
+
+    /// Whether something loose is where a figure is.
+    fn is_among(&self, figure: &Figure, at: Vector) -> bool {
+        let filter = QueryFilter::only_dynamic().exclude_rigid_body(figure.body);
+        let pipeline = self.world.query_pipeline_with_filter(filter);
+        let shape = person_shape(figure.height, figure.is_crouched);
+        let there = Pose::from_translation(at);
+        pipeline.intersect_shape(there, &*shape).next().is_some()
     }
 
     fn get_off(&mut self, figure: &mut Figure, using: Using) {
         let was = self.foot(figure).map(to_metres);
-        self.let_go(&using);
+        self.let_go(&using, figure.is_grounded);
         figure.using = None;
         figure.is_grounded = true;
         figure.rising = 0.0;
@@ -500,6 +536,7 @@ impl Play {
             let middle = foot + real(figure.height / 2.0 + THIN);
             let shape = person_shape(figure.height, false);
             self.take_shape(figure, shape, Vector::new(at.x, middle));
+            self.be_airy(figure, true);
         }
         if let Some((was, is)) = was.zip(self.foot(figure).map(to_metres)) {
             figure.apart = was - is;
@@ -751,6 +788,9 @@ impl Play {
         let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation()) else {
             return;
         };
+        if figure.is_airy && !self.is_among(figure, at) {
+            self.be_airy(figure, false);
+        }
         let dt = 1.0 / STEPS;
         // A child walks slower than a grown person, and jumps less high.
         let k = figure.height / TALL;
@@ -1098,5 +1138,33 @@ mod tests {
         play.fill(0, true);
         run(&mut play, FILLS + LEAVES + 0.2, NONE);
         assert!(!play.has_anyone());
+    }
+
+    #[test]
+    fn who_left_comes_back_where_they_were() {
+        let (mut play, _) = beside("chair", 4000.0);
+        let person = play.walker.unwrap();
+        run(&mut play, 2.0, RIGHT);
+        play.leave(0);
+        run(&mut play, LEAVES + 0.1, NONE);
+        assert_eq!(play.presence(person), 0.0);
+        play.come_back();
+        run(&mut play, 1.0, NONE);
+        assert_eq!(play.presence(person), 1.0);
+        assert!(foot(&play).dist(pt(0.0, 0.0)) < 60.0);
+    }
+
+    #[test]
+    fn a_bicycle_left_in_the_air_falls() {
+        let (mut play, id) = beside("bicycle", 300.0);
+        run(&mut play, 1.5, ACT);
+        run(&mut play, 0.2, NONE);
+        let hop = Controls { jump: true, ..NONE };
+        run(&mut play, 0.2, hop);
+        let low = |play: &Play| play.posed().get(id).unwrap().shape.bounds().max.y;
+        assert!(low(&play) < -50.0, "{}", low(&play));
+        play.leave(0);
+        run(&mut play, 2.0, NONE);
+        assert!(low(&play) > -30.0, "{}", low(&play));
     }
 }

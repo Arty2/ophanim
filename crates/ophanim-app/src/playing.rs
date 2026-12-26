@@ -37,6 +37,8 @@ const HOLDS: f64 = 0.35;
 /// that's over.
 const RUSTLES: f64 = 1100.0;
 const CALMS: f64 = 1.2;
+/// How quickly it begins, in a second.
+const STIRS: f64 = 3.0;
 
 /// A player's button: a press has them come or wave; held, they fill with air.
 struct Call {
@@ -113,7 +115,9 @@ impl Playing {
         for (_, much) in &mut self.rustling {
             *much *= (-dt * CALMS).exp();
         }
-        self.rustling.retain(|(_, much)| *much > 0.01);
+        self.rustling.retain(|(_, much)| *much > 0.001);
+        // It starts gently.
+        let more = dt * STIRS;
         let passing = self.play.passing();
         let trees = self.drawing.objects().iter().filter(|o| is_tree(o));
         for tree in trees {
@@ -125,9 +129,8 @@ impl Playing {
                 continue;
             }
             match self.rustling.iter_mut().find(|(id, _)| *id == tree.id) {
-                Some((_, was)) => *was = was.max(much),
-                // It starts gently.
-                None => self.rustling.push((tree.id, much.min(0.1))),
+                Some((_, was)) => *was = was.max(much.min(*was + more)),
+                None => self.rustling.push((tree.id, much.min(more))),
             }
         }
     }
@@ -277,6 +280,12 @@ pub fn advance(app: &mut App, ctx: &Context) {
             let is_down = called[player] || numbers[player] || player == 1 && start;
             call.take(play, player, is_down, dt, style);
         }
+    } else {
+        // Whatever is held now isn't for them.
+        for player in 0..PLAYERS {
+            playing.play.fill(player, false);
+        }
+        playing.calls = std::array::from_fn(|_| Call::new());
     }
     for controls in &mut controls {
         controls.across = controls.across.clamp(-1.0, 1.0);

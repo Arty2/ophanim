@@ -432,6 +432,9 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
             let Some(thing) = THINGS.get(i) else {
                 return;
             };
+            // Seen from above, that's how it's drawn.
+            let above = thing.from_above().filter(|_| app.board.plan);
+            let thing = above.unwrap_or(thing);
             // On a wall they stand on the floor, but for what's to play with: that can fall.
             let stands = match thing.group {
                 Group::Wall => true,

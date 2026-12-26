@@ -351,8 +351,6 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
     app.board.add_picture(read.data, at, read.about.inverted);
 }
 
-/// An object's color, dimmed if it's faded: on black that looks the same as seeing through
-/// it, and lines that cross themselves stay even.
 /// How long someone takes to be back after playing, seconds.
 const RETURNS: f64 = 0.5;
 
@@ -397,6 +395,8 @@ pub fn is_tree(o: &Object) -> bool {
     o.traits.role.is_some_and(|r| r.what == Use::Tree)
 }
 
+/// An object's color, dimmed if it's faded: on black that looks the same as seeing through
+/// it, and lines that cross themselves stay even.
 fn shade(o: &Object) -> egui::Color32 {
     let color = theme::color(o.style.color);
     if o.traits.faded {
