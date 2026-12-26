@@ -19,7 +19,8 @@ const REACH: f32 = 40.0;
 const HANDLE: f32 = 12.0;
 /// The rectangle's own lines, to see where it bends: as many each way.
 const CELLS: usize = 8;
-const FIELD: f32 = 120.0;
+/// Room for what's said of the lengths, so that nothing moves while they're typed.
+const SAID: f32 = 36.0;
 const TEXT: f32 = 16.0;
 
 /// The rulers tried for the check card, millimetres: the longest that fits.
@@ -37,9 +38,9 @@ pub struct Calibrating {
     chosen: usize,
     /// Width, height, and both diagonals.
     texts: [String; 4],
-    /// The window filled the display before.
     /// What an earlier calibration said, and how that was written: its text is rounded.
     known: Option<([String; 4], Measured)>,
+    /// The window filled the display before.
     was_full: bool,
 }
 
@@ -266,69 +267,85 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
     let t = |id| app.i18n.t(id);
     let mut done = None;
     let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::SMALL, |ui| {
-        ui.label(t("calibrate-corners"));
-        ui.label(t("calibrate-measure"));
-        ui.add_space(8.0);
-        egui::Grid::new("measured").num_columns(2).show(ui, |ui| {
-            for (i, id) in [
-                "calibrate-width",
-                "calibrate-height",
-                "calibrate-falling",
-                "calibrate-rising",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                ui.label(t(id));
-                ui.add(
-                    TextEdit::singleline(&mut c.texts[i])
-                        .desired_width(FIELD)
-                        .font(FontId::proportional(TEXT)),
-                );
-                ui.end_row();
+        step(ui, "1", &t("calibrate-corners"), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(t("calibrate-reset")).clicked() {
+                    c.corners = square_corners();
+                }
+                if app.screen.is_calibrated() && ui.button(t("remove")).clicked() {
+                    done = Some(Done::Forget);
+                }
+            });
+        });
+        ui.add_space(12.0);
+        step(ui, "2", &t("calibrate-measure"), |ui| {
+            let optional = t("calibrate-optional");
+            for (i, [left, right], hint) in [
+                (0, ["calibrate-width", "calibrate-height"], ""),
+                (2, ["calibrate-falling", "calibrate-rising"], &*optional),
+            ] {
+                ui.columns(2, |sides| {
+                    for (side, (ui, id)) in sides.iter_mut().zip([left, right]).enumerate() {
+                        ui.colored_label(theme::TEXT2, t(id));
+                        let field = TextEdit::singleline(&mut c.texts[i + side])
+                            .desired_width(f32::INFINITY)
+                            .hint_text(hint)
+                            .font(FontId::proportional(TEXT));
+                        ui.add(field);
+                    }
+                });
             }
         });
-        let unit = app.board.unit.text(1000.0);
-        ui.colored_label(
-            theme::TEXT2,
-            app.i18n
-                .t_args("calibrate-units", &[("metre", unit.into())]),
-        );
-        let made = c.result(app);
-        let typed = |i: usize| !c.texts[i].trim().is_empty();
-        if let Some(made) = &made {
-            let mm = made.mm_per_px();
-            let args = [
-                ("across", format!("{:.2}", mm.x).into()),
-                ("down", { format!("{:.2}", mm.y).into() }),
-            ];
-            ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-pixel", &args));
-            if let Some(skew) = made.measured.skew() {
-                let args = [("off", app.board.unit.text(skew).into())];
-                ui.colored_label(theme::ACCENT, app.i18n.t_args("calibrate-skew", &args));
-            }
-        } else if typed(0) && typed(1) {
-            ui.colored_label(theme::WARNING, t("calibrate-no-sense"));
-        }
-
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button(t("calibrate-reset")).clicked() {
-                c.corners = square_corners();
-            }
-            if app.screen.is_calibrated() && ui.button(t("remove")).clicked() {
-                done = Some(Done::Forget);
-            }
-            if ui.button(t("remote")).clicked() {
-                done = Some(Done::Remote);
-            }
+        let made = c.result(app);
+        ui.vertical(|ui| {
+            ui.set_min_height(SAID);
+            said(app, ui, c, made.as_ref());
         });
         let is_made = made.is_some();
         Buttons::new()
+            .apart(t("remote"), Some(Done::Remote))
             .main(t("save"), made.map(Done::Save), is_made)
             .then(t("cancel"), Some(Done::Cancel))
     });
     done.or(answer.flatten())
+}
+
+/// A numbered step: what to do, and under it what that takes.
+fn step(ui: &mut Ui, number: &str, text: &str, controls: impl FnOnce(&mut Ui)) {
+    ui.horizontal_top(|ui| {
+        ui.colored_label(theme::ACCENT, number);
+        ui.vertical(|ui| {
+            ui.label(text);
+            ui.add_space(4.0);
+            controls(ui);
+        });
+    });
+}
+
+/// How lengths are written, or what the ones typed come to.
+fn said(app: &App, ui: &mut Ui, c: &Calibrating, made: Option<&Calibration>) {
+    let unit = app.board.unit;
+    let Some(made) = made else {
+        let is_typed = c.texts[..2].iter().all(|t| !t.trim().is_empty());
+        if is_typed {
+            ui.colored_label(theme::WARNING, app.i18n.t("calibrate-no-sense"));
+        } else {
+            let args = [("metre", unit.text(1000.0).into())];
+            ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-units", &args));
+        }
+        return;
+    };
+    let mm = made.mm_per_px();
+    let args = [
+        ("across", format!("{:.2}", mm.x).into()),
+        ("down", format!("{:.2}", mm.y).into()),
+    ];
+    ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-pixel", &args));
+    if let Some(skew) = made.measured.skew() {
+        let args = [("off", unit.text(skew).into())];
+        ui.colored_label(theme::ACCENT, app.i18n.t_args("calibrate-skew", &args));
+    }
 }
 
 /// The check card: a ruler and a square at their real size, whatever the view shows.

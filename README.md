@@ -17,11 +17,11 @@ shows black as nothing.
 > Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
 > nor the Wii Remote has been tried with a real projector and a real remote.
 
-<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall: a door of 900 by 2100 mm, a standing person with a raised hand, a person writing at a desk, a red rectangle, a dashed line and a dotted yellow circle, each with its size beside it"></a></p>
+<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall, at 1:2: a door of 900 by 2100 mm, a standing person with a raised hand, a person writing at a desk, a car, a red ball, a table and a chair, with their sizes beside them"></a></p>
 
 | The dial | A stroke as drawn, and as a shape |
 | --- | --- |
-| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The dial: colors in a ring around the middle, tools around them, and the rectangle tool lit up by the pointer"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
+| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The dial: colors in a ring around the middle, and tools around them"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
 
 ## Get started
 

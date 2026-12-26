@@ -107,17 +107,18 @@ play-keep = Keep
 
 # Calibrating
 calibrate = Calibrate
-calibrate-corners = 1. Drag the corners until the shape is a rectangle on the wall.
-calibrate-measure = 2. Measure its sides and enter them.
+calibrate-corners = Drag the corners until the shape is a rectangle on the wall.
+calibrate-measure = Measure its sides and enter them.
 calibrate-width = Width
 calibrate-height = Height
-calibrate-falling = Diagonal \ (optional)
-calibrate-rising = Diagonal / (optional)
+calibrate-falling = Diagonal \
+calibrate-rising = Diagonal /
+calibrate-optional = optional
 calibrate-units = 1 metre is { $metre }. Units also work: 1 m, 39.4".
 calibrate-pixel = 1 pixel is { $across } × { $down } mm.
 calibrate-skew = The diagonals differ by { $off }.
 calibrate-no-sense = These lengths do not form a rectangle.
-calibrate-reset = Reset
+calibrate-reset = Reset corners
 card = Measure these to check the calibration. Click to close.
 
 # The remote
@@ -140,6 +141,7 @@ remote-nunchuk = Nunchuk: { $state }
 remote-no-nunchuk = No Nunchuk
 remote-no-bar = The remote does not see the sensor bar.
 remote-not-aimed = The pointer is not aligned yet.
+aim = Align the pointer
 remote-aim = Align
 remote-record = Record
 remote-record-stop = Stop recording
@@ -239,7 +241,6 @@ key-hide = Hide the controls
 debug = Debug
 debug-after-crash = Ophanim crashed last time. Click for details.
 copy = Copy
-releases = Release notes
 check-for-updates = Check for updates
 check-at-start = Check for updates at start
 go-back = Go back to { $version }

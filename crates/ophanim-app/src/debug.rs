@@ -104,7 +104,6 @@ pub fn show(app: &mut App, ctx: &Context) {
                 ui.add(egui::Label::new(text).selectable(true).wrap());
             });
         Buttons::new()
-            .apart(t("releases"), Some(Command::ReleasePage))
             .then(t("copy"), None)
             .then(t("close"), Some(Command::Debug))
     });

@@ -17,6 +17,8 @@ const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
 const BUTTON: f32 = 80.0;
 const GAP: f32 = 8.0;
+/// How far a low one is from the bottom, of the window's height.
+const LOW: f32 = 0.08;
 
 /// The buttons, each with what it stands for.
 pub struct Buttons<T> {
@@ -82,9 +84,32 @@ pub fn show<T>(
     width: f32,
     body: impl FnOnce(&mut Ui) -> Buttons<T>,
 ) -> Option<T> {
+    show_at(ctx, id, (Align2::CENTER_CENTER, 0.0), title, width, body)
+}
+
+/// Shows one at the bottom, where the middle is needed for something else.
+pub fn show_low<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> Buttons<T>,
+) -> Option<T> {
+    let up = -ctx.content_rect().height() * LOW;
+    show_at(ctx, id, (Align2::CENTER_BOTTOM, up), title, width, body)
+}
+
+fn show_at<T>(
+    ctx: &Context,
+    id: &str,
+    (align, down): (Align2, f32),
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> Buttons<T>,
+) -> Option<T> {
     Area::new(Id::unique(id))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .anchor(align, [0.0, down])
         .show(ctx, |ui| {
             frame(ui.style())
                 .show(ui, |ui| inside(ui, title, width, body))

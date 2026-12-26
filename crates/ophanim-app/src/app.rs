@@ -150,7 +150,6 @@ pub enum Command {
     CheckAtStart(bool),
     /// Back to the version before the last update.
     GoBack,
-    ReleasePage,
     Escape,
 }
 
@@ -578,9 +577,6 @@ impl App {
                 self.save_settings();
             }
             Command::GoBack => self.leave(ctx, Leaving::GoBack),
-            Command::ReleasePage => {
-                ctx.open_url(egui::OpenUrl::new_tab(ophanim_core::update::release_page()));
-            }
             // One thing at a time, the most recent first.
             Command::Escape => {
                 if self.calibrating.is_some() {
@@ -1155,7 +1151,7 @@ impl eframe::App for App {
         if self.calibrating.is_some() || self.aiming.is_some() {
             calibrate::show(self, ui, window);
             aiming::show(self, ui, window);
-            aiming::buttons(self, &ctx);
+            aiming::guide(self, &ctx);
             self.after(&ctx);
             return;
         }

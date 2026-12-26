@@ -18,20 +18,6 @@ pub const REPO: &str = "Arty2/ophanim";
 /// or unset, for a build that isn't a release).
 pub const BUILT_FOR_TAG: Option<&str> = option_env!("RELEASE_TAG");
 
-/// The page of this build's release on GitHub, with what's new in it; of all releases for
-/// a build that isn't one.
-pub fn release_page() -> String {
-    page_of(BUILT_FOR_TAG)
-}
-
-fn page_of(tag: Option<&str>) -> String {
-    let releases = format!("https://github.com/{REPO}/releases");
-    match tag.map(str::trim) {
-        None | Some("") => releases,
-        Some(tag) => format!("{releases}/tag/{tag}"),
-    }
-}
-
 /// What a build is, by the tag it was made for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildKind {
@@ -312,17 +298,6 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_releases_page_is_its_tags() {
-        assert_eq!(
-            page_of(Some("v0.6.0-beta")),
-            "https://github.com/Arty2/ophanim/releases/tag/v0.6.0-beta"
-        );
-        for none in [None, Some("")] {
-            assert_eq!(page_of(none), "https://github.com/Arty2/ophanim/releases");
-        }
-    }
-
     #[test]
     fn a_build_is_known_by_its_tag() {
         use super::BuildKind;

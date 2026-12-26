@@ -1,11 +1,12 @@
 //! Calibrating where the remote points: four targets to aim at, and a fifth that shows how
 //! far off it is.
 
-use egui::{Align2, Area, Context, FontId, Id, Order, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use egui::{Context, Pos2, Rect, Stroke, Ui, vec2};
 use ophanim_core::aim::{Aim, CHECK, TARGETS, on_canvas};
 use ophanim_core::geom::Pt;
 
 use crate::app::App;
+use crate::dialog::{self, Buttons};
 use crate::screen::{fill, unfill};
 use crate::theme;
 
@@ -97,36 +98,21 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         let color = if i < step { theme::ACCENT } else { theme::LINE };
         cross(&painter, place(window, *target), color, i == step);
     }
-    let text = if is_check { "aim-check" } else { "aim-target" };
-    let args = [("n", (step + 1).to_string().into())];
-    let mut lines = vec![(app.i18n.t_args(text, &args), theme::TEXT)];
     if is_check {
         let target = place(window, CHECK);
         cross(&painter, target, theme::TEXT, true);
-        let warp = app.settings.aim(app.screen.key()).and_then(Aim::warp);
-        if let Some(seen) = app.remote.steadiness.middle() {
-            let at = place(window, on_canvas(warp.as_ref(), seen));
+        if let Some(at) = pointed(app, window) {
             painter.circle_filled(at, 5.0, theme::ACCENT);
             painter.line_segment([target, at], Stroke::new(1.0, theme::ACCENT));
-            let px = f64::from(target.distance(at) * ui.pixels_per_point());
-            let off = app.board.unit.text(px * app.screen.mm_per_px());
-            let args = [("off", off.into())];
-            lines.push((app.i18n.t_args("aim-off-by", &args), theme::ACCENT));
         }
     }
-    if let Some(trouble) = aiming.trouble {
-        lines.push((app.i18n.t(trouble), theme::WARNING));
-    }
-    if !app.remote.is_connected() {
-        lines.push((app.i18n.t("remote-looking"), theme::WARNING));
-    }
-    // Between the middle and the targets at the bottom.
-    let mut at = pos2(window.center().x, window.min.y + window.height() * 0.66);
-    for (text, color) in lines {
-        let font = FontId::proportional(20.0);
-        let rect = painter.text(at, Align2::CENTER_TOP, text, font, color);
-        at.y = rect.max.y + 8.0;
-    }
+}
+
+/// Where the remote points, as it's aligned now.
+fn pointed(app: &App, window: Rect) -> Option<Pos2> {
+    let warp = app.settings.aim(app.screen.key()).and_then(Aim::warp);
+    let seen = app.remote.steadiness.middle()?;
+    Some(place(window, on_canvas(warp.as_ref(), seen)))
 }
 
 fn cross(painter: &egui::Painter, at: Pos2, color: egui::Color32, is_now: bool) {
@@ -137,19 +123,43 @@ fn cross(painter: &egui::Painter, at: Pos2, color: egui::Color32, is_now: bool) 
     painter.line_segment([at - vec2(0.0, r * 1.5), at + vec2(0.0, r * 1.5)], line);
 }
 
-/// The way out for the mouse.
-pub fn buttons(app: &mut App, ctx: &Context) {
-    if app.aiming.is_none() {
+/// What to do, how it went, and the way out for the mouse.
+pub fn guide(app: &mut App, ctx: &Context) {
+    let Some(aiming) = &app.aiming else {
         return;
-    }
-    let mut closes = false;
-    Area::new(Id::unique("aiming"))
-        .order(Order::Foreground)
-        .anchor(Align2::CENTER_BOTTOM, [0.0, -24.0])
-        .show(ctx, |ui| {
-            closes = ui.button(app.i18n.t("close")).clicked();
-        });
-    if closes {
+    };
+    let window = app.window;
+    let step = aiming.seen.len();
+    let is_check = step == TARGETS.len();
+    let t = |id| app.i18n.t(id);
+    let answer = dialog::show_low(ctx, "aiming", &t("aim"), dialog::SMALL, |ui| {
+        let text = if is_check { "aim-check" } else { "aim-target" };
+        let args = [("n", (step + 1).to_string().into())];
+        ui.label(app.i18n.t_args(text, &args));
+        // One line, whatever it says, so that the box keeps its size.
+        let said = if !app.remote.is_connected() {
+            Some((t("remote-looking"), theme::WARNING))
+        } else if let Some(trouble) = aiming.trouble {
+            Some((t(trouble), theme::WARNING))
+        } else if is_check {
+            pointed(app, window).map(|at| {
+                let px = f64::from(place(window, CHECK).distance(at) * ctx.pixels_per_point());
+                let off = app.board.unit.text(px * app.screen.mm_per_px());
+                let args = [("off", off.into())];
+                (app.i18n.t_args("aim-off-by", &args), theme::ACCENT)
+            })
+        } else {
+            None
+        };
+        let (text, color) = said.unwrap_or((" ".to_owned(), theme::TEXT2));
+        ui.colored_label(color, text);
+        if is_check {
+            Buttons::new().main(t("close"), (), true)
+        } else {
+            Buttons::new().then(t("cancel"), ())
+        }
+    });
+    if answer.is_some() {
         close(app, ctx);
     }
 }
