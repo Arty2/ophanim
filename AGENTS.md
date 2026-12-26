@@ -13,7 +13,9 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - `ophanim-app`: the UI. Never waits on a file, dialog or device.
 - Lengths are millimetres in the real world everywhere; pixels only in `core/view.rs` and the canvas.
 - Mouse and remote both drive `core/board.rs` through `Pointer`; tools never learn which it was.
-- The updater is the only network traffic (`ophanim-win/src/http.rs`, by Windows' own WinHTTP). No HTTP/TLS crates
+- Network traffic is only the updater's (`ophanim-win/src/http.rs`, by Windows' own WinHTTP) and that of screens joined to
+  Seraphim (`win/link.rs`, by Windows' own Schannel; what's said is in `core/link.rs`, after Seraphim's
+  `docs/devices-protocol.md`; it runs on Linux against `cargo run -p seraphim-remote --example demo`). No HTTP/TLS crates
   (`deny.toml`), no telemetry. An update is installed only with a valid attestation (`core/update/`).
 - Files from others (pictures, drawings, the session) are read off the UI thread, with limits; pictures only ever in the helper
   process (`app/helper.rs`), as decoding one can crash, hang or eat all memory.
@@ -23,11 +25,14 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 
 - User files: write through a temporary file and a rename, with a `schema_version`; never overwrite one that couldn't be read.
 - Expected failures return `Result`; no `unwrap`/`expect` on fallible paths outside tests and build scripts.
-- What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Colors and sizes come from `theme.rs`.
+- What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Short sentences: tips and messages say it in one or two. Colors and sizes come from `theme.rs`, boxes from `dialog.rs`: the main button first at the right, Cancel or Close last.
 - Large features for later are proposals in `docs/proposals/`.
 - New UI is sketched in `design/mockups/` and agreed before it's built.
 - Icons are always IBM Carbon, from `assets/icons/carbon/`; never draw our own; `build.rs` turns or joins
   them where Carbon lacks one. Never `folder--open`.
+- Rust follows Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/) (a copy may be in
+  `~/rust-guidelines.txt`), and reviews check against them. Weigh most: errors as `Result`, never panics; interfaces that can
+  grow; no needless copies or allocations where it runs every frame; the usual Rust ways. This file wins where they differ.
 - Lint overrides are `#[expect(lint, reason = "…")]`. Named constants say why this value.
 - Put every question and suggestion to the person in the question tool, never only in a reply.
 - `CHANGELOG.md` starts each release's notes and is written for users, under `### New` and `### Fixed`: plain text and

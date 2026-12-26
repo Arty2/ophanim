@@ -1,5 +1,4 @@
-//! Things of a known real size to compare with: a standing person, and
-//! one sitting at a desk.
+//! People of a known real size to compare with: one standing and one sitting.
 //!
 //! Both are drawn here in centimetres, y up from the floor, with straight edges.
 
@@ -7,6 +6,9 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::build::DRAWN;
+pub use crate::front::YAWN;
+use crate::front::{self, Gesture};
 use crate::geom::{Bounds, Pt, pt};
 
 /// Which thing.
@@ -16,15 +18,15 @@ pub enum Symbol {
     /// 1.83 m tall and 2.26 m to the raised hand, the heights of Le Corbusier's Modulor.
     /// The figure is Ophanim's own drawing: his is under copyright.
     Person,
-    /// Someone writing at a desk, seen from the side: 1.35 m tall and 0.875 m deep, the
-    /// desk 0.75 m high and the seat 0.465 m.
-    // Drawings from the first 0.1.0 builds have a table here.
-    #[serde(alias = "table")]
-    Desk,
+    /// Someone sitting on the catalog's chair, seen from the side: 1.35 m tall and 0.85 m
+    /// deep.
+    // Earlier drawings have a desk or a table here.
+    #[serde(alias = "desk", alias = "table")]
+    Sitting,
 }
 
 /// The standing person: weight on one leg, the other stepping out.
-const STANDING: &[(f64, f64)] = &[
+pub(crate) const STANDING: &[(f64, f64)] = &[
     (4.0, 87.0),
     (1.0, 64.0),
     (-3.0, 49.0),
@@ -92,94 +94,104 @@ const STANDING: &[(f64, f64)] = &[
     (4.0, 87.0),
 ];
 
-/// The sitting person, facing left.
+/// The sitting person, facing right as the chair does, hands on the knees.
 const SITTING: &[(f64, f64)] = &[
-    (54.0, 113.0),
-    (51.0, 118.0),
-    (52.0, 129.0),
-    (57.0, 135.0),
-    (64.0, 134.0),
-    (69.0, 128.0),
-    (68.0, 118.0),
-    (65.0, 113.0),
-    (67.0, 108.0),
-    (75.0, 99.0),
-    (78.0, 84.0),
-    (74.0, 66.0),
-    (75.0, 54.0),
-    (73.0, 46.5),
-    (42.0, 46.5),
-    (36.0, 41.0),
-    (38.0, 28.0),
-    (35.0, 10.0),
-    (40.0, 3.0),
-    (40.0, 0.0),
-    (24.0, 0.0),
-    (24.0, 3.0),
-    (30.0, 9.0),
-    (30.0, 24.0),
-    (27.0, 37.0),
-    (25.0, 24.0),
-    (18.0, 9.0),
-    (21.0, 3.0),
-    (21.0, 0.0),
-    (5.0, 0.0),
-    (5.0, 3.0),
-    (12.0, 9.0),
-    (15.0, 26.0),
-    (18.0, 46.0),
-    (20.0, 54.0),
-    (25.0, 59.0),
-    (42.0, 61.0),
-    (56.0, 63.0),
-    (57.0, 73.0),
-    (44.0, 75.0),
-    (24.0, 75.0),
-    (13.0, 75.0),
-    (12.0, 77.5),
-    (23.0, 81.0),
-    (44.0, 83.0),
-    (51.0, 88.0),
-    (57.0, 102.0),
-    (60.0, 108.0),
-    (59.0, 112.0),
-    (54.0, 113.0),
+    (24.0, 113.0),
+    (27.0, 118.0),
+    (26.0, 129.0),
+    (21.0, 135.0),
+    (14.0, 134.0),
+    (9.0, 128.0),
+    (10.0, 118.0),
+    (13.0, 113.0),
+    (11.0, 108.0),
+    (3.0, 99.0),
+    (0.0, 84.0),
+    (4.0, 66.0),
+    (3.0, 54.0),
+    (5.0, 44.6),
+    (40.5, 46.3),
+    (46.5, 41.0),
+    (44.5, 28.0),
+    (47.5, 10.0),
+    (42.5, 3.0),
+    (42.5, 0.0),
+    (58.5, 0.0),
+    (58.5, 3.0),
+    (52.5, 9.0),
+    (52.5, 24.0),
+    (55.5, 37.0),
+    (57.5, 24.0),
+    (64.5, 9.0),
+    (61.5, 3.0),
+    (61.5, 0.0),
+    (77.5, 0.0),
+    (77.5, 3.0),
+    (70.5, 9.0),
+    (67.5, 26.0),
+    (64.5, 46.0),
+    (66.5, 54.0),
+    (65.5, 60.0),
+    (58.5, 65.0),
+    (51.5, 66.0),
+    (36.8, 72.0),
+    (28.0, 80.0),
+    (22.0, 96.0),
+    (18.0, 108.0),
+    (19.0, 112.0),
+    (24.0, 113.0),
 ];
 
-/// The near arm's back edge, inside the sitting person's outline.
-const ARM: &[(f64, f64)] = &[(57.0, 73.0), (63.0, 81.0), (67.0, 97.0)];
-
-/// The pen in hand.
-const PEN: &[(f64, f64)] = &[(17.0, 79.0), (24.0, 92.0)];
-
-/// The desk, from the side.
-const DESK: &[(f64, f64)] = &[
-    (0.0, 0.0),
-    (0.0, 75.0),
-    (43.5, 75.0),
-    (43.5, 71.5),
-    (3.0, 71.5),
-    (3.0, 0.0),
-    (0.0, 0.0),
+/// The near arm's lower edge, inside the sitting person's outline.
+const ARM: &[(f64, f64)] = &[
+    (61.5, 57.0),
+    (52.5, 60.0),
+    (34.2, 64.0),
+    (18.0, 72.0),
+    (11.0, 97.0),
 ];
 
-/// The chair, from the side.
-const CHAIR: &[(f64, f64)] = &[
-    (41.0, 46.5),
-    (75.0, 46.5),
-    (83.0, 90.0),
-    (87.5, 90.0),
-    (79.0, 43.0),
-    (84.0, 0.0),
-    (80.5, 0.0),
-    (73.5, 42.0),
-    (53.0, 42.0),
-    (46.0, 0.0),
-    (43.0, 0.0),
-    (49.0, 42.0),
-    (41.0, 42.0),
-    (41.0, 46.5),
+/// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia 1
+/// of his Autoprogettazione (1974), of planks 20 and strips 5 wide, all 2.5 thick. The legs
+/// are as high as the sides, the seat falls 2.5 to the back, and the back leans on the legs.
+pub(crate) const CHAIR: &[&[(f64, f64)]] = &[
+    &[
+        (2.5, 24.0),
+        (49.5, 24.0),
+        (49.5, 44.0),
+        (2.5, 44.0),
+        (2.5, 24.0),
+    ],
+    &[
+        (0.0, 21.5),
+        (2.5, 21.5),
+        (2.5, 41.5),
+        (0.0, 41.5),
+        (0.0, 21.5),
+    ],
+    &[
+        (49.5, 24.0),
+        (52.0, 24.0),
+        (52.0, 44.0),
+        (49.5, 44.0),
+        (49.5, 24.0),
+    ],
+    &[(2.5, 0.0), (7.5, 0.0), (7.5, 24.0), (2.5, 24.0), (2.5, 0.0)],
+    &[
+        (44.5, 0.0),
+        (49.5, 0.0),
+        (49.5, 24.0),
+        (44.5, 24.0),
+        (44.5, 0.0),
+    ],
+    &[(0.0, 41.5), (0.0, 44.0), (52.0, 46.5), (52.0, 44.0)],
+    &[(7.4, 44.4), (0.4, 84.1), (5.3, 85.0), (12.5, 44.6)],
+    &[(8.8, 65.3), (11.2, 65.7), (7.8, 85.4), (5.3, 85.0)],
 ];
+
+/// How far left of the sitting person's zero the chair's is: their back is at its planks and
+/// their knees are at the edge of the seat.
+const CHAIR_LEFT: f64 = 7.8;
 
 /// A symbol's lines, millimetres, and the rectangle around them.
 struct Figure {
@@ -199,14 +211,22 @@ impl Figure {
 }
 
 static PERSON_FIGURE: LazyLock<Figure> = LazyLock::new(|| Figure::new(&[STANDING]));
-static DESK_FIGURE: LazyLock<Figure> =
-    LazyLock::new(|| Figure::new(&[SITTING, ARM, PEN, DESK, CHAIR]));
+static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
+    let chair = CHAIR.iter().map(|line| {
+        let line = line.iter().map(|(x, y)| (x - CHAIR_LEFT, *y));
+        line.collect::<Vec<_>>()
+    });
+    let chair: Vec<_> = chair.collect();
+    let mut lines = vec![SITTING, ARM];
+    lines.extend(chair.iter().map(Vec::as_slice));
+    Figure::new(&lines)
+});
 
 impl Symbol {
     fn natural(self) -> &'static Figure {
         match self {
             Self::Person => &PERSON_FIGURE,
-            Self::Desk => &DESK_FIGURE,
+            Self::Sitting => &SITTING_FIGURE,
         }
     }
 
@@ -224,7 +244,25 @@ impl Symbol {
 
     /// Its lines, filling `into`. A closed one ends where it starts.
     pub fn lines(self, into: Bounds) -> Vec<Vec<Pt>> {
-        let Figure { lines, bounds } = self.natural();
+        self.fitted(&self.natural().lines, into)
+    }
+
+    /// The person yawning, so many seconds after they began: as they're drawn before and
+    /// after. `None` once it's over, or for one who doesn't.
+    pub fn yawning(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
+        if self != Self::Person || !(0.0..front::YAWN).contains(&seconds) {
+            return None;
+        }
+        let mut lines = front::lines(Gesture::yawning(seconds), &DRAWN);
+        for p in lines.iter_mut().flatten() {
+            *p = pt(p.x * 10.0, p.y * -10.0);
+        }
+        Some(self.fitted(&lines, into))
+    }
+
+    /// Lines in its millimetres, where it fills `into`.
+    fn fitted(self, lines: &[Vec<Pt>], into: Bounds) -> Vec<Vec<Pt>> {
+        let bounds = self.natural().bounds;
         let place = |p: &Pt| {
             pt(
                 into.min.x + (p.x - bounds.min.x) / bounds.width() * into.width(),
@@ -244,14 +282,24 @@ mod tests {
 
     #[test]
     fn stands_on_the_floor_at_its_real_size() {
-        for (symbol, height) in [(Symbol::Person, 2260.0), (Symbol::Desk, 1350.0)] {
+        for (symbol, height) in [(Symbol::Person, 2260.0), (Symbol::Sitting, 1350.0)] {
             let lines = symbol.lines(symbol.standing_at(500.0));
             let b = Bounds::around(lines.into_iter().flatten()).unwrap();
             assert!(b.max.y.abs() < 1e-6, "{symbol:?}");
             assert!((b.height() - height).abs() < 1e-6, "{symbol:?}");
             assert!((b.center().x - 500.0).abs() < 1e-6, "{symbol:?}");
         }
-        assert!((Symbol::Desk.size().x - 875.0).abs() < 1e-6);
+        assert!((Symbol::Sitting.size().x - 853.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_person_at_a_desk_is_read_as_one_sitting() {
+        for old in ["\"desk\"", "\"table\"", "\"sitting\""] {
+            assert_eq!(
+                serde_json::from_str::<Symbol>(old).unwrap(),
+                Symbol::Sitting
+            );
+        }
     }
 
     #[test]

@@ -33,7 +33,8 @@ The window's bottom is the floor. Its sides can be walls, or open.
 
 - **Button 1** on the remote makes the selected standing person playable, as in *Player 1*, and the remote becomes their
   gamepad (the owner's choice, 2026-12-25). Pressed again, it goes back to drawing. A real gamepad does the same, from its first press.
-- Held sideways: the arrows walk and climb, 2 jumps (otherwise it's the laser pointer), A picks up or pushes, B runs.
+- Held sideways: the arrows walk and climb, A jumps, B sits down, gets in or gets up. 1 and 2 are the two players' (the owner's
+  choices, 2026-12-26).
 - The person walks at 1.4 m/s, steps up 20 cm by themselves and jumps about 50 cm. Each can be changed, to
   try the space as a child or with a wheelchair.
 - The figure needs a few positions for walking, turned and joined from the same Carbon icon or drawn in its manner.

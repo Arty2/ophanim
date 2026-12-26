@@ -21,5 +21,5 @@ pauses with a tap.
 
 ## Open
 
-1. Does video need sound?
-2. Should all videos start together, or each when tapped?
+1. Does video need sound? Built without.
+2. Should all videos start together, or each when tapped? Built so that each starts when it's placed, and a tap pauses it.

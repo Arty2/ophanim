@@ -1,4 +1,4 @@
-//! The updater's network requests, the only ones Ophanim makes.
+//! The updater's network requests, the only ones Ophanim makes to the internet.
 //!
 //! The check: `GET https://api.github.com/repos/{repo}/releases`. The download, only when
 //! asked for: the release zip from its github.com URL (GitHub sends it on to its download

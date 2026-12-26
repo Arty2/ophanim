@@ -1,0 +1,486 @@
+//! The box of words: write what should appear or happen, and it does.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use egui::Ui;
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
+use egui::{Align2, Area, Button, Context, FontId, Id, Key, Order, RichText, TextEdit};
+use ophanim_core::catalog::{Group, THINGS};
+use ophanim_core::drawing::Rgb;
+use ophanim_core::geom::{Pt, pt};
+use ophanim_core::speech;
+use ophanim_core::words::{self, Deed, What, Wish};
+use ophanim_win::speech::{Failed, listen};
+
+use crate::app::{App, Command};
+use crate::dialog::{self, Buttons};
+use crate::icons::Icon;
+use crate::keyboard::{self, Keyboard, Pressed};
+use crate::{happening, playing, theme, tray};
+
+const TEXT: f32 = 32.0;
+const MATCH: f32 = 18.0;
+/// The height of their line, points.
+const OFFERS: f32 = 30.0;
+/// How long an unknown word shakes the box, and how far, points.
+const SHAKES: Duration = Duration::from_millis(400);
+const SHAKE: f32 = 12.0;
+/// The words used last that are offered.
+const RECENT: usize = 8;
+/// Several things stand this far apart, of their own width.
+const APART: f64 = 1.15;
+
+#[derive(Debug, Default)]
+pub struct WordBox {
+    text: String,
+    /// When the last word wasn't known.
+    shaken: Option<Instant>,
+    /// The nearest one there is.
+    offer: Option<String>,
+    /// All words are listed.
+    lists: bool,
+    keys: Keyboard,
+    /// The text as the line of text left it.
+    written: String,
+    /// The microphone's on.
+    hearing: Option<Hearing>,
+    /// Why nothing was heard.
+    trouble: Option<&'static str>,
+    /// The pass it was opened in, whose click isn't one elsewhere.
+    opened: u64,
+}
+
+type Heard = Result<Option<String>, Failed>;
+
+/// Someone listening, on a thread of its own, until something's heard or this is dropped.
+#[derive(Debug)]
+struct Hearing {
+    heard: Receiver<Heard>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Hearing {
+    fn start(ctx: &Context, own: Vec<String>) -> Self {
+        let (tx, heard) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ctx, stopped) = (ctx.clone(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let said = hear(&own, &stopped);
+            // Gone if the box was closed.
+            let _ = tx.send(said.map(|said| said.map(|s| speech::typed(&s, &own))));
+            ctx.request_repaint();
+        });
+        Self { heard, stop }
+    }
+}
+
+impl Drop for Hearing {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// In development, `OPHANIM_HEARS="three red balls"` is heard after a second.
+fn hear(own: &[String], stop: &AtomicBool) -> Heard {
+    #[cfg(debug_assertions)]
+    if let Ok(said) = std::env::var("OPHANIM_HEARS") {
+        std::thread::sleep(Duration::from_secs(1));
+        return Ok(Some(said).filter(|s| !s.is_empty()));
+    }
+    listen(&speech::phrases(own), stop)
+}
+
+impl WordBox {
+    /// Takes what was heard: it's written, and waits to be confirmed.
+    fn hear(&mut self) {
+        let Some(hearing) = &self.hearing else {
+            return;
+        };
+        let heard = match hearing.heard.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(Failed::Other(0)),
+            Ok(heard) => heard,
+        };
+        self.hearing = None;
+        self.trouble = match heard {
+            Ok(Some(text)) => {
+                self.text = text;
+                self.offer = None;
+                None
+            }
+            Ok(None) => Some("voice-nothing"),
+            Err(Failed::NoMicrophone) => Some("voice-no-microphone"),
+            Err(Failed::NoEnglish) => Some("voice-no-english"),
+            Err(Failed::Other(code)) => {
+                tracing::warn!("listening: {code:#x}");
+                Some("voice-failed")
+            }
+        };
+    }
+}
+
+pub fn toggle(app: &mut App, ctx: &Context) {
+    if app.words.take().is_none() {
+        app.board.cancel();
+        app.panel = None;
+        app.tray.look(ctx, app.folder());
+        app.words = Some(WordBox {
+            opened: ctx.cumulative_pass_nr(),
+            ..WordBox::default()
+        });
+    }
+}
+
+pub fn show(app: &mut App, ctx: &Context) {
+    let Some(mut b) = app.words.take() else {
+        return;
+    };
+    b.hear();
+    let own = app.tray.names();
+    let (enter, escape, tab) = ctx.input_mut(|i| {
+        let mut key = |k| i.consume_key(egui::Modifiers::NONE, k);
+        let tab = key(Key::Tab) || key(Key::ArrowDown);
+        (key(Key::Enter), key(Key::Escape), tab)
+    });
+    if escape {
+        return;
+    }
+    let found = words::matches(&b.text, &own);
+    if let (true, Some(first)) = (tab, found.first()) {
+        b.text.clone_from(first);
+    }
+    let shaking = b.shaken.filter(|t| t.elapsed() < SHAKES);
+    let by = shaking.map_or(0.0, |t| {
+        ctx.request_repaint();
+        let part = t.elapsed().as_secs_f32() / SHAKES.as_secs_f32();
+        (part * 6.0 * std::f32::consts::TAU / 2.0).sin() * SHAKE * (1.0 - part)
+    });
+    let mut said = None;
+    let mut is_closed = false;
+    // As wide as the microphone, which is under it.
+    let close = egui::vec2(high(ctx), dialog::CLOSE);
+    let id = Id::unique("words");
+    let area = Area::new(id)
+        .order(Order::Foreground)
+        .anchor(
+            Align2::CENTER_CENTER,
+            egui::vec2(by, 0.0) + dialog::moved(ctx, id),
+        )
+        .show(ctx, |ui| {
+            dialog::frame(ui.style()).show(ui, |ui| {
+                dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
+                    dialog::corner(ui, |ui| {
+                        is_closed =
+                            dialog::icon(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
+                    });
+                    write(app, ui, &mut b, &own);
+                    // Only now: what was typed just before Enter is in it too.
+                    said = enter.then(|| b.text.clone());
+                    said = said.take().or(offered(app, ui, &b, &found));
+                    if letters(app, ui, &mut b) {
+                        said = said.take().or_else(|| Some(b.text.clone()));
+                    }
+                    if b.lists {
+                        lists(ui, &own, app.settings.greek_keys, &mut said);
+                    }
+                    // Enter does it; there's no need for buttons.
+                    Buttons::<()>::new()
+                });
+            });
+        });
+    dialog::follow(ctx, id, &area.response);
+    // A click elsewhere closes it, but not the one that opened it.
+    let elsewhere = b.opened != ctx.cumulative_pass_nr()
+        && ctx.input(|i| i.pointer.any_pressed())
+        && ctx
+            .pointer_latest_pos()
+            .is_some_and(|p| !area.response.rect.contains(p));
+    if elsewhere || is_closed {
+        return;
+    }
+    if let Some(text) = said {
+        say(app, ctx, b, &text, &own);
+    } else {
+        app.words = Some(b);
+    }
+}
+
+/// The height of the line of text.
+fn high(ctx: &Context) -> f32 {
+    let padding = ctx.global_style().spacing.button_padding.y;
+    ctx.fonts_mut(|f| f.row_height(&FontId::proportional(TEXT))) + 2.0 * padding
+}
+
+/// The line of text, with the microphone in it at the right.
+fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
+    let hint = if b.hearing.is_some() {
+        "voice-listening"
+    } else {
+        "words-hint"
+    };
+    let hint = RichText::new(app.i18n.t(hint)).size(TEXT);
+    let padding = ui.spacing().button_padding;
+    let mut margin = egui::Margin::symmetric(padding.x as i8, padding.y as i8);
+    // The text ends before the microphone.
+    margin.right = high(ui.ctx()) as i8;
+    let id = Id::unique("the line of words");
+    // Text that came from elsewhere is gone on with at its end.
+    if b.text != b.written {
+        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor::new(b.text.chars().count());
+        state.cursor.set_char_range(Some(CCursorRange::one(end)));
+        state.store(ui.ctx(), id);
+    }
+    let field = TextEdit::singleline(&mut b.text)
+        .id(id)
+        .font(FontId::proportional(TEXT))
+        .hint_text(hint)
+        .margin(margin)
+        .desired_width(ui.available_width());
+    let field = ui.add(field);
+    b.written.clone_from(&b.text);
+    if !field.has_focus() {
+        field.request_focus();
+    }
+    if field.changed() {
+        b.offer = None;
+        b.trouble = None;
+        // Who types doesn't speak.
+        b.hearing = None;
+    }
+    let (icon, color) = if b.hearing.is_some() {
+        (Icon::MicrophoneFilled, theme::ACCENT)
+    } else {
+        (Icon::Microphone, theme::TEXT)
+    };
+    let mut end = field.rect;
+    end.min.x = end.max.x - end.height();
+    // Clear of the line around the text.
+    let end = end.shrink(4.0);
+    let place = egui::UiBuilder::new().max_rect(end);
+    let voice = app.i18n.t("voice");
+    let mut place = ui.new_child(place);
+    if dialog::icon(&mut place, end.size(), icon, color, &voice) {
+        b.trouble = None;
+        b.hearing = if b.hearing.is_some() {
+            None
+        } else {
+            b.text.clear();
+            b.offer = None;
+            Some(Hearing::start(ui.ctx(), own.to_vec()))
+        };
+    }
+}
+
+/// The matches, the nearest word to an unknown one, or the words used last.
+fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<String> {
+    let mut said = None;
+    let mut word = |ui: &mut Ui, text: &str| {
+        let label = RichText::new(text).size(MATCH).color(theme::TEXT2);
+        if ui.add(Button::new(label).frame(false)).clicked() {
+            said = Some(text.to_owned());
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        // As high without any, so that the keys under it stay where they are.
+        ui.set_min_height(OFFERS);
+        if let Some(trouble) = b.trouble {
+            let text = RichText::new(app.i18n.t(trouble)).color(theme::WARNING);
+            ui.label(text);
+        } else if let Some(offer) = &b.offer {
+            word(ui, offer);
+        } else if b.text.trim().is_empty() {
+            for text in &app.recent_words {
+                word(ui, text);
+            }
+        } else {
+            for text in found {
+                word(ui, text);
+            }
+        }
+    });
+    said
+}
+
+/// To write without a keyboard. Whether Enter was clicked there.
+fn letters(app: &mut App, ui: &mut Ui, b: &mut WordBox) -> bool {
+    ui.add_space(8.0);
+    let is_greek = app.settings.greek_keys;
+    let language = if is_greek {
+        "keys-greek"
+    } else {
+        "keys-english"
+    };
+    let language = app.i18n.t(language);
+    match keyboard::show(ui, &mut b.keys, is_greek, &language, &mut b.text) {
+        Some(Pressed::Wrote) => {
+            b.offer = None;
+            b.trouble = None;
+            b.hearing = None;
+        }
+        Some(Pressed::Language) => {
+            app.settings.greek_keys = !is_greek;
+            app.save_settings();
+        }
+        Some(Pressed::Enter) => return true,
+        None => {}
+    }
+    false
+}
+
+fn lists(ui: &mut Ui, own: &[String], in_greek: bool, said: &mut Option<String>) {
+    ui.separator();
+    for list in words::list(own, in_greek) {
+        ui.horizontal_wrapped(|ui| {
+            for text in list {
+                let label = RichText::new(&text).size(14.0).color(theme::TEXT2);
+                if ui.add(Button::new(label).frame(false)).clicked() {
+                    *said = Some(text);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+/// Does what `text` asks for, or shakes the box.
+fn say(app: &mut App, ctx: &Context, mut b: WordBox, text: &str, own: &[String]) {
+    if text.trim().is_empty() {
+        return;
+    }
+    // A beginning is enough, as letters are slow to point at.
+    let known = words::wish(text, own).map(|w| (w, text.trim().to_lowercase()));
+    let known = known.or_else(|| {
+        let first = words::matches(text, own).into_iter().next()?;
+        Some((words::wish(&first, own)?, first))
+    });
+    let Some((wish, word)) = known else {
+        b.offer = words::nearest(text, own);
+        b.shaken = Some(Instant::now());
+        app.words = Some(b);
+        return;
+    };
+    if wish == Wish::Do(Deed::Help) {
+        b.lists = true;
+        b.text.clear();
+        app.words = Some(b);
+        return;
+    }
+    app.recent_words.retain(|w| *w != word);
+    app.recent_words.insert(0, word);
+    app.recent_words.truncate(RECENT);
+    match wish {
+        Wish::Appear {
+            what,
+            count,
+            color,
+            size,
+        } => appear(app, ctx, what, count, color, size),
+        Wish::Happen {
+            kind,
+            strength,
+            stays,
+        } => happening::toggle(app, kind, strength, stays),
+        Wish::Stop => {
+            happening::stop(app);
+            if app.playing.is_some() {
+                app.run(ctx, Command::Play);
+            }
+        }
+        Wish::Scale(scale) => app.set_scale(ctx, scale),
+        Wish::Do(deed) => app.run(ctx, command(deed)),
+    }
+}
+
+fn command(deed: Deed) -> Command {
+    match deed {
+        Deed::Grid => Command::Grid,
+        Deed::Snap => Command::Snap,
+        Deed::Sizes => Command::Sizes,
+        Deed::Areas => Command::Areas,
+        Deed::Squares => Command::Squares,
+        Deed::Clear => Command::Clear,
+        Deed::Undo => Command::Undo,
+        Deed::Redo => Command::Redo,
+        Deed::NewVersion => Command::AddVersion,
+        Deed::FullScreen => Command::FullScreen,
+        Deed::AllDisplays => Command::AllDisplays,
+        Deed::Play => Command::Play,
+        Deed::Save => Command::Save,
+        Deed::Open => Command::Open(None),
+        Deed::New => Command::New,
+        Deed::Export => Command::Panel(crate::panels::Panel::Export),
+        Deed::Tray => Command::Panel(crate::panels::Panel::Tray),
+        Deed::Measure => Command::Tool(ophanim_core::board::Tool::Measure),
+        Deed::Calibrate => Command::Calibrate,
+        Deed::CheckCard => Command::Card,
+        Deed::Remote => Command::Panel(crate::panels::Panel::Remote),
+        Deed::Background => Command::Panel(crate::panels::Panel::Background),
+        Deed::Plan => Command::Plan,
+        Deed::Units => Command::Units,
+        Deed::HandDrawn => Command::NextHand,
+        Deed::SelectAll => Command::SelectAll,
+        Deed::Settings => Command::Panel(crate::panels::Panel::Settings),
+        Deed::Help => Command::Panel(crate::panels::Panel::Keys),
+    }
+}
+
+type Size = Option<(f64, Option<f64>)>;
+
+fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<Rgb>, size: Size) {
+    let at = app.drawing_pointer(ctx);
+    match what {
+        What::Thing(i) => {
+            let Some(thing) = THINGS.get(i) else {
+                return;
+            };
+            // Seen from above, that's how it's drawn.
+            let above = thing.from_above().filter(|_| app.board.plan);
+            let thing = above.unwrap_or(thing);
+            // On a wall they stand on the floor, but for what's to play with: that can fall.
+            let stands = match thing.group {
+                Group::Wall => true,
+                Group::Play => at.y > -STANDS,
+                Group::Plan => false,
+            };
+            let at = if stands && !app.board.plan {
+                pt(at.x, 0.0)
+            } else {
+                at
+            };
+            let style = color.map(|color| ophanim_core::drawing::Style {
+                color,
+                ..app.board.style
+            });
+            let number = tray::any_number();
+            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number);
+            put(app, ctx, stamp, at, count);
+        }
+        What::Own(i) => tray::appear(app, ctx, i, tray::Wanted { at, count, size }),
+    }
+}
+
+/// A thing to play with this near the floor stands on it, millimetres.
+const STANDS: f64 = 500.0;
+
+/// Puts so many of it side by side, about `at`. While the drawing plays, it plays again from
+/// the start with them.
+pub fn put(app: &mut App, ctx: &Context, stamp: ophanim_core::board::Stamp, at: Pt, count: usize) {
+    let wide = stamp.width() * APART;
+    let first = at.x - wide * (count as f64 - 1.0) / 2.0;
+    let places: Vec<Pt> = (0..count)
+        .map(|i| pt(first + wide * i as f64, at.y))
+        .collect();
+    let was = app.playing.take();
+    app.board.insert(stamp, &places);
+    if let Some(was) = was {
+        playing::start(app, ctx, was.walker());
+        if was.has_second() {
+            playing::join(app);
+        }
+    }
+}

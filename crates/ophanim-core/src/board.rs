@@ -4,17 +4,22 @@
 
 use std::sync::Arc;
 
+use crate::catalog::{Size, Thing};
 use crate::dash::Dash;
-use crate::drawing::{Drawing, Object, ObjectId, Order, Rgb, Shape, Style};
+use crate::drawing::{
+    Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits,
+};
 use crate::erase::erase;
-use crate::file::Document;
+use crate::file::{Background, Document, Fit, TILES};
 use crate::geom::{Bounds, Pt, pt, simplify};
+use crate::hand::Hand;
 use crate::history::History;
-use crate::picture::Pictures;
+use crate::picture::{PictureId, Pictures};
 use crate::recognize::recognize;
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
 use crate::symbol::Symbol;
+use crate::units::Unit;
 use crate::view::grid_step;
 
 /// How far from an outline a press still picks it, pixels.
@@ -40,6 +45,11 @@ const SCALED: std::ops::RangeInclusive<f64> = 1.0..=1e6;
 /// The smallest a selection can be scaled to, of its size.
 const MIN_SCALE: f64 = 0.01;
 
+/// How far outside an object its pivot may be, millimetres: a hinge on the frame beside it.
+const PIVOT_OUT: f64 = 100.0;
+/// A new background's: lines must stay readable on it.
+const BRIGHTNESS: f64 = 0.5;
+
 /// How far a press may have moved and still turn into a drag when the other button joins
 /// it, pixels. Past this it's a line being drawn, and a slip on the other button must not
 /// lose it.
@@ -58,11 +68,11 @@ pub enum Button {
 }
 
 /// Where a line or rectangle ends: the size typed, towards the pointer, else at it.
-fn typed_end(tool: Tool, from: Pt, toward: Pt, typed: &str) -> Pt {
-    let end = if tool == Tool::Line {
-        size::line_end(from, toward, typed)
+fn typed_end(tool: Tool, from: Pt, toward: Pt, typed: &str, unit: Unit) -> Pt {
+    let end = if tool.is_line() {
+        size::line_end(from, toward, typed, unit)
     } else {
-        size::rect_end(from, toward, typed)
+        size::rect_end(from, toward, typed, unit)
     };
     end.unwrap_or(toward)
 }
@@ -83,9 +93,173 @@ pub enum Tool {
     Pen,
     Line,
     Rect,
-    /// Stands a person, or one at a desk, on the floor, at its real size.
+    /// Puts a person, standing or sitting, on the floor, at its real size.
     Symbol(Symbol),
     Eraser,
+    /// Asks for a text where it's pressed: see [`Board::take_ask`].
+    Text,
+    /// A line that keeps its size beside it.
+    Measure,
+    /// Drags along something in this picture whose real length is known.
+    Known(ObjectId),
+    /// Places what's in [`Board::stamp`].
+    Stamp,
+}
+
+impl Tool {
+    /// Whether it goes from one point to another, rather than between corners.
+    fn is_line(self) -> bool {
+        matches!(self, Self::Line | Self::Measure | Self::Known(_))
+    }
+}
+
+/// Ready-made objects to place.
+#[derive(Debug, Clone, Default)]
+pub struct Stamp {
+    /// About the point they're placed by, their foot. Without a style they take the pen's.
+    pub objects: Vec<(Shape, Traits, Option<Style>)>,
+    /// The pictures they show.
+    pub pictures: Pictures,
+    /// For things of which no two are the same: which this is.
+    another: Option<Another>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Another {
+    thing: &'static Thing,
+    size: Size,
+    number: u64,
+}
+
+impl Stamp {
+    /// A thing from the catalog, for the pen's color or one of its own. The number tells
+    /// which one it is, of a thing that's always another.
+    pub fn of_thing(thing: &'static Thing, size: Size, style: Option<Style>, number: u64) -> Self {
+        let objects = thing.placed_as(Pt::default(), size, number);
+        let another = Another {
+            thing,
+            size,
+            number,
+        };
+        Self {
+            objects: objects.into_iter().map(|(s, t)| (s, t, style)).collect(),
+            pictures: Pictures::default(),
+            another: thing.varies().then_some(another),
+        }
+    }
+
+    /// The next one to place, once one was.
+    fn change(&mut self) {
+        let Some(Another {
+            thing,
+            size,
+            number,
+        }) = self.another
+        else {
+            return;
+        };
+        let style = self.objects.first().and_then(|o| o.2);
+        *self = Self::of_thing(thing, size, style, number.wrapping_add(1));
+    }
+
+    /// A picture.
+    pub fn of_picture(shape: Shape, pictures: Pictures) -> Self {
+        Self {
+            objects: vec![(shape, Traits::default(), None)],
+            pictures,
+            another: None,
+        }
+    }
+
+    /// The objects of a drawing's first version, standing at the middle of their bottom edge.
+    pub fn of(document: Document) -> Self {
+        let first = document.versions.first();
+        let objects = first.map(Drawing::objects).unwrap_or_default();
+        let all = objects.iter().map(|o| o.shape.bounds());
+        let foot = all.reduce(Bounds::union);
+        let foot = foot.map_or(Pt::default(), |b| pt(b.center().x, b.max.y));
+        Self {
+            objects: objects
+                .iter()
+                .map(|o| {
+                    let f = |p: Pt| p - foot;
+                    (o.shape.map(f), o.traits.map(f), Some(o.style))
+                })
+                .collect(),
+            pictures: document.pictures,
+            another: None,
+        }
+    }
+
+    fn at(&self, at: Pt) -> impl Iterator<Item = (Shape, Traits, Option<Style>)> {
+        let f = move |p: Pt| p + at;
+        let objects = self.objects.iter();
+        objects.map(move |(shape, traits, style)| (shape.map(f), traits.map(f), *style))
+    }
+
+    pub fn width(&self) -> f64 {
+        self.bounds().map_or(0.0, |b| b.width())
+    }
+
+    /// The same this wide, and this high or in proportion, about its foot.
+    pub fn sized(mut self, width: f64, height: Option<f64>) -> Self {
+        self.another = None;
+        let Some(b) = self.bounds() else {
+            return self;
+        };
+        let times = |new: f64, was: f64| (was > 0.0).then(|| new / was);
+        let across = times(width, b.width());
+        let up = height.map_or(across, |h| times(h, b.height()));
+        // An upright or level line has only one side: its length.
+        let Some(k) = across.or(up).or_else(|| times(width, b.height())) else {
+            return self;
+        };
+        let (across, up) = (across.unwrap_or(k), up.unwrap_or(k));
+        let f = |p: Pt| pt(p.x * across, p.y * up);
+        for (shape, traits, _) in &mut self.objects {
+            // One that's turned has sides of its own: those nearest to across and up count.
+            let turn = shape.turn();
+            let (wide, high) = if (45.0..135.0).contains(&turn.rem_euclid(180.0)) {
+                (up, across)
+            } else {
+                (across, up)
+            };
+            let c = shape.frame().center();
+            *shape = if turn == 0.0 {
+                shape.map(f)
+            } else {
+                shape.map(|p| f(c) + pt((p.x - c.x) * wide, (p.y - c.y) * high))
+            };
+            *traits = traits.map(f);
+        }
+        self
+    }
+
+    /// The same this high, in proportion.
+    pub fn tall(self, height: f64) -> Self {
+        let high = self.bounds().map_or(0.0, |b| b.height());
+        let width = self.width() * height / high;
+        if width.is_finite() {
+            self.sized(width, Some(height))
+        } else {
+            self
+        }
+    }
+
+    fn bounds(&self) -> Option<Bounds> {
+        let all = self.objects.iter().map(|(shape, _, _)| shape.bounds());
+        all.reduce(Bounds::union)
+    }
+}
+
+/// Something the board needs typed before it goes on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    /// A text to put here: [`Board::add_text`].
+    Text(Pt),
+    /// The real length of what measures `drawn` millimetres in a picture:
+    /// [`Board::scale_known`].
+    Known { picture: ObjectId, drawn: f64 },
 }
 
 /// A pointer's position and what's held with it.
@@ -110,6 +284,10 @@ impl Pointer {
 #[derive(Debug)]
 enum Drag {
     Place(Symbol, Bounds),
+    /// Where the stamp goes.
+    Stamp(Pt),
+    /// Only waits to be let go.
+    Spot,
     Stroke(Vec<Pt>),
     Shape {
         from: Pt,
@@ -124,6 +302,8 @@ enum Drag {
     Move {
         from: Pt,
         moved: bool,
+        /// A tap with the Select tool, unless it goes somewhere: that plays a video.
+        taps: bool,
         /// How far it was turned while held, degrees clockwise, before it snaps.
         turn: f64,
     },
@@ -141,6 +321,14 @@ enum Drag {
 /// The most versions of a drawing: A to Z.
 pub const MAX_VERSIONS: usize = 26;
 
+/// What's in the file, to tell what isn't.
+#[derive(Debug, PartialEq, Default)]
+struct Saved {
+    versions: Vec<Drawing>,
+    plan: bool,
+    background: Option<Background>,
+}
+
 /// A drawing being worked on, in one or several versions to compare, with its tools,
 /// selection and history.
 #[derive(Debug)]
@@ -151,7 +339,7 @@ pub struct Board {
     /// Every version with its own history; the one shown is out, and its place is empty.
     versions: Vec<(Drawing, History)>,
     shown: usize,
-    saved: Vec<Drawing>,
+    saved: Saved,
     /// Every picture placed since the drawing was opened, for undo to bring back.
     pictures: Pictures,
     selection: Vec<ObjectId>,
@@ -167,6 +355,16 @@ pub struct Board {
     pub squares: bool,
     /// Whether a pen stroke that's nearly a regular shape becomes one.
     pub shapes: bool,
+    /// The unit sizes are written and typed in.
+    pub unit: Unit,
+    /// Whether areas are written in closed shapes.
+    pub areas: bool,
+    /// Seen from above, as on a floor: nothing stands on the bottom edge.
+    pub plan: bool,
+    pub background: Option<Background>,
+    /// What [`Tool::Stamp`] places.
+    pub stamp: Stamp,
+    ask: Option<Ask>,
     drag: Option<(Drag, Drawing)>,
     held: Vec<Button>,
     press: Option<Press>,
@@ -191,7 +389,10 @@ impl Board {
         let mut saved = versions.clone();
         saved[0] = drawing.clone();
         Self {
-            saved,
+            saved: Saved {
+                versions: saved,
+                ..Saved::default()
+            },
             drawing,
             history: History::default(),
             versions: versions
@@ -207,12 +408,19 @@ impl Board {
                 color: Rgb::WHITE,
                 width: 5.0,
                 dash: Dash::Solid,
+                hand: Hand::Clean,
             },
             grid: true,
             snap: true,
             sizes: true,
             squares: false,
             shapes: true,
+            unit: Unit::default(),
+            areas: false,
+            plan: false,
+            background: None,
+            stamp: Stamp::default(),
+            ask: None,
             drag: None,
             held: Vec::new(),
             press: None,
@@ -232,7 +440,7 @@ impl Board {
         }
         if is_unsaved {
             // Nothing is the same as no versions at all.
-            board.saved.clear();
+            board.saved = Saved::default();
         }
         board
     }
@@ -249,8 +457,19 @@ impl Board {
             sizes: self.sizes,
             squares: self.squares,
             shapes: self.shapes,
+            unit: self.unit,
+            areas: self.areas,
+            plan: document.plan,
+            background: document.background,
+            stamp: std::mem::take(&mut self.stamp),
             ..Self::new(document.versions)
         };
+        // One picture's length was asked for, and it's gone.
+        if matches!(self.tool, Tool::Known(_)) {
+            self.tool = Tool::Select;
+        }
+        self.saved.plan = self.plan;
+        self.saved.background = self.background;
     }
 
     pub fn drawing(&self) -> &Drawing {
@@ -267,7 +486,8 @@ impl Board {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.cancel();
-        if tool != self.tool {
+        // Measuring in a picture is done once: there's no going back to it.
+        if tool != self.tool && !matches!(self.tool, Tool::Known(_)) {
             self.last_tool = self.tool;
         }
         self.tool = tool;
@@ -292,13 +512,19 @@ impl Board {
 
     /// Whether anything changed since it was saved or opened.
     pub fn is_unsaved(&self) -> bool {
-        self.versions.len() != self.saved.len()
-            || (0..self.versions.len()).any(|i| *self.version(i) != self.saved[i])
+        self.versions.len() != self.saved.versions.len()
+            || self.plan != self.saved.plan
+            || self.background != self.saved.background
+            || (0..self.versions.len()).any(|i| *self.version(i) != self.saved.versions[i])
     }
 
-    /// Notes that these versions are now in the file. They may have changed again since.
-    pub fn mark_saved(&mut self, versions: Vec<Drawing>) {
-        self.saved = versions;
+    /// Notes that this is now in the file. The board may have changed again since.
+    pub fn mark_saved(&mut self, document: Document) {
+        self.saved = Saved {
+            versions: document.versions,
+            plan: document.plan,
+            background: document.background,
+        };
     }
 
     fn version(&self, i: usize) -> &Drawing {
@@ -311,13 +537,15 @@ impl Board {
 
     /// Every version with the pictures they show, for saving.
     pub fn document(&self) -> Document {
-        let versions: Vec<Drawing> = (0..self.versions.len())
-            .map(|i| self.version(i).clone())
-            .collect();
-        let pictures = self
-            .pictures
-            .only(versions.iter().flat_map(Drawing::pictures));
-        Document { versions, pictures }
+        let versions = (0..self.versions.len()).map(|i| self.version(i).clone());
+        let mut document = Document {
+            versions: versions.collect(),
+            pictures: Pictures::default(),
+            plan: self.plan,
+            background: self.background,
+        };
+        document.pictures = self.pictures.only(document.shown());
+        document
     }
 
     pub fn pictures(&self) -> &Pictures {
@@ -325,11 +553,12 @@ impl Board {
     }
 
     /// Puts a picture in the drawing, in front of the others, and selects it.
-    pub fn add_picture(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool) {
+    pub fn add_picture(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool) -> PictureId {
         self.set_tool(Tool::Select);
         let before = self.drawing.clone();
+        let picture = self.pictures.add(data);
         let shape = Shape::Picture {
-            picture: self.pictures.add(data),
+            picture,
             a: at.min,
             b: at.max,
             turn: 0.0,
@@ -338,6 +567,12 @@ impl Board {
         };
         self.selection = vec![self.drawing.add(self.style, shape)];
         self.keep(before);
+        picture
+    }
+
+    /// Says that a picture stands for the video in this file.
+    pub fn add_video(&mut self, picture: PictureId, path: &str) {
+        self.pictures.add_video(picture, path);
     }
 
     /// Swaps left and right of the selection as a whole, or top and bottom if it's `vertical`.
@@ -347,10 +582,12 @@ impl Board {
             return;
         };
         let before = self.drawing.clone();
-        for id in &self.selection {
+        for id in &self.free_selected() {
             if let Some(o) = before.get(*id) {
                 let flipped = o.shape.flipped(vertical, bounds.center());
                 self.drawing.set_shape(*id, flipped);
+                let traits = o.traits.map(|p| mirrored(p, vertical, bounds.center()));
+                self.drawing.set_traits(*id, traits);
             }
         }
         self.keep(before);
@@ -428,11 +665,11 @@ impl Board {
     /// The object whose size is offered for typing: the one selected, else the last drawn.
     pub fn sized(&self) -> Option<&Object> {
         let object = match self.selection.as_slice() {
-            [] => &**self.drawing.objects().last()?,
+            [] => &**self.drawing.objects().last().filter(|o| !o.traits.locked)?,
             [id] => self.drawing.get(*id)?,
             _ => return None,
         };
-        size::of(&object.shape).map(|_| object)
+        size::of(&object.shape, self.unit).map(|_| object)
     }
 
     /// Gives an object the size typed; nothing happens if it isn't one.
@@ -442,9 +679,10 @@ impl Board {
         let shape = self
             .drawing
             .get(id)
-            .and_then(|o| size::retyped(&o.shape, text));
+            .filter(|o| !o.traits.locked)
+            .and_then(|o| size::retyped(&o.shape, text, self.unit));
         if let Some(shape) = shape {
-            self.drawing.set_shape(id, shape);
+            self.drawing.reshape(id, shape);
             self.keep(before);
         }
     }
@@ -470,7 +708,7 @@ impl Board {
         )) = &mut self.drag
         {
             change(typed);
-            *to = typed_end(self.tool, *from, *toward, typed);
+            *to = typed_end(self.tool, *from, *toward, typed, self.unit);
         }
     }
 
@@ -644,6 +882,7 @@ impl Board {
         let held = Drag::Move {
             from,
             moved: false,
+            taps: false,
             turn: 0.0,
         };
         self.drag = Some((held, self.drawing.clone()));
@@ -655,8 +894,10 @@ impl Board {
         let before = self.drawing.clone();
         let drag = match self.tool {
             Tool::Pen => Drag::Stroke(vec![p.at]),
-            Tool::Line | Tool::Rect => {
-                let from = self.snapped(p, p.at);
+            Tool::Text => Drag::Spot,
+            Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
+            Tool::Line | Tool::Rect | Tool::Measure | Tool::Known(_) => {
+                let from = self.drawn_to(p);
                 Drag::Shape {
                     from,
                     to: from,
@@ -706,6 +947,7 @@ impl Board {
         Drag::Move {
             from: p.at,
             moved: false,
+            taps: !p.add,
             turn: 0.0,
         }
     }
@@ -730,16 +972,20 @@ impl Board {
                 *toward = if p.constrain {
                     constrained(self.tool, *from, p.at)
                 } else {
-                    self.snapped(p, p.at)
+                    self.drawn_to(p)
                 };
-                *to = typed_end(self.tool, *from, *toward, typed);
+                *to = typed_end(self.tool, *from, *toward, typed, self.unit);
             }
             Drag::Place(symbol, at) => *at = self.placed(*symbol, p),
+            Drag::Stamp(at) => *at = self.stamped_at(p),
+            Drag::Spot => {}
             Drag::Erase { last } => {
                 erase(&mut self.drawing, *last, p.at, p.mm(ERASER_PX));
                 *last = p.at;
             }
-            Drag::Move { from, moved, turn } => {
+            Drag::Move {
+                from, moved, turn, ..
+            } => {
                 *moved |= from.dist(p.at) > p.mm(CLICK_PX);
                 let turn = snapped_turn(*turn);
                 if *moved || turn != 0.0 {
@@ -747,6 +993,7 @@ impl Board {
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
                             turned.set_shape(*id, o.shape.turned(turn, *from));
+                            turned.set_traits(*id, o.traits.map(|q| q.turned(turn, *from)));
                         }
                     }
                     let from = if *moved { *from } else { p.at };
@@ -765,7 +1012,8 @@ impl Board {
                     .drawing
                     .objects()
                     .iter()
-                    .filter(|o| !keep.contains(&o.id) && area.contains(&o.shape.bounds()))
+                    .filter(|o| !o.traits.locked && !keep.contains(&o.id))
+                    .filter(|o| area.contains(&o.shape.bounds()))
                     .map(|o| o.id);
                 self.selection = keep.iter().copied().chain(caught).collect();
             }
@@ -795,6 +1043,23 @@ impl Board {
             Drag::Place(symbol, at) => {
                 self.drawing.add(self.style, symbol_in(symbol, at));
             }
+            Drag::Move {
+                moved: false,
+                taps: true,
+                turn: 0.0,
+                ..
+            } => self.tap(p),
+            Drag::Stamp(at) => self.put_stamp(at),
+            Drag::Spot => self.ask = Some(Ask::Text(p.at)),
+            Drag::Shape { from, to, .. }
+                if from.dist(to) > p.mm(CLICK_PX)
+                    && let Tool::Known(picture) = self.tool =>
+            {
+                let drawn = from.dist(to);
+                self.set_tool(Tool::Select);
+                self.selection = vec![picture];
+                self.ask = Some(Ask::Known { picture, drawn });
+            }
             Drag::Shape { from, to, .. } if from.dist(to) > p.mm(CLICK_PX) => {
                 self.drawing.add(self.style, shape_of(self.tool, from, to));
             }
@@ -802,6 +1067,21 @@ impl Board {
         }
         self.leave_selection();
         self.keep(before);
+    }
+
+    /// Has the video at `p` pause, or go on.
+    fn tap(&mut self, p: Pointer) {
+        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+            return;
+        };
+        let video = self.drawing.get(id).and_then(|o| match o.shape {
+            Shape::Picture { picture, .. } => self.pictures.video(picture).map(|_| o.traits),
+            _ => None,
+        });
+        if let Some(mut traits) = video {
+            traits.paused = !traits.paused;
+            self.drawing.set_traits(id, traits);
+        }
     }
 
     /// Drops what the press started, as if it never happened.
@@ -818,17 +1098,29 @@ impl Board {
         if self.tool != Tool::Select {
             self.selection.clear();
         }
+        // A locked one was only held for its menu.
+        self.selection = self.free_selected();
+    }
+
+    /// What's selected and not locked.
+    fn free_selected(&self) -> Vec<ObjectId> {
+        let is_free = |id: &ObjectId| self.drawing.get(*id).is_some_and(|o| !o.traits.locked);
+        self.selection.iter().copied().filter(is_free).collect()
+    }
+
+    pub fn has_free_selected(&self) -> bool {
+        !self.free_selected().is_empty()
     }
 
     pub fn undo(&mut self) {
         self.cancel();
-        self.history.undo(&mut self.drawing);
+        self.history.undo(&mut self.drawing, &mut self.background);
         self.forget_gone();
     }
 
     pub fn redo(&mut self) {
         self.cancel();
-        self.history.redo(&mut self.drawing);
+        self.history.redo(&mut self.drawing, &mut self.background);
         self.forget_gone();
     }
 
@@ -858,7 +1150,7 @@ impl Board {
     pub fn delete_selection(&mut self) {
         self.cancel();
         let before = self.drawing.clone();
-        self.drawing.remove(&self.selection);
+        self.drawing.remove(&self.free_selected());
         self.selection.clear();
         self.keep(before);
     }
@@ -871,18 +1163,19 @@ impl Board {
             .objects()
             .iter()
             .filter(|o| self.selection.contains(&o.id))
-            .map(|o| (o.style, o.shape.map(|p| p + by)))
+            .map(|o| (o.style, o.shape.map(|p| p + by), o.traits.map(|p| p + by)))
             .collect();
         self.selection = copies
             .into_iter()
-            .map(|(style, shape)| self.drawing.add(style, shape))
+            .map(|(style, shape, traits)| self.drawing.add_with(style, shape, traits))
             .collect();
         self.keep(before);
     }
 
     pub fn select_all(&mut self) {
         self.set_tool(Tool::Select);
-        self.selection = self.drawing.objects().iter().map(|o| o.id).collect();
+        let free = self.drawing.objects().iter().filter(|o| !o.traits.locked);
+        self.selection = free.map(|o| o.id).collect();
     }
 
     pub fn deselect(&mut self) {
@@ -923,6 +1216,20 @@ impl Board {
         self.end_restyle();
     }
 
+    /// Whose hand draws the first selected object's line, or else new objects'.
+    pub fn hand(&self) -> Hand {
+        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
+        selected.map_or(self.style, |o| o.style).hand
+    }
+
+    /// Gives new objects, and the selection, the next hand.
+    pub fn next_hand(&mut self) {
+        let hand = self.hand().next();
+        self.end_restyle();
+        self.restyle(|s| s.hand = hand);
+        self.end_restyle();
+    }
+
     /// Ends a run of restyles: the next one is an undo step of its own.
     pub fn end_restyle(&mut self) {
         self.restyling = false;
@@ -948,6 +1255,15 @@ impl Board {
         })
     }
 
+    /// Where a line or rectangle goes. A length in a picture is measured as it's pointed
+    /// at: the grid has nothing to do with it.
+    fn drawn_to(&mut self, p: Pointer) -> Pt {
+        if matches!(self.tool, Tool::Known(_)) {
+            return p.at;
+        }
+        self.snapped(p, p.at)
+    }
+
     fn snapped(&mut self, p: Pointer, at: Pt) -> Pt {
         let Some(how) = self.snapping(p) else {
             return at;
@@ -965,6 +1281,11 @@ impl Board {
     /// Where a symbol goes for a pointer at `p`: around it, but always on the floor, so
     /// only left and right need aiming.
     fn placed(&mut self, symbol: Symbol, p: Pointer) -> Bounds {
+        if self.plan {
+            let b = symbol.standing_at(p.at.x);
+            let up = pt(0.0, p.at.y - b.center().y);
+            return Bounds::of(b.min + up, b.max + up);
+        }
         let bounds = symbol.standing_at(p.at.x);
         let Some(how) = self.snapping(p) else {
             return bounds;
@@ -974,6 +1295,341 @@ impl Board {
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
         symbol.standing_at(p.at.x + by.x)
+    }
+
+    /// Where the stamp goes for a pointer at `p`: its foot there, or on something near.
+    fn stamped_at(&mut self, p: Pointer) -> Pt {
+        self.guides.clear();
+        let Some((how, b)) = self.snapping(p).zip(self.stamp.bounds()) else {
+            return p.at;
+        };
+        let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + pt(x, b.max.y));
+        let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
+        self.guides = guides;
+        p.at + by
+    }
+
+    fn put_stamp(&mut self, at: Pt) {
+        let ids: Vec<_> = self
+            .stamp
+            .at(at)
+            .map(|(shape, traits, style)| {
+                let style = style.unwrap_or(self.style);
+                self.drawing.add_with(style, shape, traits)
+            })
+            .collect();
+        self.pictures.join(&self.stamp.pictures);
+        self.selection = ids;
+        self.stamp.change();
+    }
+
+    /// Puts ready-made objects with their foot at each of these points, as one step, and
+    /// selects the last if the tool keeps a selection.
+    pub fn insert(&mut self, stamp: Stamp, at: &[Pt]) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let held = std::mem::replace(&mut self.stamp, stamp);
+        for at in at {
+            self.put_stamp(*at);
+        }
+        self.stamp = held;
+        self.leave_selection();
+        self.keep(before);
+    }
+
+    /// The ready-made objects being placed, not yet in the drawing.
+    pub fn stamped(&self) -> Vec<(Shape, Style)> {
+        let Some((Drag::Stamp(at), _)) = &self.drag else {
+            return Vec::new();
+        };
+        let objects = self.stamp.at(*at);
+        objects
+            .map(|(shape, _, style)| (shape, style.unwrap_or(self.style)))
+            .collect()
+    }
+
+    /// The selection as a drawing of its own; `None` if nothing is selected.
+    pub fn selection_document(&self) -> Option<Document> {
+        let mut only = self.drawing.clone();
+        let rest: Vec<_> = only.objects().iter().map(|o| o.id).collect();
+        let rest: Vec<_> = rest
+            .into_iter()
+            .filter(|id| !self.selection.contains(id))
+            .collect();
+        only.remove(&rest);
+        if only.objects().is_empty() {
+            return None;
+        }
+        let pictures = self.pictures.only(only.pictures());
+        Some(Document {
+            versions: vec![only],
+            pictures,
+            plan: self.plan,
+            background: None,
+        })
+    }
+
+    /// What must be typed for the last press to go on, once.
+    pub fn take_ask(&mut self) -> Option<Ask> {
+        self.ask.take()
+    }
+
+    /// Puts a text this high with its bottom left at `at`. `ratio` is its width for its
+    /// height, which only whoever has the font knows.
+    pub fn add_text(&mut self, text: &str, at: Pt, height: f64, ratio: f64) {
+        self.cancel();
+        let Some(text) = tidy_text(text) else {
+            return;
+        };
+        let before = self.drawing.clone();
+        let shape = Shape::Text {
+            text,
+            a: at - pt(0.0, height),
+            b: at + pt(height * ratio, 0.0),
+            turn: 0.0,
+        };
+        self.drawing.add(self.style, shape);
+        self.keep(before);
+    }
+
+    /// Changes what a text says; its height and start stay.
+    pub fn set_text(&mut self, id: ObjectId, new: &str, ratio: f64) {
+        self.cancel();
+        let Some(new) = tidy_text(new) else {
+            return;
+        };
+        let before = self.drawing.clone();
+        let Some(Shape::Text { a, b, turn, .. }) = before.get(id).map(|o| &o.shape) else {
+            return;
+        };
+        let frame = Bounds::of(*a, *b);
+        let size = pt(frame.height() * ratio, frame.height());
+        // It starts where it did, also if it's turned.
+        let left = pt(frame.min.x, frame.center().y).turned(*turn, frame.center());
+        let middle = left + pt(size.x / 2.0, 0.0).turned(*turn, Pt::default());
+        let shape = Shape::Text {
+            text: new,
+            a: middle - size * 0.5,
+            b: middle + size * 0.5,
+            turn: *turn,
+        };
+        self.drawing.set_shape(id, shape);
+        self.keep(before);
+    }
+
+    /// Makes a picture as large as it is once what measured `drawn` in it is `real` long. It
+    /// stays where it stands.
+    pub fn scale_known(&mut self, picture: ObjectId, drawn: f64, real: f64) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let Some(shape) = before.get(picture).map(|o| &o.shape) else {
+            return;
+        };
+        let k = real / drawn;
+        let b = shape.bounds();
+        let size = b.width().max(b.height()) * k;
+        if !is_picture(&before, picture) || !k.is_finite() || !SCALED.contains(&size) {
+            return;
+        }
+        let foot = pt(b.center().x, b.max.y);
+        let shape = shape.map(|p| foot + (p - foot) * k);
+        self.drawing.reshape(picture, shape);
+        self.keep(before);
+    }
+
+    /// The one object that's selected; `None` for none or several.
+    pub fn only_selected(&self) -> Option<&Object> {
+        match self.selection.as_slice() {
+            [id] => self.drawing.get(*id),
+            _ => None,
+        }
+    }
+
+    /// Whether every selected object is so; `false` with none.
+    pub fn all_selected(&self, is_so: impl Fn(&Object) -> bool) -> bool {
+        let mut objects = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        !self.selection.is_empty() && objects.all(is_so)
+    }
+
+    /// Changes something about the selected objects, as one step.
+    fn change_traits(&mut self, change: impl Fn(&Object, &mut Traits)) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id) {
+                let mut traits = o.traits;
+                change(o, &mut traits);
+                self.drawing.set_traits(*id, traits);
+            }
+        }
+        self.keep(before);
+    }
+
+    /// Locks the selection to draw over it, or unlocks it if it's locked.
+    pub fn lock_selection(&mut self) {
+        let locked = !self.all_selected(|o| o.traits.locked);
+        self.change_traits(|_, t| t.locked = locked);
+        if locked {
+            self.selection.clear();
+        }
+    }
+
+    /// Shows the selection faintly, or as it is again.
+    pub fn fade_selection(&mut self) {
+        let faded = !self.all_selected(|o| o.traits.faded);
+        self.change_traits(|_, t| t.faded = faded);
+    }
+
+    /// Stops the selected moving pictures, or lets them move again.
+    pub fn pause_selection(&mut self) {
+        let paused = !self.all_selected(|o| o.traits.paused);
+        self.change_traits(|_, t| t.paused = paused);
+    }
+
+    /// Gives the selection the next thing to do while the drawing plays. What turns does so
+    /// about `at`, or its own middle.
+    pub fn next_motion(&mut self, at: Option<Pt>) {
+        let first = self.selection.first().and_then(|id| self.drawing.get(*id));
+        let Some(first) = first else {
+            return;
+        };
+        let is_line = |o: &Object| {
+            matches!(
+                o.shape,
+                Shape::Line { .. } | Shape::Stroke { .. } | Shape::Figure { .. }
+            )
+        };
+        let motion = first.traits.motion.next(Pt::default(), is_line(first));
+        self.change_traits(|o, t| {
+            let b = o.shape.bounds();
+            let inside = at.filter(|p| b.meets(&Bounds::of(*p, *p), PIVOT_OUT));
+            let at = inside.unwrap_or(b.center());
+            t.motion = match motion {
+                Motion::Hinge(_) => Motion::Hinge(at),
+                Motion::Motor(_) => Motion::Motor(at),
+                Motion::Spring | Motion::Rope if !is_line(o) => Motion::Fixed,
+                other => other,
+            };
+        });
+    }
+
+    /// Takes hold of a locked object at `p`, for its menu; `false` if there's none.
+    pub fn select_locked(&mut self, p: Pointer) -> bool {
+        self.cancel();
+        let hit = self.drawing.hit_locked(p.at, p.mm(PICK_PX));
+        if let Some(id) = hit {
+            self.selection = vec![id];
+        }
+        hit.is_some()
+    }
+
+    /// Makes screens of the selected rectangles; gives selected screens the next proportions,
+    /// keeping their diagonal.
+    pub fn screen_selection(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            let shape = match before.get(*id).map(|o| &o.shape) {
+                Some(Shape::Rect { a, b, turn }) => Shape::Screen {
+                    a: *a,
+                    b: *b,
+                    turn: *turn,
+                },
+                Some(Shape::Screen { a, b, turn }) => {
+                    let frame = Bounds::of(*a, *b);
+                    let size = pt(frame.width(), frame.height());
+                    let ratio = size::next_aspect(size);
+                    let high = size.len() / ratio.hypot(1.0);
+                    let half = pt(high * ratio, high) * 0.5;
+                    Shape::Screen {
+                        a: frame.center() - half,
+                        b: frame.center() + half,
+                        turn: *turn,
+                    }
+                }
+                _ => continue,
+            };
+            self.drawing.reshape(*id, shape);
+        }
+        self.keep(before);
+    }
+
+    /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
+    /// rectangle.
+    pub fn join_screen(&mut self, id: ObjectId, joined: u64) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let Some(o) = before.get(id) else {
+            return;
+        };
+        if let Shape::Rect { a, b, turn } = o.shape {
+            self.drawing.reshape(id, Shape::Screen { a, b, turn });
+        } else if !matches!(o.shape, Shape::Screen { .. }) {
+            return;
+        }
+        let traits = Traits {
+            joined: Some(joined),
+            ..o.traits
+        };
+        self.drawing.set_traits(id, traits);
+        self.keep(before);
+    }
+
+    /// Puts the selected picture behind the whole drawing.
+    pub fn use_as_background(&mut self) {
+        self.cancel();
+        let Some(o) = self.only_selected() else {
+            return;
+        };
+        let Shape::Picture {
+            picture, inverted, ..
+        } = o.shape
+        else {
+            return;
+        };
+        let new = Background {
+            picture,
+            inverted,
+            fit: Fit::Cover,
+            brightness: BRIGHTNESS,
+            tile_mm: o.shape.frame().width().clamp(*TILES.start(), *TILES.end()),
+        };
+        let before = self.drawing.clone();
+        let was = self.background.replace(new);
+        self.drawing.remove(&self.selection);
+        self.selection.clear();
+        self.restyling = false;
+        self.history.push_with(before, was, self.background);
+    }
+
+    /// Takes the background away.
+    pub fn remove_background(&mut self) {
+        self.cancel();
+        if let Some(was) = self.background.take() {
+            self.restyling = false;
+            self.history
+                .push_with(self.drawing.clone(), Some(was), None);
+        }
+    }
+
+    /// Takes on what a drawing looked like while it played, as one step.
+    pub fn take_on(&mut self, drawing: Drawing) {
+        self.cancel();
+        let before = std::mem::replace(&mut self.drawing, drawing);
+        self.keep(before);
+        self.forget_gone();
+    }
+
+    /// Removes everything in the version shown, as one step.
+    pub fn clear(&mut self) {
+        self.cancel();
+        let before = std::mem::take(&mut self.drawing);
+        // Ids aren't used again.
+        let ids: Vec<_> = before.objects().iter().map(|o| o.id).collect();
+        self.drawing = before.clone();
+        self.drawing.remove(&ids);
+        self.selection.clear();
+        self.keep(before);
     }
 
     fn move_selection(&mut self, before: &Drawing, from: Pt, p: Pointer) {
@@ -1023,7 +1679,10 @@ impl Board {
         // Stretched one way, what's turned would no longer be its own shape, and pictures are
         // only ever wanted in their proportions.
         let keeps = |id: &ObjectId| {
-            is_picture(before, *id) || before.get(*id).is_some_and(|o| o.shape.turn() != 0.0)
+            before.get(*id).is_some_and(|o| {
+                o.shape.turn() != 0.0
+                    || matches!(o.shape, Shape::Picture { .. } | Shape::Text { .. })
+            })
         };
         if p.constrain || self.selection.iter().any(keeps) {
             let both = if size.x.abs() > size.y.abs() {
@@ -1044,8 +1703,9 @@ impl Board {
     /// Moves every point of the selection from where it was in `before`.
     fn reshape(&mut self, before: &Drawing, f: impl Fn(Pt) -> Pt) {
         for id in &self.selection {
-            if let Some(o) = before.get(*id) {
+            if let Some(o) = before.get(*id).filter(|o| !o.traits.locked) {
                 self.drawing.set_shape(*id, o.shape.map(&f));
+                self.drawing.set_traits(*id, o.traits.map(&f));
             }
         }
     }
@@ -1054,6 +1714,21 @@ impl Board {
 fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
     let shape = drawing.get(id).map(|o| &o.shape);
     matches!(shape, Some(Shape::Picture { .. }))
+}
+
+/// A text without line ends and spaces around it; `None` if nothing's left.
+fn tidy_text(text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text: String = text.chars().take(LONGEST_TEXT).collect();
+    (!text.is_empty()).then_some(text)
+}
+
+fn mirrored(p: Pt, vertical: bool, about: Pt) -> Pt {
+    if vertical {
+        pt(p.x, 2.0 * about.y - p.y)
+    } else {
+        pt(2.0 * about.x - p.x, p.y)
+    }
 }
 
 fn symbol_in(symbol: Symbol, at: Bounds) -> Shape {
@@ -1069,6 +1744,7 @@ fn symbol_in(symbol: Symbol, at: Bounds) -> Shape {
 fn shape_of(tool: Tool, a: Pt, b: Pt) -> Shape {
     match tool {
         Tool::Rect => Shape::Rect { a, b, turn: 0.0 },
+        Tool::Measure | Tool::Known(_) => Shape::Measure { a, b },
         _ => Shape::Line { a, b },
     }
 }
@@ -1081,7 +1757,7 @@ fn snapped_turn(turn: f64) -> f64 {
 
 fn constrained(tool: Tool, from: Pt, to: Pt) -> Pt {
     let d = to - from;
-    if tool == Tool::Line {
+    if tool.is_line() {
         let turn = std::f64::consts::TAU / DIRECTIONS;
         let angle = (d.y.atan2(d.x) / turn).round() * turn;
         from + pt(angle.cos(), angle.sin()) * d.len()
@@ -1359,7 +2035,7 @@ mod tests {
         b.cycle_version(true);
         assert_eq!(b.shown(), (1, 2));
         assert!(!b.drawing().objects().is_empty());
-        b.mark_saved(b.document().versions);
+        b.mark_saved(b.document());
         assert!(!b.is_unsaved());
         b.cycle_version(true);
         assert!(!b.is_unsaved(), "looking at another version isn't a change");
@@ -1389,7 +2065,7 @@ mod tests {
     fn undoing_back_to_the_saved_drawing_leaves_nothing_to_save() {
         let mut b = with_rect();
         assert!(b.is_unsaved());
-        b.mark_saved(b.document().versions);
+        b.mark_saved(b.document());
         b.set_tool(Tool::Pen);
         drag(&mut b, at(0.0, 0.0), at(9.0, 9.0));
         assert!(b.is_unsaved());
@@ -1413,7 +2089,7 @@ mod tests {
         assert_eq!(b.held_turn(), Some(45.0));
         b.button(Button::Drag, false, at(0.0, 1000.0));
         assert_eq!(only(&b).turn(), 45.0);
-        assert_eq!(crate::size::of(only(&b)).unwrap(), "900 × 2100");
+        assert_eq!(crate::size::of(only(&b), Unit::Mm).unwrap(), "900 × 2100");
         // Still under the pointer where it was held.
         assert!(only(&b).distance(pt(0.0, 1000.0)) < 1e-6);
         b.undo();
@@ -1428,7 +2104,7 @@ mod tests {
         let before = only(&b).clone();
         let turned = before.turned(90.0, pt(0.0, 0.0));
         assert_eq!(turned.turn(), 0.0);
-        assert_eq!(crate::size::of(&turned).unwrap(), "2100 × 900");
+        assert_eq!(crate::size::of(&turned, Unit::Mm).unwrap(), "2100 × 900");
         let bounds = turned.bounds();
         assert!(bounds.min.dist(pt(-2100.0, 0.0)) < 1e-6, "{bounds:?}");
         b.button(Button::Drag, true, at(0.0, 1000.0));
@@ -1474,5 +2150,195 @@ mod tests {
         assert_eq!(b.tool(), Tool::Pen);
         b.swap_tool();
         assert_eq!(b.tool(), Tool::Rect);
+    }
+
+    fn rect_board() -> (Board, ObjectId) {
+        let mut b = Board::default();
+        let rect = Shape::Rect {
+            a: pt(0.0, -1000.0),
+            b: pt(1000.0, 0.0),
+            turn: 0.0,
+        };
+        let id = b.drawing.add(b.style, rect);
+        b.set_tool(Tool::Select);
+        b.selection = vec![id];
+        (b, id)
+    }
+
+    #[test]
+    fn a_locked_object_is_drawn_over_and_can_be_unlocked() {
+        let (mut b, id) = rect_board();
+        b.lock_selection();
+        b.select_all();
+        assert!(b.selection().is_empty());
+        b.button(Button::Drag, true, at(0.0, -500.0));
+        assert!(!b.holds_object());
+        b.drop_press();
+        assert!(b.select_locked(at(0.0, -500.0)));
+        assert_eq!(b.selection(), [id]);
+        b.leave_selection();
+        assert!(b.selection().is_empty());
+        assert!(b.select_locked(at(0.0, -500.0)));
+        b.delete_selection();
+        assert!(b.drawing().get(id).is_some());
+        assert!(b.select_locked(at(0.0, -500.0)));
+        let was = b.drawing().get(id).unwrap().shape.clone();
+        b.resize(id, "5 x 5");
+        assert_eq!(b.drawing().get(id).unwrap().shape, was);
+        b.lock_selection();
+        assert!(!b.drawing().get(id).unwrap().traits.locked);
+        b.undo();
+        assert!(b.drawing().get(id).unwrap().traits.locked);
+    }
+
+    #[test]
+    fn a_pivot_goes_where_its_object_goes() {
+        let (mut b, id) = rect_board();
+        b.next_motion(None);
+        b.next_motion(Some(pt(0.0, -900.0)));
+        let pivot = |b: &Board, id| b.drawing().get(id).unwrap().traits.motion;
+        assert_eq!(pivot(&b, id), Motion::Hinge(pt(0.0, -900.0)));
+        b.flip_selection(false);
+        assert_eq!(pivot(&b, id), Motion::Hinge(pt(1000.0, -900.0)));
+        b.duplicate_selection(pt(10.0, 0.0));
+        let copy = b.selection()[0];
+        assert_eq!(pivot(&b, copy), Motion::Hinge(pt(1010.0, -900.0)));
+    }
+
+    #[test]
+    fn a_pivot_stays_at_its_place_when_a_size_is_typed() {
+        let (mut b, id) = rect_board();
+        b.next_motion(None);
+        b.next_motion(Some(pt(500.0, -500.0)));
+        b.resize(id, "2000 x 1000");
+        let pivot = b.drawing().get(id).unwrap().traits.motion;
+        assert_eq!(pivot, Motion::Hinge(pt(1000.0, -500.0)));
+    }
+
+    #[test]
+    fn a_known_length_makes_a_picture_true_where_it_stands() {
+        let mut b = Board::default();
+        let around = Bounds::of(pt(0.0, -500.0), pt(500.0, 0.0));
+        b.add_picture(b"p".as_slice().into(), around, false);
+        let id = b.selection()[0];
+        b.set_tool(Tool::Known(id));
+        b.snap = false;
+        b.button(Button::Draw, true, at(100.0, -400.0));
+        b.button(Button::Draw, false, at(100.0, -200.0));
+        let Some(Ask::Known { picture, drawn }) = b.take_ask() else {
+            panic!()
+        };
+        assert_eq!((picture, b.tool()), (id, Tool::Select));
+        b.swap_tool();
+        assert!(!matches!(b.tool(), Tool::Known(_)));
+        assert!((drawn - 200.0).abs() < 1e-9);
+        b.scale_known(picture, drawn, 800.0);
+        let now = b.drawing().get(id).unwrap().shape.frame();
+        assert_eq!(now, Bounds::of(pt(-750.0, -2000.0), pt(1250.0, 0.0)));
+        b.use_as_background();
+        assert!(b.drawing().objects().is_empty() && b.is_unsaved());
+        assert_eq!(b.document().pictures.iter().count(), 1);
+        let first = b.background;
+        let around = Bounds::of(pt(0.0, -500.0), pt(500.0, 0.0));
+        b.add_picture(b"q".as_slice().into(), around, false);
+        b.use_as_background();
+        assert_ne!(b.background, first);
+        b.undo();
+        assert_eq!((b.background, b.drawing().objects().len()), (first, 1));
+        b.redo();
+        assert_ne!(b.background, first);
+        b.remove_background();
+        b.undo();
+        assert!(b.background.is_some());
+        // Another version's stays when this one's is undone.
+        b.add_version();
+        b.add_picture(b"r".as_slice().into(), around, false);
+        b.use_as_background();
+        let theirs = b.background;
+        b.cycle_version(false);
+        b.undo();
+        assert_eq!(b.background, theirs);
+    }
+
+    #[test]
+    fn what_is_stamped_takes_the_pens_color_and_saves_back() {
+        let (mut b, _) = rect_board();
+        let document = b.selection_document().unwrap();
+        let mut stamp = Stamp::of(document);
+        assert_eq!(stamp.objects[0].0.frame().max, pt(500.0, 0.0));
+        stamp.objects[0].2 = None;
+        b.set_tool(Tool::Stamp);
+        b.stamp = stamp;
+        b.style.color = Rgb([1, 2, 3]);
+        b.button(Button::Draw, true, at(5000.0, -3.0));
+        assert_eq!(b.stamped().len(), 1);
+        b.button(Button::Draw, false, at(5000.0, -3.0));
+        let placed = b.drawing().objects().last().unwrap();
+        assert_eq!(placed.style.color, Rgb([1, 2, 3]));
+        assert_eq!(placed.shape.frame().max.x, 5500.0);
+        b.undo();
+        assert_eq!(b.drawing().objects().len(), 1);
+    }
+
+    #[test]
+    fn a_turned_one_is_stamped_as_large_as_asked() {
+        let rect = Shape::Picture {
+            picture: crate::picture::PictureId::of(b""),
+            a: pt(-50.0, -150.0),
+            b: pt(50.0, 50.0),
+            turn: 90.0,
+            mirrored: false,
+            inverted: false,
+        };
+        let stamp = Stamp {
+            objects: vec![(rect, Traits::default(), None)],
+            ..Stamp::default()
+        };
+        let b = stamp.sized(400.0, Some(100.0)).bounds().unwrap();
+        assert!((b.width() - 400.0).abs() < 1e-6 && (b.height() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_upright_line_is_stamped_as_long_as_asked() {
+        let line = Shape::Line {
+            a: pt(0.0, -500.0),
+            b: pt(0.0, 0.0),
+        };
+        let stamp = Stamp {
+            objects: vec![(line, Traits::default(), None)],
+            ..Stamp::default()
+        };
+        let long = |s: Stamp| s.bounds().unwrap().height();
+        assert_eq!(long(stamp.clone().sized(2400.0, None)), 2400.0);
+        assert_eq!(long(stamp.clone().sized(100.0, Some(900.0))), 900.0);
+        assert_eq!(long(stamp.tall(700.0)), 700.0);
+    }
+
+    #[test]
+    fn a_text_keeps_its_start_and_height_when_it_changes() {
+        let mut b = Board::default();
+        b.set_tool(Tool::Text);
+        b.button(Button::Draw, true, at(10.0, 20.0));
+        b.button(Button::Draw, false, at(10.0, 20.0));
+        assert_eq!(b.take_ask(), Some(Ask::Text(pt(10.0, 20.0))));
+        b.add_text("  \n ", pt(0.0, 0.0), 100.0, 3.0);
+        assert!(b.drawing().objects().is_empty());
+        b.add_text("two\nlines", pt(0.0, 0.0), 100.0, 3.0);
+        let id = b.drawing().objects()[0].id;
+        b.set_text(id, "longer", 5.0);
+        let frame = b.drawing().get(id).unwrap().shape.frame();
+        assert_eq!(frame, Bounds::of(pt(0.0, -100.0), pt(500.0, 0.0)));
+    }
+
+    #[test]
+    fn a_rectangle_becomes_a_screen_and_changes_its_proportions() {
+        let (mut b, id) = rect_board();
+        b.screen_selection();
+        let size = |b: &Board| b.drawing().get(id).unwrap().shape.frame();
+        let diagonal = |f: Bounds| f.min.dist(f.max);
+        let before = diagonal(size(&b));
+        b.screen_selection();
+        assert!((size(&b).width() / size(&b).height() - 16.0 / 9.0).abs() < 1e-9);
+        assert!((diagonal(size(&b)) - before).abs() < 1e-6);
     }
 }

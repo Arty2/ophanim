@@ -2,12 +2,15 @@
 
 use crate::geom::{Pt, pt};
 
-/// Millimetres one pixel stands for until the size calibration exists: about what an 11 m
-/// wide projection of 3782 pixels gives.
+/// Millimetres one pixel stands for until the display is calibrated: about what an 11 m wide
+/// projection of 3782 pixels gives.
 pub const UNCALIBRATED_MM_PER_PX: f64 = 3.0;
 
 /// The least and most the view can zoom.
-const ZOOM: std::ops::RangeInclusive<f64> = 0.02..=50.0;
+const ZOOM: std::ops::RangeInclusive<f64> = 0.002..=50.0;
+
+/// The scales a key away: one to so much.
+pub const SCALES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
 
 /// The view: positions on screen are display pixels from the canvas's bottom-left corner,
 /// y down, so what's on the canvas has a negative y.
@@ -19,24 +22,44 @@ pub struct View {
     pub origin: Pt,
     /// 1 shows the calibrated size.
     zoom: f64,
+    /// Millimetres of the real world in a pixel.
+    mm_per_px: f64,
+    /// Quarter turns clockwise: a plan on the floor is seen from all sides.
+    quarters: u8,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self {
-            origin: Pt::default(),
-            zoom: 1.0,
-        }
+        Self::new(UNCALIBRATED_MM_PER_PX)
     }
 }
 
 impl View {
+    /// At real size, for a display with pixels this large.
+    pub fn new(mm_per_px: f64) -> Self {
+        Self {
+            origin: Pt::default(),
+            zoom: 1.0,
+            mm_per_px,
+            quarters: 0,
+        }
+    }
+
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
 
+    pub fn quarters(&self) -> u8 {
+        self.quarters
+    }
+
+    /// Takes on another size of pixel, as after calibrating; the scale stays.
+    pub fn set_mm_per_px(&mut self, mm_per_px: f64) {
+        self.mm_per_px = mm_per_px;
+    }
+
     pub fn px_per_mm(&self) -> f64 {
-        self.zoom / UNCALIBRATED_MM_PER_PX
+        self.zoom / self.mm_per_px
     }
 
     /// A length on screen, in the drawing.
@@ -45,24 +68,81 @@ impl View {
     }
 
     pub fn to_world(&self, screen: Pt) -> Pt {
-        self.origin + screen * (1.0 / self.px_per_mm())
+        self.origin + quarter_turned(screen, 4 - self.quarters) * (1.0 / self.px_per_mm())
     }
 
     pub fn to_screen(&self, world: Pt) -> Pt {
-        (world - self.origin) * self.px_per_mm()
+        quarter_turned(world - self.origin, self.quarters) * self.px_per_mm()
     }
 
     /// Moves the picture by so many pixels.
     pub fn pan(&mut self, px: Pt) {
-        self.origin = self.origin - px * (1.0 / self.px_per_mm());
+        let by = quarter_turned(px, 4 - self.quarters);
+        self.origin = self.origin - by * (1.0 / self.px_per_mm());
     }
 
     /// Zooms by `factor`, keeping what's at `screen` where it is.
     pub fn zoom_at(&mut self, screen: Pt, factor: f64) {
+        self.set_zoom_at(screen, self.zoom * factor);
+    }
+
+    /// Shows the drawing at one to `scale`, keeping what's at `screen` where it is.
+    pub fn set_scale_at(&mut self, screen: Pt, scale: f64) {
+        self.set_zoom_at(screen, 1.0 / scale);
+    }
+
+    fn set_zoom_at(&mut self, screen: Pt, zoom: f64) {
         let fixed = self.to_world(screen);
-        self.zoom = (self.zoom * factor).clamp(*ZOOM.start(), *ZOOM.end());
+        self.zoom = zoom.clamp(*ZOOM.start(), *ZOOM.end());
         self.origin = self.origin + (fixed - self.to_world(screen));
     }
+
+    /// The way in the drawing that looks like `way` on the screen, without its scale.
+    pub fn way(&self, way: Pt) -> Pt {
+        quarter_turned(way, 4 - self.quarters)
+    }
+
+    /// Turns the picture a quarter clockwise about `screen`.
+    pub fn turn_at(&mut self, screen: Pt) {
+        let fixed = self.to_world(screen);
+        self.quarters = (self.quarters + 1) % 4;
+        self.origin = self.origin + (fixed - self.to_world(screen));
+    }
+
+    /// The scale as written: `1:10`, or `2:1` when it's larger than real.
+    pub fn scale_text(&self) -> String {
+        let trimmed = |n: f64| {
+            let text = format!("{n:.1}");
+            text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+        };
+        if self.zoom > 1.0 {
+            format!("{}:1", trimmed(self.zoom))
+        } else {
+            format!("1:{}", trimmed(1.0 / self.zoom))
+        }
+    }
+}
+
+/// `p` turned by quarters clockwise about the origin, without rounding.
+fn quarter_turned(p: Pt, quarters: u8) -> Pt {
+    match quarters % 4 {
+        0 => p,
+        1 => pt(-p.y, p.x),
+        2 => pt(-p.x, -p.y),
+        _ => pt(p.y, -p.x),
+    }
+}
+
+/// A scale as typed: `1:25`, `1/25`, `25` or `2:1`.
+pub fn parse_scale(text: &str) -> Option<f64> {
+    let number = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok();
+    let scale = match text.split_once([':', '/']) {
+        Some((a, b)) => number(b)? / number(a)?,
+        None => number(text)?,
+    };
+    (1.0 / *ZOOM.end()..=1.0 / *ZOOM.start())
+        .contains(&scale)
+        .then_some(scale)
 }
 
 /// The grid's spacing: 1, 2 or 5 times a power of ten millimetres, the smallest at least
@@ -90,9 +170,14 @@ mod tests {
     proptest! {
         #[test]
         fn zooming_keeps_the_point_under_the_pointer(
-            x in 0.0..4000.0f64, y in 0.0..2000.0f64, factor in 0.1..10.0f64,
+            x in 0.0..4000.0f64, y in 0.0..2000.0f64, factor in 0.1..10.0f64, turns in 0..4,
         ) {
-            let mut v = View { origin: pt(-300.0, 120.0), ..View::default() };
+            let mut v = View { origin: pt(-300.0, 120.0), ..View::new(2.9) };
+            for _ in 0..turns {
+                let before = v.to_world(pt(x, y));
+                v.turn_at(pt(x, y));
+                prop_assert!(v.to_world(pt(x, y)).dist(before) < 1e-6);
+            }
             let before = v.to_world(pt(x, y));
             v.zoom_at(pt(x, y), factor);
             prop_assert!(v.to_world(pt(x, y)).dist(before) < 1e-6);
@@ -104,5 +189,27 @@ mod tests {
             let px = grid_step(px_per_mm, 24.0) * px_per_mm;
             prop_assert!((24.0 - 1e-6..=60.0 + 1e-6).contains(&px), "{px}");
         }
+    }
+
+    #[test]
+    fn scales_are_typed_and_written() {
+        for (text, scale) in [("1:25", 25.0), ("1/2", 2.0), ("10", 10.0), ("2:1", 0.5)] {
+            assert_eq!(parse_scale(text), Some(scale), "{text}");
+        }
+        for text in ["", "0", "1:0", "0:1", "-5", "NaN", "1:99999", "a:b"] {
+            assert_eq!(parse_scale(text), None, "{text}");
+        }
+        let mut v = View::default();
+        v.set_scale_at(pt(0.0, 0.0), 25.0);
+        assert_eq!(v.scale_text(), "1:25");
+        v.set_scale_at(pt(0.0, 0.0), 0.5);
+        assert_eq!(v.scale_text(), "2:1");
+    }
+
+    #[test]
+    fn a_quarter_turn_puts_what_was_up_to_the_right() {
+        let mut v = View::new(1.0);
+        v.turn_at(pt(0.0, 0.0));
+        assert_eq!(v.to_screen(pt(0.0, -10.0)), pt(10.0, 0.0));
     }
 }

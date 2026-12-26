@@ -2,39 +2,54 @@
 
 ## Now
 
-M0a and M1 of the [plan](../PLAN.md): a mouse-only drawing app.
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.2.0). **None of it has
+run on Windows, with a real Wii Remote or with a projector.**
 
-**Works:** left button draws, right erases, middle or both drag; pen, whose strokes become lines, circles, squares and so on when nearly those (can be switched off), line (key only), rectangle; a person (1.83 m, 2.26 m to the raised hand) and one writing at a desk (1.35 × 0.875 m), both standing on the floor; eraser (parts of strokes and lines, other shapes whole); select, move,
-scale by a corner, duplicate, delete; colors, line width and line style (solid, dashed, dotted, dot dash), also for the selection; undo and redo; dot grid;
-snapping to points, in line with other objects, and to the grid; zoom and pan; full screen; new, open, save, save as,
-drop a file; the canvas kept over a restart (`core/session.rs`, `app/keeper.rs`); a puck that's dragged anywhere and opens into a dial of tools and colors
-(white, the last two other colors, a picker), at the pointer when the middle button is held still; held on an object, a menu (to front, forward, backward, to back, duplicate, delete); versions A, B, C…;
-sizes beside lines and rectangles, typed over there, in the dial or while drawing; numbered squares. The bottom of the window is the floor.
-Pictures dropped or given on the command line (`app/pictures.rs`): read, checked and drawn by a helper process with limited memory and time (`app/helper.rs`); SVGs again at each size. Objects turn in
-steps of 15° (wheel while held), flip, and scale by a step. No title bar (`app/chrome.rs`): logo, version, Debug and updates at the top left, the drawing's name in the middle, the window's
-buttons at the top right, edges resize. Updater (`core/update/`, `app/updater.rs`), crash reports (`core/crash.rs`, `app/data.rs`) and Debug
-(`app/debug.rs`), all from Seraphim.
-
-**Not real yet:** sizes. Until the size calibration (M2), a pixel counts as 3 mm (`core/view.rs`).
+| Part | Where |
+|---|---|
+| Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
+| Size calibration: corners, tape, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
+| Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
+| Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
+| Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs`, `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs` |
+| The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
+| Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
+| Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
+| Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
+| Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
+| Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
+| Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
+| Videos: decoding (Media Foundation), the helper that streams frames, showing them | `win/video.rs`, `app/video.rs` |
+| SVG export | `core/export.rs`, `app/exporting.rs` |
+| Settings, the canvas kept over a restart | `core/settings.rs`, `app/keeper.rs` |
+| Updater, crash reports, Debug, all from Seraphim | `core/update/`, `core/crash.rs`, `app/updater.rs`, `app/data.rs`, `app/debug.rs` |
 
 ## Verification
 
-- Core: unit and property tests.
-- The app was run on Linux with software drawing and a scripted mouse and keys, in a window and at 3782 × 1200: drawing, erasing,
-  snapping, moving, undo, saving to and reopening a file, the puck, typed sizes, versions; turning, scaling, pictures of each kind and ones that are refused,
-  restarting after closing and after being killed, Debug.
-- CI: the checks have passed on GitHub, on Linux and Windows. **No build or release has been made yet.**
-- Windows: lints pass for the Windows target. **Not run on Windows yet.** The file dialogs haven't been tried anywhere:
-  the Linux container has none. Nor have dropping files, resizing by the edges, the lists of displays and devices,
-  crash records, or a real update: those need Windows, and the last two releases.
+- Core: unit and property tests, among them the remote's messages, calibration, playing and words.
+- The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
+  recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players.
+- Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
+- Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
+  Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
+- Windows: lints pass for the Windows target.
+- **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
+  edges, several displays, crash records, a real update.
 
-## Remaining
+## To check with hardware (M0b)
 
-- M0b, the Wii Remote test tool: needs the remote, the sensor bar and a Windows 11 PC with Bluetooth.
-- The tool, recent colors, width and the puck's place aren't remembered yet.
-- The remote's gestures (B with the arrows, turning by hand) are there as board functions and keys, waiting for the remote.
-- Pictures: scaling by a known length, lock and fade (M4). Moving GIFs and video are a proposal.
+1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
+2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
+3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
+4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm?
+5. Say `three red balls` in the Command Palette: is it written? Is English speech on the PC?
+6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
+
+## Left out
+
+Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, and what the plan has under *After the MVP*.
 
 ## Next action
 
-M2: size calibration, scales and measurements. Or M0b, if there's hardware to try it on.
+M0b's checks above, on a Windows 11 PC.

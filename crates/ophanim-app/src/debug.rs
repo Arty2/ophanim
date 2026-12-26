@@ -7,15 +7,15 @@ use std::fmt::Write as _;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use egui::{Area, Context, FontId, Frame, Id, ScrollArea};
+use egui::{Context, FontId, ScrollArea};
 use ophanim_core::devices::{self, Device, Display};
 
 use crate::app::{App, Command};
-use crate::{chrome, errors, theme};
+use crate::dialog::{self, Buttons};
+use crate::{errors, theme};
 
 /// How often what's connected is read again while the panel is open.
 const EVERY: Duration = Duration::from_secs(2);
-const WIDTH: f32 = 620.0;
 const TEXT: f32 = 12.0;
 
 struct Connected {
@@ -73,56 +73,41 @@ pub fn show(app: &mut App, ctx: &Context) {
     if app.debug.poll(ctx) || app.debug.text.is_empty() {
         app.debug.text = report(app, ctx);
     }
-    let window = ctx.content_rect();
-    let top = chrome::MARGIN + chrome::ROW + 8.0;
     let mut asked = Vec::new();
-    Area::new(Id::unique("debug"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(window.min + egui::vec2(chrome::MARGIN, top))
-        .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(WIDTH.min(window.width() - 4.0 * chrome::MARGIN));
-                ui.horizontal_wrapped(|ui| {
-                    let mut button = |ui: &mut egui::Ui, id, command| {
-                        if ui.button(app.i18n.t(id)).clicked() {
-                            asked.push(command);
-                        }
-                    };
-                    if ui.button(app.i18n.t("copy")).clicked() {
-                        ctx.copy_text(app.debug.text.clone());
-                    }
-                    if app.updates.is_release() {
-                        button(ui, "check-for-updates", Command::CheckUpdates);
-                    }
-                    button(ui, "releases", Command::ReleasePage);
-                    if let Some(was) = &app.updates.previous {
-                        let args = [("version", was.clone().into())];
-                        if ui.button(app.i18n.t_args("go-back", &args)).clicked() {
-                            asked.push(Command::GoBack);
-                        }
-                    }
-                    if ui.button(app.i18n.t("close")).clicked() {
-                        asked.push(Command::Debug);
-                    }
-                });
-                if app.updates.is_release() {
-                    let mut on = app.settings.check_updates;
-                    if ui.checkbox(&mut on, app.i18n.t("check-at-start")).changed() {
-                        asked.push(Command::CheckAtStart(on));
+    let high = ctx.content_rect().height() * 0.5;
+    let t = |id| app.i18n.t(id);
+    let copy = dialog::show(ctx, "debug", &t("debug"), dialog::LARGE, |ui| {
+        if app.updates.is_release() {
+            ui.horizontal(|ui| {
+                if ui.button(t("check-for-updates")).clicked() {
+                    asked.push(Command::CheckUpdates);
+                }
+                if let Some(was) = &app.updates.previous {
+                    let args = [("version", was.clone().into())];
+                    if ui.button(app.i18n.t_args("go-back", &args)).clicked() {
+                        asked.push(Command::GoBack);
                     }
                 }
-                ui.separator();
-                ScrollArea::vertical()
-                    .max_height((window.height() - top - 140.0).max(80.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        let text = egui::RichText::new(&app.debug.text)
-                            .font(FontId::monospace(TEXT))
-                            .color(theme::TEXT2);
-                        ui.add(egui::Label::new(text).selectable(true).wrap());
-                    });
             });
-        });
+        }
+        ScrollArea::vertical()
+            .max_height(high)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let text = egui::RichText::new(&app.debug.text)
+                    .font(FontId::monospace(TEXT))
+                    .color(theme::TEXT2);
+                ui.add(egui::Label::new(text).selectable(true).wrap());
+            });
+        Buttons::new()
+            .then(t("copy"), None)
+            .then(t("close"), Some(Command::Debug))
+    });
+    match copy {
+        Some(None) => ctx.copy_text(app.debug.text.clone()),
+        Some(Some(command)) => asked.push(command),
+        None => {}
+    }
     for command in asked {
         app.run(ctx, command);
     }
@@ -204,7 +189,24 @@ fn write_report(s: &mut String, app: &App, ctx: &Context) -> std::fmt::Result {
         size.x,
         size.y,
         ppp * 100.0,
-        crate::app::is_full_screen(ctx)
+        crate::screen::is_full_screen(ctx)
+    )?;
+
+    let [w, h] = app.screen.canvas();
+    let mm = app.screen.mm_per_px();
+    writeln!(
+        s,
+        "Canvas: {w} × {h} pixels of {mm:.3} mm, calibrated: {}, squared up: {}",
+        app.screen.is_calibrated(),
+        app.screen.warp().is_some_and(|w| !w.is_straight())
+    )?;
+    writeln!(
+        s,
+        "Wii Remote: {:?}, Nunchuk: {}, sees the sensor bar: {}, aimed: {}",
+        app.remote.state,
+        app.remote.input.nunchuk.is_some(),
+        app.remote.seen.is_some(),
+        app.settings.aim(app.screen.key()).is_some()
     )?;
 
     writeln!(s, "\n[Mice, keyboards, gamepads and remotes]")?;

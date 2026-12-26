@@ -1,33 +1,60 @@
-//! The sizes written beside lines and shapes, and typing them: whole millimetres, as on a
-//! construction drawing, so `2400` is 2.4 m.
+//! The sizes written beside lines and shapes, and typing them.
 
 use crate::drawing::Shape;
 use crate::geom::{Pt, pt};
+use crate::units::{Unit, inches};
 
-/// The longest length that can be typed, millimetres: 100 m.
-const LONGEST: f64 = 100_000.0;
-
-/// A length as written: `2400`.
-pub fn text(mm: f64) -> String {
-    format!("{mm:.0}")
-}
+/// Proportions screens are sold in, and how near counts.
+const ASPECTS: [(f64, f64); 5] = [
+    (16.0, 9.0),
+    (16.0, 10.0),
+    (21.0, 9.0),
+    (4.0, 3.0),
+    (9.0, 16.0),
+];
+const ALIKE: f64 = 0.01;
 
 /// Width and height as written: `900 × 2100`.
-pub fn text_of(size: Pt) -> String {
-    format!("{} × {}", text(size.x), text(size.y))
+pub fn text_of(size: Pt, unit: Unit) -> String {
+    format!("{} × {}", unit.text(size.x), unit.text(size.y))
+}
+
+/// The proportions of a screen after the ones it has.
+pub fn next_aspect(size: Pt) -> f64 {
+    let now = aspect(size).map_or(0, |i| i + 1);
+    let (w, h) = ASPECTS[now % ASPECTS.len()];
+    w / h
+}
+
+fn aspect(size: Pt) -> Option<usize> {
+    let ratio = size.x / size.y.max(1e-9);
+    ASPECTS
+        .iter()
+        .position(|(w, h)| (ratio / (w / h) - 1.0).abs() < ALIKE)
 }
 
 /// A shape's size as written; `None` if it has none worth giving, as a pen stroke.
-pub fn of(shape: &Shape) -> Option<String> {
+pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
     match shape {
         Shape::Stroke { .. } => None,
-        Shape::Line { a, b } => Some(text(a.dist(*b))),
+        Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
+        // A text's height is what matters.
+        Shape::Text { .. } => Some(unit.text(shape.frame().height())),
+        Shape::Screen { .. } => {
+            let b = shape.frame();
+            let size = pt(b.width(), b.height());
+            let diagonal = inches(size.len());
+            Some(match aspect(size).map(|i| ASPECTS[i]) {
+                Some((w, h)) => format!("{diagonal} · {w}:{h}"),
+                None => diagonal,
+            })
+        }
         Shape::Ellipse { .. } if is_circle(shape) => {
-            Some(format!("Ø {}", text(shape.frame().width())))
+            Some(format!("Ø {}", unit.text(shape.frame().width())))
         }
         _ => {
             let b = shape.frame();
-            Some(text_of(pt(b.width(), b.height())))
+            Some(text_of(pt(b.width(), b.height()), unit))
         }
     }
 }
@@ -43,21 +70,9 @@ pub fn angle(a: Pt, b: Pt) -> f64 {
     if degrees >= 359.5 { 0.0 } else { degrees }
 }
 
-/// A length: millimetres, or with a unit of its own (`2.4m`, `240 cm`), with a point or a
-/// comma. `None` if it isn't one, or is nothing or too long.
-pub fn parse(text: &str) -> Option<f64> {
-    let text = text.trim().to_lowercase().replace(',', ".");
-    let (number, unit) = [("mm", 1.0), ("cm", 10.0), ("m", 1000.0)]
-        .into_iter()
-        .find_map(|(u, mm)| Some((text.strip_suffix(u)?, mm)))
-        .unwrap_or((&text, 1.0));
-    let mm = number.trim().parse::<f64>().ok()? * unit;
-    (mm > 0.0 && mm <= LONGEST).then_some(mm)
-}
-
 /// Where a line from `a` towards `b` ends once `text` is typed: a length, and an angle
 /// after `@` if wanted (`2400 @ 45`).
-pub fn line_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
+pub fn line_end(a: Pt, b: Pt, text: &str, unit: Unit) -> Option<Pt> {
     let (length, turn) = match text.split_once('@') {
         None => (text, angle_exact(a, b)),
         Some((length, turn)) => {
@@ -68,7 +83,7 @@ pub fn line_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
     let length = if length.trim().is_empty() {
         a.dist(b)
     } else {
-        parse(length)?
+        unit.parse(length)?
     };
     (turn.is_finite()).then(|| a + pt(turn.cos(), -turn.sin()) * length)
 }
@@ -79,13 +94,13 @@ fn angle_exact(a: Pt, b: Pt) -> f64 {
 
 /// The corner opposite `a`, on `b`'s side of it, once `text` is typed: `900 x 2100`, or
 /// only the width.
-pub fn rect_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
+pub fn rect_end(a: Pt, b: Pt, text: &str, unit: Unit) -> Option<Pt> {
     let size = b - a;
     let mut sides = text.split(['x', 'X', '×', '*']);
-    let w = parse(sides.next()?)?;
+    let w = unit.parse(sides.next()?)?;
     let h = match sides.next() {
         // `900 x`, on the way to `900 x 2100`.
-        Some(h) if !h.trim().is_empty() => parse(h)?,
+        Some(h) if !h.trim().is_empty() => unit.parse(h)?,
         _ => size.y.abs(),
     };
     if sides.next().is_some() {
@@ -99,8 +114,8 @@ pub fn rect_end(a: Pt, b: Pt, text: &str) -> Option<Pt> {
 /// A line keeps its first point and direction, a person or picture where it stands, and the
 /// others their bottom-left corner. One number is a circle's diameter, a person's or
 /// picture's height (the proportions stay) and a rectangle's width. What's turned stays about its middle.
-pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
-    let new = resized(shape, text)?;
+pub fn retyped(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
+    let new = resized(shape, text, unit)?;
     if shape.turn() == 0.0 {
         return Some(new);
     }
@@ -108,30 +123,34 @@ pub fn retyped(shape: &Shape, text: &str) -> Option<Shape> {
     Some(new.map(|p| p + by))
 }
 
-fn resized(shape: &Shape, text: &str) -> Option<Shape> {
+fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
     let b = shape.frame();
     let turn = shape.turn();
     match shape {
         Shape::Stroke { .. } => None,
         Shape::Line { a, b } => Some(Shape::Line {
             a: *a,
-            b: line_end(*a, *b, text)?,
+            b: line_end(*a, *b, text, unit)?,
+        }),
+        Shape::Measure { a, b } => Some(Shape::Measure {
+            a: *a,
+            b: line_end(*a, *b, text, unit)?,
         }),
         Shape::Rect { .. } => {
             let from = pt(b.min.x, b.max.y);
-            let to = rect_end(from, pt(b.max.x, b.min.y), text)?;
+            let to = rect_end(from, pt(b.max.x, b.min.y), text, unit)?;
             Some(Shape::Rect {
                 a: from,
                 b: to,
                 turn,
             })
         }
-        Shape::Ellipse { .. } | Shape::Polygon { .. } => {
+        Shape::Ellipse { .. } | Shape::Polygon { .. } | Shape::Figure { .. } => {
             let text = text.trim().trim_start_matches(['Ø', 'ø']);
             let from = pt(b.min.x, b.max.y);
-            let to = match parse(text) {
+            let to = match unit.parse(text) {
                 Some(d) if is_circle(shape) => from + pt(d, -d),
-                _ => rect_end(from, pt(b.max.x, b.min.y), text)?,
+                _ => rect_end(from, pt(b.max.x, b.min.y), text, unit)?,
             };
             let across = (to.x - from.x) / b.width().max(1e-9);
             let up = (from.y - to.y) / b.height().max(1e-9);
@@ -142,12 +161,27 @@ fn resized(shape: &Shape, text: &str) -> Option<Shape> {
                 )
             }))
         }
-        Shape::Symbol { .. } | Shape::Picture { .. } => {
-            let size = match parse(text) {
+        // `55"`, with what's written after it left out.
+        Shape::Screen { .. } => {
+            let diagonal = text.split('·').next()?.trim();
+            let diagonal = diagonal.trim_end_matches(['"', '″']).replace(',', ".");
+            let mm = Unit::Mm.parse(&format!("{diagonal}\""))?;
+            let k = mm / pt(b.width(), b.height()).len().max(1e-9);
+            Some(shape.map(|p| b.center() + (p - b.center()) * k))
+        }
+        Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } => {
+            let size = match unit.parse(text) {
                 Some(h) => pt(b.width() * h / b.height().max(1e-9), h),
-                None => rect_end(Pt::default(), pt(b.width(), b.height()), text)?,
+                None => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
             };
-            let foot = pt(b.center().x, b.max.y);
+            // Text is read from its start.
+            let is_text = matches!(shape, Shape::Text { .. });
+            let foot = pt(if is_text { b.min.x } else { b.center().x }, b.max.y);
+            let size = if is_text {
+                pt(b.width() * size.y / b.height().max(1e-9), size.y)
+            } else {
+                size
+            };
             let (across, up) = (size.x / b.width().max(1e-9), size.y / b.height().max(1e-9));
             Some(shape.map(|p| {
                 pt(
@@ -177,48 +211,66 @@ mod tests {
             ("240cm", 2400.0),
             ("35 mm", 35.0),
         ] {
-            assert!((parse(text).unwrap() - mm).abs() < 1e-9, "{text}");
+            assert!((Unit::Mm.parse(text).unwrap() - mm).abs() < 1e-9, "{text}");
         }
         for text in ["", "0", "-5", "abc", "NaN", "inf", "1e99", "200m"] {
-            assert_eq!(parse(text), None, "{text}");
+            assert_eq!(Unit::Mm.parse(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_screen_is_sized_by_its_diagonal() {
+        let screen = Shape::Screen {
+            a: pt(0.0, 0.0),
+            b: pt(1600.0, 900.0),
+            turn: 0.0,
+        };
+        let sold = retyped(&screen, "55\" · 16:9", Unit::Mm).unwrap();
+        assert_eq!(of(&sold, Unit::Mm).unwrap(), "55\" · 16:9");
+        near(sold.frame().center(), pt(800.0, 450.0));
+        assert!((sold.frame().width() - 1217.6).abs() < 0.1);
+        assert!((next_aspect(pt(1600.0, 900.0)) - 1.6).abs() < 1e-9);
+        assert!((next_aspect(pt(900.0, 1600.0)) - 16.0 / 9.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_typed_line_keeps_its_start_and_direction_or_takes_an_angle() {
         let a = pt(100.0, -100.0);
         near(
-            line_end(a, pt(100.0, -300.0), "1000").unwrap(),
+            line_end(a, pt(100.0, -300.0), "1000", Unit::Mm).unwrap(),
             pt(100.0, -1100.0),
         );
         near(
-            line_end(a, pt(500.0, -100.0), "1000 @ 90°").unwrap(),
+            line_end(a, pt(500.0, -100.0), "1000 @ 90°", Unit::Mm).unwrap(),
             pt(100.0, -1100.0),
         );
         near(
-            line_end(a, pt(500.0, -100.0), "@180").unwrap(),
+            line_end(a, pt(500.0, -100.0), "@180", Unit::Mm).unwrap(),
             pt(-300.0, -100.0),
         );
-        assert_eq!(line_end(a, a, "1000@"), None);
+        assert_eq!(line_end(a, a, "1000@", Unit::Mm), None);
         assert!((angle(a, pt(100.0, -300.0)) - 90.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_typed_rectangle_grows_from_its_corner() {
         let (a, b) = (pt(0.0, 0.0), pt(-10.0, -20.0));
-        near(rect_end(a, b, "900 x 2100").unwrap(), pt(-900.0, -2100.0));
-        near(rect_end(a, b, "900").unwrap(), pt(-900.0, -20.0));
-        near(rect_end(a, b, "900×").unwrap(), pt(-900.0, -20.0));
-        assert_eq!(rect_end(a, b, "1x2x3"), None);
+        near(
+            rect_end(a, b, "900 x 2100", Unit::Mm).unwrap(),
+            pt(-900.0, -2100.0),
+        );
+        near(rect_end(a, b, "900", Unit::Mm).unwrap(), pt(-900.0, -20.0));
+        near(rect_end(a, b, "900×", Unit::Mm).unwrap(), pt(-900.0, -20.0));
+        assert_eq!(rect_end(a, b, "1x2x3", Unit::Mm), None);
         let rect = Shape::Rect {
             a: pt(0.0, -50.0),
             b: pt(100.0, 0.0),
             turn: 0.0,
         };
-        let b = retyped(&rect, "900 × 2100").unwrap().bounds();
+        let b = retyped(&rect, "900 × 2100", Unit::Mm).unwrap().bounds();
         near(b.min, pt(0.0, -2100.0));
         near(b.max, pt(900.0, 0.0));
-        assert_eq!(of(&rect).unwrap(), "100 × 50");
+        assert_eq!(of(&rect, Unit::Mm).unwrap(), "100 × 50");
     }
 
     #[test]
@@ -228,14 +280,14 @@ mod tests {
             b: pt(100.0, 0.0),
             turn: 0.0,
         };
-        assert_eq!(of(&circle).unwrap(), "Ø 100");
+        assert_eq!(of(&circle, Unit::Mm).unwrap(), "Ø 100");
         for typed in ["Ø 600", "600"] {
-            let b = retyped(&circle, typed).unwrap().bounds();
+            let b = retyped(&circle, typed, Unit::Mm).unwrap().bounds();
             near(b.min, pt(0.0, -600.0));
             near(b.max, pt(600.0, 0.0));
         }
-        let oval = retyped(&circle, "600x300").unwrap();
-        assert_eq!(of(&oval).unwrap(), "600 × 300");
+        let oval = retyped(&circle, "600x300", Unit::Mm).unwrap();
+        assert_eq!(of(&oval, Unit::Mm).unwrap(), "600 × 300");
     }
 
     #[test]
@@ -248,7 +300,7 @@ mod tests {
             turn: 0.0,
             mirrored: false,
         };
-        let b = retyped(&person, "1130").unwrap().bounds();
+        let b = retyped(&person, "1130", Unit::Mm).unwrap().bounds();
         assert!((b.width() - at.width() / 2.0).abs() < 1e-6);
         assert!(b.max.y.abs() < 1e-6 && (b.center().x - 500.0).abs() < 1e-6);
     }

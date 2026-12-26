@@ -4,26 +4,42 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Board, Tool};
+use ophanim_core::board::{Ask, Board, Tool};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::Order;
+use ophanim_core::drawing::{Drawing, ObjectId, Order};
+use ophanim_core::events::Event;
 use ophanim_core::file::Document;
-use ophanim_core::geom::pt;
+use ophanim_core::geom::{Pt, pt};
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::symbol::Symbol;
-use ophanim_core::view::View;
+use ophanim_core::view::{SCALES, UNCALIBRATED_MM_PER_PX, View};
 
+use crate::aiming::Aiming;
+use crate::calibrate::Calibrating;
 use crate::data::{AT_START, LastRun, Running};
 use crate::debug::Debug;
+use crate::dialog::{self, Buttons};
+use crate::exporting::Exporting;
 use crate::files::{Done, Files, stem};
 use crate::helper::Refused;
 use crate::i18n::I18n;
 use crate::keeper::Keeper;
+use crate::laser::Laser;
+use crate::link::Links;
+use crate::panels::Panel;
 use crate::pictures::Pictures;
+use crate::playing::Playing;
+use crate::remote::Remote;
+use crate::screen::{Screen, is_full_screen, is_spread};
 use crate::sizes::{Editing, What};
+use crate::tray::Tray;
+use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
-use crate::{canvas, chrome, debug, labels, menu, pictures, puck, sizes, theme};
+use crate::wordbox::WordBox;
+use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
+use crate::{menu, panels, pictures, playing, puck, remote, screen, sizes, theme, tray};
+use crate::{typing, wordbox};
 
 /// How far a duplicate lands from its original, pixels.
 const DUPLICATE_PX: f64 = 24.0;
@@ -60,12 +76,58 @@ pub enum Command {
     NextDash,
     /// Moves the selection to the front or back of the others.
     Order(Order),
+    /// Locks the selection, or unlocks it.
+    Lock,
+    /// Shows the selection faintly, or as it is again.
+    Fade,
+    /// Stops moving pictures, or lets them move.
+    Pause,
+    /// The next thing the selection does while the drawing plays.
+    Motion,
+    /// Makes a screen of a rectangle, and gives one its next proportions.
+    Screen,
+    /// Joins Seraphim with the selected screen or rectangle, or leaves.
+    Link,
+    /// Puts the selected picture behind everything.
+    AsBackground,
+    /// Changes what this text says.
+    Reword(ObjectId),
+    /// Keeps the selection as an object of the tray.
+    KeepObject,
+    /// Removes everything in this version.
+    Clear,
     AddVersion,
     NextVersion,
     PreviousVersion,
     /// Open the puck at the pointer, or close it.
     Puck,
     FullScreen,
+    /// Fill all displays as if they were one.
+    AllDisplays,
+    /// Open this panel, or close it.
+    Panel(Panel),
+    /// Open the box of words, or close it.
+    Words,
+    /// Play the drawing, or stop and put everything back.
+    Play,
+    /// Stop playing and keep everything where it is.
+    KeepPlay,
+    /// Set the real size of the projection.
+    Calibrate,
+    /// Show or hide the check card.
+    Card,
+    Units,
+    /// Show or hide areas.
+    Areas,
+    /// Seen from above, as on a floor, or from the front.
+    Plan,
+    /// Turn the view a quarter.
+    TurnView,
+    /// The next way lines look drawn by hand.
+    NextHand,
+    /// Show the drawing at one to this.
+    Scale(f64),
+    TypeScale,
     /// Show or hide the puck and labels.
     Controls,
     Thicker,
@@ -91,7 +153,6 @@ pub enum Command {
     CheckAtStart(bool),
     /// Back to the version before the last update.
     GoBack,
-    ReleasePage,
     Escape,
 }
 
@@ -115,7 +176,7 @@ pub struct App {
     pub controls: bool,
     pub puck: puck::Puck,
     /// Where the menu of an object was opened, while it is.
-    pub menu: Option<Pos2>,
+    pub menu: Option<menu::Open>,
     pub palette: Palette,
     /// A size being typed.
     pub editing: Option<Editing>,
@@ -128,6 +189,9 @@ pub struct App {
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
     /// What to do once the save under way is done.
+    /// Once what's being written is there.
+    /// What to do once nothing is being written, and what was drawn when it was asked for.
+    leaving_later: Option<(Leaving, Document)>,
     after_save: Option<Leaving>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
@@ -137,7 +201,37 @@ pub struct App {
     dropped: (Option<Pos2>, usize),
     pub debug: Debug,
     pub updates: Updates,
+    pub screen: Screen,
+    pub remote: Remote,
+    pub laser: Laser,
+    /// What words made happen, while it does.
+    pub events: Vec<Event>,
+    pub heard: crate::happening::Heard,
+    /// While the drawing plays.
+    pub playing: Option<Playing>,
+    /// Who fades in again after playing, and since when.
+    pub returning: Option<(ObjectId, f64)>,
+    /// Since when the people yawn, once it's opened.
+    pub yawn: canvas::Yawn,
+    /// Down to where the lines at the top in the middle go, points.
+    pub top: f32,
+    /// The size of the projection is being set.
+    pub calibrating: Option<Calibrating>,
+    /// Where the remote points is being set.
+    pub aiming: Option<Aiming>,
+    /// The check card shows.
+    pub card: bool,
+    pub panel: Option<Panel>,
+    pub typing: Option<Typing>,
+    pub words: Option<WordBox>,
+    /// The words used last, the last one first.
+    pub recent_words: Vec<String>,
+    pub tray: Tray,
+    pub links: Links,
+    pub exporting: Exporting,
     pub settings: Settings,
+    /// As they were when they were read or written last.
+    settings_were: Settings,
     settings_file: Option<PathBuf>,
     keeper: Keeper,
     /// Held while this copy keeps the session.
@@ -178,12 +272,12 @@ impl App {
         let mut app = Self {
             i18n: I18n::english(),
             board: Board::default(),
-            view: View::default(),
+            view: View::new(UNCALIBRATED_MM_PER_PX),
             path: None,
             controls: true,
-            puck: puck::Puck::default(),
+            puck: puck::Puck::parked(settings.puck),
             menu: None,
-            palette: Palette::default(),
+            palette: settings.palette.clone(),
             editing: None,
             window: ctx.content_rect(),
             message: None,
@@ -191,12 +285,33 @@ impl App {
             files: Files::default(),
             asking: None,
             after_save: None,
+            leaving_later: None,
             quit: false,
             title: String::new(),
             pictures: Pictures::default(),
             dropped: (None, 0),
             debug: Debug::default(),
             updates: Updates::new(settings.check_updates),
+            screen: Screen::default(),
+            remote: Remote::new(ctx),
+            laser: Laser::default(),
+            events: Vec::new(),
+            heard: crate::happening::Heard::default(),
+            playing: None,
+            returning: None,
+            yawn: canvas::Yawn::default(),
+            top: 0.0,
+            calibrating: None,
+            aiming: None,
+            card: false,
+            panel: None,
+            typing: None,
+            words: None,
+            recent_words: Vec::new(),
+            tray: Tray::default(),
+            links: Links::new(start.folder.clone()),
+            exporting: Exporting::default(),
+            settings_were: settings.clone(),
             settings,
             settings_file,
             keeper: Keeper::new(None, None),
@@ -208,6 +323,14 @@ impl App {
             steady_at: Some(Instant::now() + AT_START),
         };
         app.restore();
+        app.board.unit = app.settings.unit;
+        if let Some(style) = app.settings.style {
+            app.board.style = style;
+        }
+        // Only where it can be noted that it was seen.
+        if !app.settings.guide_seen && app.settings_file.is_some() {
+            app.panel = Some(Panel::Settings);
+        }
         if start
             .open
             .as_deref()
@@ -273,6 +396,44 @@ impl App {
         }
     }
 
+    /// Ophanim's data folder.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.folder.clone()
+    }
+
+    /// The drawing at its real size, from the floor's left end.
+    pub fn fresh_view(&self) -> View {
+        View::new(self.screen.mm_per_px())
+    }
+
+    /// Shows the drawing at one to `scale`, about the middle.
+    pub fn set_scale(&mut self, ctx: &Context, scale: f64) {
+        let middle = canvas::pixel(self, ctx, self.window.center());
+        self.view.set_scale_at(middle, scale);
+    }
+
+    /// Where the pointer is in the drawing, or else the middle of what shows.
+    pub fn drawing_pointer(&self, ctx: &Context) -> Pt {
+        let at = self.pointer.filter(|p| self.window.contains(*p));
+        let at = at.unwrap_or(self.window.center());
+        self.view.to_world(canvas::pixel(self, ctx, at))
+    }
+
+    /// The drawing, as it's now while it plays.
+    pub fn shown_drawing(&self) -> &Drawing {
+        let playing = self.playing.as_ref().map(Playing::drawing);
+        playing.unwrap_or(self.board.drawing())
+    }
+
+    /// Something has all of the window, or waits for an answer: no other command counts.
+    pub fn is_busy(&self) -> bool {
+        self.asking.is_some()
+            || self.calibrating.is_some()
+            || self.aiming.is_some()
+            || self.links.is_asking()
+            || self.typing.is_some()
+    }
+
     /// Whether what's on the canvas is there again after a restart.
     pub fn keeps_session(&self) -> bool {
         self.running.is_some() && self.keeper.is_on()
@@ -302,7 +463,8 @@ impl App {
             Command::Tool(tool) => (self.board.tool() == *tool, true),
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
-            Command::Delete | Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
+            Command::Duplicate => (false, !self.board.selection().is_empty()),
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
@@ -310,11 +472,23 @@ impl App {
             Command::Squares => (self.board.squares, true),
             Command::Shapes => (self.board.shapes, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
+            Command::NextHand => (!self.board.hand().is_clean(), true),
+            Command::Areas => (self.board.areas, true),
+            Command::Plan => (self.board.plan, true),
+            Command::TurnView => (self.view.quarters() != 0, true),
+            Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
+            Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
+            Command::Play => (self.playing.is_some(), true),
+            Command::Panel(panel) => (self.panel == Some(*panel), true),
             _ => (false, true),
         }
     }
 
     pub fn run(&mut self, ctx: &Context, command: Command) {
+        if self.playing.is_some() && !plays_on(&command) {
+            // Anything else is about the drawing as it was.
+            self.playing = None;
+        }
         match command {
             Command::New => self.leave(ctx, Leaving::New),
             Command::Open(path) => self.leave(ctx, Leaving::Open(path)),
@@ -343,10 +517,29 @@ impl App {
             Command::Shapes => self.board.shapes = !self.board.shapes,
             Command::NextDash => self.board.next_dash(),
             Command::Order(order) => self.board.order(order),
+            Command::Lock => self.board.lock_selection(),
+            Command::Fade => self.board.fade_selection(),
+            Command::Pause => self.board.pause_selection(),
+            Command::Motion => {
+                // Where the menu was opened, which is where it was held.
+                let at = self.menu.map(|m| canvas::pixel(self, ctx, m.at));
+                self.board.next_motion(at.map(|p| self.view.to_world(p)));
+            }
+            Command::Screen => self.board.screen_selection(),
+            Command::Link => link::toggle(self, ctx),
+            Command::AsBackground => {
+                self.board.use_as_background();
+                self.panel = Some(Panel::Background);
+            }
+            Command::Reword(id) => typing::start(self, TypedWhat::Reword(id)),
+            Command::KeepObject => typing::start(self, TypedWhat::ObjectName),
+            Command::Clear => self.board.clear(),
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
             Command::Puck => puck::toggle(self, self.window),
+            Command::FullScreen if is_spread(ctx) => screen::toggle_spread(&self.screen, ctx),
+            Command::AllDisplays => screen::toggle_spread(&self.screen, ctx),
             Command::FullScreen => {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!is_full_screen(ctx)));
             }
@@ -359,7 +552,28 @@ impl App {
                 puck::widen(self, command == Command::Thicker);
                 self.board.end_restyle();
             }
-            Command::ResetView => self.view = View::default(),
+            Command::ResetView => self.view = self.fresh_view(),
+            Command::Panel(panel) => {
+                let was = self.panel;
+                panels::close(self);
+                self.tray.is_top = None;
+                self.panel = (was != Some(panel)).then_some(panel);
+            }
+            Command::Words => wordbox::toggle(self, ctx),
+            Command::Play => playing::toggle(self, ctx),
+            Command::KeepPlay => playing::keep(self),
+            Command::Calibrate => calibrate::start(self, ctx),
+            Command::Card => self.card = !self.card,
+            Command::Units => self.board.unit = self.board.unit.next(),
+            Command::Areas => self.board.areas = !self.board.areas,
+            Command::Plan => self.board.plan = !self.board.plan,
+            Command::TurnView => {
+                let middle = canvas::pixel(self, ctx, self.window.center());
+                self.view.turn_at(middle);
+            }
+            Command::NextHand => self.board.next_hand(),
+            Command::Scale(scale) => self.set_scale(ctx, scale),
+            Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
@@ -382,13 +596,20 @@ impl App {
                 self.save_settings();
             }
             Command::GoBack => self.leave(ctx, Leaving::GoBack),
-            Command::ReleasePage => {
-                ctx.open_url(egui::OpenUrl::new_tab(ophanim_core::update::release_page()));
-            }
             // One thing at a time, the most recent first.
             Command::Escape => {
-                if self.debug.open {
+                if self.calibrating.is_some() {
+                    calibrate::close(self, ctx);
+                } else if self.aiming.is_some() {
+                    aiming::close(self, ctx);
+                } else if self.debug.open {
                     self.debug.open = false;
+                } else if self.panel.is_some() {
+                    panels::close(self);
+                } else if self.card {
+                    self.card = false;
+                } else if self.playing.is_some() {
+                    self.playing = None;
                 } else if self.menu.is_some() {
                     menu::close(self);
                 } else if self.puck.is_open() {
@@ -397,6 +618,8 @@ impl App {
                     self.board.cancel();
                 } else if !self.board.selection().is_empty() {
                     self.board.deselect();
+                } else if is_spread(ctx) {
+                    screen::toggle_spread(&self.screen, ctx);
                 } else if is_full_screen(ctx) {
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 }
@@ -412,6 +635,8 @@ impl App {
 
     /// Leaves this drawing, asking first if it has unsaved changes.
     fn leave(&mut self, ctx: &Context, to: Leaving) {
+        self.playing = None;
+        self.save_settings();
         puck::close(self);
         menu::close(self);
         self.board.cancel();
@@ -428,7 +653,24 @@ impl App {
         }
     }
 
+    /// Whether a file is being written that ending now would lose.
+    fn is_writing(&self) -> bool {
+        self.exporting.is_writing() || self.tray.is_saving()
+    }
+
+    /// Something wasn't written: says so, and stays open if it was about to close.
+    pub fn failed_writing(&mut self, id: &str) {
+        self.leaving_later = None;
+        self.message = Some(self.i18n.t(id));
+    }
+
     fn go(&mut self, ctx: &Context, to: Leaving) {
+        let ends = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
+        if ends && self.is_writing() {
+            self.message = Some(self.i18n.t("leaving-later"));
+            self.leaving_later = Some((to, self.board.document()));
+            return;
+        }
         match to {
             Leaving::New => self.show(None, Document::default()),
             Leaving::Open(path) => {
@@ -483,11 +725,16 @@ impl App {
         }
     }
 
-    fn save_settings(&self) {
+    /// Keeps the settings, with what's in hand now.
+    pub fn save_settings(&mut self) {
+        self.settings.unit = self.board.unit;
+        self.settings.style = Some(self.board.style);
+        self.settings.palette = self.palette.clone();
+        self.settings.puck = Some(self.puck.place());
         let Some(file) = &self.settings_file else {
             return;
         };
-        if let Err(e) = self.settings.save(file) {
+        if let Err(e) = self.settings.save_since(&mut self.settings_were, file) {
             tracing::warn!("saving the settings: {e}");
         }
     }
@@ -524,18 +771,24 @@ impl App {
         };
         match read {
             Ok(read) => {
+                let Some(read) = tray::take_picture(self, ctx, &path, read) else {
+                    return;
+                };
                 let (at, placed) = &mut self.dropped;
                 let apart = egui::Vec2::splat(DROPPED_APART * *placed as f32);
                 let at = at.map(|at| at + apart);
                 *placed += 1;
+                self.playing = None;
                 canvas::place(self, read, at, ctx.pixels_per_point());
             }
             Err(why) => {
+                tray::forget(self, &path);
                 let id = match why {
                     Refused::Unreadable => "picture-unreadable",
                     Refused::Unknown => "picture-unknown",
                     Refused::TooLarge => "picture-too-large",
                     Refused::TooSlow => "picture-too-slow",
+                    Refused::Elsewhere => "video-elsewhere",
                 };
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let args = [("name", name.into_owned().into())];
@@ -544,10 +797,34 @@ impl App {
         }
     }
 
+    /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
+    /// and nothing over it waits for an answer.
+    pub fn is_walking(&self) -> bool {
+        self.playing.is_some() && self.words.is_none() && self.asking.is_none()
+    }
+
+    /// Whether something that floats is over the drawing where a button was just pressed.
+    fn is_under_panel(&self, ctx: &Context) -> bool {
+        let at = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos, pressed: true, ..
+                } => Some(*pos),
+                _ => None,
+            })
+        });
+        let layer = at.and_then(|at| ctx.layer_id_at(at));
+        layer.is_some_and(|l| l.order > egui::Order::Background)
+    }
+
     fn show(&mut self, path: Option<PathBuf>, document: Document) {
         self.editing = None;
+        self.playing = None;
+        self.typing = None;
+        menu::close(self);
         self.board.replace(document);
-        self.view = View::default();
+        self.view = self.fresh_view();
+        self.events.clear();
         self.path = path;
         self.message = None;
     }
@@ -560,16 +837,16 @@ impl App {
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
-            Done::Compared(path, versions) => {
+            Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
-                    self.board.mark_saved(versions);
+                    self.board.mark_saved(document);
                 }
                 if let Some(to) = after_save {
                     self.leave(ctx, to);
                 }
             }
-            Done::Saved(path, versions) => {
-                self.board.mark_saved(versions);
+            Done::Saved(path, document) => {
+                self.board.mark_saved(document);
                 self.path = Some(path);
                 self.message = None;
                 if let Some(to) = after_save {
@@ -588,7 +865,11 @@ impl App {
         }
     }
 
-    fn open_message(&self, path: &std::path::Path, e: &ophanim_core::file::OpenError) -> String {
+    pub fn open_message(
+        &self,
+        path: &std::path::Path,
+        e: &ophanim_core::file::OpenError,
+    ) -> String {
         use ophanim_core::file::OpenError;
         let id = match e {
             OpenError::Read(_) => "open-failed-read",
@@ -602,28 +883,25 @@ impl App {
         let Some(to) = self.asking.clone() else {
             return;
         };
-        let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
-            ui.heading(
-                self.i18n
-                    .t_args("unsaved-question", &[("name", self.name().into())]),
-            );
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                for (id, choice) in [
-                    ("save", Answer::Save),
-                    ("dont-save", Answer::Discard),
-                    ("cancel", Answer::Cancel),
-                ] {
-                    if ui.button(self.i18n.t(id)).clicked() {
-                        answer = Some(choice);
-                    }
-                }
-            });
+        let t = |id| self.i18n.t(id);
+        let name = [("name", self.name().into())];
+        let title = self.i18n.t_args("unsaved-question", &name);
+        let frame = dialog::frame(&ctx.global_style());
+        let id = egui::Id::unique("unsaved");
+        let area = egui::Modal::default_area(id);
+        let area = area.anchor(egui::Align2::CENTER_CENTER, dialog::moved(ctx, id));
+        let modal = egui::Modal::new(id).area(area).frame(frame);
+        let modal = modal.show(ctx, |ui| {
+            dialog::inside(ui, &title, dialog::SMALL, |_| {
+                Buttons::new()
+                    .main(t("save"), Answer::Save, true)
+                    .then(t("dont-save"), Answer::Discard)
+                    .then(t("cancel"), Answer::Cancel)
+            })
         });
-        if modal.should_close() {
-            answer = answer.or(Some(Answer::Cancel));
-        }
+        dialog::follow(ctx, id, &modal.response);
+        let leaves = modal.should_close().then_some(Answer::Cancel);
+        let answer = modal.inner.or(leaves);
         let Some(answer) = answer else {
             return;
         };
@@ -638,8 +916,26 @@ impl App {
         }
     }
 
+    /// What shows over everything, and what the remote asked for.
+    fn after(&mut self, ctx: &Context) {
+        labels::message(self, ctx);
+        debug::show(self, ctx);
+        self.ask(ctx);
+        remote::act(self, ctx);
+        laser::show(self, ctx);
+        remote::pointer(self, ctx);
+        if !std::mem::replace(&mut self.is_up, true) {
+            self.updates.confirm();
+        }
+    }
+
     fn keys(&mut self, ctx: &Context) {
-        if self.asking.is_some() || ctx.egui_wants_keyboard_input() {
+        // A field gives its focus back on Esc, before that gets to the box it's in.
+        let has_box = self.asking.is_some()
+            || self.typing.is_some()
+            || self.words.is_some()
+            || self.links.is_asking();
+        if has_box || ctx.egui_wants_keyboard_input() {
             return;
         }
         if self.board.typed().is_some() {
@@ -647,6 +943,13 @@ impl App {
             return;
         }
         for (shortcut, command) in shortcuts() {
+            // Those are the figure's while it's played.
+            let is_free = self.playing.is_none() || plays_on(&command);
+            // Only the way out.
+            let is_free = is_free && (!self.is_busy() || command == Command::Escape);
+            if !is_free {
+                continue;
+            }
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.run(ctx, command);
             }
@@ -661,8 +964,23 @@ enum Answer {
     Cancel,
 }
 
-pub fn is_full_screen(ctx: &Context) -> bool {
-    ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+/// Whether the drawing goes on playing after this.
+fn plays_on(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Play
+            | Command::KeepPlay
+            | Command::Escape
+            | Command::Words
+            | Command::FullScreen
+            | Command::AllDisplays
+            | Command::Controls
+            | Command::Debug
+            | Command::Minimize
+            | Command::Maximize
+            // It asks first, and stops it then.
+            | Command::Quit
+    )
 }
 
 /// While a line or rectangle is drawn, keys type its size; Esc drops it.
@@ -670,7 +988,7 @@ fn type_size(board: &mut Board, ctx: &Context) {
     for e in ctx.input(|i| i.events.clone()) {
         match e {
             egui::Event::Text(text) => {
-                let fits = |c: &char| c.is_ascii_digit() || " .,x*@cm".contains(*c);
+                let fits = |c: &char| c.is_ascii_digit() || " .,x*@cmintf'\"/-".contains(*c);
                 board.type_size(|t| t.extend(text.to_lowercase().chars().filter(fits)));
             }
             egui::Event::Key {
@@ -702,6 +1020,18 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         )
     };
     vec![
+        ctrl_shift(Key::P, Command::Words),
+        ctrl(Key::K, Command::Calibrate),
+        ctrl(Key::E, Command::Panel(Panel::Export)),
+        ctrl(Key::Comma, Command::Panel(Panel::Settings)),
+        shift(Key::F5, Command::KeepPlay),
+        shift(Key::F11, Command::AllDisplays),
+        shift(Key::M, Command::Areas),
+        shift(Key::G, Command::Plan),
+        shift(Key::T, Command::TurnView),
+        shift(Key::L, Command::Lock),
+        shift(Key::F, Command::Fade),
+        shift(Key::B, Command::NextHand),
         ctrl_shift(Key::S, Command::SaveAs),
         ctrl_shift(Key::Z, Command::Redo),
         // As with B held on the remote.
@@ -732,7 +1062,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
-        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Desk))),
+        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Sitting))),
         // As on the remote: - and + undo and redo, left and right swap the last two tools, up
         // and down change the line's width.
         key(Key::Minus, Command::Undo),
@@ -756,6 +1086,20 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
+        key(Key::I, Command::Tool(Tool::Text)),
+        key(Key::Y, Command::Tool(Tool::Measure)),
+        key(Key::O, Command::Panel(Panel::Tray)),
+        key(Key::K, Command::Card),
+        key(Key::U, Command::Units),
+        key(Key::Num1, Command::Scale(SCALES[0])),
+        key(Key::Num2, Command::Scale(SCALES[1])),
+        key(Key::Num3, Command::Scale(SCALES[2])),
+        key(Key::Num4, Command::Scale(SCALES[3])),
+        key(Key::Num5, Command::Scale(SCALES[4])),
+        key(Key::Num6, Command::Scale(SCALES[5])),
+        key(Key::Num0, Command::TypeScale),
+        key(Key::F1, Command::Panel(Panel::Keys)),
+        key(Key::F5, Command::Play),
         key(Key::F11, Command::FullScreen),
         key(Key::F12, Command::Debug),
         key(Key::Delete, Command::Delete),
@@ -765,6 +1109,10 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &Context, raw: &mut egui::RawInput) {
+        remote::feed(self, raw);
+    }
+
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.finish_file_job(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit {
@@ -775,6 +1123,16 @@ impl eframe::App for App {
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.leave(ctx, Leaving::Quit);
+            }
+        }
+        if !self.is_writing()
+            && let Some((to, was)) = self.leaving_later.take()
+        {
+            // Asked already, but not about what was drawn since.
+            if was == self.board.document() {
+                self.go(ctx, to);
+            } else {
+                self.leave(ctx, to);
             }
         }
         if let Some(at) = self.steady_at {
@@ -791,6 +1149,8 @@ impl eframe::App for App {
         self.keys(ctx);
         self.take_dropped(ctx);
         self.place_pictures(ctx);
+        tray::poll(self, ctx);
+        exporting::poll(self, ctx);
         let news = self.updates.poll(ctx);
         self.hear(ctx, news);
         if self.running.is_some() && !self.board.is_dragging() {
@@ -813,13 +1173,51 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
         self.window = window;
+        self.screen.follow(&ctx, window, &self.settings);
+        self.view.set_mm_per_px(self.screen.mm_per_px());
+        aiming::input(self, &ctx);
+        if self.calibrating.is_some() || self.aiming.is_some() {
+            calibrate::show(self, ui, window);
+            aiming::show(self, ui, window);
+            aiming::guide(self, &ctx);
+            self.after(&ctx);
+            return;
+        }
+        self.top = labels::TOP;
+        happening::advance(self, &ctx);
+        playing::advance(self, &ctx);
+        // The puck and a menu are about a drawing that stands still.
+        let has_controls = self.controls && self.playing.is_none();
+        let had_card = self.card;
         let taken = self.asking.is_none()
-            && (chrome::input(self, ui, window)
-                || self.controls
+            && (self.card
+                || self.words.is_some()
+                || self.typing.is_some()
+                || self.links.is_asking()
+                || chrome::input(self, ui, window)
+                || self.puck.is_idle() && self.is_under_panel(&ctx)
+                || has_controls
                     && (menu::input(self, ui, window) || puck::input(self, ui, window)));
         let map = canvas::show(self, ui, taken);
+        match self.board.take_ask() {
+            Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
+            Some(Ask::Known { picture, drawn }) => {
+                typing::start(self, TypedWhat::Known { picture, drawn });
+            }
+            None => {}
+        }
         puck::hold(self, &ctx, window);
-        if self.controls {
+        happening::show(self, ui, window, &map);
+        if self.card {
+            calibrate::card(self, ui, window, &map);
+            // Not by the click that asked for it.
+            if had_card && ctx.input(|i| i.pointer.any_pressed()) {
+                self.card = false;
+            }
+            self.after(&ctx);
+            return;
+        }
+        if has_controls {
             labels::show(self, &ctx);
             // In full screen there's only the drawing, for the wall.
             if !is_full_screen(&ctx) {
@@ -829,15 +1227,16 @@ impl eframe::App for App {
             menu::show(self, ui, window);
         }
         sizes::field(self, &ctx, &map, ui.painter());
-        labels::message(self, &ctx);
-        debug::show(self, &ctx);
-        self.ask(&ctx);
-        if !std::mem::replace(&mut self.is_up, true) {
-            self.updates.confirm();
-        }
+        labels::playing(self, &ctx);
+        panels::show(self, &ctx);
+        typing::show(self, &ctx);
+        link::show(self, &ctx);
+        wordbox::show(self, &ctx);
+        self.after(&ctx);
     }
 
     fn on_exit(&mut self) {
+        self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.
             let session = self.session();

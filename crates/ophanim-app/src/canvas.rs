@@ -4,14 +4,23 @@
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
-use ophanim_core::drawing::{self, Style};
+use ophanim_core::calibrate::Warp;
+use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Style, Use};
+use ophanim_core::export;
+use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::grown::swaying;
+use ophanim_core::hand;
+use ophanim_core::pen;
+use ophanim_core::show::{self, Set};
 use ophanim_core::size;
+use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
+use crate::icons::Icon;
 use crate::pictures::{Pictures, Read};
-use crate::{sizes, theme};
+use crate::{happening, link, sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
@@ -29,6 +38,17 @@ const SQUARE_MIN_PX: f64 = 200.0;
 /// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
 /// would make it look wider than its line.
 const CAP_INSET: f32 = 0.35;
+/// The most a text is laid out at, points; larger ones are that one magnified, as egui keeps
+/// every letter of every size.
+const LARGEST_FONT: f32 = 128.0;
+/// A picture on a squared-up projection is bent in this many pieces each way.
+const BENT: usize = 12;
+/// The pieces are no smaller than this, pixels: so little can't be seen to bend.
+const BENT_PX: f64 = 64.0;
+/// The most tiles of a background each way.
+const MOST_TILES: f64 = 100.0;
+/// Around the point an object turns about, points.
+const PIVOT: f32 = 6.0;
 
 /// Between the drawing and the window.
 #[derive(Clone, Copy)]
@@ -38,6 +58,8 @@ pub struct Map {
     corner: Pos2,
     /// Pixels per point.
     ppp: f64,
+    /// What squares up a skewed projection.
+    warp: Option<Warp>,
 }
 
 impl Map {
@@ -46,30 +68,66 @@ impl Map {
             view: app.view,
             corner: canvas.left_bottom(),
             ppp: f64::from(ppp),
+            warp: app.screen.warp(),
         }
     }
 
-    fn screen(&self, p: Pos2) -> Pt {
+    /// The same place with another view, as for the check card.
+    pub fn with_view(self, view: View) -> Self {
+        Self { view, ..self }
+    }
+
+    fn shaken(self, by: egui::Vec2) -> Self {
+        Self {
+            corner: self.corner + by,
+            ..self
+        }
+    }
+
+    pub fn screen(&self, p: Pos2) -> Pt {
         let v = p - self.corner;
-        pt(f64::from(v.x) * self.ppp, f64::from(v.y) * self.ppp)
+        let at = pt(f64::from(v.x) * self.ppp, f64::from(v.y) * self.ppp);
+        self.warp.map_or(at, |w| w.undo(at))
     }
 
     fn world(&self, p: Pos2) -> Pt {
         self.view.to_world(self.screen(p))
     }
 
-    pub fn pos(&self, world: Pt) -> Pos2 {
-        let s = self.view.to_screen(world) * (1.0 / self.ppp);
+    /// Where a pixel of the view is shown.
+    fn bend(&self, px: Pt) -> Pos2 {
+        let s = self.warp.map_or(px, |w| w.apply(px)) * (1.0 / self.ppp);
         self.corner + egui::vec2(s.x as f32, s.y as f32)
     }
 
-    fn length(&self, mm: f64) -> f32 {
+    pub fn pos(&self, world: Pt) -> Pos2 {
+        self.bend(self.view.to_screen(world))
+    }
+
+    pub fn length(&self, mm: f64) -> f32 {
         (mm * self.view.px_per_mm() / self.ppp) as f32
     }
 
-    fn rect(&self, b: Bounds) -> Rect {
-        Rect::from_min_max(self.pos(b.min), self.pos(b.max))
+    /// What holds all of `b`, however it's turned and bent.
+    pub fn rect(&self, b: Bounds) -> Rect {
+        Rect::from_points(&b.corners().map(|p| self.pos(p)))
     }
+
+    /// All of the drawing that shows in `rect`.
+    pub fn sight(&self, rect: Rect) -> Bounds {
+        around(rect, |p| self.world(p))
+    }
+
+    /// The pixels of the view that show in `rect`: more than it has where it's bent.
+    fn view_of(&self, rect: Rect) -> Bounds {
+        around(rect, |p| self.screen(p))
+    }
+}
+
+/// What holds the corners of `rect` once `to` took them elsewhere.
+fn around(rect: Rect, to: impl Fn(Pos2) -> Pt) -> Bounds {
+    let sides = |a, b| Bounds::of(to(a), to(b));
+    sides(rect.left_top(), rect.right_bottom()).union(sides(rect.right_top(), rect.left_bottom()))
 }
 
 /// Shows the canvas, and gives where things are on it. When the pointer is `taken` by the
@@ -78,7 +136,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map::new(app, rect, ui.pixels_per_point());
-    let taken = taken || sizes::input(app, ui, &map);
+    let taken = taken || app.playing.is_some() || sizes::input(app, ui, &map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
         navigate(app, ui, &resp, &mut map);
@@ -87,31 +145,100 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
+    let still = map;
+    let map = map.shaken(happening::shake(app, rect));
+    background(app, &painter, still.view_of(rect), &map);
     if app.board.grid {
         grid(&painter, rect, &map);
     }
     if app.board.squares {
         squares(&painter, rect, &map);
     }
-    floor(&painter, rect, &map);
-    for o in app.board.drawing().objects() {
+    if !app.board.plan {
+        floor(&painter, rect, &map);
+    }
+    let playing = app.playing.as_ref().map(|p| p.drawing().clone());
+    let frame = if playing.is_some() && !app.settings.calm {
+        let time = ui.input(|i| i.time);
+        (time * hand::PER_SECOND) as u64
+    } else {
+        0
+    };
+    let drawing = playing.as_ref().unwrap_or(app.board.drawing());
+    let time = ui.input(|i| i.time);
+    let sleepy = app.yawn.sleepy(
+        drawing,
+        time,
+        // Only who was there when it opened.
+        playing.is_some() || app.board.can_undo(),
+    );
+    let returns = app.returning.filter(|(_, since)| time - since < RETURNS);
+    if !sleepy.is_empty() || returns.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let (wind, quake) = happening::sways(app);
+    for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
-            picture(&mut app.pictures, &app.board, &painter, &map, &o.shape);
+            picture(&mut app.pictures, &app.board, &painter, &map, o);
         } else {
-            object(&painter, &map, &o.shape, o.style);
+            let mut color = shade(o);
+            let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
+            if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
+                seen = (time - since) / RETURNS;
+            }
+            if seen <= 0.0 {
+                continue;
+            }
+            if seen < 1.0 {
+                color = color.gamma_multiply(seen as f32);
+            }
+            let yawns = sleepy.iter().find(|(id, _)| *id == o.id);
+            let moved = if let Some((_, since)) = yawns {
+                o.shape.yawning(*since)
+            } else if is_tree(o) {
+                let passed = app.playing.as_ref().map_or(0.0, |p| p.rustles(o.id));
+                let wind = wind + 0.7 * passed;
+                let is_above = o.traits.role.is_some_and(|r| r.from != r.to);
+                (wind + quake > 0.0).then(|| swaying(&o.shape, is_above, wind, quake, time))
+            } else if let drawing::Shape::Screen { a, b, turn } = o.shape {
+                let parts = (&mut app.links, &mut app.pictures, &app.i18n);
+                // Without the test pattern.
+                let plain = drawing::Shape::Rect { a, b, turn };
+                link::paint(parts, &painter, &map, o).then_some(plain)
+            } else {
+                None
+            };
+            object(
+                &painter,
+                &map,
+                moved.as_ref().unwrap_or(&o.shape),
+                o.style,
+                color,
+                pen::seed(o, frame),
+            );
         }
     }
     app.pictures.tidy();
+    app.links.tidy();
+    let color = theme::color(app.board.style.color);
     if let Some(shape) = app.board.preview() {
-        object(&painter, &map, &shape, app.board.style);
+        object(&painter, &map, &shape, app.board.style, color, 0);
     }
-    selection(app, &painter, &map);
+    for (shape, style) in app.board.stamped() {
+        object(&painter, &map, &shape, style, theme::color(style.color), 0);
+    }
+    if playing.is_none() {
+        selection(app, &painter, &map);
+    }
     let thin = Stroke::new(1.0, theme::ACCENT);
     for g in app.board.guides() {
         painter.line_segment([map.pos(g.from), map.pos(g.to)], thin);
     }
+    let map = still;
     let free = resp.hover_pos().filter(|_| !taken);
-    sizes::show(app, &painter, &map, free);
+    if app.playing.is_none() {
+        sizes::show(app, &painter, &map, free);
+    }
     if taken {
         return map;
     }
@@ -177,6 +304,16 @@ pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
     Some(pointer_at(&map, app.pointer?, egui::Modifiers::NONE))
 }
 
+/// The pixel of the view at a place in the window.
+pub fn pixel(app: &App, ctx: &egui::Context, at: Pos2) -> Pt {
+    Map::new(app, app.window, ctx.pixels_per_point()).screen(at)
+}
+
+/// All of the drawing that shows in the window.
+pub fn sight(app: &App, ctx: &egui::Context) -> Bounds {
+    Map::new(app, app.window, ctx.pixels_per_point()).sight(app.window)
+}
+
 /// The wheel turns what's held, a step a notch: up is counterclockwise.
 fn turn(app: &mut App, ui: &Ui, map: &Map) {
     let steps: f32 = ui.input(|i| {
@@ -200,7 +337,7 @@ fn turn(app: &mut App, ui: &Ui, map: &Map) {
 pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
     let map = Map::new(app, app.window, ppp);
     let at = at.unwrap_or(app.window.center());
-    let window = Bounds::of(map.world(app.window.min), map.world(app.window.max));
+    let window = map.sight(app.window);
     let fits = |size: Pt, part: f64| {
         let (w, h) = (window.width() * part, window.height() * part);
         (w / size.x.max(1e-9)).min(h / size.y.max(1e-9))
@@ -219,58 +356,365 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
         within(middle.y, window.min.y + half.y, window.max.y - half.y),
     );
     let at = Bounds::of(middle - half, middle + half);
-    app.board.add_picture(read.data, at, read.about.inverted);
+    let id = app.board.add_picture(read.data, at, read.about.inverted);
+    if let Some(video) = read.video {
+        app.board.add_video(id, &video);
+    }
+}
+
+/// How long someone takes to be back after playing, seconds.
+const RETURNS: f64 = 0.5;
+
+/// The people yawn when Ophanim is opened with them on the canvas, one after the other.
+#[derive(Debug, Default)]
+pub struct Yawn {
+    since: Option<f64>,
+    is_over: bool,
+}
+
+impl Yawn {
+    /// How long a drawing may take to open, seconds.
+    const WAITS: f64 = 5.0;
+    /// Between one and the next.
+    const CATCHES: f64 = 0.6;
+
+    /// Who yawns now, and since how many seconds.
+    fn sleepy(&mut self, drawing: &Drawing, time: f64, is_busy: bool) -> Vec<(ObjectId, f64)> {
+        if self.is_over {
+            return Vec::new();
+        }
+        let is_person = |o: &&std::sync::Arc<Object>| o.shape.yawning(0.0).is_some();
+        let mut people: Vec<_> = drawing.objects().iter().filter(is_person).collect();
+        if people.is_empty() || is_busy {
+            self.is_over = is_busy || time > Self::WAITS || self.since.is_some();
+            return Vec::new();
+        }
+        people.sort_by(|a, b| a.shape.frame().min.x.total_cmp(&b.shape.frame().min.x));
+        // The window is there first.
+        let since = time - *self.since.get_or_insert(time + 0.4);
+        let last = Self::CATCHES * (people.len() - 1) as f64;
+        self.is_over = since > last + ophanim_core::symbol::YAWN;
+        let turns = people.iter().enumerate();
+        turns
+            .map(|(i, o)| (o.id, since - Self::CATCHES * i as f64))
+            .collect()
+    }
+}
+
+/// Whether it's a tree, which sways.
+pub fn is_tree(o: &Object) -> bool {
+    o.traits.role.is_some_and(|r| r.what == Use::Tree)
+}
+
+/// An object's color, dimmed if it's faded: on black that looks the same as seeing through
+/// it, and lines that cross themselves stay even.
+fn shade(o: &Object) -> egui::Color32 {
+    let color = theme::color(o.style.color);
+    if o.traits.faded {
+        egui::Color32::BLACK.lerp_to_gamma(color, FADED as f32)
+    } else {
+        color
+    }
 }
 
 /// A picture, or its outline until it can be shown.
-fn picture(
-    pictures: &mut Pictures,
-    board: &Board,
-    painter: &egui::Painter,
-    map: &Map,
-    shape: &drawing::Shape,
-) {
+fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map: &Map, o: &Object) {
     let drawing::Shape::Picture {
         picture,
         mirrored,
         inverted,
         ..
-    } = shape
+    } = o.shape
     else {
         return;
     };
-    if !painter.clip_rect().intersects(map.rect(shape.bounds())) {
+    if !painter.clip_rect().intersects(map.rect(o.shape.bounds())) {
         return;
     }
-    let frame = shape.frame();
+    let frame = o.shape.frame();
+    let at = |u: f64, v: f64| {
+        let p = frame.min + pt(frame.width() * u, frame.height() * v);
+        map.view.to_screen(p.turned(o.shape.turn(), frame.center()))
+    };
     let px = frame.width().max(frame.height()) * map.view.px_per_mm();
-    let texture = board
-        .pictures()
-        .get(*picture)
-        .and_then(|data| pictures.texture(painter.ctx(), (*picture, *inverted), data, px));
-    let corners = frame
-        .corners()
-        .map(|p| map.pos(p.turned(shape.turn(), frame.center())));
+    let moving = !o.traits.paused;
+    let video = board.pictures().video(picture);
+    let frame_now =
+        video.and_then(|path| pictures.video(painter.ctx(), (picture, inverted), path, px, moving));
+    let texture = frame_now.or_else(|| {
+        let data = board.pictures().get(picture)?;
+        pictures.texture(painter.ctx(), (picture, inverted), data, px, moving)
+    });
     let Some(texture) = texture else {
+        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let corners = corners.map(|(u, v)| map.bend(at(u, v)));
         let thin = Stroke::new(1.0, theme::LINE);
         painter.add(Shape::closed_line(corners.to_vec(), thin));
         return;
     };
+    let light = if o.traits.faded { FADED as f32 } else { 1.0 };
+    let tint = egui::Color32::WHITE.gamma_multiply(light);
+    let uv = |u: f64, v: f64| (if mirrored { 1.0 - u } else { u }, v);
     let mut mesh = egui::Mesh::with_texture(texture.id());
-    let parts = if *mirrored {
-        [(1.0, 0.0), (0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
-    } else {
-        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    };
-    for (pos, (u, v)) in corners.into_iter().zip(parts) {
-        mesh.vertices.push(egui::epaint::Vertex {
-            pos,
-            uv: egui::pos2(u, v),
-            color: egui::Color32::WHITE,
-        });
+    paste(&mut mesh, map, at, uv, tint);
+    painter.add(mesh);
+    if video.is_some() && !moving {
+        // A tap plays it.
+        let middle = map.bend(at(0.5, 0.5));
+        let room = map.rect(o.shape.bounds()).size().min_elem();
+        let size = (room / 3.0).min(theme::PLAY_SIGN);
+        let around = Rect::from_center_size(middle, egui::Vec2::splat(size));
+        painter.circle_filled(middle, size * 0.75, theme::CANVAS.gamma_multiply(0.6));
+        Icon::Play.paint(painter, around, theme::TEXT);
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
+}
+
+/// Adds a picture to `mesh`: `at` gives the view's pixel for each part across and down, `uv`
+/// the picture's part there.
+fn paste(
+    mesh: &mut egui::Mesh,
+    map: &Map,
+    at: impl Fn(f64, f64) -> Pt,
+    uv: impl Fn(f64, f64) -> (f64, f64),
+    tint: egui::Color32,
+) {
+    // Two triangles can't show what's bent.
+    let is_bent = map.warp.is_some_and(|w| !w.is_straight());
+    let long = at(0.0, 0.0).dist(at(1.0, 1.0));
+    let n = if is_bent {
+        ((long / BENT_PX).ceil() as usize).clamp(1, BENT)
+    } else {
+        1
+    };
+    let first = mesh.vertices.len() as u32;
+    for row in 0..=n {
+        for column in 0..=n {
+            let (u, v) = (column as f64 / n as f64, row as f64 / n as f64);
+            let (tu, tv) = uv(u, v);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: map.bend(at(u, v)),
+                uv: egui::pos2(tu as f32, tv as f32),
+                color: tint,
+            });
+        }
+    }
+    let wide = n as u32 + 1;
+    for i in (0..n as u32).flat_map(|row| (0..n as u32).map(move |c| first + row * wide + c)) {
+        mesh.add_triangle(i, i + 1, i + wide);
+        mesh.add_triangle(i + 1, i + wide, i + wide + 1);
+    }
+}
+
+/// Paints on a screen of the drawing. Places are in millimetres from its left top corner, and
+/// nothing shows outside the part that's given.
+pub struct Brush<'a> {
+    painter: &'a egui::Painter,
+    map: &'a Map,
+    frame: Bounds,
+    turn: f64,
+    light: f32,
+    /// The pieces it's bent in, each way.
+    pieces: usize,
+}
+
+impl<'a> Brush<'a> {
+    pub fn new(painter: &'a egui::Painter, map: &'a Map, o: &Object) -> Self {
+        let frame = o.shape.frame();
+        let long = frame.min.dist(frame.max) * map.view.px_per_mm();
+        let is_bent = map.warp.is_some_and(|w| !w.is_straight());
+        Self {
+            painter,
+            map,
+            frame,
+            turn: o.shape.turn(),
+            light: if o.traits.faded { FADED as f32 } else { 1.0 },
+            pieces: if is_bent {
+                ((long / BENT_PX).ceil() as usize).clamp(1, BENT)
+            } else {
+                1
+            },
+        }
+    }
+
+    fn pos(&self, p: Pt) -> Pos2 {
+        let at = (self.frame.min + p).turned(self.turn, self.frame.center());
+        self.map.pos(at)
+    }
+
+    /// The longest side of a place, pixels.
+    pub fn px(&self, quad: [Pt; 4]) -> f64 {
+        let side = quad[0].dist(quad[1]).max(quad[0].dist(quad[3]));
+        side * self.map.view.px_per_mm()
+    }
+
+    /// Adds what's within `part` of a texture's part `uv`, laid on `quad`.
+    fn lay(
+        &self,
+        mesh: &mut egui::Mesh,
+        quad: [Pt; 4],
+        part: Bounds,
+        uv: Rect,
+        tint: egui::Color32,
+    ) {
+        let n = self.pieces;
+        let step = pt(part.width() / n as f64, part.height() / n as f64);
+        for (x, y) in (0..n).flat_map(|y| (0..n).map(move |x| (x, y))) {
+            let min = part.min + pt(step.x * x as f64, step.y * y as f64);
+            let shape = show::cut(quad, Bounds::of(min, min + step));
+            let first = mesh.vertices.len() as u32;
+            for (p, u) in &shape {
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: self.pos(*p),
+                    uv: uv.lerp_inside(egui::vec2(u.x as f32, u.y as f32)),
+                    color: tint,
+                });
+            }
+            for i in 2..shape.len() as u32 {
+                mesh.add_triangle(first, first + i - 1, first + i);
+            }
+        }
+    }
+
+    pub fn fill(&self, quad: [Pt; 4], part: Bounds, color: egui::Color32) {
+        let mut mesh = egui::Mesh::default();
+        let white = Rect::from_min_max(egui::epaint::WHITE_UV, egui::epaint::WHITE_UV);
+        self.lay(&mut mesh, quad, part, white, self.dim(color));
+        self.painter.add(mesh);
+    }
+
+    pub fn picture(&self, texture: egui::TextureId, quad: [Pt; 4], part: Bounds) {
+        self.textured(texture, quad, part, egui::Color32::WHITE);
+    }
+
+    pub fn icon(&self, icon: Icon, quad: [Pt; 4], part: Bounds, color: egui::Color32) {
+        let side = (self.px(quad).ceil() as u32)
+            .next_power_of_two()
+            .clamp(16, 256);
+        if let Some(texture) = icon.texture(self.painter.ctx(), [side, side]) {
+            self.textured(texture.id(), quad, part, color);
+        }
+    }
+
+    fn textured(&self, id: egui::TextureId, quad: [Pt; 4], part: Bounds, tint: egui::Color32) {
+        let mut mesh = egui::Mesh::with_texture(id);
+        let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
+        self.lay(&mut mesh, quad, part, whole, self.dim(tint));
+        self.painter.add(mesh);
+    }
+
+    fn dim(&self, color: egui::Color32) -> egui::Color32 {
+        if self.light < 1.0 {
+            color.gamma_multiply(self.light)
+        } else {
+            color
+        }
+    }
+
+    /// Writes in the middle of `quad`, letter by letter, as each may be cut off or bent.
+    pub fn text(&self, words: &str, quad: [Pt; 4], part: Bounds, set: Set, color: egui::Color32) {
+        let [from, right, _, down] = quad;
+        let (wide, high) = (from.dist(right), from.dist(down));
+        let px = high * self.map.view.px_per_mm() / self.map.ppp;
+        // Too small to read, and to lay out.
+        if px < 1.0 || wide <= 0.0 {
+            return;
+        }
+        let font = (px as f32).log2().ceil().exp2().clamp(8.0, LARGEST_FONT);
+        let font = egui::FontId::proportional(font);
+        let lay_out = |words: &str| {
+            let words = words.to_owned();
+            self.painter.layout_no_wrap(words, font.clone(), color)
+        };
+        let galley = lay_out(words);
+        let (around, k) = match set {
+            Set::Line => {
+                let size = galley.size();
+                let k = (high / f64::from(size.y)).min(wide * 0.96 / f64::from(size.x.max(1.0)));
+                (Rect::from_min_size(Pos2::ZERO, size), k)
+            }
+            Set::Capitals => {
+                let capital = lay_out("0").mesh_bounds.height();
+                (galley.mesh_bounds, high / f64::from(capital.max(1.0)))
+            }
+        };
+        let (across, along) = ((right - from) * (1.0 / wide), (down - from) * (1.0 / high));
+        let middle = quad[0].lerp(quad[2], 0.5);
+        let at = |p: Pos2| {
+            let p = (p - around.center()) * k as f32;
+            middle + across * f64::from(p.x) + along * f64::from(p.y)
+        };
+        let [w, h] = self.painter.ctx().fonts(|f| f.font_image_size());
+        let mut mesh = egui::Mesh::default();
+        for row in &galley.rows {
+            // Four corners a letter.
+            for letter in row.visuals.mesh.vertices.chunks_exact(4) {
+                let corner = |i: usize| letter[i].pos + row.pos.to_vec2();
+                let its = Rect::from_points(&[corner(0), corner(1), corner(2), corner(3)]);
+                let uv = letter
+                    .iter()
+                    .map(|v| egui::pos2(v.uv.x / w as f32, v.uv.y / h as f32));
+                let uv = Rect::from_points(&uv.collect::<Vec<_>>());
+                let quad = [
+                    its.left_top(),
+                    its.right_top(),
+                    its.right_bottom(),
+                    its.left_bottom(),
+                ];
+                self.lay(&mut mesh, quad.map(at), part, uv, self.dim(color));
+            }
+        }
+        self.painter.add(mesh);
+    }
+}
+
+/// The picture behind the drawing. It fills the projection however the view is moved; only
+/// tiles have a size of their own. `all` is the canvas in the view's pixels.
+fn background(app: &mut App, painter: &egui::Painter, all: Bounds, map: &Map) {
+    let Some(b) = app.board.background else {
+        return;
+    };
+    let Some(data) = app.board.pictures().get(b.picture) else {
+        return;
+    };
+    let size = pt(all.width(), all.height());
+    let tile = b.tile_mm * map.view.px_per_mm();
+    let px = match b.fit {
+        Fit::Tile => tile,
+        _ => size.x.max(size.y),
+    };
+    let key = (b.picture, b.inverted);
+    let texture = app.pictures.texture(painter.ctx(), key, data, px, true);
+    let Some(texture) = texture else {
+        return;
+    };
+    let [w, h] = texture.size().map(|v| v as f64);
+    let (across, down) = (size.x / w, size.y / h);
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let tint = egui::Color32::WHITE.gamma_multiply(b.brightness as f32);
+    let middle = all.center();
+    let mut put = |center: Pt, half: Pt| {
+        let at = |u: f64, v: f64| center + pt(half.x * (2.0 * u - 1.0), half.y * (2.0 * v - 1.0));
+        paste(&mut mesh, map, at, |u, v| (u, v), tint);
+    };
+    match b.fit {
+        Fit::Stretch => put(middle, size * 0.5),
+        Fit::Fit => put(middle, pt(w, h) * (across.min(down) / 2.0)),
+        Fit::Cover => put(middle, pt(w, h) * (across.max(down) / 2.0)),
+        Fit::Tile => {
+            let half = pt(tile, tile * h / w) * 0.5;
+            let many = |size: f64, half: f64| (size / (4.0 * half) + 0.5).ceil();
+            let (nx, ny) = (many(size.x, half.x), many(size.y, half.y));
+            // Too small to see each one: rather none than a hundred thousand.
+            if nx > MOST_TILES || ny > MOST_TILES {
+                return;
+            }
+            let (nx, ny) = (nx as i32, ny as i32);
+            for (x, y) in (-nx..=nx).flat_map(|x| (-ny..=ny).map(move |y| (x, y))) {
+                let by = pt(half.x * 2.0 * f64::from(x), half.y * 2.0 * f64::from(y));
+                put(middle + by, half);
+            }
+        }
+    }
     painter.add(mesh);
 }
 
@@ -330,21 +774,22 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
 
 /// The floor's line, where the view was moved so that it isn't the bottom edge.
 fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
-    let y = map.pos(Pt::default()).y;
-    if y < rect.max.y - 1.0 {
-        painter.hline(rect.x_range(), y, Stroke::new(1.0, theme::LINE));
+    let sight = map.sight(rect);
+    let ends = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)));
+    if ends.iter().any(|p| p.y < rect.max.y - 1.0) {
+        painter.line_segment(ends, Stroke::new(1.0, theme::LINE));
     }
 }
 
 fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
     let step = grid_step(map.view.px_per_mm(), GRID_MIN_PX);
-    let (from, to) = (map.world(rect.min), map.world(rect.max));
+    let Bounds { min, max } = map.sight(rect);
     let along = |a: f64, b: f64| (a / step).ceil() as i64..=(b / step).floor() as i64;
     let side = (1.0 / map.ppp) as f32;
     // One mesh: a big projection has thousands of dots.
     let mut mesh = egui::Mesh::default();
-    for y in along(from.y, to.y) {
-        for x in along(from.x, to.x) {
+    for y in along(min.y, max.y) {
+        for x in along(min.x, max.x) {
             let p = map.pos(pt(x as f64 * step, y as f64 * step));
             // Every tenth stands out.
             let r = if x % 10 == 0 && y % 10 == 0 { 1.5 } else { 1.0 };
@@ -359,20 +804,24 @@ fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
 /// up from the floor, `A1` at the bottom left.
 fn squares(painter: &egui::Painter, rect: Rect, map: &Map) {
     let step = grid_step(map.view.px_per_mm(), SQUARE_MIN_PX);
-    let (from, to) = (map.world(rect.min), map.world(rect.max));
+    let Bounds { min, max } = map.sight(rect);
     let line = Stroke::new(1.0, theme::LINE);
-    for x in (from.x / step).ceil() as i64..=(to.x / step).floor() as i64 {
-        painter.vline(map.pos(pt(x as f64 * step, 0.0)).x, rect.y_range(), line);
+    for x in (min.x / step).ceil() as i64..=(max.x / step).floor() as i64 {
+        let x = x as f64 * step;
+        painter.line_segment([pt(x, min.y), pt(x, max.y)].map(|p| map.pos(p)), line);
     }
-    for y in (from.y / step).ceil() as i64..=(to.y / step).floor() as i64 {
-        painter.hline(rect.x_range(), map.pos(pt(0.0, y as f64 * step)).y, line);
+    for y in (min.y / step).ceil() as i64..=(max.y / step).floor() as i64 {
+        let y = y as f64 * step;
+        painter.line_segment([pt(min.x, y), pt(max.x, y)].map(|p| map.pos(p)), line);
     }
     let font = egui::FontId::proportional(16.0);
-    let columns = (from.x / step).floor().max(0.0) as u32..=(to.x / step).floor().max(0.0) as u32;
-    let rows = (-to.y / step).floor().max(0.0) as u32..=(-from.y / step).floor().max(0.0) as u32;
+    let columns = (min.x / step).floor().max(0.0) as u32..=(max.x / step).floor().max(0.0) as u32;
+    let rows = (-max.y / step).floor().max(0.0) as u32..=(-min.y / step).floor().max(0.0) as u32;
     for (x, y) in columns.flat_map(|x| rows.clone().map(move |y| (x, y))) {
         // At the top, as sizes sit at the bottom of what stands on the floor.
-        let corner = map.pos(pt(f64::from(x) * step, -f64::from(y + 1) * step));
+        let (x0, y0) = (f64::from(x) * step, -f64::from(y) * step);
+        let square = Bounds::of(pt(x0, y0), pt(x0 + step, y0 - step));
+        let corner = map.rect(square).min;
         let name = format!("{}{}", column(x), y + 1);
         let at = corner + egui::vec2(6.0, 4.0);
         painter.text(at, egui::Align2::LEFT_TOP, name, font.clone(), theme::TEXT2);
@@ -391,7 +840,15 @@ fn column(mut i: u32) -> String {
     }
 }
 
-fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Style) {
+/// `seed` is what the look of a hand-drawn line comes from.
+fn object(
+    painter: &egui::Painter,
+    map: &Map,
+    shape: &drawing::Shape,
+    style: Style,
+    color: egui::Color32,
+    seed: u64,
+) {
     let width = map.length(style.width).max(THINNEST);
     if !painter
         .clip_rect()
@@ -399,31 +856,62 @@ fn object(painter: &egui::Painter, map: &Map, shape: &drawing::Shape, style: Sty
     {
         return;
     }
-    let color = theme::color(style.color);
-    let stroke = Stroke::new(width, color);
-    if !style.dash.is_solid() {
-        // By the width as seen, or hairlines' dots would run together.
-        let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
-        for line in shape.lines() {
-            for part in style.dash.parts(&line, unit) {
-                open_line(painter, part.iter().map(|p| map.pos(*p)).collect(), stroke);
-            }
-        }
+    if let drawing::Shape::Text { text: words, .. } = shape {
+        text(painter, map, shape, words, color);
         return;
     }
-    for line in shape.lines() {
-        let mut points: Vec<Pos2> = line.iter().map(|p| map.pos(*p)).collect();
-        // A stroke stays open even when its ends happen to meet.
-        let closed = points.len() > 2
-            && line.first() == line.last()
-            && !matches!(shape, drawing::Shape::Stroke { .. });
-        if closed {
-            points.pop();
+    // By the width as seen, or hairlines' dots would run together.
+    let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
+    for line in pen::pieces(shape, style, unit, seed) {
+        let points: Vec<Pos2> = line.points.iter().map(|p| map.pos(*p)).collect();
+        let stroke = Stroke::new((width * line.weight as f32).max(THINNEST), color);
+        if line.is_closed {
             painter.add(Shape::closed_line(points, stroke));
-            continue;
+        } else {
+            open_line(painter, points, stroke);
         }
-        open_line(painter, points, stroke);
     }
+    let thin = Stroke::new((width * export::PATTERN as f32).max(THINNEST), color);
+    for line in shape.pattern() {
+        painter.add(Shape::line(
+            line.iter().map(|p| map.pos(*p)).collect(),
+            thin,
+        ));
+    }
+}
+
+/// A text's width for its height.
+pub fn text_ratio(ctx: &egui::Context, words: &str) -> f64 {
+    let font = egui::FontId::proportional(LARGEST_FONT);
+    let size = ctx.fonts_mut(|f| f.layout_no_wrap(words.to_owned(), font, theme::TEXT).size());
+    f64::from(size.x / size.y)
+}
+
+fn text(
+    painter: &egui::Painter,
+    map: &Map,
+    shape: &drawing::Shape,
+    words: &str,
+    color: egui::Color32,
+) {
+    let frame = shape.frame();
+    let at = |p: Pt| map.pos(p.turned(shape.turn(), frame.center()));
+    let [left_top, right_top, _, left_bottom] = frame.corners().map(at);
+    let high = left_top.distance(left_bottom);
+    // Too small to read, and to lay out.
+    if high < 1.0 {
+        return;
+    }
+    // Few sizes: zooming would fill egui's store of letters with one of each.
+    let font = (high.log2().ceil().exp2()).clamp(8.0, LARGEST_FONT);
+    let galley = painter.layout_no_wrap(words.to_owned(), egui::FontId::proportional(font), color);
+    let along = right_top - left_top;
+    let k = (along.length() / galley.size().x).min(high / galley.size().y);
+    let mut shape = egui::epaint::TextShape::new(Pos2::ZERO, galley, color);
+    shape.angle = along.angle();
+    let mut shape = Shape::Text(shape);
+    shape.transform(egui::emath::TSTransform::new(left_top.to_vec2(), k));
+    painter.add(shape);
 }
 
 /// A line with round ends, which also make a single point a dot.
@@ -445,6 +933,11 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
     let Some(b) = app.board.selection_bounds() else {
         return;
     };
+    if let Some(o) = app.board.only_selected()
+        && let Motion::Hinge(at) | Motion::Motor(at) = o.traits.motion
+    {
+        painter.circle_stroke(map.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
+    }
     outline(b);
     for c in b.corners() {
         let handle = Rect::from_center_size(map.pos(c), egui::Vec2::splat(HANDLE));
@@ -458,18 +951,19 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
         return;
     }
     let text = match app.board.preview() {
-        Some(drawing::Shape::Line { a, b }) => {
-            format!("{} @ {:.0}°", size::text(a.dist(b)), size::angle(a, b))
+        Some(drawing::Shape::Line { a, b } | drawing::Shape::Measure { a, b }) => {
+            let long = app.board.unit.text(a.dist(b));
+            format!("{long} @ {:.0}°", size::angle(a, b))
         }
         Some(drawing::Shape::Stroke { .. }) => return,
-        Some(s) => size_of(s.bounds()),
+        Some(s) => size_of(s.bounds(), app.board.unit),
         None if app.board.held_turn().is_some() => {
             let turn = app.board.held_turn().unwrap_or_default();
             // Counterclockwise is up, as with lines' angles.
             format!("{:+.0}°", 180.0 - (turn + 180.0).rem_euclid(360.0))
         }
         None => match app.board.selection_bounds() {
-            Some(b) if app.board.marquee().is_none() => size_of(b),
+            Some(b) if app.board.marquee().is_none() => size_of(b, app.board.unit),
             _ => return,
         },
     };
@@ -486,8 +980,8 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
     painter.galley(at, galley, theme::TEXT);
 }
 
-fn size_of(b: Bounds) -> String {
-    size::text_of(pt(b.width(), b.height()))
+fn size_of(b: Bounds, unit: Unit) -> String {
+    size::text_of(pt(b.width(), b.height()), unit)
 }
 
 #[cfg(test)]

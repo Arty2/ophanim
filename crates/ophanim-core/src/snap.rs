@@ -33,11 +33,14 @@ pub fn key_points(shape: &Shape) -> Vec<Pt> {
             [a, .., b] => vec![a, b],
             _ => points.clone(),
         },
-        Shape::Line { a, b } => vec![*a, a.lerp(*b, 0.5), *b],
+        Shape::Line { a, b } | Shape::Measure { a, b } => vec![*a, a.lerp(*b, 0.5), *b],
         Shape::Polygon { points } => points.clone(),
         Shape::Rect { .. }
         | Shape::Ellipse { .. }
         | Shape::Symbol { .. }
+        | Shape::Figure { .. }
+        | Shape::Text { .. }
+        | Shape::Screen { .. }
         | Shape::Picture { .. } => {
             let b = shape.frame();
             let [p, q, r, s] = b.corners().map(|p| p.turned(shape.turn(), b.center()));

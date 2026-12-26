@@ -3,26 +3,48 @@
 //! All lengths and positions are millimetres in the real world, x to the right and y down.
 //! `y = 0` is the floor, so what stands above it has a negative y.
 
+pub mod about;
+pub mod aim;
+pub mod area;
 pub mod board;
+pub mod body;
+pub mod build;
+pub mod calibrate;
+pub mod catalog;
 pub mod crash;
 pub mod dash;
 pub mod devices;
 pub mod dial;
 pub mod drawing;
 pub mod erase;
+pub mod events;
+pub mod export;
 pub mod file;
+mod front;
 pub mod geom;
+mod greek;
+pub mod grown;
+pub mod hand;
 pub mod history;
+pub mod link;
+pub mod outline;
+pub mod pen;
 pub mod picture;
+pub mod play;
 pub mod recognize;
+pub mod remote;
 pub mod session;
 pub mod settings;
+pub mod show;
 pub mod size;
 pub mod snap;
+pub mod sound;
+pub mod speech;
 pub mod symbol;
 pub mod units;
 pub mod update;
 pub mod view;
+pub mod words;
 
 /// The version, "0.2.0".
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -5,10 +5,11 @@
 
 use egui::{Align2, Area, Context, CursorIcon, Event, FontId, Id, Order, Painter};
 use egui::{PointerButton, Pos2, Rect, TextEdit, Vec2, vec2};
+use ophanim_core::area::{self, Area as Inside};
 use ophanim_core::board::Tool;
 use ophanim_core::drawing::{Object, ObjectId, Shape};
-use ophanim_core::geom::Bounds;
 use ophanim_core::size;
+use ophanim_core::units::Unit;
 
 use crate::app::App;
 use crate::canvas::Map;
@@ -35,6 +36,8 @@ pub enum What {
 pub struct Editing {
     what: What,
     text: String,
+    /// As it was before it's typed over.
+    was: String,
     /// Where, if not beside the object.
     at: Option<Rect>,
     font: f32,
@@ -46,6 +49,7 @@ impl Editing {
     pub fn new(what: What, text: String, at: Option<Rect>, font: f32) -> Self {
         Self {
             what,
+            was: text.clone(),
             text,
             at,
             font,
@@ -66,6 +70,8 @@ impl Editing {
 /// A size and where it's written.
 struct Label {
     id: ObjectId,
+    /// It can't be typed over then.
+    locked: bool,
     text: String,
     rect: Rect,
 }
@@ -74,7 +80,9 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
         // People's sizes are known; theirs shows only when asked for by selecting them.
         let known = matches!(o.shape, Shape::Symbol { .. });
-        (app.board.sizes && !known) || app.board.selection() == [o.id]
+        (app.board.sizes && !known)
+            || matches!(o.shape, Shape::Measure { .. })
+            || app.board.selection() == [o.id]
     };
     app.board
         .drawing()
@@ -82,10 +90,11 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
         .iter()
         .filter(shown)
         .filter_map(|o| {
-            let text = size::of(&o.shape)?;
+            let text = size::of(&o.shape, app.board.unit)?;
             let rect = place(painter, map, &o.shape, &text)?;
             Some(Label {
                 id: o.id,
+                locked: o.traits.locked,
                 text,
                 rect,
             })
@@ -106,15 +115,14 @@ fn text_size(painter: &Painter, text: &str) -> Vec2 {
 fn place(painter: &Painter, map: &Map, shape: &Shape, text: &str) -> Option<Rect> {
     let size = text_size(painter, text);
     let window = painter.clip_rect();
-    let rect = if let Shape::Line { a, b } = shape {
+    let rect = if let Shape::Line { a, b } | Shape::Measure { a, b } = shape {
         let (a, b) = (map.pos(*a), map.pos(*b));
         if a.distance(b) < size.x * 1.5 {
             return None;
         }
         Rect::from_center_size(a.lerp(b, 0.5), size)
     } else {
-        let Bounds { min, max } = shape.bounds();
-        let corner = map.pos(ophanim_core::geom::pt(min.x, max.y));
+        let corner = map.rect(shape.bounds()).left_bottom();
         let below = Rect::from_min_size(corner + vec2(0.0, DROP), size);
         if below.max.y <= window.max.y {
             below
@@ -151,7 +159,7 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     let hit = labels(app, ui.painter(), map)
         .into_iter()
         .rev()
-        .find(|l| l.rect.contains(at));
+        .find(|l| !l.locked && l.rect.contains(at));
     let Some(l) = hit else {
         return false;
     };
@@ -160,6 +168,9 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
 }
 
 pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
+    if app.board.areas {
+        areas(app, painter, map);
+    }
     let editable = app.board.tool() == Tool::Select && !app.board.is_dragging();
     for l in labels(app, painter, map) {
         let typed = app
@@ -169,7 +180,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
         if typed {
             continue;
         }
-        let hot = editable && pointer.is_some_and(|p| l.rect.contains(p));
+        let hot = editable && !l.locked && pointer.is_some_and(|p| l.rect.contains(p));
         if hot {
             painter.ctx().set_cursor_icon(CursorIcon::Text);
         }
@@ -184,6 +195,47 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
     }
 }
 
+/// Areas and the ways around, in the middle of what they're of.
+fn areas(app: &App, painter: &Painter, map: &Map) {
+    for o in app.board.drawing().objects() {
+        let Some(area) = area::of(&o.shape) else {
+            continue;
+        };
+        let unit = app.board.unit;
+        let around = |mm: f64| [("around", unit.text(mm).into())];
+        let (first, second) = match area {
+            Inside::Of { inside, around: mm } => {
+                (unit.area(inside), app.i18n.t_args("around", &around(mm)))
+            }
+            Inside::Crossed { around: mm } => (
+                app.i18n.t("area-crossed"),
+                app.i18n.t_args("around", &around(mm)),
+            ),
+        };
+        let place = map.rect(o.shape.bounds());
+        let size = text_size(painter, &first).max(text_size(painter, &second));
+        // As with sizes, not where it wouldn't fit.
+        if place.width() < size.x || place.height() < 3.0 * size.y {
+            continue;
+        }
+        let half = vec2(0.0, size.y / 2.0);
+        for (at, text, color) in [
+            (place.center() - half, first, theme::TEXT),
+            (place.center() + half, second, theme::TEXT2),
+        ] {
+            let back = Rect::from_center_size(at, text_size(painter, &text));
+            painter.rect_filled(back, 0.0, theme::CANVAS);
+            painter.text(
+                at,
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(FONT),
+                color,
+            );
+        }
+    }
+}
+
 /// The field being typed in, over everything else.
 pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     let Some(e) = &app.editing else {
@@ -192,7 +244,7 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     let at = e.at.or_else(|| match e.what {
         What::Size(id) => {
             let shape = &app.board.drawing().get(id)?.shape;
-            let at = place(painter, map, shape, &size::of(shape)?)?;
+            let at = place(painter, map, shape, &size::of(shape, app.board.unit)?)?;
             let size = vec2(at.width().max(FIELD_MIN), at.height() + 4.0);
             Some(Rect::from_center_size(at.center(), size))
         }
@@ -236,14 +288,17 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
         return;
     }
     let (what, text) = (e.what, std::mem::take(&mut e.text));
+    // What's shown is rounded: leaving it alone mustn't round the object too.
+    let is_same = text == e.was;
     app.editing = None;
-    if escape {
+    if escape || is_same {
         return;
     }
     match what {
         What::Size(id) => app.board.resize(id, &text),
         What::Width => {
-            if let Some(width) = size::parse(&text) {
+            // Always in millimetres, as it's shown.
+            if let Some(width) = Unit::Mm.parse(&text) {
                 app.board.restyle(|s| s.width = width.min(WIDEST));
                 app.board.end_restyle();
             }

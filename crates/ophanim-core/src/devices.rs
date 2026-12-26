@@ -33,6 +33,9 @@ pub struct Device {
 /// A display, as Windows has it arranged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
+    /// What tells it from others after a restart, for its calibration; see [`display_key`].
+    /// Empty if Windows doesn't say.
+    pub key: String,
     /// Where its top-left corner is on the desktop, and its size, pixels.
     pub at: (i32, i32),
     pub size: (i32, i32),
@@ -41,6 +44,14 @@ pub struct Display {
     /// Windows' scale for it: 100, 125, 150 percent and so on.
     pub scale: Option<u32>,
     pub is_primary: bool,
+}
+
+/// A short name for a display by what Windows calls it. That may hold a serial number, so
+/// it's kept only as a part of its hash.
+pub fn display_key(windows_name: &str) -> String {
+    use sha2::Digest as _;
+    let hash = sha2::Sha256::digest(windows_name.as_bytes());
+    hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 impl std::fmt::Display for Display {
@@ -58,6 +69,22 @@ impl std::fmt::Display for Display {
         }
         Ok(())
     }
+}
+
+/// What a gamepad's sticks and buttons say.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pad {
+    /// The left stick or the cross, right and down, -1 to 1.
+    pub steer: [f64; 2],
+    pub jump: bool,
+    pub run: bool,
+    pub crouch: bool,
+    /// Sit down, get in, and up or out again.
+    pub act: bool,
+    /// Join, or wave; held, leave.
+    pub join: bool,
+    /// Become the one before or after.
+    pub change: [bool; 2],
 }
 
 /// Nintendo's Wii Remote, and the later Remote Plus.
@@ -98,7 +125,8 @@ impl Kind {
     }
 }
 
-fn is_wii_remote(ids: Option<(u16, u16)>) -> bool {
+/// Whether these are a Wii Remote's numbers. A Mayflash DolphinBar's are the same.
+pub fn is_wii_remote(ids: Option<(u16, u16)>) -> bool {
     matches!(ids, Some(WII_REMOTE | WII_REMOTE_PLUS))
 }
 

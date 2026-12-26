@@ -10,13 +10,16 @@ use ophanim_core::dash::Dash;
 use ophanim_core::dial::{self, COLORS, COLORS_TO, EDGE, HUB, Page, SECTORS, Spot};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::hand::Hand;
 use ophanim_core::size;
 use ophanim_core::symbol::Symbol;
 
-use crate::app::{App, Command, is_full_screen};
-use crate::canvas::open_line;
+use crate::app::{App, Command};
+use crate::canvas::{self, open_line};
 use crate::icons::Icon;
 use crate::menu;
+use crate::panels::Panel;
+use crate::screen::is_full_screen;
 use crate::sizes::{Editing, What};
 use crate::theme;
 
@@ -79,10 +82,13 @@ struct Hold {
     over: bool,
 }
 
+/// Where it's parked at first.
+const PARKED: Vec2 = vec2(0.94, 0.2);
+
 impl Default for Puck {
     fn default() -> Self {
         Self {
-            at: vec2(0.94, 0.2),
+            at: PARKED,
             open: None,
             grab: None,
             hold: None,
@@ -92,6 +98,23 @@ impl Default for Puck {
 }
 
 impl Puck {
+    /// Parked where it was left.
+    pub fn parked(at: Option<[f32; 2]>) -> Self {
+        Self {
+            at: at.map_or(PARKED, Vec2::from),
+            ..Self::default()
+        }
+    }
+
+    pub fn place(&self) -> [f32; 2] {
+        self.at.into()
+    }
+
+    /// Whether it's closed and not being dragged.
+    pub fn is_idle(&self) -> bool {
+        !self.is_open() && self.grab.is_none()
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -189,7 +212,9 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
     let left = HOLD.saturating_sub(hold.since.elapsed());
     if left.is_zero() {
         app.controls = true;
-        if app.board.point_out() {
+        let is_on = app.board.point_out()
+            || canvas::pointer(app, ctx).is_some_and(|p| app.board.select_locked(p));
+        if is_on {
             menu::open(app);
         } else {
             open_at_pointer(app, window);
@@ -257,6 +282,11 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
                         | Command::Squares
                         | Command::Shapes
                         | Command::NextDash
+                        | Command::NextHand
+                        | Command::Units
+                        | Command::Areas
+                        | Command::Plan
+                        | Command::TurnView
                 ) {
                     close(app);
                 }
@@ -276,7 +306,7 @@ fn edit_hub(app: &mut App, window: Rect, on: Vec2) {
     let size = app
         .board
         .sized()
-        .and_then(|o| Some((o.id, size::of(&o.shape)?)));
+        .and_then(|o| Some((o.id, size::of(&o.shape, app.board.unit)?)));
     let scale = scale(window);
     let center = app.puck.center(window);
     let at =
@@ -347,7 +377,7 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             run(Icon::Shapes, "shapes", Command::Shapes),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
-            tool(Icon::PicnicArea, "tool-desk", Tool::Symbol(Symbol::Desk)),
+            tool(Icon::TextCreation, "tool-text", Tool::Text),
             turn(Icon::More, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
             run(Icon::DiagonalLineDashed, "line-style", Command::NextDash),
@@ -360,14 +390,28 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             run(Icon::Folder, "open", Command::Open(None)),
             run(Icon::Document, "new", Command::New),
             run(full_icon, "full-screen", Command::FullScreen),
-            run(Icon::ZoomReset, "reset-view", Command::ResetView),
-            run(Icon::Copy, "duplicate", Command::Duplicate),
+            run(Icon::Catalog, "tray", Command::Panel(Panel::Tray)),
+            tool(Icon::RulerAlt, "tool-measure", Tool::Measure),
             turn(Icon::ArrowLeft, "back", Page::Tools),
-            run(Icon::TrashCan, "delete", Command::Delete),
+            run(Icon::Play, "play", Command::Play),
+            run(Icon::Export, "export", Command::Panel(Panel::Export)),
+            turn(Icon::Settings, "show", Page::Show),
+            run(Icon::Terminal, "words", Command::Words),
+            run(Icon::Calibrate, "calibrate", Command::Calibrate),
+        ],
+        Page::Show => [
             run(Icon::Ruler, "sizes", Command::Sizes),
-            run(Icon::CenterCircle, "snap", Command::Snap),
+            run(Icon::Area, "areas", Command::Areas),
+            run(Icon::Number1, "units", Command::Units),
             run(Icon::Grid, "grid", Command::Grid),
-            run(Icon::Number1, "squares", Command::Squares),
+            run(Icon::CenterCircle, "snap", Command::Snap),
+            run(Icon::Target, "squares", Command::Squares),
+            turn(Icon::ArrowLeft, "back", Page::More),
+            run(Icon::ZoomReset, "scale", Command::TypeScale),
+            run(Icon::Floorplan, "plan", Command::Plan),
+            run(Icon::RotateClockwise, "turn-view", Command::TurnView),
+            run(Icon::Activity, "hand-drawn", Command::NextHand),
+            run(Icon::GameWireless, "remote", Command::Panel(Panel::Remote)),
         ],
     }
 }
@@ -375,8 +419,13 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
 /// The icon of the tool in hand.
 fn tool_icon(tool: Tool) -> Option<Icon> {
     // Only on a key: the pen draws lines too, with shapes on.
-    if tool == Tool::Line {
-        return Some(Icon::DiagonalLineSolid);
+    match tool {
+        Tool::Line => return Some(Icon::DiagonalLineSolid),
+        Tool::Symbol(Symbol::Sitting) => return Some(Icon::Sitting),
+        Tool::Measure => return Some(Icon::RulerAlt),
+        Tool::Known(_) => return Some(Icon::Target),
+        Tool::Stamp => return Some(Icon::Catalog),
+        _ => {}
     }
     sectors(Page::Tools, false)
         .into_iter()
@@ -595,6 +644,18 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
                 write(WIDTH_AT, &app.i18n.t(text), theme::TEXT2);
                 return;
             }
+            // What it is now, where that isn't on or off.
+            let now = match sector.does {
+                Does::Run(Command::NextHand) => Some(app.i18n.t(hand_name(app.board.hand()))),
+                Does::Run(Command::Units) => Some(app.board.unit.text(1000.0)),
+                Does::Run(Command::TypeScale) => Some(app.view.scale_text()),
+                _ => None,
+            };
+            if let Some(now) = now {
+                write(SIZE_AT, &now, theme::DIAL);
+                write(WIDTH_AT, &app.i18n.t(text), theme::TEXT2);
+                return;
+            }
             write(0.0, &app.i18n.t(text), theme::DIAL);
             return;
         }
@@ -610,7 +671,10 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
     if inside.is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::Text);
     }
-    let size = app.board.sized().and_then(|o| size::of(&o.shape));
+    let size = app
+        .board
+        .sized()
+        .and_then(|o| size::of(&o.shape, app.board.unit));
     let on_size = size.is_some() && inside.is_some_and(|v| v.y < 0.0);
     let shade = |hot: bool| if hot { theme::DIAL } else { theme::TEXT2 };
     if let Some(size) = &size
@@ -623,6 +687,14 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
         write(WIDTH_AT, &width, shade(inside.is_some() && !on_size));
     }
     sample(app, ui, on);
+}
+
+fn hand_name(hand: Hand) -> &'static str {
+    match hand {
+        Hand::Clean => "hand-clean",
+        Hand::Wobbly => "hand-wobbly",
+        Hand::Jittery => "hand-jittery",
+    }
 }
 
 fn dash_name(dash: Dash) -> &'static str {
