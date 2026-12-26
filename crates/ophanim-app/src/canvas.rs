@@ -3,6 +3,7 @@
 //! The view works in display pixels, egui in points; [`Map`] goes between them.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
@@ -12,11 +13,12 @@ use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb,
 use ophanim_core::export;
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
-use ophanim_core::grown::swaying;
+use ophanim_core::grown::sway;
 use ophanim_core::hand;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
 use ophanim_core::pen;
+use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
 use ophanim_core::units::Unit;
@@ -33,7 +35,7 @@ const ZOOM_PER_POINT: f32 = 0.002;
 pub const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
 /// How far a notch of the wheel turns what's held, degrees.
-const TURN: f64 = 15.0;
+pub const TURN: f64 = 15.0;
 /// Scrolling that counts as a notch, points, for touchpads.
 const TURN_SCROLL: f32 = 50.0;
 /// The part of the window a picture with no size of its own is placed at.
@@ -164,7 +166,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if app.board.squares {
         squares(&painter, rect, &map);
     }
-    if !app.board.plan {
+    if !app.board.is_plan() {
         floor(&painter, rect, &map);
         if app.settings.ceiling > 0.0 {
             ceiling(app, &painter, rect, &map);
@@ -196,7 +198,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let now = burning::Now {
         drawing,
         before: app.board.drawing(),
-        is_plan: app.board.plan,
+        is_plan: app.board.is_plan(),
         canvas: rect,
         map: &map,
         around,
@@ -213,12 +215,78 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let swept = swept.map(|s| sweeping::moved(s, drawing, place));
     let drawing = swept.as_ref().unwrap_or(drawing);
     let (wind, quake) = happening::sways(app);
+    let mut moved: HashMap<ObjectId, drawing::Shape> = HashMap::new();
+    let mut swaying = HashMap::new();
     for o in drawing.objects() {
+        if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
+            moved.extend(o.shape.yawning(*since).map(|shape| (o.id, shape)));
+        } else if is_tree(o) {
+            let passed = app.playing.as_ref().map_or(0.0, |p| p.rustles(o.id));
+            let wind = wind + 0.7 * passed;
+            let is_above = o.traits.role.is_some_and(|r| r.from != r.to);
+            if wind + quake > 0.0 {
+                let to = sway(o.shape.bounds(), is_above, wind, quake, time);
+                moved.insert(o.id, o.shape.flat().map(&to));
+                swaying.insert(o.id, to);
+            }
+        }
+    }
+    let is_still = playing.is_none()
+        && moved.is_empty()
+        && app.burning.is_none()
+        && app.sweeping.is_none()
+        && returns.is_none();
+    let held = app.board.stamped();
+    let covered = app
+        .scene
+        .take(drawing, app.board.selection(), &held, is_still);
+    let covered = covered.unwrap_or_else(|| {
+        let selected = app.board.selection();
+        let mut seen: Vec<_> = drawing
+            .objects()
+            .iter()
+            .map(|o| {
+                let mut seen = Seen::of(o);
+                seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
+                if let Some(to) = swaying.get(&o.id) {
+                    seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
+                }
+                if let Some(play) = &app.playing {
+                    if let Some(pieces) = play.pieces(o.id) {
+                        (seen.pieces, seen.is_ghost) = (pieces, true);
+                    }
+                    if play.presence(o.id) < HIDES {
+                        seen.pieces.clear();
+                    }
+                } else {
+                    seen.is_ghost |= selected.contains(&o.id);
+                }
+                let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
+                    || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
+                if is_going {
+                    seen.pieces.clear();
+                }
+                seen
+            })
+            .collect();
+        // What's about to be placed hides what's there already.
+        seen.extend(held.iter().map(|(shape, _)| Seen {
+            id: HELD,
+            shape,
+            pieces: shape.pieces(),
+            is_ghost: true,
+            is_painted: false,
+        }));
+        Rc::new(scene::cover(&seen))
+    });
+    app.scene.covered = Rc::clone(&covered);
+    for o in drawing.objects() {
+        let hidden = covered.get(&o.id);
         if let drawing::Shape::Picture { .. } = o.shape {
             let swept = sweeping::seen(app.sweeping.as_ref(), o.id) as f32;
             let seen = burning::seen(app.burning.as_ref(), o.id) * swept;
             picture(&mut app.pictures, &app.board, &painter, &map, o, seen);
-            app.sprays.show(&painter, &map, o, seen);
+            app.sprays.show(&painter, &map, o, hidden, seen);
         } else {
             let mut color = shade(o);
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
@@ -232,21 +300,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             if seen < 1.0 {
                 color = color.gamma_multiply(seen as f32);
             }
-            let yawns = sleepy.iter().find(|(id, _)| *id == o.id);
-            let moved = if let Some((_, since)) = yawns {
-                o.shape.yawning(*since)
-            } else if is_tree(o) {
-                let passed = app.playing.as_ref().map_or(0.0, |p| p.rustles(o.id));
-                let wind = wind + 0.7 * passed;
-                let is_above = o.traits.role.is_some_and(|r| r.from != r.to);
-                (wind + quake > 0.0).then(|| swaying(&o.shape, is_above, wind, quake, time))
-            } else if let drawing::Shape::Screen { a, b, turn } = o.shape {
+            let moved = if let drawing::Shape::Screen { a, b, turn } = o.shape {
                 let parts = (&mut app.links, &mut app.pictures, &app.i18n);
                 // Without the test pattern.
                 let plain = drawing::Shape::Rect { a, b, turn };
                 link::paint(parts, &painter, &map, o).then_some(plain)
             } else {
-                None
+                moved.remove(&o.id)
             };
             let shape = moved.as_ref().unwrap_or(&o.shape);
             let seed = pen::seed(o, frame);
@@ -260,11 +320,16 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     let place = (&map, rect);
                     burning::object(&painter, place, (shape, o.style), color, seed, burned);
                 }
-                app.sprays.show(&painter, &map, o, seen as f32 * part);
+                app.sprays
+                    .show(&painter, &map, o, hidden, seen as f32 * part);
                 continue;
             }
-            object(&painter, &map, shape, o.style, color, seed);
-            app.sprays.show(&painter, &map, o, seen as f32);
+            let shown = hidden.map_or(shape, |c| &c.shown);
+            object(&painter, &map, shown, o.style, color, seed);
+            if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
+                object(&painter, &map, behind, scene::ghost(o.style), color, 0);
+            }
+            app.sprays.show(&painter, &map, o, hidden, seen as f32);
         }
     }
     if let Some(burning) = &mut app.burning {
@@ -280,7 +345,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if let Some(shape) = app.board.preview() {
         object(&painter, &map, &shape, app.board.style, color, 0);
     }
-    for (shape, style) in app.board.stamped() {
+    for (shape, style) in held {
         object(&painter, &map, &shape, style, theme::color(style.color), 0);
     }
     if playing.is_none() && app.sweeping.is_none() {
@@ -503,6 +568,45 @@ fn dimmed(o: &Object, color: Rgb) -> egui::Color32 {
     }
 }
 
+/// From this much of it seen on, something that comes or goes hides what's behind it.
+const HIDES: f64 = 0.5;
+/// What's about to be placed isn't in the drawing yet. No object has this number.
+const HELD: ObjectId = ObjectId(u64::MAX - 1);
+
+/// What's hidden by what, kept while nothing changes.
+#[derive(Debug, Default)]
+pub struct Scene {
+    of: Option<(Drawing, Vec<ObjectId>, Vec<drawing::Shape>)>,
+    covered: Rc<HashMap<ObjectId, Covered>>,
+}
+
+impl Scene {
+    /// What's kept, if it's still that. Nothing is kept while things move.
+    fn take(
+        &mut self,
+        drawing: &Drawing,
+        selected: &[ObjectId],
+        held: &[(drawing::Shape, Style)],
+        is_still: bool,
+    ) -> Option<Rc<HashMap<ObjectId, Covered>>> {
+        if !is_still {
+            self.of = None;
+            return None;
+        }
+        let is_same = self.of.as_ref().is_some_and(|(of, was, shapes)| {
+            was == selected
+                && shapes.iter().eq(held.iter().map(|(shape, _)| shape))
+                && of == drawing
+        });
+        if is_same {
+            return Some(Rc::clone(&self.covered));
+        }
+        let shapes = held.iter().map(|(shape, _)| shape.clone()).collect();
+        self.of = Some((drawing.clone(), selected.to_vec(), shapes));
+        None
+    }
+}
+
 /// The dots of the paint on objects, kept while those stay as they are.
 #[derive(Debug, Default)]
 pub struct Sprays {
@@ -519,7 +623,14 @@ struct Sprayed {
 
 impl Sprays {
     /// Paints what was sprayed on an object, which is there by the part `seen`.
-    fn show(&mut self, painter: &egui::Painter, map: &Map, o: &Arc<Object>, seen: f32) {
+    fn show(
+        &mut self,
+        painter: &egui::Painter,
+        map: &Map,
+        o: &Arc<Object>,
+        covered: Option<&Covered>,
+        seen: f32,
+    ) {
         let Some(paint) = &o.paint else {
             return;
         };
@@ -542,7 +653,7 @@ impl Sprays {
         let mut last = None;
         for dot in &sprayed.dots {
             let at = map.pos(dot.at);
-            if !clip.contains(at) {
+            if !clip.contains(at) || covered.is_some_and(|c| c.hides(dot.at)) {
                 continue;
             }
             let color = match last {
@@ -1018,7 +1129,7 @@ fn ceiling_px(app: &App, rect: Rect, map: &Map) -> f64 {
 
 /// The ceiling's height in the drawing, if it's lowered.
 pub fn ceiling_at(app: &App, ctx: &egui::Context) -> Option<f64> {
-    let is_low = app.settings.ceiling > 0.0 && !app.board.plan;
+    let is_low = app.settings.ceiling > 0.0 && !app.board.is_plan();
     is_low.then(|| {
         let map = Map::new(app, app.window, ctx.pixels_per_point());
         let y = ceiling_px(app, app.window, &map);

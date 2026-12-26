@@ -8,10 +8,14 @@ use rapier2d::parry::query::ShapeCastOptions;
 use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline};
 
 use super::deeds::{Carried, Spot};
+use super::toys::Kicked;
 use super::*;
 use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, DRAWN};
 use crate::drawing::Style;
+use crate::mesh::View;
+use crate::model::{Kind, Model};
+use crate::outline::triangles;
 
 /// A head is above the ceiling, and not only at it, from here on, metres.
 const PAST: f64 = 0.02;
@@ -46,6 +50,13 @@ const NEAR: f64 = 0.45;
 const ON_TOP: f64 = 0.04;
 /// Where a guest comes beside the first player, metres.
 const BESIDE: f64 = 0.9;
+/// How long who sat there stays seated before they get up, seconds, how far before the middle
+/// of the chair they stand then, and where along its seat they sit.
+const GETS_UP: f64 = 0.7;
+const BEFORE: f64 = 0.45;
+const SEATED: f64 = 0.4;
+/// How long someone who burst is seen, seconds.
+pub(super) const BURSTS: f64 = LEAVES - SWELLS;
 
 /// How fast one drives and cycles, metres a second, and how quickly that speed is reached.
 const DRIVES: f64 = 4.0;
@@ -115,10 +126,15 @@ impl Above {
 
     /// Someone as the catalog has them.
     fn someone() -> Option<Self> {
-        let mut things = crate::catalog::THINGS.iter();
-        let thing = things.find(|t| t.id == "thing-person-plan")?;
-        let (shape, traits) = thing.placed(Pt::default(), None).pop()?;
-        Some(Self::new(Pt::default(), &shape.lines(), traits.role?, TALL))
+        let person = Model::new(Kind::Person, View::Above, Pt::default(), 0);
+        let role = person.role()?;
+        let lines = Shape::Model(person).lines();
+        Some(Self::new(Pt::default(), &lines, role, TALL))
+    }
+
+    /// Looking that way at once.
+    fn looking(self, way: f64) -> Self {
+        Self { way, ..self }
     }
 
     /// How far they turned since they were drawn, degrees.
@@ -174,6 +190,10 @@ pub(super) struct Figure {
     /// What they carry, and where they stand while they're busy.
     pub(super) carries: Option<Carried>,
     pub(super) spot: Option<Spot>,
+    /// The box they're about to kick.
+    pub(super) kicks: Option<Kicked>,
+    /// They sat there already, and get up in so many seconds.
+    gets_up: Option<f64>,
     is_pushing: bool,
     /// What they push about on its castors.
     hauls: Option<Hauled>,
@@ -254,26 +274,38 @@ const WHEEL: f64 = 0.19;
 /// Where showing off takes a vehicle and who's on it, millimetres.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Stunt {
-    /// About an upright axis there: how wide it's seen, less than 0 from its other side.
+    /// About an upright axis there, degrees.
     Spin(f64, f64),
     /// Up on its rear wheel, about its axle, degrees.
     Wheelie(Pt, f64),
 }
 
+/// How wide something flat is seen that's turned so far about an upright axis: less than 0
+/// from its other side, and never as thin as nothing.
+fn wide(turn: f64) -> f64 {
+    let wide = turn.to_radians().cos();
+    wide.abs().max(0.08).copysign(wide)
+}
+
 impl Stunt {
     pub(super) fn at(self, p: Pt) -> Pt {
         match self {
-            Self::Spin(x, wide) => pt(x + (p.x - x) * wide, p.y),
+            Self::Spin(x, turn) => pt(x + (p.x - x) * wide(turn), p.y),
             Self::Wheelie(axle, turn) => p.turned(turn, axle),
         }
     }
 
     pub(super) fn shape(self, shape: &Shape) -> Shape {
         match self {
-            Self::Spin(x, wide) => {
+            Self::Spin(x, turn) => {
+                if let Some(model) = shape.model() {
+                    // It goes round in the room.
+                    return Shape::Model(model.clone().spun(turn));
+                }
+                let wide = wide(turn);
                 let flipped = (wide < 0.0).then(|| shape.flipped(false, pt(x, 0.0)));
                 let shape = flipped.as_ref().unwrap_or(shape);
-                shape.map(|p| Self::Spin(x, wide.abs()).at(p))
+                shape.map(|p| pt(x + (p.x - x) * wide.abs(), p.y))
             }
             Self::Wheelie(axle, turn) => shape.turned(turn, axle),
         }
@@ -316,7 +348,12 @@ impl Figure {
 
     /// Whether they don't walk where they're told, for what they do.
     fn is_busy(&self) -> bool {
-        self.looks.is_busy() || self.carries.is_some_and(|c| !c.is_held())
+        self.looks.is_busy() || self.kicks.is_some() || self.carries.is_some_and(|c| !c.is_held())
+    }
+
+    /// What they're on.
+    pub(super) fn on(&self) -> Option<ObjectId> {
+        self.using.map(|u| u.id)
     }
 
     /// The tree they're in.
@@ -345,6 +382,7 @@ impl Figure {
         self.using.is_none()
             && self.hauls.is_none()
             && self.carries.is_none()
+            && self.kicks.is_none()
             && self.leaving.is_none()
             && self.air == 0.0
             && self.is_grounded
@@ -395,7 +433,11 @@ impl Play {
         let mut figures = self.figures.iter().flatten();
         let Some(f) = figures.find(|f| f.id.unwrap_or(GUEST) == id) else {
             // Who left isn't there, though they're in the drawing.
-            return if self.walker == Some(id) { 0.0 } else { 1.0 };
+            return if self.walker == Some(id) {
+                0.0
+            } else {
+                self.fades(id)
+            };
         };
         let comes = if f.is_new {
             eased(f.here / APPEARS)
@@ -503,7 +545,7 @@ impl Play {
         self.figures[0] = self.figure(&o).map(|f| Figure { is_new: true, ..f });
     }
 
-    /// Has the second player join, beside the first.
+    /// Has the second player join: who sits there gets up, or someone comes beside the first.
     pub fn join(&mut self, style: Style) {
         if self.figures[1]
             .as_ref()
@@ -513,6 +555,12 @@ impl Play {
         }
         if let Some(old) = self.figures[1].take() {
             self.world.remove_body(old.body);
+        }
+        if let Some(sitter) = self.sitting() {
+            self.figures[1] = self.get_up(&sitter);
+            if self.figures[1].is_some() {
+                return;
+            }
         }
         let first = self.figures[0].as_ref().filter(|f| f.leaving.is_none());
         let (height, beside) = match first.and_then(|f| Some((f.drawn, self.foot(f)?))) {
@@ -555,13 +603,90 @@ impl Play {
         self.figures[1] = Some(self.figure_with(None, style, middle, height, false, above));
     }
 
+    /// Someone who sits there with nobody else on their chair: who got up from it before, or
+    /// the first of them.
+    fn sitting(&self) -> Option<Object> {
+        let taken: Vec<_> = self
+            .figures
+            .iter()
+            .flatten()
+            .filter_map(Figure::on)
+            .collect();
+        let sits = |o: &Object| {
+            let is_still = o.traits.motion == Motion::Fixed && !o.traits.locked;
+            is_still && !taken.contains(&o.id) && o.shape.emptied().is_some()
+        };
+        if let Some(id) = self.sitter {
+            return self.before.get(id).filter(|o| sits(o)).cloned();
+        }
+        let mut objects = self.before.objects().iter();
+        objects.find(|o| sits(o)).map(|o| Object::clone(o))
+    }
+
+    /// Someone who sat there as the second player. Their chair stays, for anyone to sit on.
+    fn get_up(&mut self, o: &Object) -> Option<Figure> {
+        let chair = o.shape.emptied()?;
+        let bounds = chair.bounds();
+        let is_first = self.sitter.is_none();
+        if self.is_plan {
+            // Before it, as they'd get up from it.
+            let model = o.shape.model()?;
+            let [_, _, high] = model.size();
+            let height = TALL * high / Kind::Sitting.size()[2];
+            let turn = if model.is_mirrored() { 180.0 } else { 0.0 } + model.yaw();
+            let ahead = pt(chair.frame().width() / 2.0 + 1000.0 * ROUND * height, 0.0);
+            let at = to_metres(chair.frame().center() + ahead.turned(turn, Pt::default()));
+            let above = Above::someone()?.looking(turn);
+            self.sitter = Some(o.id);
+            return Some(self.figure_with(None, o.style, at, height, false, Some(above)));
+        }
+        let height = o.shape.frame().height() / 1000.0 * TALL / (Kind::Sitting.size()[2] / 1000.0);
+        let role = chair.role().or_else(|| seat(&chair, o.shape.person()?.1))?;
+        let (_, body) = *self.sitters.iter().find(|(id, _)| *id == o.id)?;
+        if is_first {
+            self.uses.push((o.id, body, role, bounds));
+        }
+        self.sitter = Some(o.id);
+        let way = if role.to.x < role.from.x { -1.0 } else { 1.0 };
+        let before = pt(
+            bounds.center().x + way * BEFORE * height / TALL * 1000.0,
+            bounds.max.y,
+        );
+        let middle = to_metres(before) + Vector::new(0.0, real(height / 2.0 + THIN * 2.0));
+        let mut figure = self.figure_with(None, o.style, middle, height, false, None);
+        let using = Using {
+            id: o.id,
+            body,
+            role,
+            bounds,
+            along: SEATED,
+            speed: 0.0,
+            sits: 0.0,
+            horns: 0,
+            stunt: None,
+            was: RigidBodyType::Fixed,
+        };
+        figure.using = Some(using);
+        figure.looks_left = way < 0.0;
+        // They were there all along.
+        figure.is_new = !is_first;
+        figure.gets_up = Some(GETS_UP);
+        let rest = self.rest(&figure, using);
+        figure.looks.settle(rest, figure.looks_left);
+        Some(figure)
+    }
+
     pub(super) fn figure(&mut self, o: &Object) -> Option<Figure> {
         let b = o.shape.frame();
         if let Some(role) = o.traits.role.filter(|r| r.what == Use::Walk) {
-            // As tall as someone who's that wide, whichever way they're turned.
             let lines = o.shape.lines();
-            let far = lines.iter().flatten().map(|p| p.dist(b.center()));
-            let height = far.fold(0.0, f64::max) / 1000.0 * TALL / ABOVE;
+            let height = if let Some(model) = o.shape.model() {
+                model.size()[2] / 1000.0 * TO_HEAD
+            } else {
+                // As tall as someone who's that wide, whichever way they're turned.
+                let far = lines.iter().flatten().map(|p| p.dist(b.center()));
+                far.fold(0.0, f64::max) / 1000.0 * TALL / ABOVE
+            };
             if !(0.05..100.0).contains(&height) {
                 return None;
             }
@@ -576,7 +701,7 @@ impl Play {
         let foot = pt(b.center().x, b.max.y);
         // A little above the line they stand on, as inside it they couldn't walk.
         let middle = to_metres(foot) + Vector::new(0.0, real(height / 2.0 + THIN * 2.0));
-        let is_mirrored = matches!(o.shape, Shape::Symbol { mirrored: true, .. });
+        let is_mirrored = o.shape.person().is_some_and(|(_, is_mirrored)| is_mirrored);
         Some(self.figure_with(Some(o.id), o.style, middle, height, is_mirrored, None))
     }
 
@@ -626,6 +751,8 @@ impl Play {
             changed: 1.0,
             carries: None,
             spot: None,
+            kicks: None,
+            gets_up: None,
             is_pushing: false,
             hauls: None,
             is_running: false,
@@ -681,7 +808,7 @@ impl Play {
         if figure.air > 0.05 {
             self.release(figure, false, 0.0);
             self.stop_hauling(figure);
-            figure.spot = None;
+            (figure.spot, figure.kicks) = (None, None);
         }
         if figure.air >= 1.0 {
             // As full as it gets: only the bursting is left.
@@ -695,6 +822,7 @@ impl Play {
         }
         let acts = controls.act && !figure.acted;
         figure.acted = controls.act;
+        self.rise(figure, &controls);
         if let Some(using) = figure.using {
             let may_leave = figure.is_grounded || !using.is_driven();
             if using.role.what == Use::Tree {
@@ -741,6 +869,27 @@ impl Play {
         self.walk(figure, controls, gravity, forces);
     }
 
+    /// Has who sat there as the second player get up after a moment, or once they're told to
+    /// go anywhere, and wave when they stand.
+    fn rise(&mut self, figure: &mut Figure, controls: &Controls) {
+        let Some(left) = figure.gets_up else {
+            return;
+        };
+        if let Some(using) = figure.using {
+            let is_told = controls.across != 0.0 || controls.jump || controls.act;
+            let left = if is_told { 0.0 } else { left - 1.0 / STEPS };
+            figure.gets_up = Some(left);
+            if left <= 0.0 {
+                self.get_off(figure, using);
+            }
+        } else if figure.looks.rests() == 0.0 {
+            figure.gets_up = None;
+            if !figure.is_moving {
+                figure.looks.wave();
+            }
+        }
+    }
+
     /// Where something is that was drawn at `p`, metres.
     fn now(&self, id: ObjectId, body: RigidBodyHandle, bounds: Bounds, p: Pt) -> Vector {
         let mover = self.movers.iter().find(|m| m.id == id);
@@ -779,7 +928,10 @@ impl Play {
             let mover = self.movers.iter().find(|m| m.id == *id);
             // A door that swings, or a cat that falls, does that already.
             let is_loose = mover.is_some_and(|m| m.motion != Motion::Fixed);
-            let is_still = matches!(role.what, Use::Open | Use::Stroke | Use::Tree | Use::Push);
+            let is_still = matches!(
+                role.what,
+                Use::Open | Use::Stroke | Use::Tree | Use::Push | Use::Lift
+            );
             if role.what == Use::Stand
                 || taken.contains(id)
                 || hauled.contains(body)
@@ -855,6 +1007,11 @@ impl Play {
         match using.role.what {
             Use::Open => {
                 self.open(using.id);
+                figure.looks.open();
+                return false;
+            }
+            Use::Lift => {
+                self.send(using.id);
                 figure.looks.open();
                 return false;
             }
@@ -1215,10 +1372,8 @@ impl Play {
         let (role, b) = (using.role, using.bounds);
         let at = |p: Pt| to_mm(self.now(using.id, using.body, b, p));
         let stunt = if role.what == Use::Drive {
-            let turn = eased(t / SPINS.0) * SPINS.1 * std::f64::consts::TAU;
-            // Never as thin as nothing.
-            let wide = turn.cos();
-            Stunt::Spin(at(b.center()).x, wide.abs().max(0.08).copysign(wide))
+            let turn = eased(t / SPINS.0) * SPINS.1 * 360.0;
+            Stunt::Spin(at(b.center()).x, turn)
         } else {
             let high = (t / WHEELIE.0 * std::f64::consts::PI).sin().abs();
             // Held up there for a while.
@@ -1302,13 +1457,7 @@ impl Play {
     /// The figure as it moves.
     pub(super) fn drawn(&self, figure: &Figure) -> Option<Shape> {
         let part = figure.looks.rests();
-        let left = if figure.using.is_some() {
-            1.0 - part
-        } else {
-            part
-        };
-        let foot = self.foot(figure)? + to_mm(figure.apart * real(left));
-        let size = figure.height * 1000.0;
+        let place = self.placed(figure)?;
         let mut lines = match &figure.above {
             Some(above) => above.seen(&figure.looks.build),
             None => figure.looks.lines(),
@@ -1328,12 +1477,50 @@ impl Play {
         if t > SWELLS {
             lines = burst(&lines, t - SWELLS, figure.above.is_some());
         }
-        let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
         for p in lines.iter_mut().flatten() {
-            let to = pt(foot.x + p.x * size, foot.y - p.y * size);
-            *p = stunt.map_or(to, |s| s.at(to));
+            *p = place(*p);
         }
         Some(Shape::Figure { lines })
+    }
+
+    /// What a figure hides, in pieces without hollows. Nothing if they're seen in a window,
+    /// or burst.
+    pub(super) fn hides(&self, figure: &Figure) -> Option<Vec<Vec<Pt>>> {
+        let is_behind_window = figure.using.is_some_and(|u| u.role.what == Use::Drive);
+        if is_behind_window || figure.leaving.is_some() {
+            return None;
+        }
+        if figure.above.is_some() || figure.air > 0.0 {
+            let Shape::Figure { lines } = self.drawn(figure)? else {
+                return None;
+            };
+            let closed = lines.iter().filter(|l| l.first() == l.last());
+            return Some(closed.flat_map(|l| triangles(l)).collect());
+        }
+        let place = self.placed(figure)?;
+        let pieces = figure.looks.pieces();
+        let pieces = pieces.iter().map(|piece| {
+            // The other way round now, as up is down.
+            hull(&piece.iter().map(|p| place(*p)).collect::<Vec<_>>())
+        });
+        Some(pieces.collect())
+    }
+
+    /// From parts of their height to where that is in the drawing.
+    fn placed(&self, figure: &Figure) -> Option<impl Fn(Pt) -> Pt + use<>> {
+        let part = figure.looks.rests();
+        let left = if figure.using.is_some() {
+            1.0 - part
+        } else {
+            part
+        };
+        let foot = self.foot(figure)? + to_mm(figure.apart * real(left));
+        let size = figure.height * 1000.0;
+        let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
+        Some(move |p: Pt| {
+            let to = pt(foot.x + p.x * size, foot.y - p.y * size);
+            stunt.map_or(to, |s| s.at(to))
+        })
     }
 
     /// What a figure passes through: what's in the background, what it's on, and tops it's
@@ -1556,6 +1743,7 @@ impl Play {
         let shape = figure.shape(1.0);
         let fell = -figure.rising;
         let moved = self.slide(figure, &shape, wanted, WEIGHT, None);
+        self.kick_away(figure);
         if figure.is_grounded
             && fell > BOUNCES
             && !self.is_plan
@@ -1624,7 +1812,7 @@ impl Play {
 }
 
 /// The middle of someone, in parts of their height.
-const MIDDLE: Pt = pt(0.0, 0.52);
+pub(super) const MIDDLE: Pt = pt(0.0, 0.52);
 /// How large someone is seen from above: to the farthest of it, metres, and what's in the way
 /// of others, in parts of their height.
 const ABOVE: f64 = 0.34;
@@ -1632,11 +1820,31 @@ const ROUND: f64 = 0.14;
 
 /// Whether it's someone who can be walked about, in a drawing seen from above or not.
 pub fn can_walk(o: &Object, is_plan: bool) -> bool {
-    let is_person = match o.shape {
-        Shape::Symbol { symbol, .. } => symbol == Symbol::Person,
-        _ => is_plan && o.traits.role.is_some_and(|r| r.what == Use::Walk),
+    let is_person = match o.shape.person() {
+        Some((symbol, _)) => symbol == Symbol::Person,
+        None => is_plan && o.traits.role.is_some_and(|r| r.what == Use::Walk),
     };
     !o.traits.locked && is_person
+}
+
+/// Where one sits on the chair of an older drawing, that's only lines, from its back to its
+/// front.
+fn seat(chair: &Shape, is_mirrored: bool) -> Option<Role> {
+    let [w, _, h] = Kind::Chair.size();
+    let chair_role = Model::new(Kind::Chair, View::Front, Pt::default(), 0).role()?;
+    let b = chair.bounds();
+    let side = if is_mirrored { -1.0 } else { 1.0 };
+    let at = |p: Pt| {
+        pt(
+            b.center().x + side * p.x / w * b.width(),
+            b.max.y + p.y / h * b.height(),
+        )
+    };
+    Some(Role {
+        what: Use::Sit,
+        from: at(chair_role.from),
+        to: at(chair_role.to),
+    })
 }
 
 /// Up onto what stopped them, if it's no higher than a step and there's room on it: the
@@ -1764,7 +1972,7 @@ fn blown(lines: Vec<Vec<Pt>>, air: f64, seconds: f64, is_above: bool) -> Vec<Vec
 }
 
 /// Someone so many seconds after they burst: in pieces that fly off.
-fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt>> {
+pub(super) fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt>> {
     let slows = 1.0 - (-since * 4.0).exp();
     let small = 1.0 - 0.5 * eased(since / 0.8);
     // A few of the short pieces a ball is made of hold together.
@@ -1789,6 +1997,7 @@ fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt>> {
 mod tests {
     use super::*;
     use crate::catalog::THINGS;
+    use crate::play::tests::drawn_box;
 
     const STYLE: Style = Style {
         color: crate::drawing::Rgb::WHITE,
@@ -1815,7 +2024,12 @@ mod tests {
         let mut d = Drawing::default();
         let thing = |word: &str| THINGS.iter().find(|t| t.words.contains(&word)).unwrap();
         let mut add = |word: &str, x: f64| {
-            let (shape, traits) = thing(word).placed(pt(x, 0.0), None).remove(0);
+            // A box is drawn, not taken from the catalog.
+            let (shape, traits) = if word == "box" {
+                drawn_box(x)
+            } else {
+                thing(word).placed(pt(x, 0.0), None).remove(0)
+            };
             d.add_with(STYLE, shape, traits)
         };
         let id = add(word, x);
@@ -2163,13 +2377,140 @@ mod tests {
                 assert!(now.max.y < still.max.y + 20.0, "{name}: {}", now.max.y);
             }
             if name == "car" {
-                assert!(thinnest < still.width() * 0.3, "{thinnest}");
+                // Seen from the front.
+                assert!(thinnest < still.width() * 0.45, "{thinnest}");
             } else {
                 assert!(highest > still.height() * 1.3, "{highest}");
             }
             run(&mut play, 4.0, NONE);
             assert!((of(&play).width() - still.width()).abs() < 5.0, "{name}");
         }
+    }
+
+    #[test]
+    fn who_sits_there_is_the_second_player() {
+        for is_plan in [false, true] {
+            let view = View::of(is_plan);
+            let mut d = Drawing::default();
+            let mut add = |id: &str, x: f64| {
+                let thing = THINGS.iter().find(|t| t.id == id).unwrap();
+                let (shape, traits) = thing.placed_as(pt(x, 0.0), None, 0, view).remove(0);
+                d.add_with(STYLE, shape, traits)
+            };
+            let sitter = add("thing-sitting", 2000.0);
+            let person = add("thing-person", 0.0);
+            let other = Style {
+                width: 9.0,
+                ..STYLE
+            };
+            let mut play = Play::new(&d, is_plan, Some(person));
+            run(&mut play, 0.1, NONE);
+            let before = play.posed();
+            play.join(other);
+            run(&mut play, 0.1, NONE);
+            let now = play.posed();
+            // They're drawn as they were, and their chair is empty.
+            assert_eq!(now.get(GUEST).unwrap().style, STYLE);
+            let of = |d: &Drawing, id| d.get(id).unwrap().shape.bounds();
+            let chair = of(&now, sitter);
+            assert!(chair.width() < of(&before, sitter).width() - 200.0);
+            if !is_plan {
+                let seated = of(&now, GUEST);
+                assert!((seated.min.y + 1350.0).abs() < 90.0, "{seated:?}");
+            }
+            run(&mut play, 3.0, NONE);
+            let up = play.figures[1].as_ref().unwrap();
+            assert!(up.using.is_none() && up.is_grounded);
+            let stood = play.foot(up).unwrap();
+            assert!((2000.0..2900.0).contains(&stood.x), "{stood:?}");
+            // Kept, they sit there again.
+            assert_eq!(of(&play.kept(), sitter), of(&d, sitter));
+            // They come back to their chair.
+            play.leave(1);
+            run(&mut play, 2.0, NONE);
+            play.join(other);
+            assert_eq!(play.figures[1].as_ref().unwrap().on().is_some(), !is_plan);
+        }
+    }
+
+    /// Presses the button and waits.
+    fn press(play: &mut Play, seconds: f64) {
+        run(play, 0.1, ACT);
+        run(play, seconds, NONE);
+    }
+
+    #[test]
+    fn the_third_time_a_box_is_kicked() {
+        let (mut play, id) = beside("box", 600.0);
+        let at = |play: &Play| play.posed().get(id).unwrap().shape.bounds().center();
+        for _ in 0..2 {
+            press(&mut play, 2.5);
+            assert!(play.figures[0].as_ref().unwrap().carries.is_some());
+            // Put down again.
+            let down = Controls {
+                crouch: true,
+                ..ACT
+            };
+            run(&mut play, 0.1, down);
+            run(&mut play, 2.5, NONE);
+            assert!(play.figures[0].as_ref().unwrap().carries.is_none());
+        }
+        let from = at(&play);
+        press(&mut play, 3.0);
+        assert!(play.figures[0].as_ref().unwrap().carries.is_none());
+        assert!(
+            (at(&play).x - from.x).abs() > 500.0,
+            "{from:?} {:?}",
+            at(&play)
+        );
+    }
+
+    #[test]
+    fn the_third_time_a_ball_is_a_balloon_that_pops_and_comes_back() {
+        let (mut play, id) = beside("ball", 400.0);
+        let of = |play: &Play| play.posed().get(id).unwrap().shape.bounds();
+        let home = of(&play);
+        for m in &mut play.movers {
+            m.taken = 2;
+        }
+        press(&mut play, 6.5);
+        let up = of(&play);
+        assert!(
+            up.center().y < -1900.0 && up.width() > home.width() * 1.5,
+            "{up:?}"
+        );
+        // What's kept is the ball, where it was.
+        let kept = play.kept().get(id).unwrap().shape.bounds();
+        assert!(kept.center().dist(home.center()) < 5.0);
+        run(&mut play, 4.5, NONE);
+        assert_eq!(play.presence(id), 0.0);
+        run(&mut play, 2.0, NONE);
+        assert_eq!(play.presence(id), 1.0);
+        assert!(
+            of(&play).center().dist(home.center()) < 30.0,
+            "{:?}",
+            of(&play)
+        );
+        assert!(play.balloons.is_empty());
+    }
+
+    #[test]
+    fn the_monitor_goes_up_and_down_on_its_lift() {
+        let (mut play, id) = beside("monitor", 300.0);
+        let top = |play: &Play| play.posed().get(id).unwrap().shape.bounds().min.y;
+        let low = top(&play);
+        press(&mut play, 14.0);
+        assert!(
+            (top(&play) - low + 980.0).abs() < 1.0,
+            "{}",
+            top(&play) - low
+        );
+        assert_eq!(
+            play.kept().get(id).unwrap().shape.bounds().min.y,
+            top(&play)
+        );
+        press(&mut play, 14.0);
+        assert!((top(&play) - low).abs() < 1.0);
     }
 
     #[test]
@@ -2212,8 +2553,9 @@ mod tests {
     #[test]
     fn someone_from_above_is_as_tall_as_from_the_front() {
         let mut play = Play::new(&Drawing::default(), true, None);
-        let thing = THINGS.iter().find(|t| t.id == "thing-person-plan").unwrap();
-        let (shape, traits) = thing.placed(pt(0.0, 0.0), None).remove(0);
+        let thing = THINGS.iter().find(|t| t.id == "thing-person").unwrap();
+        let person = thing.placed_as(pt(0.0, 0.0), None, 0, View::Above);
+        let (shape, traits) = person.into_iter().next().unwrap();
         let mut d = Drawing::default();
         let id = d.add_with(STYLE, shape, traits);
         let figure = play.figure(d.get(id).unwrap()).unwrap();

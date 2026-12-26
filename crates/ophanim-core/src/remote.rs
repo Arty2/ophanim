@@ -266,7 +266,10 @@ pub enum Act {
     TakeBack,
     Undo,
     Redo,
-    SwapTool,
+    /// An arrow to the side: turns what's held, or else swaps the tools.
+    Aside {
+        left: bool,
+    },
     PreviousVersion,
     NextVersion,
     Larger,
@@ -288,7 +291,7 @@ impl Act {
         match self {
             Self::Erase(_)
             | Self::TakeBack
-            | Self::SwapTool
+            | Self::Aside { .. }
             | Self::PreviousVersion
             | Self::NextVersion
             | Self::Larger
@@ -360,7 +363,9 @@ impl Gestures {
                         (Button::Down, true) => Act::Smaller,
                         (Button::Up, false) => Act::Thicker,
                         (Button::Down, false) => Act::Thinner,
-                        _ => Act::SwapTool,
+                        (side, _) => Act::Aside {
+                            left: side == Button::Left,
+                        },
                     });
                 }
             }
@@ -457,7 +462,10 @@ mod tests {
         assert_eq!(g.next(held(&[Button::B]), t), []);
         assert_eq!(g.next(both, t), [Act::NextVersion]);
         assert_eq!(g.next(held(&[]), t), []);
-        assert_eq!(g.next(held(&[Button::Right]), t), [Act::SwapTool]);
+        assert_eq!(
+            g.next(held(&[Button::Right]), t),
+            [Act::Aside { left: false }]
+        );
     }
 
     #[test]

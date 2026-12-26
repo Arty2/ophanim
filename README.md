@@ -71,7 +71,7 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
 | <kbd>A</kbd> and <kbd>B</kbd> together | Drag. Turning the hand turns the object. Held still, opens the object's menu or the dial |
 | <kbd>−</kbd>, <kbd>+</kbd> | Undo, redo. While playing, who the player is |
-| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
+| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools. While dragging a chair, a person or the like, turn it to face another way |
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
 | <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
 | <kbd>1</kbd> | Play |
@@ -96,7 +96,7 @@ rougher than with the mouse. It is only read while Ophanim is the window in fron
 | <kbd>X</kbd> held | Drag. The right stick turns the object. Held still, opens the object's menu or the dial |
 | <kbd>Y</kbd> | The dial. Twice, the Command Palette |
 | <kbd>LB</kbd>, <kbd>RB</kbd> | Undo, redo |
-| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
+| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools. While dragging a chair, a person or the like, turn it to face another way |
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
 | <kbd>RT</kbd> held | Laser pointer |
 | <kbd>Menu</kbd> | Play |
@@ -167,8 +167,10 @@ length. A PDF that needs a password cannot be read. The drawing keeps only the c
 
 ### Place objects
 
-<kbd>O</kbd> opens the tray, with 25 ready-made objects at usual sizes, each seen from the front
-or from above. Every tree that is placed looks different, and trees sway in wind, rain and earthquakes. **Add to objects** in the menu of an object adds it. You can also put files in the
+<kbd>O</kbd> opens the tray, with 28 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
+objects are the same thing on the wall and on the floor: from the front they stand on the wall, and in the view
+from above they lie as a plan. What is in front hides what is behind it. The hidden part of a person is
+dashed. Every tree that is placed looks different, and trees sway in wind, rain and earthquakes. **Add to objects** in the menu of an object adds it. You can also put files in the
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
@@ -214,11 +216,13 @@ it. **Use** does what is nearest:
 
 - Sits on a chair, a stool or a sofa, lies on a bed, drives the car or rides the bicycle, and gets up
   or out again.
-- Picks up a loose thing no larger than 70 cm, such as the ball or the box. Again, it throws it;
-  while crouching, it puts it down.
+- Picks up a loose thing no larger than 70 cm, such as the ball or a rectangle set to fall. Again, it throws it;
+  while crouching, it puts it down. Every third time, a rectangle is kicked instead, and a ball is blown up
+  until it rises like a balloon, pops and comes back.
 - Climbs a tree and sits in it, and climbs down again. In the tree, <kbd>W</kbd> and <kbd>S</kbd> go up and
   down, and jumping leaps off.
-- Takes hold of a wall on castors, to push and pull it.
+- Takes hold of a movable wall, the easel or the fan, to push and pull it.
+- Raises or lowers the screen of the Monitor.
 - Opens or closes a door, or slaps hands with the other player.
 - Strokes the cat or the dog. The third time picks it up, and once more puts it down.
 
@@ -229,7 +233,7 @@ Cats and dogs walk about when they are left alone, come to a person who looks at
 who stand close and face each other start to talk. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
-player. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
+player. If someone sits in the drawing, that is the second player: they get up and wave, and their chair is free. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
 the second player's. Without one, they have the keyboard if the first has the remote, or
 else the arrow keys and <kbd>Enter</kbd>, and the first then uses things with <kbd>E</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
 player wave. Held, it fills the player with air until they burst and are gone.
@@ -244,6 +248,8 @@ that can be undone.
 ### Turn and scale
 
 While dragging an object with the middle button, turn the wheel to rotate it in steps of 15°.
+Furniture, cars, plants and people turn about their upright axis, so on the wall they show another side. <kbd>←</kbd> and
+<kbd>→</kbd> do the same.
 <kbd>Shift</kbd>+<kbd>↑</kbd> and <kbd>Shift</kbd>+<kbd>↓</kbd> make the selected object larger or
 smaller, or the one under the pointer when none is selected.
 
@@ -251,7 +257,8 @@ smaller, or the one under the pointer when none is selected.
 
 Holding the middle button still on an object opens a menu for that object. It can be brought
 to the front, sent to the back, or moved one step past the next object it overlaps. It can also
-be flipped horizontally or vertically, locked, shown faintly, duplicated or deleted there. A
+be flipped horizontally or vertically, locked, shown faintly, duplicated or deleted there. The
+Monitor can be raised and lowered. A
 rectangle can become a screen, with its diagonal in inches. This works with any tool, and on locked
 objects too.
 
@@ -286,7 +293,7 @@ The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typ
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-A dot grid and snapping help to line things up. Numbered squares (A1, B2) help to copy a drawing
+A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing
 onto the wall by hand.
 
 ### Compare versions
@@ -345,7 +352,7 @@ report. It contains no names of people, computers or drawings.
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
 | Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>U</kbd> units |
 | Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> next pen mode |
-| Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them |
+| Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them. While dragging, they turn what can be turned |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |
 | Edit | <kbd>−</kbd> undo, <kbd>+</kbd> redo, <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Del</kbd> delete |

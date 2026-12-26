@@ -216,7 +216,7 @@ impl Animal {
         let middle = b.center().x;
         let narrow = self.facing.abs().max(0.1);
         let wags = ((2.0 + 9.0 * glad) * self.time).sin() * (0.03 + 0.05 * glad);
-        shape.map(|p| {
+        shape.flat().map(|p| {
             let above = (b.max.y - p.y) / high;
             let mut to = p;
             if above < LEGS {

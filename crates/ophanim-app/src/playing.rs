@@ -105,6 +105,11 @@ impl Playing {
         &self.drawing
     }
 
+    /// What a figure hides; `None` for anything else.
+    pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
+        self.play.pieces(id)
+    }
+
     pub fn figure_at(&self) -> Option<Pt> {
         self.play.figure_at(0).or_else(|| self.play.figure_at(1))
     }
@@ -183,7 +188,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     let selected = app
         .board
         .only_selected()
-        .filter(|o| can_walk(o, app.board.plan));
+        .filter(|o| can_walk(o, app.board.is_plan()));
     let walker = walker.or(selected.map(|o| o.id)).or_else(|| {
         // The one nearest to the middle.
         let middle = canvas::sight(app, ctx).center().x;
@@ -191,12 +196,12 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         let people = drawing
             .objects()
             .iter()
-            .filter(|o| can_walk(o, app.board.plan));
+            .filter(|o| can_walk(o, app.board.is_plan()));
         let nearest = people.min_by(|a, b| far(a).total_cmp(&far(b)));
         nearest.map(|o| o.id)
     });
     menu::close(app);
-    let mut play = Play::new(&drawing, app.board.plan, walker);
+    let mut play = Play::new(&drawing, app.board.is_plan(), walker);
     play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
     play.change(0, app.settings.players[0].into());
     app.playing = Some(Playing {
@@ -336,7 +341,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     for controls in &mut controls {
         controls.across = controls.across.clamp(-1.0, 1.0);
         controls.along = controls.along.clamp(-1.0, 1.0);
-        if app.board.plan {
+        if app.board.is_plan() {
             // As it looks, however the view is turned.
             let way = app.view.way(pt(controls.across, controls.along));
             (controls.across, controls.along) = (way.x, way.y);

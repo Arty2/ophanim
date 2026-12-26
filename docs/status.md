@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.2.1). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.3.0). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
@@ -22,6 +22,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The controls, with the remote and the gamepad drawn from lines traced from 3D models | `app/controls.rs`, `app/outlines.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
+| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
+| Kicking, balloons, the Monitor's lift | `core/play/toys.rs` |
 | Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |

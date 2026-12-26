@@ -2,6 +2,7 @@
 
 use crate::drawing::Shape;
 use crate::geom::{Pt, pt};
+use crate::mesh::View;
 use crate::units::{Unit, inches};
 
 /// Proportions screens are sold in, and how near counts.
@@ -169,14 +170,22 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
             let k = mm / pt(b.width(), b.height()).len().max(1e-9);
             Some(shape.map(|p| b.center() + (p - b.center()) * k))
         }
-        Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } => {
+        Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } | Shape::Model(_) => {
             let size = match unit.parse(text) {
+                // Someone is known by their height, a table by its width.
+                Some(w) if shape.person().is_none() && shape.model().is_some() => {
+                    pt(w, b.height() * w / b.width().max(1e-9))
+                }
                 Some(h) => pt(b.width() * h / b.height().max(1e-9), h),
                 None => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
             };
             // Text is read from its start.
             let is_text = matches!(shape, Shape::Text { .. });
-            let foot = pt(if is_text { b.min.x } else { b.center().x }, b.max.y);
+            let is_above = shape.view() == Some(View::Above);
+            let foot = pt(
+                if is_text { b.min.x } else { b.center().x },
+                if is_above { b.center().y } else { b.max.y },
+            );
             let size = if is_text {
                 pt(b.width() * size.y / b.height().max(1e-9), size.y)
             } else {

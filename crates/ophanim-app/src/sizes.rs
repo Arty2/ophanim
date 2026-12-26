@@ -79,7 +79,7 @@ struct Label {
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
         // People's sizes are known; theirs shows only when asked for by selecting them.
-        let known = matches!(o.shape, Shape::Symbol { .. });
+        let known = o.shape.person().is_some();
         (app.board.sizes && !known)
             || matches!(o.shape, Shape::Measure { .. })
             || app.board.selection() == [o.id]

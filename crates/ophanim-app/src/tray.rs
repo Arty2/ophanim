@@ -16,6 +16,7 @@ use ophanim_core::catalog::{Group, THINGS, Thing};
 use ophanim_core::drawing::Shape;
 use ophanim_core::file;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::mesh::View;
 use ophanim_core::picture::Pictures;
 use ophanim_core::units::Unit;
 
@@ -293,7 +294,7 @@ pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
     let own = app.tray.words().nth(i).map(|(_, own)| own.clone());
     if let Some(own) = own {
         let mut wanted = wanted;
-        if own.about.floor && !app.board.plan {
+        if own.about.floor && !app.board.is_plan() {
             wanted.at.y = 0.0;
         }
         fetch(app, ctx, own, Some(wanted));
@@ -433,20 +434,17 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ctx.request_repaint_after(EVERY);
     let mut thing = None;
     let mut own = None;
-    let is_top = app.tray.is_top.unwrap_or(app.board.plan);
-    let [front, toys] = [Group::Wall, Group::Play].map(|group| {
+    let is_top = app.tray.is_top.unwrap_or(app.board.is_plan());
+    let of = |group: Group, view: View| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
         things.sort_by_cached_key(|t| t.longest().round() as u64);
-        things
-    });
-    // The same things from above are at the same places in the row.
-    let above = |things: &[&'static Thing]| -> Vec<_> {
-        things.iter().filter_map(|t| t.from_above()).collect()
+        // From above they're at the same places in the row.
+        let seen: Vec<_> = things.iter().map(|t| t.seen_from(view)).collect();
+        cells(app, ui, &seen, view)
     };
-    let (top, toys_above) = (above(&front), above(&toys));
-    let [front, toys, top, toys_above] =
-        [front, toys, top, toys_above].map(|things| cells(app, ui, &things));
+    let [front, toys] = [Group::Room, Group::Play].map(|group| of(group, View::Front));
+    let [top, toys_above] = [Group::Room, Group::Play].map(|group| of(group, View::Above));
     // Of both views, so that the box keeps its size.
     let highest = front.iter().chain(&top).chain(&toys).chain(&toys_above);
     let highest = highest.map(|c| c.high).fold(0.0, f32::max);
@@ -480,7 +478,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     });
     if let Some(thing) = thing {
         app.tray.choose_another();
-        app.board.stamp = Stamp::of_thing(thing, None, None, any_number());
+        app.board.stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.is_plan());
         app.board.set_tool(Tool::Stamp);
         app.panel = None;
     }
@@ -527,10 +525,10 @@ fn names(ui: &mut Ui, own: &[Own]) -> Option<Own> {
 
 /// The things with their pictures' sizes, all at one scale, so that they show how large they
 /// are beside each other.
-fn cells(app: &App, ui: &Ui, things: &[&'static Thing]) -> Vec<Cell> {
+fn cells(app: &App, ui: &Ui, things: &[&'static Thing], view: View) -> Vec<Cell> {
     let font = egui::FontId::proportional(NAME);
     let cell = |thing: &&'static Thing| {
-        let lines = thing.lines();
+        let lines = thing.lines(view);
         let bounds = Bounds::around(lines.iter().flatten().copied())?;
         let name = app.i18n.t(thing.id);
         let name = ui

@@ -63,7 +63,12 @@ pub enum Command {
     Redo,
     Tool(Tool),
     /// The tool used before this one, and back.
-    SwapTool,
+    /// Turns what's held about its upright axis, or else swaps the last two tools.
+    Aside {
+        left: bool,
+    },
+    /// Sends the lift of what's selected up or down.
+    Lift,
     Delete,
     Duplicate,
     SelectAll,
@@ -220,6 +225,7 @@ pub struct App {
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
@@ -315,6 +321,7 @@ impl App {
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
             top: 0.0,
             calibrating: None,
@@ -431,7 +438,7 @@ impl App {
     /// How far the floor is above the window's bottom edge, and the ceiling below its top
     /// edge, millimetres on the wall. Seen from above there's neither.
     pub fn edges(&self) -> [f64; 2] {
-        if self.board.plan {
+        if self.board.is_plan() {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
@@ -514,7 +521,7 @@ impl App {
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
-            Command::Plan => (self.board.plan, true),
+            Command::Plan => (self.board.is_plan(), true),
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -537,7 +544,16 @@ impl App {
             Command::Undo => self.board.undo(),
             Command::Redo => self.board.redo(),
             Command::Tool(tool) => self.board.set_tool(tool),
-            Command::SwapTool => self.board.swap_tool(),
+            Command::Aside { left } => {
+                let at = canvas::pointer(self, ctx).filter(|_| self.board.holds_model());
+                if let Some(at) = at {
+                    self.board
+                        .turn_held(if left { -canvas::TURN } else { canvas::TURN }, at);
+                } else if !self.board.is_dragging() {
+                    self.board.swap_tool();
+                }
+            }
+            Command::Lift => self.board.lift_selection(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
@@ -613,7 +629,7 @@ impl App {
             Command::Card => self.card = !self.card,
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.board.plan = !self.board.plan,
+            Command::Plan => self.board.set_plan(!self.board.is_plan()),
             Command::TurnView => {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
@@ -1132,18 +1148,18 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
         key(Key::T, Command::Tool(Tool::Symbol(Symbol::Sitting))),
-        // As on the remote: - and + undo and redo, left and right swap the last two tools, up
-        // and down change the line's width.
+        // As on the remote: - and + undo and redo, left and right swap the last two tools or
+        // turn what's held, up and down change the line's width.
         key(Key::Minus, Command::Undo),
         key(Key::Equals, Command::Redo),
         key(Key::Plus, Command::Redo),
         key(Key::Home, Command::Puck),
-        key(Key::A, Command::SwapTool),
-        key(Key::D, Command::SwapTool),
+        key(Key::A, Command::Aside { left: true }),
+        key(Key::D, Command::Aside { left: false }),
         key(Key::W, Command::Thicker),
         key(Key::S, Command::Thinner),
-        key(Key::ArrowLeft, Command::SwapTool),
-        key(Key::ArrowRight, Command::SwapTool),
+        key(Key::ArrowLeft, Command::Aside { left: true }),
+        key(Key::ArrowRight, Command::Aside { left: false }),
         key(Key::ArrowUp, Command::Thicker),
         key(Key::ArrowDown, Command::Thinner),
         key(Key::E, Command::Tool(Tool::Eraser)),

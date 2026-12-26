@@ -7,7 +7,7 @@
 use crate::build::{Build, DRAWN};
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
-use crate::outline::{hull, limb, outline};
+use crate::outline::{hull, limb, outline, triangles};
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -340,15 +340,16 @@ impl Pose {
         climbs.mixed(dangles, sits)
     }
 
-    /// Its outline, with its feet on the floor, or in the air by a part from 0 to 1. It
-    /// looks to the right at 90 degrees, to the front at 0 and to the left at -90.
-    fn outline(
+    /// Its parts, the nearest last as [`outline`] takes them, with its feet on the floor, or
+    /// in the air by a part from 0 to 1. It looks to the right at 90 degrees, to the front at
+    /// 0 and to the left at -90.
+    fn layers(
         &self,
         angle: f64,
         in_air: f64,
         rest: Option<(Rest, f64)>,
         build: &Build,
-    ) -> Vec<Vec<Pt>> {
+    ) -> Vec<Vec<Vec<Pt>>> {
         let (side, front) = angle.to_radians().sin_cos();
         // What's so far forward, up and to their left, as it's seen.
         let seen = |ahead: f64, up: f64, left: f64| pt(ahead * side + left * front, up);
@@ -494,18 +495,18 @@ impl Pose {
             ((left_leg, left_arm), (right_leg, right_arm))
         };
         body.extend(near.0);
-        let mut lines = if side.abs() < 0.35 {
+        let mut layers = if side.abs() < 0.35 {
             body.extend(far.0);
             body.extend(far.1);
             body.extend(near.1);
-            outline(&[body])
+            vec![body]
         } else {
-            outline(&[far.1, far.0, body, near.1])
+            vec![far.1, far.0, body, near.1]
         };
-        for p in lines.iter_mut().flatten() {
+        for p in layers.iter_mut().flatten().flatten() {
             *p = p.turned(lies, hip) + pt(0.0, lift);
         }
-        lines
+        layers
     }
 
     /// Resting on something, at a part of a turn of the pedals.
@@ -769,6 +770,8 @@ pub struct Doing {
     pub is_pushing: bool,
 }
 
+type Layers = (Vec<Vec<Vec<Pt>>>, f64, Option<(Rest, f64)>);
+
 /// The figure over time: from one pose into the next, never at once.
 #[derive(Debug, Clone, Copy)]
 pub struct Body {
@@ -864,6 +867,13 @@ impl Body {
             is_mirrored,
             ..Self::default()
         }
+    }
+
+    /// They're on something already.
+    pub fn settle(&mut self, rest: Rest, looks_left: bool) {
+        (self.rest, self.rests) = (Some(rest), 1.0);
+        (self.front, self.still) = (0.0, 0.0);
+        self.facing = if looks_left { -1.0 } else { 1.0 };
     }
 
     /// Turns to the front and waves.
@@ -1024,19 +1034,80 @@ impl Body {
 
     /// Its lines: x to the right of its middle, y up from its feet.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
-        let mirror = if self.is_mirrored { -1.0 } else { 1.0 };
-        let gesture = if self.waved < front::WAVE {
+        let mirror = self.mirror();
+        let Some((layers, angle, rest)) = self.layers() else {
+            return self.facing_us();
+        };
+        let mut lines = outline(&layers);
+        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
+            let side = angle.to_radians().sin().signum();
+            lines.extend(sleeping(
+                self.settled - SLEEPS,
+                pt(-0.4 * side, rest.up + 0.1),
+                mirror,
+            ));
+        }
+        if let Some(since) = self.talks().filter(|_| self.chats > 0.01) {
+            let head = lines.iter().flatten().copied();
+            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
+                lines.extend(saying(since, head, mirror, self.chats));
+            }
+        }
+        if let Some((horn, since)) = self.horn {
+            let head = lines.iter().flatten().copied();
+            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
+                lines.extend(honking(horn, since, head, mirror));
+            }
+        }
+        for p in lines.iter_mut().flatten() {
+            p.x *= mirror;
+        }
+        lines
+    }
+
+    /// What it hides, in pieces without hollows, where its lines are.
+    pub fn pieces(&self) -> Vec<Vec<Pt>> {
+        let Some((layers, ..)) = self.layers() else {
+            let lines = self.facing_us();
+            return lines.first().map(|l| triangles(l)).unwrap_or_default();
+        };
+        let mirror = self.mirror();
+        let mut pieces: Vec<_> = layers.into_iter().flatten().collect();
+        for p in pieces.iter_mut().flatten() {
+            p.x *= mirror;
+        }
+        pieces
+    }
+
+    fn mirror(&self) -> f64 {
+        if self.is_mirrored { -1.0 } else { 1.0 }
+    }
+
+    fn gesture(&self) -> Gesture {
+        if self.waved < front::WAVE {
             Gesture::waving(self.waved)
         } else {
             Gesture::waiting(self.rested)
-        };
-        if self.front >= 1.0 {
-            let mut lines = front::lines(gesture, &self.build);
-            for p in lines.iter_mut().flatten() {
-                *p = pt(p.x * mirror, p.y) * (1.0 / front::TALL);
-            }
-            return lines;
         }
+    }
+
+    /// Its lines as it looks at us.
+    fn facing_us(&self) -> Vec<Vec<Pt>> {
+        let mirror = self.mirror();
+        let mut lines = front::lines(self.gesture(), &self.build);
+        for p in lines.iter_mut().flatten() {
+            *p = pt(p.x * mirror, p.y) * (1.0 / front::TALL);
+        }
+        lines
+    }
+
+    /// Its parts, not mirrored yet, with the angle it looks at and how it's on something;
+    /// `None` if it looks at us.
+    fn layers(&self) -> Option<Layers> {
+        if self.front >= 1.0 {
+            return None;
+        }
+        let (mirror, gesture) = (self.mirror(), self.gesture());
         let walking = Pose::walking(self.stride, self.runs);
         let mut pose = Pose::standing(self.still).mixed(walking, self.moves);
         let low = Pose::crouching(self.stride, self.moves);
@@ -1143,31 +1214,8 @@ impl Body {
                 angle *= 1.0 - part;
             }
         }
-        let mut lines = pose.outline(angle, self.in_air, rest, &self.build);
-        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
-            let side = angle.to_radians().sin().signum();
-            lines.extend(sleeping(
-                self.settled - SLEEPS,
-                pt(-0.4 * side, rest.up + 0.1),
-                mirror,
-            ));
-        }
-        if let Some(since) = self.talks().filter(|_| self.chats > 0.01) {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(saying(since, head, mirror, self.chats));
-            }
-        }
-        if let Some((horn, since)) = self.horn {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(honking(horn, since, head, mirror));
-            }
-        }
-        for p in lines.iter_mut().flatten() {
-            p.x *= mirror;
-        }
-        lines
+        let layers = pose.layers(angle, self.in_air, rest, &self.build);
+        Some((layers, angle, rest))
     }
 }
 
@@ -1225,7 +1273,7 @@ mod tests {
     #[test]
     fn the_head_is_never_flat_while_they_turn() {
         for angle in (-90..=90).step_by(5) {
-            let lines = STANDING.outline(f64::from(angle), 0.0, None, &DRAWN);
+            let lines = outline(&STANDING.layers(f64::from(angle), 0.0, None, &DRAWN));
             assert!(width(&lines, 0.9) > 0.085, "{angle}");
         }
     }

@@ -113,6 +113,13 @@ fn rows(app: &App) -> Vec<Row> {
             Command::Motion,
         ));
     }
+    if let Some(lift) = app.board.selected_lift() {
+        rows.push(if lift < 0.5 {
+            row(Icon::ArrowUp, "raise", Command::Lift)
+        } else {
+            row(Icon::ArrowDown, "lower", Command::Lift)
+        });
+    }
     rows.push(row(Icon::Catalog, "keep-object", Command::KeepObject));
     rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
     rows.push(row(Icon::TrashCan, "delete", Command::Delete));

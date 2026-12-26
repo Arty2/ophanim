@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::hand::Hand;
+use crate::mesh::View;
+use crate::model::Model;
+use crate::outline::is_in;
 use crate::paint::{self, Paint};
 use crate::picture::PictureId;
 use crate::symbol::Symbol;
@@ -106,6 +109,8 @@ pub enum Use {
     Stroke,
     /// Something on castors, to push about.
     Push,
+    /// Something on a lift, to send up and down.
+    Lift,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.
@@ -142,6 +147,15 @@ pub struct Traits {
 impl Traits {
     fn is_usual(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The same for an object of this shape: what a thing in the room is for depends on how
+    /// it's turned.
+    fn of(mut self, shape: &Shape) -> Self {
+        if shape.model().is_some() {
+            self.role = shape.role();
+        }
+        self
     }
 
     /// The same once the object's points moved by `f`.
@@ -255,6 +269,8 @@ pub enum Shape {
     },
     /// The distance between two points, with its size always beside it.
     Measure { a: Pt, b: Pt },
+    /// Something that stands in the room, seen from the front or from above.
+    Model(Model),
 }
 
 #[expect(
@@ -299,25 +315,100 @@ impl Shape {
     /// A standing person yawning, so many seconds after they began to. `None` for others, and
     /// once it's over.
     pub fn yawning(&self, seconds: f64) -> Option<Self> {
-        let Shape::Symbol {
-            symbol,
-            a,
-            b,
-            turn,
-            mirrored,
-        } = self
-        else {
+        if self.view() == Some(View::Above) {
             return None;
-        };
-        let frame = Bounds::of(*a, *b);
+        }
+        let (symbol, mirrored) = self.person()?;
+        let (frame, turn) = (self.frame(), self.turn());
         let mut lines = symbol.yawning(seconds, frame)?;
         for p in lines.iter_mut().flatten() {
-            if *mirrored {
+            if mirrored {
                 p.x = frame.min.x + frame.max.x - p.x;
             }
-            *p = p.turned(*turn, frame.center());
+            *p = p.turned(turn, frame.center());
         }
         Some(Shape::Figure { lines })
+    }
+
+    /// The person it is, standing or sitting, and whether they look the other way.
+    pub fn person(&self) -> Option<(Symbol, bool)> {
+        match self {
+            Shape::Symbol {
+                symbol, mirrored, ..
+            } => Some((*symbol, *mirrored)),
+            Shape::Model(model) => model.person(),
+            _ => None,
+        }
+    }
+
+    /// What it is in the room; `None` for what's flat.
+    pub fn model(&self) -> Option<&Model> {
+        match self {
+            Shape::Model(model) => Some(model),
+            _ => None,
+        }
+    }
+
+    /// From where it's seen; `None` for what's flat.
+    pub fn view(&self) -> Option<View> {
+        self.model().map(Model::view)
+    }
+
+    /// What it's for as it is now, if it's in the room: what's flat has only what its traits
+    /// say.
+    pub fn role(&self) -> Option<Role> {
+        self.model().and_then(Model::role)
+    }
+
+    /// The same as only its lines, which can go anywhere.
+    pub fn flat(&self) -> Self {
+        Shape::Figure {
+            lines: self.lines(),
+        }
+    }
+
+    /// Whether it must keep its proportions when it's stretched.
+    pub fn is_slanted(&self) -> bool {
+        match self {
+            Shape::Model(model) => model.is_slanted(),
+            _ => self.turn() != 0.0,
+        }
+    }
+
+    /// The chair of someone who sits, without them; `None` for anything else.
+    pub fn emptied(&self) -> Option<Self> {
+        match self {
+            Shape::Model(model) => model.emptied().map(Self::Model),
+            Shape::Symbol {
+                symbol: symbol @ Symbol::Sitting,
+                turn,
+                mirrored,
+                ..
+            } if *turn == 0.0 => {
+                let mut lines = symbol.chair(self.frame());
+                let middle = self.frame().center().x;
+                for p in lines.iter_mut().flatten().filter(|_| *mirrored) {
+                    p.x = 2.0 * middle - p.x;
+                }
+                Some(Self::Figure { lines })
+            }
+            _ => None,
+        }
+    }
+
+    /// What it hides, in pieces without hollows that go round as a [`crate::outline::hull`]
+    /// does: things in the room and people do, lines drawn by hand don't.
+    pub fn pieces(&self) -> Vec<Vec<Pt>> {
+        match self {
+            Shape::Model(model) => model.pieces(),
+            Shape::Symbol { .. } => self
+                .lines()
+                .iter()
+                .filter(|l| l.first() == l.last())
+                .flat_map(|l| crate::outline::triangles(l))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// What's drawn, as lines through points. A closed one ends where it starts.
@@ -345,6 +436,7 @@ impl Shape {
                 vec![vec![p, q, r, s, p]]
             }
             Shape::Figure { lines } => lines.clone(),
+            Shape::Model(model) => model.upright_lines(),
             Shape::Measure { a, b } => {
                 let length = a.dist(*b).max(1e-9);
                 let out = pt(a.y - b.y, b.x - a.x) * (TICK.min(length * TICK_PART) / length);
@@ -425,6 +517,7 @@ impl Shape {
             | Shape::Picture { turn, .. }
             | Shape::Text { turn, .. }
             | Shape::Screen { turn, .. } => *turn,
+            Shape::Model(model) => model.tilt(),
             Shape::Stroke { .. }
             | Shape::Line { .. }
             | Shape::Measure { .. }
@@ -450,6 +543,7 @@ impl Shape {
             }
             Shape::Figure { lines } => Bounds::around(lines.iter().flatten().copied())
                 .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
+            Shape::Model(model) => model.frame(),
             Shape::Line { a, b }
             | Shape::Measure { a, b }
             | Shape::Rect { a, b, .. }
@@ -463,6 +557,9 @@ impl Shape {
 
     /// The same shape turned `by` degrees clockwise about `about`.
     pub fn turned(&self, by: f64, about: Pt) -> Self {
+        if let Shape::Model(model) = self {
+            return Shape::Model(model.turned(by, about));
+        }
         let middle = self.frame().center();
         let mut shape = match self {
             Shape::Stroke { .. }
@@ -499,6 +596,9 @@ impl Shape {
     /// The same shape in a mirror: left and right swapped about `about`, or top and bottom if
     /// it's `vertical`.
     pub fn flipped(&self, vertical: bool, about: Pt) -> Self {
+        if let Shape::Model(model) = self {
+            return Shape::Model(model.flipped(vertical, about));
+        }
         let flip = |p: Pt| {
             if vertical {
                 pt(p.x, 2.0 * about.y - p.y)
@@ -512,6 +612,7 @@ impl Shape {
             | Shape::Line { .. }
             | Shape::Measure { .. }
             | Shape::Figure { .. }
+            | Shape::Model(_)
             | Shape::Polygon { .. } => {}
             // The same upside down.
             Shape::Rect { turn, .. } | Shape::Ellipse { turn, .. } => {
@@ -540,6 +641,7 @@ impl Shape {
             },
             Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
             Shape::Measure { a, b } => Shape::Measure { a: f(*a), b: f(*b) },
+            Shape::Model(model) => Shape::Model(model.map(f)),
             Shape::Figure { lines } => Shape::Figure {
                 lines: lines
                     .iter()
@@ -604,6 +706,7 @@ impl Shape {
     fn is_valid(&self) -> bool {
         let good = |p: &Pt| p.is_within(REACH);
         match self {
+            Shape::Model(model) => model.is_valid(),
             Shape::Polygon { points } => points.len() > 2 && points.iter().all(good),
             Shape::Stroke { points } => !points.is_empty() && points.iter().all(good),
             Shape::Figure { lines } => {
@@ -652,6 +755,15 @@ impl Object {
             return frame.meets(&Bounds::of(p, p), slack);
         }
         self.shape.distance(p) <= slack + self.style.width / 2.0
+    }
+
+    /// Whether it's something solid that hides what's behind it at `p`.
+    pub fn covers(&self, p: Pt) -> bool {
+        let is_near = |m: &Model| m.is_slanted() || m.frame().meets(&Bounds::of(p, p), 0.0);
+        self.shape
+            .model()
+            .filter(|m| is_near(m))
+            .is_some_and(|m| m.pieces().iter().any(|piece| is_in(piece, p)))
     }
 
     /// Its paint once every point of it went where `f` says.
@@ -757,15 +869,28 @@ impl Drawing {
         self.objects.push(Arc::new(Object {
             id,
             style,
+            traits: Traits::default().of(&shape),
             shape,
-            traits: Traits::default(),
             paint: None,
         }));
+    }
+
+    /// Puts one right in front of another.
+    pub(crate) fn put_after(&mut self, id: ObjectId, behind: ObjectId) {
+        let at = |id: ObjectId, all: &[Arc<Object>]| all.iter().position(|o| o.id == id);
+        if id == behind || at(behind, &self.objects).is_none() {
+            return;
+        }
+        if let Some(o) = at(id, &self.objects).map(|i| self.objects.remove(i)) {
+            let after = at(behind, &self.objects).map_or(self.objects.len(), |i| i + 1);
+            self.objects.insert(after, o);
+        }
     }
 
     /// As [`Self::add`], with traits of its own.
     pub fn add_with(&mut self, style: Style, shape: Shape, traits: Traits) -> ObjectId {
         let id = self.new_id();
+        let traits = traits.of(&shape);
         self.objects.push(Arc::new(Object {
             id,
             style,
@@ -793,7 +918,9 @@ impl Drawing {
     /// Changes an object's shape, if it's there; what it turns about stays.
     pub fn set_shape(&mut self, id: ObjectId, shape: Shape) {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
-            Arc::make_mut(o).shape = shape;
+            let o = Arc::make_mut(o);
+            o.traits = o.traits.of(&shape);
+            o.shape = shape;
         }
     }
 
@@ -807,7 +934,8 @@ impl Drawing {
     /// Changes an object's traits, if it's there.
     pub fn set_traits(&mut self, id: ObjectId, traits: Traits) {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
-            Arc::make_mut(o).traits = traits;
+            let o = Arc::make_mut(o);
+            o.traits = traits.of(&o.shape);
         }
     }
 
@@ -830,6 +958,104 @@ impl Drawing {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             let paint = Arc::make_mut(o).paint.get_or_insert_default();
             paint.puff(at, radius, color, is_new);
+        }
+    }
+
+    /// Looks at everything in the room from there, if it isn't already: `false` if it was.
+    /// What's nearer comes in front of what's farther.
+    pub fn aim(&mut self, view: View) -> bool {
+        let is_other = |o: &Arc<Object>| o.shape.view().is_some_and(|v| v != view);
+        if !self.objects.iter().any(is_other) {
+            return false;
+        }
+        self.repose(|o| {
+            let model = o.shape.model().filter(|m| m.view() != view)?;
+            let shape = Shape::Model(model.clone().aimed(view));
+            let f = |p| carried(&o.shape, &shape, p);
+            let (traits, paint) = (o.traits.map(f), o.painted(f));
+            Some((shape, traits, paint))
+        });
+        self.sort_by_nearness();
+        true
+    }
+
+    /// Puts what's nearer in front of what's farther, among the places things in the room
+    /// have: what's flat stays where it is.
+    pub fn sort_by_nearness(&mut self) {
+        let is_model = |o: &Arc<Object>| o.shape.model().is_some();
+        let near = |o: &Arc<Object>| o.shape.model().map_or(0.0, Model::nearness);
+        let mut models: Vec<_> = self
+            .objects
+            .iter()
+            .filter(|o| is_model(o))
+            .cloned()
+            .collect();
+        models.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        let slots = self.objects.iter_mut().filter(|o| is_model(o));
+        for (slot, model) in slots.zip(models) {
+            *slot = model;
+        }
+    }
+
+    /// On the wall, has things in the room stand as far in front of each other as they're
+    /// drawn, so that they're in the same order when they're seen from above and back. Only
+    /// those that hide one another are moved. `backward` ones go back rather than have the
+    /// others come forward.
+    pub fn stand_apart(&mut self, backward: &[ObjectId]) {
+        /// The least that one must be nearer, millimetres.
+        const NEARER: f64 = 1.0;
+        let models: Vec<_> = self
+            .objects
+            .iter()
+            .filter_map(|o| {
+                let m = o.shape.model().filter(|m| m.view() == View::Front)?;
+                Some((o.id, m.from_wall(), m.reaches(), o.shape.bounds()))
+            })
+            .collect();
+        let mut places: Vec<f64> = models.iter().map(|m| m.1).collect();
+        for i in (0..models.len()).rev() {
+            let (id, _, reach, around) = &models[i];
+            if !backward.contains(id) {
+                continue;
+            }
+            for k in i + 1..models.len() {
+                let (_, _, other, bounds) = &models[k];
+                if bounds.meets(around, 0.0) && places[k] < places[i] + NEARER {
+                    places[i] = places[k] - other - reach;
+                }
+            }
+        }
+        for i in 1..models.len() {
+            for k in 0..i {
+                let is_over = models[i].3.meets(&models[k].3, 0.0);
+                if is_over && places[i] < places[k] + NEARER {
+                    places[i] = places[k] + models[k].2 + models[i].2;
+                }
+            }
+        }
+        for ((id, was, ..), y) in models.into_iter().zip(places) {
+            if was != y {
+                self.put_from_wall(id, y);
+            }
+        }
+    }
+
+    /// Has a thing in the room stand so far from the wall.
+    fn put_from_wall(&mut self, id: ObjectId, y: f64) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
+            && let Shape::Model(model) = &o.shape
+        {
+            let model = model.clone().put_from_wall(y);
+            Arc::make_mut(o).shape = Shape::Model(model);
+        }
+    }
+
+    /// Has a new thing in the room stand against the wall, if it's seen on one.
+    pub(crate) fn stand_against_wall(&mut self, id: ObjectId) {
+        let model = self.get(id).and_then(|o| o.shape.model());
+        if let Some(m) = model.filter(|m| m.view() == View::Front) {
+            let y = m.reaches();
+            self.put_from_wall(id, y);
         }
     }
 
@@ -890,20 +1116,20 @@ impl Drawing {
         for o in &mut self.objects {
             if let Some((shape, traits, paint)) = f(o) {
                 let o = Arc::make_mut(o);
-                (o.shape, o.traits, o.paint) = (shape, traits, paint);
+                (o.traits, o.shape, o.paint) = (traits.of(&shape), shape, paint);
             }
         }
     }
 
-    /// The frontmost object with its outline at `p`, give or take `slack`. Locked ones are
-    /// looked through.
+    /// The frontmost object with its outline at `p`, give or take `slack`, or that has solid
+    /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| !o.traits.locked && o.hit(p, slack))
+        self.frontmost(|o| !o.traits.locked && (o.hit(p, slack) || o.covers(p)))
     }
 
     /// As [`Self::hit`], but only locked ones.
     pub fn hit_locked(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| o.traits.locked && o.hit(p, slack))
+        self.frontmost(|o| o.traits.locked && (o.hit(p, slack) || o.covers(p)))
     }
 
     fn frontmost(&self, is_it: impl Fn(&Object) -> bool) -> Option<ObjectId> {

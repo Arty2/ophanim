@@ -14,11 +14,13 @@ use crate::file::{Background, Document, Fit, TILES};
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
+use crate::mesh::View;
+use crate::model::{Kind, Model};
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
 use crate::size;
-use crate::snap::{Guide, Snapping, snap, snap_any, targets};
+use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
 use crate::symbol::Symbol;
 use crate::units::Unit;
 use crate::view::grid_step;
@@ -27,6 +29,8 @@ use crate::view::grid_step;
 const PICK_PX: f64 = 8.0;
 /// How near a point must come to snap, pixels.
 const SNAP_PX: f64 = 10.0;
+/// The same for things in the room, which are large and wanted side by side.
+const BESIDE_PX: f64 = 20.0;
 /// Least distance between grid dots, pixels.
 const GRID_MIN_PX: f64 = 24.0;
 /// One of a chosen size may be this dense.
@@ -155,6 +159,8 @@ pub struct Stamp {
     pub pictures: Pictures,
     /// For things of which no two are the same: which this is.
     another: Option<Another>,
+    /// From where it's seen.
+    view: View,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -164,11 +170,29 @@ struct Another {
     number: u64,
 }
 
+/// Where something with these bounds is held to place it: the middle of its bottom edge, or
+/// its middle from above.
+fn foot(b: Bounds, view: View) -> Pt {
+    match view {
+        View::Front => pt(b.center().x, b.max.y),
+        View::Above => b.center(),
+    }
+}
+
 impl Stamp {
     /// A thing from the catalog, for the pen's color or one of its own. The number tells
     /// which one it is, of a thing that's always another.
-    pub fn of_thing(thing: &'static Thing, size: Size, style: Option<Style>, number: u64) -> Self {
-        let objects = thing.placed_as(Pt::default(), size, number);
+    pub fn of_thing(
+        thing: &'static Thing,
+        size: Size,
+        style: Option<Style>,
+        number: u64,
+        is_plan: bool,
+    ) -> Self {
+        let view = View::of(is_plan);
+        let objects = thing
+            .seen_from(view)
+            .placed_as(Pt::default(), size, number, view);
         let another = Another {
             thing,
             size,
@@ -180,7 +204,8 @@ impl Stamp {
                 .map(|(s, t)| (s, t, style, None))
                 .collect(),
             pictures: Pictures::default(),
-            another: thing.varies().then_some(another),
+            another: Some(another),
+            view,
         }
     }
 
@@ -190,12 +215,55 @@ impl Stamp {
             thing,
             size,
             number,
-        }) = self.another
+        }) = self.another.filter(|a| a.thing.varies())
         else {
             return;
         };
-        let style = self.objects.first().and_then(|o| o.2);
-        *self = Self::of_thing(thing, size, style, number.wrapping_add(1));
+        *self = Self::of_thing(
+            thing,
+            size,
+            self.style(),
+            number.wrapping_add(1),
+            self.view == View::Above,
+        );
+    }
+
+    fn style(&self) -> Option<Style> {
+        self.objects.first().and_then(|o| o.2)
+    }
+
+    /// The same seen from there.
+    fn aim(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        if let Some(Another {
+            thing,
+            size,
+            number,
+        }) = self.another
+        {
+            *self = Self::of_thing(thing, size, self.style(), number, view == View::Above);
+            return;
+        }
+        self.view = view;
+        for (shape, traits, _, _) in &mut self.objects {
+            if let Shape::Model(model) = &*shape {
+                *shape = Shape::Model(model.clone().aimed(view));
+                traits.role = shape.role();
+            }
+        }
+        let Some(foot) = self.bounds().map(|b| foot(b, view)) else {
+            return;
+        };
+        let f = |p: Pt| p - foot;
+        for (shape, traits, _, paint) in &mut self.objects {
+            *shape = shape.map(f);
+            *traits = traits.map(f);
+            if let Some(paint) = paint {
+                *paint = paint.map(f);
+            }
+        }
     }
 
     /// A picture.
@@ -204,16 +272,21 @@ impl Stamp {
             objects: vec![(shape, Traits::default(), None, None)],
             pictures,
             another: None,
+            view: View::Front,
         }
     }
 
     /// The objects of a drawing's first version, standing at the middle of their bottom edge.
-    pub fn of(document: Document) -> Self {
+    pub fn of(mut document: Document) -> Self {
+        let view = View::of(document.plan);
+        if let Some(first) = document.versions.first_mut() {
+            first.aim(view);
+        }
         let first = document.versions.first();
         let objects = first.map(Drawing::objects).unwrap_or_default();
         let all = objects.iter().map(|o| o.shape.bounds());
-        let foot = all.reduce(Bounds::union);
-        let foot = foot.map_or(Pt::default(), |b| pt(b.center().x, b.max.y));
+        let foot = all.reduce(Bounds::union).map(|b| foot(b, View::Front));
+        let foot = foot.unwrap_or_default();
         Self {
             objects: objects
                 .iter()
@@ -224,6 +297,7 @@ impl Stamp {
                 .collect(),
             pictures: document.pictures,
             another: None,
+            view,
         }
     }
 
@@ -415,7 +489,7 @@ pub struct Board {
     /// Whether areas are written in closed shapes.
     pub areas: bool,
     /// Seen from above, as on a floor: nothing stands on the bottom edge.
-    pub plan: bool,
+    plan: bool,
     /// The height of the ceiling to snap to, if there is one.
     pub ceiling: Option<f64>,
     pub background: Option<Background>,
@@ -528,6 +602,10 @@ impl Board {
             self.tool = Tool::Select;
         }
         self.saved.plan = self.plan;
+        self.aim();
+        if let Some(saved) = self.saved.versions.first_mut() {
+            saved.aim(View::of(self.plan));
+        }
         self.saved.background = self.background;
     }
 
@@ -567,6 +645,26 @@ impl Board {
 
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// Whether it's seen from above, as on a floor.
+    pub fn is_plan(&self) -> bool {
+        self.plan
+    }
+
+    /// Sees the drawing from above, or from the front: what's in the room is seen from
+    /// there, and what's flat stays as it is.
+    pub fn set_plan(&mut self, is_plan: bool) {
+        self.cancel();
+        self.plan = is_plan;
+        self.aim();
+    }
+
+    /// Has the drawing shown, and what's to be placed, seen from where the board is.
+    fn aim(&mut self) {
+        let view = View::of(self.plan);
+        self.drawing.aim(view);
+        self.stamp.aim(view);
     }
 
     /// Whether anything changed since it was saved or opened.
@@ -639,6 +737,7 @@ impl Board {
         self.selection.clear();
         self.keep(before);
         self.plan = true;
+        self.aim();
         if !is_known {
             self.set_tool(Tool::Known(id));
         }
@@ -735,6 +834,41 @@ impl Board {
             std::mem::replace(&mut self.history, history),
         );
         self.shown = i;
+        self.aim();
+    }
+
+    /// Whether what's held can be turned about its upright axis.
+    pub fn holds_model(&self) -> bool {
+        let is_model = |id: &ObjectId| {
+            let o = self.drawing.get(*id);
+            o.is_some_and(|o| o.shape.model().is_some())
+        };
+        self.holds_object() && self.selection.iter().any(is_model)
+    }
+
+    /// How far up the lift of the one selected thing that has one is, of 1.
+    pub fn selected_lift(&self) -> Option<f64> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        self.drawing.get(id)?.shape.model()?.lift()
+    }
+
+    /// Sends the selected thing's lift all the way up, or down if it's nearer to the top.
+    pub fn lift_selection(&mut self) {
+        self.cancel();
+        let (Some(lift), [id]) = (self.selected_lift(), &*self.selection) else {
+            return;
+        };
+        let (id, before) = (*id, self.drawing.clone());
+        if let Some(o) = before.get(id)
+            && let Some(model) = o.shape.model()
+        {
+            let lift = if lift < 0.5 { 1.0 } else { 0.0 };
+            self.drawing
+                .set_shape(id, Shape::Model(model.clone().lifted(lift)));
+        }
+        self.keep(before);
     }
 
     /// The object whose size is offered for typing: the one selected, else the last drawn.
@@ -794,7 +928,7 @@ impl Board {
                 points: points.clone(),
             }),
             Drag::Shape { from, to, .. } => Some(shape_of(self.tool, *from, *to)),
-            Drag::Place(symbol, at) => Some(symbol_in(*symbol, *at)),
+            Drag::Place(symbol, at) => Some(self.person_at(*symbol, *at)),
             _ => None,
         }
     }
@@ -828,6 +962,7 @@ impl Board {
     }
 
     /// Turns what's held `by` more degrees clockwise about where it's held, in steps of 15°.
+    /// A thing in the room turns about its upright axis, also on a wall.
     /// `false` if nothing is.
     pub fn turn_held(&mut self, by: f64, p: Pointer) -> bool {
         let Some((Drag::Move { turn, .. }, _)) = &mut self.drag else {
@@ -991,6 +1126,8 @@ impl Board {
 
     fn press(&mut self, p: Pointer) {
         self.cancel();
+        // It may have been made for the other view.
+        self.stamp.aim(View::of(self.plan));
         let before = self.drawing.clone();
         let drag = match self.tool {
             Tool::Pen if self.mode == PenMode::Spray => Drag::Spray {
@@ -1105,6 +1242,13 @@ impl Board {
                     let mut turned = before.clone();
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
+                            if let Shape::Model(m) = &o.shape
+                                && m.view() == View::Front
+                            {
+                                let spun = Shape::Model(m.clone().spun(turn));
+                                turned.reshape(*id, spun);
+                                continue;
+                            }
                             turned.set_shape(*id, o.shape.turned(turn, *from));
                             let f = |q: Pt| q.turned(turn, *from);
                             turned.set_traits(*id, o.traits.map(f));
@@ -1162,7 +1306,9 @@ impl Board {
                 }
             }
             Drag::Place(symbol, at) => {
-                self.drawing.add(self.style, symbol_in(symbol, at));
+                let person = self.person_at(symbol, at);
+                let id = self.drawing.add(self.style, person);
+                self.settle(id);
             }
             Drag::Move {
                 moved: false,
@@ -1236,12 +1382,14 @@ impl Board {
     pub fn undo(&mut self) {
         self.cancel();
         self.history.undo(&mut self.drawing, &mut self.background);
+        self.aim();
         self.forget_gone();
     }
 
     pub fn redo(&mut self) {
         self.cancel();
         self.history.redo(&mut self.drawing, &mut self.background);
+        self.aim();
         self.forget_gone();
     }
 
@@ -1258,7 +1406,13 @@ impl Board {
         self.cancel();
         let before = self.drawing.clone();
         self.drawing.reorder(&self.selection, order);
-        self.keep(before);
+        let is_back = matches!(order, Order::Back | Order::Backward);
+        let behind = if is_back {
+            self.selection.clone()
+        } else {
+            Vec::new()
+        };
+        self.keep_behind(before, &behind);
     }
 
     /// Whether [`Self::order`] would change anything.
@@ -1364,8 +1518,14 @@ impl Board {
     }
 
     fn keep(&mut self, before: Drawing) {
+        self.keep_behind(before, &[]);
+    }
+
+    /// As [`Self::keep`], where these went back.
+    fn keep_behind(&mut self, before: Drawing, behind: &[ObjectId]) {
         self.restyling = false;
         if self.drawing != before {
+            self.drawing.stand_apart(behind);
             self.history.push(before);
         }
     }
@@ -1439,6 +1599,13 @@ impl Board {
         let Some(how) = self.snapping(p) else {
             return bounds;
         };
+        let person = Model::new(kind_of(symbol), View::Front, pt(p.at.x, 0.0), 0);
+        if let Some(by) = self
+            .stand_beside(&[person], &[], p)
+            .filter(|by| by.x != 0.0)
+        {
+            return symbol.standing_at(p.at.x + by.x);
+        }
         let feet = [bounds.min.x, bounds.max.x, bounds.center().x].map(|x| pt(x, 0.0));
         let how = Snapping {
             grid: None,
@@ -1456,6 +1623,11 @@ impl Board {
         let Some((how, b)) = self.snapping(p).zip(self.stamp.bounds()) else {
             return p.at;
         };
+        let stamped = self.stamp.at(p.at);
+        let models: Vec<Model> = stamped.filter_map(|o| o.0.model().cloned()).collect();
+        if let Some(by) = self.stand_beside(&models, &[], p) {
+            return p.at + by;
+        }
         // Nothing stands on the ceiling.
         let how = Snapping {
             ceiling: None,
@@ -1465,6 +1637,38 @@ impl Board {
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
         p.at + by
+    }
+
+    /// How far to move things in the room so that they stand beside others or in line with
+    /// them, if they nearly do.
+    fn stand_beside(&mut self, models: &[Model], skip: &[ObjectId], p: Pointer) -> Option<Pt> {
+        let objects = self.drawing.objects().iter();
+        let others: Vec<&Model> = objects
+            .filter(|o| !skip.contains(&o.id))
+            .filter_map(|o| o.shape.model())
+            .collect();
+        let found = beside(models, &others, p.mm(BESIDE_PX))?;
+        self.guides = found.guides;
+        Some(found.by)
+    }
+
+    /// Someone in the room, in the middle of these bounds or at their foot.
+    fn person_at(&self, symbol: Symbol, at: Bounds) -> Shape {
+        let view = View::of(self.plan);
+        let foot = match view {
+            View::Front => pt(at.center().x, at.max.y),
+            View::Above => at.center(),
+        };
+        Shape::Model(Model::new(kind_of(symbol), view, foot, 0))
+    }
+
+    /// Has a thing that's new in the room stand where its place in the order is.
+    fn settle(&mut self, id: ObjectId) {
+        if self.plan {
+            self.drawing.sort_by_nearness();
+        } else {
+            self.drawing.stand_against_wall(id);
+        }
     }
 
     fn put_stamp(&mut self, at: Pt) {
@@ -1478,6 +1682,12 @@ impl Board {
                 id
             })
             .collect();
+        if self.plan {
+            self.drawing.sort_by_nearness();
+        } else if let [id] = ids[..] {
+            // Several keep how they stand among themselves.
+            self.settle(id);
+        }
         self.pictures.join(&self.stamp.pictures);
         self.selection = ids;
         self.stamp.change();
@@ -1485,8 +1695,9 @@ impl Board {
 
     /// Puts ready-made objects with their foot at each of these points, as one step, and
     /// selects the last if the tool keeps a selection.
-    pub fn insert(&mut self, stamp: Stamp, at: &[Pt]) {
+    pub fn insert(&mut self, mut stamp: Stamp, at: &[Pt]) {
         self.cancel();
+        stamp.aim(View::of(self.plan));
         let before = self.drawing.clone();
         let held = std::mem::replace(&mut self.stamp, stamp);
         for at in at {
@@ -1777,6 +1988,7 @@ impl Board {
     pub fn take_on(&mut self, drawing: Drawing) {
         self.cancel();
         let before = std::mem::replace(&mut self.drawing, drawing);
+        self.aim();
         self.keep(before);
         self.forget_gone();
     }
@@ -1807,12 +2019,36 @@ impl Board {
             before.bounds_of(&self.selection),
             p.constrain,
         ) {
+            let held = self.selection.iter().filter_map(|id| before.get(*id));
+            let models: Vec<Model> = held
+                .filter_map(|o| Some(o.shape.model()?.map(|q| q + by)))
+                .collect();
+            let others: Vec<&Model> = before
+                .objects()
+                .iter()
+                .filter(|o| !self.selection.contains(&o.id))
+                .filter_map(|o| o.shape.model())
+                .collect();
+            let found = beside(&models, &others, p.mm(BESIDE_PX));
+            let is_along = found.as_ref().map_or((false, false), |f| f.is_along);
+            if let Some(found) = found {
+                by = by + found.by;
+                self.guides = found.guides;
+            }
             let c = b.corners();
             let points = [c[0], c[1], c[2], c[3], b.center()].map(|q| q + by);
             let others = targets(before, &self.selection);
-            if let Some((more, guides)) = snap_any(&points, &others, how) {
-                by = by + more;
-                self.guides = guides;
+            if is_along != (true, true)
+                && let Some((more, guides)) = snap_any(&points, &others, how)
+            {
+                // What stands beside something stays there.
+                let free = |is_set: bool, v: f64| if is_set { 0.0 } else { v };
+                by = by + pt(free(is_along.0, more.x), free(is_along.1, more.y));
+                let is_kept = |g: &Guide| {
+                    let is_upright = (g.from.x - g.to.x).abs() < (g.from.y - g.to.y).abs();
+                    !(if is_upright { is_along.0 } else { is_along.1 })
+                };
+                self.guides.extend(guides.into_iter().filter(is_kept));
             }
         }
         self.reshape(before, |q| q + by);
@@ -1841,7 +2077,7 @@ impl Board {
         // only ever wanted in their proportions.
         let keeps = |id: &ObjectId| {
             before.get(*id).is_some_and(|o| {
-                o.shape.turn() != 0.0
+                o.shape.is_slanted()
                     || matches!(o.shape, Shape::Picture { .. } | Shape::Text { .. })
             })
         };
@@ -1904,13 +2140,10 @@ fn mirrored(p: Pt, vertical: bool, about: Pt) -> Pt {
     }
 }
 
-fn symbol_in(symbol: Symbol, at: Bounds) -> Shape {
-    Shape::Symbol {
-        symbol,
-        a: at.min,
-        b: at.max,
-        turn: 0.0,
-        mirrored: false,
+fn kind_of(symbol: Symbol) -> Kind {
+    match symbol {
+        Symbol::Person => Kind::Person,
+        Symbol::Sitting => Kind::Sitting,
     }
 }
 

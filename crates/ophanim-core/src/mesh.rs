@@ -1,0 +1,701 @@
+//! Solids and wires in the room, and their lines as a camera sees them: without those that
+//! are behind their own sides.
+//!
+//! Centimetres here: x to the right, y towards who looks at the wall, z up.
+
+use std::collections::HashMap;
+
+use crate::geom::{Bounds, Pt, pt};
+use crate::outline::hull;
+
+/// A point in the room: right, towards the viewer of the wall, up.
+pub(crate) type Spot = [f64; 3];
+
+/// From where it's looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    /// As on a wall.
+    #[default]
+    Front,
+    /// As on a floor.
+    Above,
+}
+
+impl View {
+    /// What a drawing is, seen from above or not.
+    pub fn of(is_plan: bool) -> Self {
+        if is_plan { Self::Above } else { Self::Front }
+    }
+
+    /// Where a point is seen, down the page, and how near it is.
+    pub(crate) fn see(self, [x, y, z]: Spot) -> (Pt, f64) {
+        match self {
+            Self::Front => (pt(x, -z), y),
+            Self::Above => (pt(x, y), z),
+        }
+    }
+}
+
+/// How far behind a side a line must be to be hidden, centimetres: lines drawn on a side are
+/// seen. Curved sides are only nearly flat, and need more.
+const BEHIND: f64 = 0.04;
+const BEHIND_CURVED: f64 = 0.7;
+/// Lines this near to each other are one, centimetres.
+const SAME: f64 = 0.02;
+/// Where a curved sheet turns away from who looks there's a line, but not a short one:
+/// centimetres. It's made of flat pieces, so those are only where they flicker.
+const SHORTEST_FOLD: f64 = 9.0;
+/// Sides seen this nearly from their edge hide nothing, of 1.
+const EDGE_ON: f64 = 1e-3;
+
+#[derive(Debug, Clone)]
+struct Side {
+    corners: Vec<usize>,
+    /// It has no inside: it's seen from both sides.
+    is_sheet: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Edge {
+    sides: Vec<usize>,
+    /// It's a corner, and not only the way a round side is made.
+    is_sharp: bool,
+}
+
+/// What a thing is made of.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Mesh {
+    spots: Vec<Spot>,
+    sides: Vec<Side>,
+    edges: HashMap<(usize, usize), Edge>,
+    wires: Vec<Vec<Spot>>,
+    /// How far it'll be turned, degrees, so that what's round has its outline where it's
+    /// seen.
+    turn: f64,
+}
+
+/// A side as it's seen, to hide what's behind it.
+struct Seen {
+    around: Bounds,
+    corners: Vec<Pt>,
+    /// How near it is: at a point, and how that changes to the right and down.
+    near: (Pt, f64, Pt),
+    slack: f64,
+    side: usize,
+}
+
+fn less(a: Spot, b: Spot) -> Spot {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: Spot, b: Spot) -> Spot {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: Spot, b: Spot) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(a: Spot) -> Spot {
+    let long = dot(a, a).sqrt().max(1e-12);
+    a.map(|v| v / long)
+}
+
+impl Mesh {
+    /// Nothing yet, of what will be turned so far.
+    pub(crate) fn new(turn: f64) -> Self {
+        Self {
+            turn,
+            ..Self::default()
+        }
+    }
+
+    fn side(&mut self, corners: Vec<usize>, is_sheet: bool, is_sharp: impl Fn(usize) -> bool) {
+        let side = self.sides.len();
+        for (i, a) in corners.iter().enumerate() {
+            let b = corners[(i + 1) % corners.len()];
+            let edge = self.edges.entry((*a.min(&b), *a.max(&b))).or_default();
+            edge.sides.push(side);
+            edge.is_sharp |= is_sharp(i);
+        }
+        self.sides.push(Side { corners, is_sheet });
+    }
+
+    /// A solid with no hollows, of sides given by their corners.
+    fn solid(&mut self, spots: &[Spot], sides: &[&[usize]]) {
+        let n = spots.len() as f64;
+        let middle: Spot = std::array::from_fn(|i| spots.iter().map(|s| s[i]).sum::<f64>() / n);
+        let from = self.spots.len();
+        self.spots.extend(spots);
+        for corners in sides {
+            let mut corners: Vec<usize> = corners.iter().map(|i| i + from).collect();
+            let out = less(self.spots[corners[0]], middle);
+            if dot(self.normal(&corners), out) < 0.0 {
+                corners.reverse();
+            }
+            self.side(corners, false, |_| true);
+        }
+    }
+
+    /// Out of a side whose corners go round counterclockwise.
+    fn normal(&self, corners: &[usize]) -> Spot {
+        let mut sum = [0.0; 3];
+        for (i, a) in corners.iter().enumerate() {
+            let b = self.spots[corners[(i + 1) % corners.len()]];
+            let by = cross(self.spots[*a], b);
+            sum = std::array::from_fn(|k| sum[k] + by[k]);
+        }
+        sum
+    }
+
+    /// From one side to the other along x, y and z.
+    pub(crate) fn block(&mut self, x: [f64; 2], y: [f64; 2], z: [f64; 2]) {
+        let floor = |z: f64| {
+            [
+                [x[0], y[0], z],
+                [x[1], y[0], z],
+                [x[1], y[1], z],
+                [x[0], y[1], z],
+            ]
+        };
+        self.between_floors(floor(z[0]), floor(z[1]));
+    }
+
+    /// Between two four-sided ends whose corners belong together.
+    pub(crate) fn between_floors(&mut self, a: [Spot; 4], b: [Spot; 4]) {
+        let spots: Vec<Spot> = a.into_iter().chain(b).collect();
+        let sides: [&[usize]; 6] = [
+            &[0, 1, 2, 3],
+            &[4, 5, 6, 7],
+            &[0, 1, 5, 4],
+            &[1, 2, 6, 5],
+            &[2, 3, 7, 6],
+            &[3, 0, 4, 7],
+        ];
+        self.solid(&spots, &sides);
+    }
+
+    /// A shape in the plane of the wall, given by its x and z, from one y to another.
+    pub(crate) fn slab(&mut self, corners: &[(f64, f64)], y: [f64; 2]) {
+        let n = corners.len();
+        let at = |y: f64| corners.iter().map(move |(x, z)| [*x, y, *z]);
+        let spots: Vec<Spot> = at(y[0]).chain(at(y[1])).collect();
+        let ends = [(0..n).collect::<Vec<_>>(), (n..2 * n).collect()];
+        let around = (0..n).map(|i| {
+            let next = (i + 1) % n;
+            vec![i, next, next + n, i + n]
+        });
+        let sides: Vec<Vec<usize>> = ends.into_iter().chain(around).collect();
+        let sides: Vec<&[usize]> = sides.iter().map(Vec::as_slice).collect();
+        self.solid(&spots, &sides);
+    }
+
+    /// A square bar, so thick, that ends level.
+    pub(crate) fn bar(&mut self, a: Spot, b: Spot, [wide, deep]: [f64; 2]) {
+        let end = |[x, y, z]: Spot| {
+            let (w, d) = (wide / 2.0, deep / 2.0);
+            [
+                [x - w, y - d, z],
+                [x + w, y - d, z],
+                [x + w, y + d, z],
+                [x - w, y + d, z],
+            ]
+        };
+        self.between_floors(end(a), end(b));
+    }
+
+    /// A round bar.
+    pub(crate) fn tube(&mut self, a: Spot, b: Spot, r: f64) {
+        const SIDES: usize = 8;
+        let along = unit(less(b, a));
+        let other = if along[2].abs() > 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let u = unit(cross(along, other));
+        let v = cross(along, u);
+        let ring = |at: Spot| -> Vec<Spot> {
+            (0..SIDES)
+                .map(|i| {
+                    let (sin, cos) = (i as f64 / SIDES as f64 * std::f64::consts::TAU).sin_cos();
+                    std::array::from_fn(|k| at[k] + (u[k] * cos + v[k] * sin) * r)
+                })
+                .collect()
+        };
+        self.rings(&[(ring(a), true), (ring(b), true)], true);
+    }
+
+    /// What's round about an upright line: how wide it is, and where, from below. Where a
+    /// width has `true` there's a line around it.
+    pub(crate) fn round(&mut self, x: f64, y: f64, sides: u32, around: &[(f64, f64, bool)]) {
+        let rings: Vec<_> = around
+            .iter()
+            .map(|(r, z, is_sharp)| (self.ring([x, y, *z], *r, sides), *is_sharp))
+            .collect();
+        self.rings(&rings, true);
+    }
+
+    /// A level circle whose corners are where its outline will be.
+    pub(crate) fn ring(&self, [x, y, z]: Spot, r: f64, sides: u32) -> Vec<Spot> {
+        let turn = self.turn.to_radians();
+        let corner = |i: u32| {
+            let angle = f64::from(i) / f64::from(sides) * std::f64::consts::TAU - turn;
+            [x + r * angle.cos(), y + r * angle.sin(), z]
+        };
+        (0..sides).map(corner).collect()
+    }
+
+    /// An upright wheel that rolls to the left and right.
+    pub(crate) fn wheel(&mut self, [x, y, z]: Spot, r: f64, wide: f64) {
+        let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
+        let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
+        self.rings(&ends, true);
+    }
+
+    /// The skin around rings of as many corners each, closed at its ends or not.
+    fn rings(&mut self, rings: &[(Vec<Spot>, bool)], is_closed: bool) {
+        let Some(n) = rings.first().map(|r| r.0.len()) else {
+            return;
+        };
+        let from = self.spots.len();
+        let first = self.sides.len();
+        for (ring, _) in rings {
+            self.spots.extend(ring);
+        }
+        for (i, pair) in rings.windows(2).enumerate() {
+            for k in 0..n {
+                let next = (k + 1) % n;
+                let [a, b] = [from + i * n, from + (i + 1) * n];
+                let sharp = [pair[0].1, false, pair[1].1, false];
+                self.side(
+                    vec![a + k, a + next, b + next, b + k],
+                    !is_closed,
+                    move |i| sharp[i],
+                );
+            }
+        }
+        if is_closed {
+            let last = from + (rings.len() - 1) * n;
+            self.side((from..from + n).rev().collect(), false, |_| false);
+            self.side((last..last + n).collect(), false, |_| false);
+            // Which way they go round depends on how the rings were given.
+            let volume: f64 = self.sides[first..]
+                .iter()
+                .map(|s| dot(self.normal(&s.corners), self.spots[s.corners[0]]))
+                .sum();
+            if volume < 0.0 {
+                for side in &mut self.sides[first..] {
+                    side.corners.reverse();
+                }
+            }
+        }
+    }
+
+    /// A body given by its cross sections along x: where, from which height to which, and half
+    /// as wide as it is there below and above. Those with `true` have a line around them.
+    pub(crate) fn along(&mut self, sections: &[(f64, [f64; 2], [f64; 2], bool)]) {
+        let from = self.spots.len();
+        for (x, z, half, _) in sections {
+            self.spots.extend([
+                [*x, -half[0], z[0]],
+                [*x, half[0], z[0]],
+                [*x, half[1], z[1]],
+                [*x, -half[1], z[1]],
+            ]);
+        }
+        let first = self.sides.len();
+        for (i, pair) in sections.windows(2).enumerate() {
+            let [a, b] = [from + i * 4, from + (i + 1) * 4];
+            let (is, next) = (pair[0].3, pair[1].3);
+            for k in 0..4 {
+                let to = (k + 1) % 4;
+                let corners = vec![a + k, a + to, b + to, b + k];
+                self.side(corners, false, move |i| [is, true, next, true][i]);
+            }
+        }
+        let last = from + (sections.len() - 1) * 4;
+        self.side((from..from + 4).rev().collect(), false, |_| true);
+        self.side((last..last + 4).collect(), false, |_| true);
+        let volume: f64 = self.sides[first..]
+            .iter()
+            .map(|s| dot(self.normal(&s.corners), self.spots[s.corners[0]]))
+            .sum();
+        if volume < 0.0 {
+            for side in &mut self.sides[first..] {
+                side.corners.reverse();
+            }
+        }
+    }
+
+    /// A curved sheet through rows of as many points each.
+    pub(crate) fn sheet(&mut self, rows: &[Vec<Spot>]) {
+        let Some(n) = rows.first().map(Vec::len) else {
+            return;
+        };
+        let from = self.spots.len();
+        for row in rows {
+            self.spots.extend(row);
+        }
+        let last = rows.len() - 1;
+        for i in 0..last {
+            for k in 0..n - 1 {
+                let a = from + i * n + k;
+                let is_edge = [i == 0, k + 2 == n, i + 1 == last, k == 0];
+                self.side(vec![a, a + 1, a + n + 1, a + n], true, move |i| is_edge[i]);
+            }
+        }
+    }
+
+    /// A line, also one drawn on a side.
+    pub(crate) fn wire(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        self.wires.push(spots.into_iter().collect());
+    }
+
+    /// Everything where `f` says.
+    pub(crate) fn map(&mut self, f: impl Fn(Spot) -> Spot, is_mirrored: bool) {
+        for spot in self.spots.iter_mut().chain(self.wires.iter_mut().flatten()) {
+            *spot = f(*spot);
+        }
+        if is_mirrored {
+            for side in &mut self.sides {
+                side.corners.reverse();
+            }
+        }
+    }
+
+    /// The least and the most of x, y and z.
+    pub(crate) fn extent(&self) -> [Spot; 2] {
+        let mut extent = [[f64::MAX; 3], [f64::MIN; 3]];
+        for spot in self.spots.iter().chain(self.wires.iter().flatten()) {
+            for i in 0..3 {
+                extent[0][i] = extent[0][i].min(spot[i]);
+                extent[1][i] = extent[1][i].max(spot[i]);
+            }
+        }
+        extent
+    }
+
+    /// Its lines, and the pieces of what it hides, all without hollows.
+    pub(crate) fn seen(&self, view: View) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
+        // How much each side faces who looks, from -1 to 1.
+        let faces: Vec<f64> = self
+            .sides
+            .iter()
+            .map(|s| {
+                let [_, y, z] = unit(self.normal(&s.corners));
+                match view {
+                    View::Front => y,
+                    View::Above => z,
+                }
+            })
+            .collect();
+        let is_seen = |i: usize| faces[i] > EDGE_ON || self.sides[i].is_sheet;
+        let mut hiding = Vec::new();
+        for (i, side) in self.sides.iter().enumerate() {
+            if is_seen(i) && faces[i].abs() > EDGE_ON {
+                hiding.extend(self.seen_side(i, side, view));
+            }
+        }
+        let (mut lines, mut folds) = (Vec::new(), Vec::new());
+        let keep = |a: Spot, b: Spot, own: &[usize], lines: &mut Vec<_>| {
+            let ((p, near), (q, far)) = (view.see(a), view.see(b));
+            if p.dist(q) > SAME {
+                shown(p, q, [near, far], &hiding, own, lines);
+            }
+        };
+        let mut edges: Vec<_> = self.edges.iter().collect();
+        // Always in the same order.
+        edges.sort_by_key(|(ends, _)| **ends);
+        for ((a, b), edge) in edges {
+            let is_outline = || match edge.sides[..] {
+                [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
+                _ => true,
+            };
+            if edge.sides.iter().any(|s| is_seen(*s)) && (edge.is_sharp || is_outline()) {
+                let is_fold = !edge.is_sharp && edge.sides.iter().all(|s| self.sides[*s].is_sheet);
+                let lines = if is_fold { &mut folds } else { &mut lines };
+                keep(self.spots[*a], self.spots[*b], &edge.sides, lines);
+            }
+        }
+        for wire in &self.wires {
+            for w in wire.windows(2) {
+                keep(w[0], w[1], &[], &mut lines);
+            }
+        }
+        for fold in joined(&once(folds)) {
+            let long: f64 = fold.windows(2).map(|w| w[0].dist(w[1])).sum();
+            if long >= SHORTEST_FOLD {
+                lines.extend(fold.windows(2).map(|w| [w[0], w[1]]));
+            }
+        }
+        let pieces = hiding.into_iter().map(|s| s.corners).collect();
+        (joined(&once(lines)), pieces)
+    }
+
+    fn seen_side(&self, i: usize, side: &Side, view: View) -> Option<Seen> {
+        let [x, y, z] = self.normal(&side.corners);
+        // Right, down and near.
+        let (right, down, near) = match view {
+            View::Front => (x, -z, y),
+            View::Above => (x, y, z),
+        };
+        let seen: Vec<_> = side
+            .corners
+            .iter()
+            .map(|c| view.see(self.spots[*c]))
+            .collect();
+        let n = seen.len() as f64;
+        let middle = seen.iter().fold(Pt::default(), |sum, s| sum + s.0) * (1.0 / n);
+        let deep = seen.iter().map(|s| s.1).sum::<f64>() / n;
+        let points: Vec<Pt> = seen.iter().map(|s| s.0).collect();
+        let corners = hull(&points);
+        Some(Seen {
+            around: Bounds::around(points)?,
+            corners: (corners.len() > 2).then_some(corners)?,
+            near: (middle, deep, pt(-right / near, -down / near)),
+            // A steep side is far nearer or farther only a hair beside its edge.
+            slack: if side.is_sheet { BEHIND_CURVED } else { BEHIND }
+                + pt(right / near, down / near).len() * SAME,
+            side: i,
+        })
+    }
+}
+
+/// The corners of an upright circle.
+fn upright(x: f64, z: f64, r: f64) -> impl Iterator<Item = (f64, f64)> {
+    const SIDES: u32 = 32;
+    (0..SIDES).map(move |i| {
+        let (sin, cos) = (f64::from(i) / f64::from(SIDES) * std::f64::consts::TAU).sin_cos();
+        (x + r * cos, z + r * sin)
+    })
+}
+
+/// A closed circle on the front of something, or part of one: from which to which angle,
+/// degrees, counterclockwise from the right.
+pub(crate) fn arc(x: f64, y: f64, z: f64, r: f64, [from, to]: [f64; 2]) -> Vec<Spot> {
+    let n = ((to - from) / 360.0 * 32.0).ceil().max(1.0);
+    (0..=n as u32)
+        .map(|i| (from + (to - from) * f64::from(i) / n).to_radians())
+        .map(|a| [x + r * a.cos(), y, z + r * a.sin()])
+        .collect()
+}
+
+/// The part of the line from `p` to `q`, from 0 to 1, that's inside `piece`, which has no
+/// hollows and goes round as [`hull`] gives it. What's less than `slack` outside counts too.
+pub(crate) fn part_inside(p: Pt, q: Pt, piece: &[Pt], slack: f64) -> Option<(f64, f64)> {
+    let (mut from, mut to) = (0.0_f64, 1.0_f64);
+    let d = q - p;
+    for (i, corner) in piece.iter().enumerate() {
+        let side = piece[(i + 1) % piece.len()] - *corner;
+        let long = side.len();
+        if long < 1e-9 {
+            continue;
+        }
+        let off = p - *corner;
+        let is = (side.x * off.y - side.y * off.x) / long + slack;
+        let by = (side.x * d.y - side.y * d.x) / long;
+        if by.abs() < 1e-12 {
+            if is <= 0.0 {
+                return None;
+            }
+        } else if by > 0.0 {
+            from = from.max(-is / by);
+        } else {
+            to = to.min(-is / by);
+        }
+        if from >= to {
+            return None;
+        }
+    }
+    Some((from, to))
+}
+
+/// Keeps the parts of a line that nothing hides.
+fn shown(p: Pt, q: Pt, near: [f64; 2], hiding: &[Seen], own: &[usize], lines: &mut Vec<[Pt; 2]>) {
+    let around = Bounds::of(p, q);
+    let mut hidden: Vec<(f64, f64)> = Vec::new();
+    for side in hiding {
+        if own.contains(&side.side) || !side.around.meets(&around, SAME) {
+            continue;
+        }
+        let (at, deep, slope) = side.near;
+        let off = |p: Pt, near: f64| {
+            let d = p - at;
+            deep + d.x * slope.x + d.y * slope.y - near - side.slack
+        };
+        // How far in front of both ends it is.
+        let (a, b) = (off(p, near[0]), off(q, near[1]));
+        if a <= 0.0 && b <= 0.0 {
+            continue;
+        }
+        let Some((mut from, mut to)) = part_inside(p, q, &side.corners, SAME / 4.0) else {
+            continue;
+        };
+        if a <= 0.0 {
+            from = from.max(a / (a - b));
+        } else if b <= 0.0 {
+            to = to.min(a / (a - b));
+        }
+        if to > from {
+            hidden.push((from, to));
+        }
+    }
+    hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let long = p.dist(q);
+    let mut from = 0.0;
+    for (start, end) in hidden.into_iter().chain([(1.0, 1.0)]) {
+        if (start - from) * long > SAME * 2.0 {
+            lines.push([p.lerp(q, from), p.lerp(q, start)]);
+        }
+        from = f64::max(from, end);
+    }
+}
+
+/// The lines without the parts that are there already.
+fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
+    let mut kept: Vec<[Pt; 2]> = Vec::with_capacity(lines.len());
+    for [p, q] in lines {
+        let d = q - p;
+        let long = d.len();
+        let way = d * (1.0 / long);
+        let mut there = Vec::new();
+        for [a, b] in &kept {
+            let [a, b] =
+                [*a - p, *b - p].map(|v| (v.x * way.x + v.y * way.y, v.y * way.x - v.x * way.y));
+            if a.1.abs() < SAME && b.1.abs() < SAME {
+                there.push((a.0.min(b.0), a.0.max(b.0)));
+            }
+        }
+        there.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut from = 0.0;
+        for (start, end) in there.into_iter().chain([(long, long)]) {
+            if start.min(long) - from > SAME * 2.0 {
+                kept.push([p + way * from, p + way * start.min(long)]);
+            }
+            from = f64::max(from, end);
+        }
+    }
+    kept
+}
+
+/// Pieces of lines that meet, as whole lines, each going on as straight as it can.
+fn joined(pieces: &[[Pt; 2]]) -> Vec<Vec<Pt>> {
+    let key = |p: Pt| {
+        (
+            (p.x / SAME / 3.0).round() as i64,
+            (p.y / SAME / 3.0).round() as i64,
+        )
+    };
+    let mut ends: HashMap<_, Vec<usize>> = HashMap::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        for p in piece {
+            ends.entry(key(*p)).or_default().push(i);
+        }
+    }
+    let mut is_used = vec![false; pieces.len()];
+    let mut lines = Vec::new();
+    for i in 0..pieces.len() {
+        if std::mem::replace(&mut is_used[i], true) {
+            continue;
+        }
+        let mut line = pieces[i].to_vec();
+        for _ in 0..2 {
+            while let [.., before, last] = line[..] {
+                if line.len() > 2 && key(last) == key(line[0]) {
+                    break;
+                }
+                let way = last - before;
+                let next = ends.get(&key(last)).into_iter().flatten();
+                let next = next.filter(|k| !is_used[**k]).map(|k| {
+                    let [a, b] = pieces[*k];
+                    let to = if key(a) == key(last) { b } else { a };
+                    let on = to - last;
+                    let straight = (on.x * way.x + on.y * way.y) / on.len().max(1e-9);
+                    (straight, *k, to)
+                });
+                let Some((_, k, to)) = next.max_by(|a, b| a.0.total_cmp(&b.0)) else {
+                    break;
+                };
+                is_used[k] = true;
+                line.push(to);
+            }
+            line.reverse();
+        }
+        if line.len() > 2 && key(line[0]) == key(line[line.len() - 1]) {
+            let last = line.len() - 1;
+            line[last] = line[0];
+        }
+        lines.push(straightened(line));
+    }
+    lines
+}
+
+/// Without the points that are on the way between their neighbours.
+fn straightened(line: Vec<Pt>) -> Vec<Pt> {
+    let mut kept: Vec<Pt> = Vec::with_capacity(line.len());
+    for p in line {
+        while let [.., a, b] = kept[..]
+            && crate::geom::segment_distance(b, a, p) < SAME / 4.0
+            && (b - a).x * (p - b).x + (b - a).y * (p - b).y >= 0.0
+        {
+            kept.pop();
+        }
+        kept.push(p);
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn long(lines: &[Vec<Pt>]) -> f64 {
+        let of = |l: &Vec<Pt>| l.windows(2).map(|w| (w[1] - w[0]).len()).sum::<f64>();
+        lines.iter().map(of).sum()
+    }
+
+    #[test]
+    fn a_block_shows_its_front_and_what_is_behind_it_does_not() {
+        let mut m = Mesh::new(0.0);
+        m.block([0.0, 10.0], [0.0, 5.0], [0.0, 20.0]);
+        let (lines, _) = m.seen(View::Front);
+        assert!((long(&lines) - 60.0).abs() < 0.01, "{lines:?}");
+        assert!((long(&m.seen(View::Above).0) - 30.0).abs() < 0.01);
+        // One behind it, of which half sticks out.
+        m.block([5.0, 15.0], [-9.0, -4.0], [0.0, 20.0]);
+        let (lines, _) = m.seen(View::Front);
+        assert!((long(&lines) - 90.0).abs() < 0.2, "{}", long(&lines));
+    }
+
+    #[test]
+    fn a_line_on_a_side_is_seen_only_from_there() {
+        let mut m = Mesh::new(0.0);
+        m.block([0.0, 10.0], [0.0, 5.0], [0.0, 10.0]);
+        m.wire([[2.0, 5.0, 5.0], [8.0, 5.0, 5.0]]);
+        assert!((long(&m.seen(View::Front).0) - 46.0).abs() < 0.01);
+        m.map(|[x, y, z]| [-x, -y, z], false);
+        assert!((long(&m.seen(View::Front).0) - 40.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_pot_is_an_outline_from_the_front_and_circles_from_above() {
+        let mut m = Mesh::new(17.0);
+        m.round(0.0, 0.0, 48, &[(8.0, 0.0, true), (10.0, 30.0, true)]);
+        m.map(
+            |[x, y, z]| {
+                let p = pt(x, y).turned(17.0, Pt::default());
+                [p.x, p.y, z]
+            },
+            false,
+        );
+        let (lines, _) = m.seen(View::Front);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!((long(&lines) - 36.0 - 2.0 * 30.07).abs() < 0.1);
+        assert!((long(&m.seen(View::Above).0) - 62.8).abs() < 0.3);
+    }
+}

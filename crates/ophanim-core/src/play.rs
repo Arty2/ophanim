@@ -20,10 +20,12 @@ use crate::symbol::Symbol;
 
 mod animals;
 mod deeds;
+mod toys;
 mod walker;
 
 use animals::Animal;
 use deeds::Door;
+use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
 
@@ -137,6 +139,9 @@ struct Mover {
     size: Vector,
     /// It was turned round since, by who drives it.
     is_mirrored: bool,
+    /// What's special about it, and how often someone took it.
+    toy: Option<Toy>,
+    taken: u32,
 }
 
 /// A line that only holds up the figures that come onto it from above.
@@ -173,6 +178,11 @@ pub struct Play {
     /// The doors that were opened.
     doors: Vec<Door>,
     animals: Vec<Animal>,
+    balloons: Vec<Balloon>,
+    lifts: Vec<Lift>,
+    /// Those who sit there, and who of them got up as the second player.
+    sitters: Vec<(ObjectId, RigidBodyHandle)>,
+    sitter: Option<ObjectId>,
     /// How long the players have been facing each other, seconds.
     together: f64,
     /// Where a guest comes, if nobody else is there.
@@ -212,7 +222,7 @@ fn real(v: f64) -> f32 {
 fn is_only_seen(what: Use) -> bool {
     matches!(
         what,
-        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke | Use::Push
+        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke | Use::Push | Use::Lift
     )
 }
 
@@ -247,6 +257,10 @@ impl Play {
             walker: None,
             doors: Vec::new(),
             animals: Vec::new(),
+            balloons: Vec::new(),
+            lifts: Vec::new(),
+            sitters: Vec::new(),
+            sitter: None,
             together: 0.0,
             middle: Pt::default(),
             ceiling: None,
@@ -354,14 +368,14 @@ impl Play {
             .ccd_enabled(kind == RigidBodyType::Dynamic);
         // Furniture and what's in the background is only in the figures' way from above.
         let role = o.traits.role.filter(|_| !self.is_plan);
-        let is_symbol = matches!(o.shape, Shape::Symbol { .. });
+        let is_someone = o.shape.person().is_some();
         let is_still = o.traits.motion == Motion::Fixed && !self.is_plan;
         // From above, a tree's crown is over everyone's head.
         let is_crown = o.traits.role.is_some_and(|r| r.what == Use::Tree) && self.is_plan;
-        let is_behind = is_still && (role.is_some() || is_symbol) || is_crown;
+        let is_behind = is_still && (role.is_some() || is_someone) || is_crown;
         let is_background =
-            is_crown || is_still && role.map_or(is_symbol, |r| is_only_seen(r.what));
-        let is_round = matches!(o.shape, Shape::Ellipse { .. });
+            is_crown || is_still && role.map_or(is_someone, |r| is_only_seen(r.what));
+        let is_round = is_round(&o.shape);
         let collider = ColliderBuilder::new(shape)
             .density(real(DENSITY))
             .friction(real(if self.is_plan { 0.2 } else { 0.6 }))
@@ -373,6 +387,9 @@ impl Play {
                 InteractionGroups::all()
             });
         let (body, _) = self.world.insert(body, collider);
+        if is_still && is_someone {
+            self.sitters.push((o.id, body));
+        }
         let role = role.and_then(|r| match r.what {
             Use::Tree => trunk(o),
             Use::Behind | Use::Walk => None,
@@ -404,6 +421,8 @@ impl Play {
                 motion: o.traits.motion,
                 size: Vector::new(real(b.width() / 1000.0), real(b.height() / 1000.0)),
                 is_mirrored: false,
+                toy: Toy::of(o).filter(|_| o.traits.motion == Motion::Loose),
+                taken: 0,
             });
         }
         Some(body)
@@ -576,6 +595,7 @@ impl Play {
         }
         self.chat();
         self.pass_time();
+        self.lift();
         self.roam();
         self.world.step();
     }
@@ -670,13 +690,43 @@ impl Play {
         }
         let mut figures = self.figures.iter().flatten();
         let is_climbed = figures.any(|f| f.climbs().is_some());
-        if !self.doors.is_empty() || !self.animals.is_empty() || is_climbed {
+        let is_changed = !self.doors.is_empty()
+            || !self.animals.is_empty()
+            || !self.balloons.is_empty()
+            || self.sitter.is_some()
+            || is_climbed;
+        if is_changed {
             drawing.repose(|o| {
                 let shape = self.changed(o).or_else(|| self.rustled(o))?;
                 Some((shape, o.traits, o.paint.clone()))
             });
         }
+        self.arrange(&mut drawing);
         drawing
+    }
+
+    /// Puts who's on something right in front of it, and what they carry in front of them.
+    fn arrange(&self, drawing: &mut Drawing) {
+        for figure in self.figures.iter().flatten() {
+            let id = figure.id.unwrap_or(GUEST);
+            // A guest came from their chair, or beside the first player.
+            let first = self.figures[0].as_ref().and_then(|f| f.id);
+            let came = self.sitter.or(first).filter(|_| figure.id.is_none());
+            if let Some(behind) = figure.on().or(came) {
+                drawing.put_after(id, behind);
+            }
+            let held = figure.carries.map(|c| c.body());
+            if let Some(held) = self.movers.iter().find(|m| Some(m.body) == held) {
+                drawing.put_after(held.id, id);
+            }
+        }
+    }
+
+    /// What a figure hides, in pieces without hollows; `None` if it's no figure's.
+    pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
+        let mut figures = self.figures.iter().flatten();
+        let figure = figures.find(|f| f.id.unwrap_or(GUEST) == id)?;
+        Some(self.hides(figure).unwrap_or_default())
     }
 
     fn moved(&self) -> Drawing {
@@ -690,8 +740,14 @@ impl Play {
         let links = self.links.iter().map(|link| (link.id, link));
         let links: std::collections::HashMap<_, _> = links.collect();
         drawing.repose(|o| {
+            if self.is_away(o.id) {
+                return None;
+            }
             if let Some((home, pose, is_mirrored)) = moved.get(&o.id) {
                 return posed(o, *home, pose, *is_mirrored);
+            }
+            if let Some(shape) = self.lifted(o) {
+                return Some((shape, o.traits, o.paint.clone()));
             }
             if let Some(link) = links.get(&o.id) {
                 return Some((self.linked(link, &o.shape), o.traits, o.paint.clone()));
@@ -819,6 +875,11 @@ fn posed(
     ))
 }
 
+/// Whether it bounces and rolls.
+fn is_round(shape: &Shape) -> bool {
+    matches!(shape, Shape::Ellipse { .. }) || shape.model().is_some_and(|m| m.kind().is_round())
+}
+
 /// Where a tree is climbed: from the foot of its trunk up to where one can sit in it.
 fn trunk(o: &Object) -> Option<Role> {
     let b = o.shape.bounds();
@@ -868,13 +929,14 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
                 SharedShape::cuboid(size.x, size.y),
             )]))
         }
-        Shape::Ellipse { .. } if (size.x - size.y).abs() < 1e-3 => {
+        // Its sides are flat pieces, so it's a hair less wide than high.
+        shape if is_round(shape) && moves && (size.x - size.y).abs() < size.x * 0.02 => {
             Some(SharedShape::ball(size.x.max(half)))
         }
         Shape::Ellipse { .. } => lines.first().and_then(|l| hull(l)),
         Shape::Polygon { points } if is_convex(points) => hull(points),
         // What moves is one lump: its lines alone would weigh nothing.
-        Shape::Figure { .. } | Shape::Symbol { .. } if moves => {
+        Shape::Figure { .. } | Shape::Symbol { .. } | Shape::Model(_) if moves => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }
@@ -955,6 +1017,7 @@ mod tests {
     use super::*;
     use crate::catalog::THINGS;
     use crate::drawing::{Rgb, Style};
+    use crate::mesh::View;
 
     const STYLE: Style = Style {
         color: Rgb::WHITE,
@@ -967,8 +1030,12 @@ mod tests {
     pub(super) fn scene(things: &[(&str, f64)], also: Option<Shape>) -> (Play, Vec<ObjectId>) {
         let mut d = Drawing::default();
         let ids = things.iter().map(|(word, x)| {
-            let thing = THINGS.iter().find(|t| t.words.contains(word)).unwrap();
-            let (shape, traits) = thing.placed(pt(*x, 0.0), None).remove(0);
+            let thing = THINGS.iter().find(|t| t.words.contains(word));
+            // A box is drawn, not taken from the catalog.
+            let (shape, traits) = thing.map_or_else(
+                || drawn_box(*x),
+                |thing| thing.placed(pt(*x, 0.0), None).remove(0),
+            );
             d.add_with(STYLE, shape, traits)
         });
         let ids: Vec<_> = ids.collect();
@@ -977,6 +1044,11 @@ mod tests {
         }
         let person = things.iter().position(|(word, _)| *word == "person");
         (Play::new(&d, false, person.map(|i| ids[i])), ids)
+    }
+
+    /// A loose square of 50 cm on the floor.
+    pub(super) fn drawn_box(x: f64) -> (Shape, Traits) {
+        (rect(x - 250.0, -500.0, 500.0, 500.0), moving(Motion::Loose))
     }
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Shape {
@@ -1269,12 +1341,11 @@ mod tests {
         let thing = |id: &str| crate::catalog::THINGS.iter().find(|t| t.id == id).unwrap();
         let mut d = Drawing::default();
         let mut add = |id: &str, at: Pt| {
-            let (shape, traits) = thing(id).placed(at, None).remove(0);
+            let (shape, traits) = thing(id).placed_as(at, None, 0, View::Above).remove(0);
             d.add_with(STYLE, shape, traits)
         };
-        let id = add("thing-person-plan", pt(0.0, 0.0));
-        add("thing-tree-plan", pt(2500.0, 0.0));
-        assert!(!can_walk(d.get(id).unwrap(), false));
+        let id = add("thing-person", pt(0.0, 0.0));
+        add("thing-tree", pt(2500.0, 0.0));
         let mut play = Play::new(&d, true, Some(id));
         let right = Controls {
             across: 1.0,
