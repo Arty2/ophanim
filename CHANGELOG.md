@@ -11,7 +11,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Command Palette (Ctrl+Shift+P, or Home twice on the remote): write or, with the microphone, say `chair`, `3 red balls`, `rain` or `night`, and it appears or happens, with sound. Typed words can be Greek too. Keys on the screen, in English and Greek, can be clicked from afar
 - Objects (O): 25 ready-made ones to place, each seen from the front or the top, in a row from small to large, and a folder for your own drawings, SVGs and pictures. A `.toml` file beside one says what else it's called and what it does
 - Export to SVG in millimetres, or PNG, with the background picture, on black or see-through
-- Scales from 1:1 to 1:50, or typed; metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
+- Scales from 1:1 to 1:50, or typed; a floor above the bottom of the window and a ceiling below its top (Settings); metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
 - Text, and measuring lines that keep their size beside them
 - Lines that look drawn by hand, wobbly or jittery, and move while the drawing plays
 - Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move, and MP4 videos play

@@ -8,6 +8,7 @@ use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
+use crate::i18n::I18n;
 use crate::remote::{self, State};
 use crate::{aiming, exporting, theme, tray};
 
@@ -263,6 +264,23 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             dialog::pick(ui, &mut app.board.unit, unit, app.i18n.t(id));
         }
     });
+    let (unit, was) = (app.board.unit, [app.settings.floor, app.settings.ceiling]);
+    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
+    let mut edges = was;
+    let mut is_done = false;
+    for (i, id) in ["floor", "ceiling"].into_iter().enumerate() {
+        // The two never pass each other.
+        let most = (high - edges[1 - i]).max(0.0);
+        dialog::choice(ui, app.i18n.t(id), |ui| {
+            is_done |= length(ui, &mut edges[i], unit, most, &app.i18n);
+            ui.add_space(4.0);
+            ui.colored_label(theme::TEXT2, app.i18n.t(["floor-from", "ceiling-from"][i]));
+        });
+    }
+    [app.settings.floor, app.settings.ceiling] = edges;
+    if is_done {
+        app.save_settings();
+    }
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
@@ -282,6 +300,30 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     Buttons::new().then(app.i18n.t("close"), Press::Close)
 }
 
+/// A length to drag, or to click and type. Whether it's set now: not while it's dragged.
+fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool {
+    let name = match unit {
+        Unit::Mm => Some("unit-mm"),
+        Unit::Cm => Some("unit-cm"),
+        Unit::M => Some("unit-m"),
+        // Written with its marks.
+        Unit::Feet => None,
+    };
+    let name = name.map_or(String::new(), |id| format!(" {}", i18n.t(id)));
+    let field = egui::DragValue::new(mm)
+        .range(0.0..=most)
+        // One set on a larger wall is kept.
+        .clamp_existing_to_range(false)
+        .speed(DRAGGED)
+        .update_while_editing(false)
+        .custom_formatter(|mm, _| unit.text(mm) + &name)
+        .custom_parser(|text| unit.parse_from_none(text));
+    let field = ui.add_sized(vec2(SET_UP, ui.spacing().interact_size.y), field);
+    field.drag_stopped() || field.changed() && !field.dragged()
+}
+
+/// How much a length changes with each point it's dragged, millimetres.
+const DRAGGED: f64 = 5.0;
 /// The width of the buttons beside each other's rows, points.
 const SET_UP: f32 = 96.0;
 /// Room for the keys, before what they do.

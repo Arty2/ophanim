@@ -156,6 +156,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     if !app.board.plan {
         floor(&painter, rect, &map);
+        if app.settings.ceiling > 0.0 {
+            ceiling(app, &painter, rect, &map);
+        }
     }
     let playing = app.playing.as_ref().map(|p| p.drawing().clone());
     let frame = if playing.is_some() && !app.settings.calm {
@@ -772,7 +775,30 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
     app.pointer = last;
 }
 
-/// The floor's line, where the view was moved so that it isn't the bottom edge.
+/// Where the ceiling is, in the view's pixels. It stays there however the view is moved.
+fn ceiling_px(app: &App, rect: Rect, map: &Map) -> f64 {
+    let [_, lowered] = app.edges();
+    map.screen(rect.center_top()).y + lowered / app.screen.mm_per_px()
+}
+
+/// The ceiling's height in the drawing, if it's lowered.
+pub fn ceiling_at(app: &App, ctx: &egui::Context) -> Option<f64> {
+    let is_low = app.settings.ceiling > 0.0 && !app.board.plan;
+    is_low.then(|| {
+        let map = Map::new(app, app.window, ctx.pixels_per_point());
+        let y = ceiling_px(app, app.window, &map);
+        map.view.to_world(pt(0.0, y)).y
+    })
+}
+
+fn ceiling(app: &App, painter: &egui::Painter, rect: Rect, map: &Map) {
+    let y = ceiling_px(app, rect, map);
+    let sight = map.view_of(rect);
+    let ends = [sight.min.x, sight.max.x].map(|x| map.bend(pt(x, y)));
+    painter.line_segment(ends, Stroke::new(1.0, theme::LINE));
+}
+
+/// The floor's line, where it isn't the bottom edge.
 fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
     let sight = map.sight(rect);
     let ends = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)));

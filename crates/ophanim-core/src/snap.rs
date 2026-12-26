@@ -10,6 +10,8 @@ pub struct Snapping {
     pub reach: f64,
     /// The grid's spacing, when the grid is shown.
     pub grid: Option<f64>,
+    /// How high the ceiling is, if it's lowered.
+    pub ceiling: Option<f64>,
 }
 
 /// A line showing what a point lines up with.
@@ -108,9 +110,16 @@ pub fn snap_any(points: &[Pt], targets: &[Pt], how: Snapping) -> Option<(Pt, Vec
     let to_grid = how
         .grid
         .map_or(Pt::default(), |step| nearest_grid(first, step) - first);
+    // Whichever of them comes nearest to it.
+    let to_ceiling = how.ceiling.and_then(|y| {
+        let off = points.iter().map(|p| y - p.y);
+        off.filter(|d| d.abs() <= how.reach)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    });
+    let to_y = to_ceiling.unwrap_or(to_grid.y);
     let by = pt(
         in_x.map_or(to_grid.x, |(d, ..)| d),
-        in_y.map_or(to_grid.y, |(d, ..)| d),
+        in_y.map_or(to_y, |(d, ..)| d),
     );
     let guides = [in_x, in_y]
         .into_iter()
@@ -130,6 +139,7 @@ mod tests {
     const HOW: Snapping = Snapping {
         reach: 5.0,
         grid: Some(100.0),
+        ceiling: None,
     };
 
     #[test]
@@ -165,5 +175,15 @@ mod tests {
             Snapping { grid: None, ..HOW },
         );
         assert_eq!(s.at, pt(33.0, 260.0));
+    }
+
+    #[test]
+    fn what_comes_near_the_ceiling_reaches_it() {
+        let how = Snapping {
+            ceiling: Some(-2430.0),
+            ..HOW
+        };
+        assert_eq!(snap(pt(12.0, -2427.0), &[], how).at, pt(0.0, -2430.0));
+        assert_eq!(snap(pt(12.0, -2402.0), &[], how).at, pt(0.0, -2400.0));
     }
 }

@@ -156,6 +156,10 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
             pt(right.x.into(), right.y.into()),
         )
     });
+    let sight = map.sight(canvas);
+    let floor = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)) - canvas.min.to_vec2());
+    let floor = floor.map(|p| pt(p.x.into(), p.y.into()));
+    let floor = (!app.board.plan).then_some((floor[0], floor[1]));
     let pointer = app
         .playing
         .as_ref()
@@ -166,7 +170,7 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
         .map(|p| pt(p.x.into(), p.y.into()));
     let scene = Scene {
         size: pt(f64::from(canvas.width()), f64::from(canvas.height())),
-        tops: tops.collect(),
+        tops: tops.chain(floor).collect(),
         pointer,
         calm: app.settings.calm,
     };

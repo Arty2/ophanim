@@ -29,7 +29,7 @@ Download the zip, unpack it into an empty folder, and run `ophanim.exe`. There i
 installer. If no release is listed yet, [CONTRIBUTING.md](CONTRIBUTING.md) says how to get a
 test build. Ophanim needs Windows 11 24H2 or later.
 
-The bottom of the window is the floor. Press <kbd>F11</kbd> for full screen. The window has no
+The bottom of the window is the floor, unless it is raised in Settings. Press <kbd>F11</kbd> for full screen. The window has no
 title bar: drag it by the logo at the top left, and resize it from any edge or corner.
 
 In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
@@ -270,7 +270,16 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, and the check for updates. **Action sounds**
+The gear at the top left opens the settings: calibration, the Wii Remote, units, the floor and the ceiling, and the check for updates.
+
+**Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
+are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
+does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
+
+What is drawn snaps to a ceiling that is lowered. While the drawing plays, what flies or jumps stops there, except what is
+higher than the room, starts above the ceiling or hangs on something.
+
+**Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops earthquakes from shaking, lightning from
 flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
 

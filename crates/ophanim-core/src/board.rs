@@ -361,6 +361,8 @@ pub struct Board {
     pub areas: bool,
     /// Seen from above, as on a floor: nothing stands on the bottom edge.
     pub plan: bool,
+    /// The height of the ceiling to snap to, if there is one.
+    pub ceiling: Option<f64>,
     pub background: Option<Background>,
     /// What [`Tool::Stamp`] places.
     pub stamp: Stamp,
@@ -418,6 +420,7 @@ impl Board {
             unit: Unit::default(),
             areas: false,
             plan: false,
+            ceiling: None,
             background: None,
             stamp: Stamp::default(),
             ask: None,
@@ -1252,6 +1255,7 @@ impl Board {
         self.snap.then(|| Snapping {
             reach: p.mm(SNAP_PX),
             grid: self.grid.then(|| grid_step(p.px_per_mm, GRID_MIN_PX)),
+            ceiling: self.ceiling,
         })
     }
 
@@ -1291,7 +1295,11 @@ impl Board {
             return bounds;
         };
         let feet = [bounds.min.x, bounds.max.x, bounds.center().x].map(|x| pt(x, 0.0));
-        let how = Snapping { grid: None, ..how };
+        let how = Snapping {
+            grid: None,
+            ceiling: None,
+            ..how
+        };
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
         symbol.standing_at(p.at.x + by.x)
@@ -1302,6 +1310,11 @@ impl Board {
         self.guides.clear();
         let Some((how, b)) = self.snapping(p).zip(self.stamp.bounds()) else {
             return p.at;
+        };
+        // Nothing stands on the ceiling.
+        let how = Snapping {
+            ceiling: None,
+            ..how
         };
         let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + pt(x, b.max.y));
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();

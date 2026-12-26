@@ -408,7 +408,21 @@ impl App {
 
     /// The drawing at its real size, from the floor's left end.
     pub fn fresh_view(&self) -> View {
-        View::new(self.screen.mm_per_px())
+        let mut view = View::new(self.screen.mm_per_px());
+        view.raise(self.edges()[0]);
+        view
+    }
+
+    /// How far the floor is above the window's bottom edge, and the ceiling below its top
+    /// edge, millimetres on the wall. Seen from above there's neither.
+    pub fn edges(&self) -> [f64; 2] {
+        if self.board.plan {
+            return [0.0; 2];
+        }
+        // In a window that's too low for them, as far as it goes.
+        let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
+        let floor = self.settings.floor.min(high);
+        [floor, self.settings.ceiling.min(high - floor)]
     }
 
     /// Shows the drawing at one to `scale`, about the middle.
@@ -1182,6 +1196,8 @@ impl eframe::App for App {
         self.window = window;
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
+        self.view.raise(self.edges()[0]);
+        self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
             calibrate::show(self, ui, window);

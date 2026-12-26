@@ -184,7 +184,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     });
     menu::close(app);
     let mut play = Play::new(&drawing, app.board.plan, walker);
-    play.keep_within(canvas::sight(app, ctx));
+    play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
     play.change(0, app.settings.players[0].into());
     app.playing = Some(Playing {
         play,

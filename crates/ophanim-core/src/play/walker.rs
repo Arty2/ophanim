@@ -12,6 +12,8 @@ use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, DRAWN};
 use crate::drawing::Style;
 
+/// A head is above the ceiling, and not only at it, from here on, metres.
+const PAST: f64 = 0.02;
 /// How fast someone walks, metres a second, and how much faster they run.
 const WALKS: f64 = 1.4;
 const RUNS: f64 = 2.5;
@@ -1238,6 +1240,12 @@ impl Play {
         let Some(foot) = self.foot(figure).map(to_metres) else {
             return passed;
         };
+        // Who's higher than the room, or above the ceiling already, isn't held by it.
+        let top = foot.y + real(2.0 * figure.below() / 1000.0);
+        passed.extend(self.ceiling.and_then(|(ceiling, y)| {
+            let y = real(-y / 1000.0 + PAST);
+            (real(figure.height) > y || top > y).then_some(ceiling)
+        }));
         // Nor is what anyone holds in the way.
         let others = self.figures.iter().flatten();
         for held in others.chain([figure]).filter_map(|f| f.carries) {
@@ -2027,7 +2035,10 @@ mod tests {
                     let id = d.add(STYLE, person.clone());
                     let walker = if n % 8 == 0 { odd } else { id };
                     let mut play = Play::new(&d, is_plan, Some(walker));
-                    play.keep_within(Bounds::of(pt(-5000.0, -4000.0), pt(5000.0, 1000.0)));
+                    play.keep_within(
+                        Bounds::of(pt(-5000.0, -4000.0), pt(5000.0, 1000.0)),
+                        Some(-3000.0),
+                    );
                     play.join(STYLE);
                     for (seconds, does) in [(0.1, NONE), (0.7, ACT), (0.4, RIGHT), (0.1, ACT)] {
                         run(&mut play, seconds, does);

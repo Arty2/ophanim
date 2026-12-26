@@ -19,7 +19,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
-| Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
+| Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
 | Videos: decoding (Media Foundation), the helper that streams frames, showing them | `win/video.rs`, `app/video.rs` |
 | SVG export | `core/export.rs`, `app/exporting.rs` |
