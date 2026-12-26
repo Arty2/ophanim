@@ -259,15 +259,14 @@ remote.
 
 ### Updates and Debug
 
-Ophanim asks GitHub once at each start whether there is a newer version, and shows a button at the
+Ophanim asks GitHub once at each start whether there is a newer version, unless this is turned off in Settings, and shows a button at the
 top of the window if there is. It downloads and installs an update only when that button is
 clicked, and checks first that the download was built from this project. If the new version does
 not start, the old one is put back.
 
 The bug icon opens **Debug**, which lists the version, the displays, the mice, keyboards and
 gamepads connected, and what happened if the last run crashed. The text can be copied into a bug
-report. It contains no names of people, computers or drawings. The check for updates can be turned
-off there.
+report. It contains no names of people, computers or drawings.
 
 ## Keys
 
