@@ -1,5 +1,6 @@
 //! A drawing: the objects on the canvas, back to front.
 
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -756,6 +757,26 @@ impl Shape {
     }
 }
 
+impl Shape {
+    /// A text that says something else, `ratio` times as wide as high. It starts where it
+    /// did, also if it's turned. `None` for what's no text.
+    pub(crate) fn with_text(&self, text: String, ratio: f64) -> Option<Self> {
+        let Self::Text { a, b, turn, .. } = self else {
+            return None;
+        };
+        let frame = Bounds::of(*a, *b);
+        let size = pt(frame.height() * ratio, frame.height());
+        let left = pt(frame.min.x, frame.center().y).turned(*turn, frame.center());
+        let middle = left + pt(size.x / 2.0, 0.0).turned(*turn, Pt::default());
+        Some(Self::Text {
+            text,
+            a: middle - size * 0.5,
+            b: middle + size * 0.5,
+            turn: *turn,
+        })
+    }
+}
+
 impl Object {
     /// Whether the rectangles around both, with their lines, overlap.
     fn overlaps(&self, o: &Self) -> bool {
@@ -951,29 +972,28 @@ impl Drawing {
         id
     }
 
-    /// A number no group has.
-    fn new_group(&self) -> u64 {
-        let groups = self.objects.iter().filter_map(|o| o.traits.group);
-        groups.max().map_or(0, |highest| highest.saturating_add(1))
+    /// Numbers no group has.
+    fn free_groups(&self) -> impl Iterator<Item = u64> + use<> {
+        let taken: HashSet<_> = self.objects.iter().filter_map(|o| o.traits.group).collect();
+        (0..).filter(move |group| !taken.contains(group))
     }
 
     /// Makes one group of these, or of none of them.
     pub fn set_group(&mut self, ids: &[ObjectId], is_group: bool) {
-        let group = is_group.then(|| self.new_group());
+        let group = self.free_groups().next().filter(|_| is_group);
         self.change_groups(ids, |_| group);
     }
 
     /// Gives copies groups of their own, apart from those they were copied from.
     pub fn regroup(&mut self, copies: &[ObjectId]) {
-        let first = self.new_group();
-        let mut known = Vec::new();
+        let mut free = self.free_groups();
+        let mut known = HashMap::new();
         self.change_groups(copies, |was| {
             let was = was?;
-            let i = known.iter().position(|k| *k == was).unwrap_or_else(|| {
-                known.push(was);
-                known.len() - 1
-            });
-            Some(first.saturating_add(i as u64))
+            match known.entry(was) {
+                Entry::Occupied(own) => Some(*own.get()),
+                Entry::Vacant(own) => Some(*own.insert(free.next()?)),
+            }
         });
     }
 

@@ -252,7 +252,10 @@ pub type Size = Option<(f64, Option<f64>)>;
 impl Thing {
     /// Whether no two of it are the same.
     pub fn varies(&self) -> bool {
-        matches!(self.made, Made::Model(Kind::Tree))
+        matches!(
+            self.made,
+            Made::Model(Kind::Tree | Kind::Strelitzia | Kind::Monstera)
+        )
     }
 
     /// What it is in the room; `None` for one that's flat.

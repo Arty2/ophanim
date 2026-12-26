@@ -10,6 +10,7 @@ use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::start;
@@ -184,6 +185,9 @@ pub struct App {
     pub view: View,
     /// How far up the view was from the other side: from the front, or from above.
     other_height: Option<f64>,
+    pub minimap: Minimap,
+    /// Whether the texts of a drawing that was just opened are still to be measured.
+    has_new_texts: bool,
     pub path: Option<PathBuf>,
     /// Whether the puck and labels show.
     pub controls: bool,
@@ -296,6 +300,8 @@ impl App {
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
             other_height: None,
+            minimap: Minimap::default(),
+            has_new_texts: true,
             path: None,
             controls: true,
             puck: puck::Puck::parked(settings.puck),
@@ -652,7 +658,10 @@ impl App {
                 puck::widen(self, command == Command::Thicker);
                 self.board.end_restyle();
             }
-            Command::ResetView => self.view = self.fresh_view(),
+            Command::ResetView => {
+                self.view = self.fresh_view();
+                self.other_height = None;
+            }
             Command::Panel(panel) => {
                 let was = self.panel;
                 panels::close(self);
@@ -940,6 +949,7 @@ impl App {
         self.board.replace(document);
         self.view = self.fresh_view();
         self.other_height = None;
+        self.has_new_texts = true;
         self.events.clear();
         self.burning = None;
         self.sweeping = None;
@@ -1306,6 +1316,9 @@ impl eframe::App for App {
             self.after(&ctx);
             return;
         }
+        if std::mem::take(&mut self.has_new_texts) {
+            self.board.fit_texts(|text| canvas::text_ratio(&ctx, text));
+        }
         self.top = labels::TOP;
         happening::advance(self, &ctx);
         playing::advance(self, &ctx);
@@ -1320,7 +1333,8 @@ impl eframe::App for App {
             || self.plans.is_open()
             || chrome::input(self, ui, window)
             || self.puck.is_idle() && self.is_under_panel(&ctx)
-            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window));
+            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
+            || minimap::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
@@ -1340,9 +1354,7 @@ impl eframe::App for App {
             self.after(&ctx);
             return;
         }
-        if self.controls {
-            minimap::show(self, &ctx);
-        }
+        minimap::show(self, ui, window);
         if has_controls {
             labels::show(self, &ctx);
             // In full screen there's only the drawing, for the wall.

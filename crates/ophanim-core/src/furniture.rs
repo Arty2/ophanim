@@ -2,7 +2,7 @@
 //! at the wall, z up, as they stand before they're turned.
 
 use crate::geom::{Bounds, Pt, pt};
-use crate::grown::{self, Grown};
+use crate::grown::{self, Chance, Grown};
 use crate::mesh::{Mesh, Spot, arc};
 use crate::model::Kind;
 use crate::outline::triangles;
@@ -262,8 +262,8 @@ fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
 }
 
 /// A thing made of solids: a monitor lifted by `state` of 1, a fan with its blades turned by so
-/// many degrees.
-pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64) {
+/// many degrees. The number tells one plant from another.
+pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
     match kind {
         Kind::Person | Kind::Sitting | Kind::Child | Kind::Cat | Kind::Dog | Kind::Tree => {}
         Kind::Chair => chair(m),
@@ -276,8 +276,8 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64) {
         Kind::Wall => wall(m),
         Kind::Car => car(m),
         Kind::Bicycle => bicycle(m),
-        Kind::Strelitzia => strelitzia(m),
-        Kind::Monstera => monstera(m),
+        Kind::Strelitzia => strelitzia(m, number),
+        Kind::Monstera => monstera(m, number),
         Kind::Riser => riser(m),
         Kind::Monitor => monitor(m, state),
         Kind::Easel => easel(m),
@@ -667,8 +667,51 @@ fn leaf(
     m.sheet(&rows);
 }
 
+/// How one plant is unlike the others of its kind; the first of each is as it's written down.
+struct Own {
+    number: u64,
+    chance: Chance,
+    /// How far all of it is turned, degrees, and whether left and right are swapped.
+    turn: f64,
+    is_swapped: bool,
+}
+
+impl Own {
+    /// One turned by as much as `turns` either way.
+    fn new(number: u64, turns: f64) -> Self {
+        let mut chance = Chance::new(number);
+        let (turn, side) = (chance.between(-turns, turns), chance.between(0.0, 1.0));
+        Self {
+            number,
+            chance,
+            turn: if number == 0 { 0.0 } else { turn },
+            is_swapped: number != 0 && side > 0.5,
+        }
+    }
+
+    /// Its leaf that would be this one: another way, out, up and long. Some are missing, but
+    /// not of the first `kept`.
+    fn leaf(&mut self, i: usize, kept: usize, (way, out, high, long): Leaf) -> Option<Leaf> {
+        /// How many are missing, of 1.
+        const MISSING: f64 = 0.25;
+        if self.number == 0 {
+            return Some((way, out, high, long));
+        }
+        let c = &mut self.chance;
+        let is_missing = c.between(0.0, 1.0) < MISSING && i >= kept;
+        let way = way + c.between(-16.0, 16.0);
+        let leaf = (
+            if self.is_swapped { 180.0 - way } else { way } + self.turn,
+            out * c.between(0.75, 1.25),
+            high * c.between(0.86, 1.12),
+            long * c.between(0.82, 1.14),
+        );
+        (!is_missing).then_some(leaf)
+    }
+}
+
 /// A bird of paradise, about 2 m high: broad leaves like paddles, and two flowers.
-fn strelitzia(m: &mut Mesh) {
+fn strelitzia(m: &mut Mesh, number: u64) {
     // Most in one plane, as they grow. Some of the young ones stand up straight.
     const ARCHES: Bend = [1.15, 1.35];
     const STANDS: Bend = [1.5, 0.22];
@@ -695,11 +738,20 @@ fn strelitzia(m: &mut Mesh) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
+    let mut own = Own::new(number, 20.0);
     for (i, (of, bend)) in LEAVES.into_iter().enumerate() {
-        leaf(m, i, of, &EDGE, bend);
+        if let Some(of) = own.leaf(i, 2, of) {
+            leaf(m, i, of, &EDGE, bend);
+        }
     }
     // A flower looks like a bird's head: a beak, and what stands up on it.
-    for (way, out, high) in [(28.0, 26.0, 150.0), (200.0, 30.0, 140.0)] {
+    for (i, (way, out, high)) in [(28.0, 26.0, 150.0), (200.0, 30.0, 140.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let Some((way, out, high, _)) = own.leaf(i, 1, (way, out, high, 0.0)) else {
+            continue;
+        };
         let (sin, cos) = f64::to_radians(way).sin_cos();
         let at = |far: f64, z: f64| [cos * far, sin * far, z];
         m.wire([at(5.0, 45.0), at(out * 0.5, high * 0.7), at(out, high)]);
@@ -720,7 +772,7 @@ fn strelitzia(m: &mut Mesh) {
 }
 
 /// A Swiss cheese plant, about 1.4 m high: leaves like hearts, cut in from their edges.
-fn monstera(m: &mut Mesh) {
+fn monstera(m: &mut Mesh, number: u64) {
     const LEAVES: [Leaf; 9] = [
         (78.0, 20.0, 96.0, 56.0),
         (22.0, 40.0, 108.0, 50.0),
@@ -748,8 +800,11 @@ fn monstera(m: &mut Mesh) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
+    let mut own = Own::new(number, 180.0);
     for (i, of) in LEAVES.into_iter().enumerate() {
-        leaf(m, i, of, &EDGE, [-0.5, 0.5]);
+        if let Some(of) = own.leaf(i, 3, of) {
+            leaf(m, i, of, &EDGE, [-0.5, 0.5]);
+        }
     }
 }
 

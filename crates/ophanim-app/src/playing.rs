@@ -115,6 +115,11 @@ impl Playing {
         std::array::from_fn(|player| self.play.figure_at(player))
     }
 
+    /// Who still sits on the chair they're drawn on.
+    pub fn sitters(&self) -> Vec<ObjectId> {
+        self.play.sitters()
+    }
+
     pub fn figure_at(&self) -> Option<Pt> {
         self.play.figure_at(0).or_else(|| self.play.figure_at(1))
     }

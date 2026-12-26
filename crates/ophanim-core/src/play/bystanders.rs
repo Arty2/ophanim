@@ -123,6 +123,14 @@ impl Play {
             self.stay_on(figure, using, Controls::default(), gravity, forces);
             return;
         }
+        // Loose things bounce off them, once none is where they are.
+        if figure.is_airy
+            && self.steps.is_multiple_of(LOOKS)
+            && let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation())
+            && !self.is_among(figure, at)
+        {
+            self.be_airy(figure, false);
+        }
         if let Some(above) = &mut figure.above {
             let own = hash(figure.seen_as.0) * GLANCES;
             let at = (figure.here + own).rem_euclid(GLANCES);
@@ -140,13 +148,6 @@ impl Play {
         if figure.other.has_gone {
             self.walk(figure, Controls::default(), gravity, forces);
             return;
-        }
-        if figure.is_airy
-            && self.steps.is_multiple_of(LOOKS)
-            && let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation())
-            && !self.is_among(figure, at)
-        {
-            self.be_airy(figure, false);
         }
         figure.looks.advance(
             dt,
@@ -398,6 +399,8 @@ mod tests {
             assert!(now.center().dist(was.center()) < 60.0);
         }
         assert!(most > 20.0, "{most}");
+        // Loose things bounce off them.
+        assert!(!play.figures[PLAYERS].as_ref().unwrap().is_airy);
         assert_eq!(
             play.kept().get(ids[1]).unwrap().shape,
             d.get(ids[1]).unwrap().shape

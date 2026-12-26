@@ -9,15 +9,15 @@ use crate::hand::hash;
 use crate::mesh::View;
 use crate::outline::{hull, limb, outline};
 
-/// Numbers that look random, the same for the same tree.
-struct Chance(u64);
+/// Numbers that look random, the same for the same tree or plant.
+pub(crate) struct Chance(u64);
 
 impl Chance {
-    fn new(tree: u64) -> Self {
+    pub(crate) fn new(tree: u64) -> Self {
         Self(tree.wrapping_mul(0x1_0000).wrapping_add(17))
     }
 
-    fn between(&mut self, from: f64, to: f64) -> f64 {
+    pub(crate) fn between(&mut self, from: f64, to: f64) -> f64 {
         self.0 = self.0.wrapping_add(1);
         from + (to - from) * hash(self.0)
     }
@@ -563,6 +563,28 @@ mod tests {
                 let b = Bounds::around(lines.iter().flatten().copied()).unwrap();
                 assert!((65.0..460.0).contains(&b.width()), "{number}: {b:?}");
                 assert!((65.0..640.0).contains(&b.height()), "{number}: {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_plants_are_the_same_but_each_is_a_plant() {
+        for (kind, high) in [
+            (Kind::Strelitzia, 1500.0..2800.0),
+            (Kind::Monstera, 1100.0..2200.0),
+        ] {
+            let lines = |number| {
+                let model = Model::new(kind, View::Front, Pt::default(), number);
+                (model.pot(), model.size(), Shape::Model(model).lines())
+            };
+            for number in 0..60 {
+                let (pot, [wide, deep, tall], drawn) = lines(number);
+                assert_eq!(drawn, lines(number).2);
+                assert_ne!(drawn, lines(number + 1).2);
+                assert!((pot.unwrap() - 450.0).abs() < 1.0);
+                assert!(high.contains(&tall), "{kind:?} {number}: {tall}");
+                assert!((700.0..2700.0).contains(&wide), "{kind:?} {number}: {wide}");
+                assert!((500.0..2700.0).contains(&deep), "{kind:?} {number}: {deep}");
             }
         }
     }

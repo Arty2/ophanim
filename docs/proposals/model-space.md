@@ -69,8 +69,8 @@ pixels, so that they can overlap when they're moved on.
 
 ## The map, groups and the breeze
 
-- A small map of the plan, in squares, at the top right: filled where something stands, dots for people, a frame around
-  what's in sight.
+- A small round map at the top right: the outlines of everything in the room from above, and a frame around what's in
+  sight. While it plays, the players are dots.
 - The lasso selects what it's drawn around or across. A group is picked, moved, turned and scaled as one; in play its
   things are still apart.
 - Every few seconds a breeze stirs a few leaves of trees and plants. *Reduce motion* turns that off.

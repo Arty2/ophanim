@@ -232,7 +232,7 @@ fn natural(kind: Kind, number: u64) -> Natural {
         };
     }
     let mut mesh = Mesh::new(0.0);
-    furniture::build(&mut mesh, kind, 0.0);
+    furniture::build(&mut mesh, kind, 0.0, number);
     let [min, max] = mesh.extent();
     let middle = |i: usize| f64::midpoint(min[i], max[i]);
     Natural {
@@ -413,6 +413,13 @@ impl Model {
             self.look = OnceLock::new();
         }
         self
+    }
+
+    /// The same one from above, standing upright in the middle of the room, with nothing up.
+    pub(crate) fn at_rest(&self) -> Self {
+        let mut model = self.clone().aimed(View::Above).lifted(0.0);
+        (model.at, model.tilt, model.raised) = ([0.0; 3], 0.0, 0.0);
+        model
     }
 
     /// The same one with its lift so far up, from 0 to 1.
@@ -657,7 +664,7 @@ impl Model {
                 Kind::Fan => self.blades,
                 _ => self.lift,
             };
-            furniture::build(&mut mesh, self.kind, state);
+            furniture::build(&mut mesh, self.kind, state, self.number);
             // Kept in centimetres, as what's near and what's the same is told in those.
             let place = self.place(&natural);
             mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);

@@ -15,9 +15,9 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Play: every third time, a loose box is kicked instead of picked up, and a ball is blown up into a balloon that rises, pops and comes back
 - Play: people who aren't played wait, wave, talk and slap hands too. Use the easel to paint at it, and the fan to have it blow at plants, balloons and balls
 - Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
-- A map of the room at the top right shows where everything stands (Shift+Q)
+- A round map at the top right shows the room from above (Shift+Q). Click on it to go there
 - A Monitor can show Seraphim, as rectangles can
-- A new drawing begins with two people, a cat and a few objects. Trees and plants stir in a breeze now and then
+- A new drawing begins with two people, a cat and a few objects. No two plants are the same, as with trees, and a breeze stirs them now and then
 - Calibrate is a button beside the gear, with an orange dot until it's done. Add to objects is gone: put files in the tray's folder instead
 
 ### Fixed

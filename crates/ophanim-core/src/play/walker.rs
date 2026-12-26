@@ -430,6 +430,13 @@ impl Play {
     }
 
     /// Where a player's figure is, millimetres.
+    /// Who isn't a player and still sits on the chair they're drawn on.
+    pub fn sitters(&self) -> Vec<ObjectId> {
+        let others = self.figures.iter().skip(PLAYERS).flatten();
+        let sitting = others.filter(|f| f.sat_there());
+        sitting.filter_map(Figure::on).collect()
+    }
+
     pub fn figure_at(&self, player: usize) -> Option<Pt> {
         let figure = self.figures.get(player)?.as_ref()?;
         Some(to_mm(self.world.bodies.get(figure.body)?.translation()))

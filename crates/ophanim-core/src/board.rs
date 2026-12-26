@@ -690,6 +690,22 @@ impl Board {
         self.stamp.aim(view);
     }
 
+    /// Makes every text as wide for its height as `ratio` says: a drawing may be from when
+    /// they were written in other letters. That's no change of the drawing.
+    pub fn fit_texts(&mut self, ratio: impl Fn(&str) -> f64) {
+        let versions = self.versions.iter_mut().map(|(drawing, _)| drawing);
+        let versions = versions.chain(&mut self.saved.versions);
+        for drawing in versions.chain([&mut self.drawing]) {
+            drawing.repose(|o| {
+                let Shape::Text { text, .. } = &o.shape else {
+                    return None;
+                };
+                let shape = o.shape.with_text(text.clone(), ratio(text))?;
+                Some((shape, o.traits, o.paint.clone()))
+            });
+        }
+    }
+
     /// Whether anything changed since it was saved or opened. From where it's seen is no change.
     pub fn is_unsaved(&self) -> bool {
         self.versions.len() != self.saved.versions.len()
@@ -1140,7 +1156,7 @@ impl Board {
             return false;
         };
         if !self.selection.contains(&id) {
-            self.selection = vec![id];
+            self.selection = self.drawing.with_groups(vec![id]);
         }
         let from = p.at;
         let held = Drag::Move {
@@ -1845,19 +1861,9 @@ impl Board {
             return;
         };
         let before = self.drawing.clone();
-        let Some(Shape::Text { a, b, turn, .. }) = before.get(id).map(|o| &o.shape) else {
+        let shape = before.get(id).map(|o| &o.shape);
+        let Some(shape) = shape.and_then(|s| s.with_text(new, ratio)) else {
             return;
-        };
-        let frame = Bounds::of(*a, *b);
-        let size = pt(frame.height() * ratio, frame.height());
-        // It starts where it did, also if it's turned.
-        let left = pt(frame.min.x, frame.center().y).turned(*turn, frame.center());
-        let middle = left + pt(size.x / 2.0, 0.0).turned(*turn, Pt::default());
-        let shape = Shape::Text {
-            text: new,
-            a: middle - size * 0.5,
-            b: middle + size * 0.5,
-            turn: *turn,
         };
         self.drawing.set_shape(id, shape);
         self.keep(before);
@@ -3145,6 +3151,12 @@ mod tests {
         let group = |b: &Board, id| b.drawing().get(id).unwrap().traits.group;
         assert!(b.is_group_selected());
         assert_ne!(group(&b, copies[0]), group(&b, ids[0]));
+        // The button that drags takes hold of all of it too.
+        b.deselect();
+        b.button(Button::Drag, true, at(450.0, 0.0));
+        assert_eq!(b.selection(), &ids[..2]);
+        b.button(Button::Drag, false, at(450.0, 0.0));
+        b.selection.clone_from(&copies);
         // With the button that adds, all of it goes from the selection.
         drag_along(&mut b, &[(450.0, 3000.0)], true);
         assert!(b.selection().is_empty());
@@ -3154,6 +3166,47 @@ mod tests {
         assert_eq!(group(&b, copies[1]), group(&b, copies[0]));
         b.undo();
         assert!(group(&b, ids[1]).is_some());
+    }
+
+    #[test]
+    fn a_group_can_be_made_beside_the_highest_there_may_be() {
+        let (mut b, ids) = room(true, &[("riser", 0.0, 0.0), ("riser", 2000.0, 0.0)]);
+        let mut objects: Vec<_> = b
+            .drawing()
+            .objects()
+            .iter()
+            .map(|o| (**o).clone())
+            .collect();
+        objects[0].traits.group = Some(u64::MAX / 2);
+        b.drawing = Drawing::from_objects(objects).unwrap();
+        b.duplicate_selection(pt(0.0, 3000.0));
+        b.selection = ids;
+        b.group_selection();
+        let objects = b.drawing().objects().iter().map(|o| (**o).clone());
+        assert!(Drawing::from_objects(objects.collect()).is_some());
+    }
+
+    #[test]
+    fn a_text_is_fitted_to_its_letters_without_a_change() {
+        let mut drawing = Drawing::default();
+        let style = Board::default().style;
+        let text = Shape::Text {
+            text: "mill".into(),
+            a: pt(100.0, 0.0),
+            b: pt(300.0, 100.0),
+            turn: 0.0,
+        };
+        let id = drawing.add(style, text);
+        let mut b = Board::default();
+        b.replace(Document {
+            versions: vec![drawing],
+            ..Document::default()
+        });
+        b.fit_texts(|_| 3.0);
+        let frame = b.drawing().get(id).unwrap().shape.frame();
+        assert!(frame.min.dist(pt(100.0, 0.0)) < 1e-6);
+        assert!(frame.max.dist(pt(400.0, 100.0)) < 1e-6);
+        assert!(!b.is_unsaved());
     }
 
     #[test]

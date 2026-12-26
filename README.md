@@ -173,7 +173,7 @@ length. A PDF that needs a password cannot be read. The drawing keeps only the c
 <kbd>O</kbd> opens the tray, with 28 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
 objects are the same thing on the wall and on the floor: from the front they stand on the wall, and in the view
 from above they lie as a plan. What is in front hides what is behind it. The hidden part of a person is
-dashed. Every tree that is placed looks different, and trees and plants sway in wind, rain and
+dashed. Every tree and plant that is placed looks different, and trees and plants sway in wind, rain and
 earthquakes. Now and then a breeze stirs a few leaves. For objects of your own, put files in the
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
@@ -306,7 +306,8 @@ The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typ
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The small map at the top right shows the plan of the room: where things and people stand, and which part is in sight.
+The round map at the top right shows the room from above, with the outlines of everything in it and which part is in sight.
+Click on it to go there.
 <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing
