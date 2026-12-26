@@ -2,7 +2,9 @@
 //! it's about, and the buttons at the bottom right. What goes on comes first there, what
 //! leaves comes last. Buttons at the bottom left don't close it.
 
-use egui::{Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, RichText, Ui, vec2};
+use egui::{
+    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, RichText, TextStyle, Ui, vec2,
+};
 
 use crate::theme;
 
@@ -17,6 +19,8 @@ const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
 const BUTTON: f32 = 80.0;
 const GAP: f32 = 8.0;
+/// Room for the names of choices.
+const NAMES: f32 = 96.0;
 /// How far a low one is from the bottom, of the window's height.
 const LOW: f32 = 0.08;
 
@@ -151,6 +155,26 @@ pub fn inside<T>(
         });
     });
     answer
+}
+
+/// A row as high as a button from its start: text before one would stand too high otherwise.
+pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let high = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&TextStyle::Button);
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = high;
+        ui.horizontal(add).inner
+    })
+    .inner
+}
+
+/// A row for a choice, with its name before it, as wide as the others' names.
+pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
+    row(ui, |ui| {
+        let start = ui.cursor().min.x;
+        ui.label(name);
+        ui.add_space((start + NAMES - ui.cursor().min.x).max(0.0));
+        add(ui);
+    });
 }
 
 fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {

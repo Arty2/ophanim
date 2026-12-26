@@ -8,7 +8,7 @@ use ophanim_core::export;
 use ophanim_core::file::write_atomic;
 
 use crate::app::App;
-use crate::dialog::Buttons;
+use crate::dialog::{self, Buttons};
 use crate::panels::Press;
 use crate::pictures::{PngJob, png};
 use crate::theme;
@@ -57,32 +57,21 @@ impl Default for Exporting {
 pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let t = |id| app.i18n.t(id);
     let c = &mut app.exporting.choice;
-    let rows = egui::Grid::new("export").num_columns(2);
-    // As high as the buttons in them, so that the names stand level with those.
-    let high = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&egui::TextStyle::Button);
-    rows.min_row_height(high).show(ui, |ui| {
-        ui.label(t("export-format"));
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut c.is_png, false, "SVG");
-            ui.selectable_value(&mut c.is_png, true, "PNG");
-        });
-        ui.end_row();
-        ui.label(t("background"));
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut c.is_black, true, t("export-black"));
-            ui.selectable_value(&mut c.is_black, false, t("export-clear"));
-        });
-        ui.end_row();
-        if c.is_png {
-            ui.label(t("export-width"));
-            ui.horizontal(|ui| {
-                for width in WIDTHS {
-                    ui.selectable_value(&mut c.width, width, width.to_string());
-                }
-            });
-            ui.end_row();
-        }
+    dialog::choice(ui, t("export-format"), |ui| {
+        ui.selectable_value(&mut c.is_png, false, "SVG");
+        ui.selectable_value(&mut c.is_png, true, "PNG");
     });
+    dialog::choice(ui, t("background"), |ui| {
+        ui.selectable_value(&mut c.is_black, true, t("export-black"));
+        ui.selectable_value(&mut c.is_black, false, t("export-clear"));
+    });
+    if c.is_png {
+        dialog::choice(ui, t("export-width"), |ui| {
+            for width in WIDTHS {
+                ui.selectable_value(&mut c.width, width, width.to_string());
+            }
+        });
+    }
     let is_empty = app.board.drawing().objects().is_empty();
     let is_free = app.exporting.work.is_none() && !is_empty;
     let said = match (&app.exporting.work, app.exporting.end) {

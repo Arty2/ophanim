@@ -7,7 +7,7 @@ use ophanim_core::view::grid_step;
 use crate::app::{App, Command};
 use crate::chrome::{self, MARGIN};
 use crate::screen::is_full_screen;
-use crate::theme;
+use crate::{dialog, theme};
 
 /// Under the top row.
 const TOP: f32 = MARGIN + chrome::ROW + 4.0;
@@ -89,7 +89,7 @@ pub fn playing(app: &mut App, ctx: &Context) {
         .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
+                dialog::row(ui, |ui| {
                     ui.colored_label(theme::TEXT2, app.i18n.t(hint));
                     if ui.button(app.i18n.t("play-keep")).clicked() {
                         asked = Some(Command::KeepPlay);
@@ -114,7 +114,7 @@ pub fn message(app: &mut App, ctx: &Context) {
         .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
+                dialog::row(ui, |ui| {
                     ui.label(text);
                     if ui.button(app.i18n.t("close")).clicked() {
                         app.message = None;
