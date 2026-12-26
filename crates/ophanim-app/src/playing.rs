@@ -9,7 +9,7 @@ use egui::{Context, Key};
 use ophanim_core::devices::Pad;
 use ophanim_core::drawing::Drawing;
 use ophanim_core::geom::Pt;
-use ophanim_core::play::{Controls, Play};
+use ophanim_core::play::{Controls, Play, can_walk};
 
 use crate::app::App;
 use crate::{canvas, happening, menu, puck};
@@ -85,11 +85,9 @@ pub fn toggle(app: &mut App, ctx: &Context) {
     puck::close(app);
     app.board.cancel();
     let drawing = app.board.drawing().clone();
-    let walker = app.board.only_selected().map(|o| o.id).or_else(|| {
-        let mut people = drawing
-            .objects()
-            .iter()
-            .filter(|o| ophanim_core::play::is_person(&o.shape));
+    let selected = app.board.only_selected().filter(|o| can_walk(o));
+    let walker = selected.map(|o| o.id).or_else(|| {
+        let mut people = drawing.objects().iter().filter(|o| can_walk(o));
         let first = people.next()?;
         people.next().is_none().then_some(first.id)
     });

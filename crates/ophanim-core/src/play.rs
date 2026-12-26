@@ -29,6 +29,8 @@ const THIN: f64 = 0.01;
 const STRAIGHTENED: f64 = 5.0;
 /// The most pieces of line in all of it: a drawing with more would only crawl.
 const MOST_PIECES: usize = 20_000;
+/// Turns this near to a quarter count as one, degrees: a pixel over the longest thing.
+const NEARLY: f64 = 0.05;
 /// How near a pivot or a spring's end must be to what it holds, millimetres.
 const HOLDS: f64 = 30.0;
 
@@ -205,7 +207,7 @@ impl Play {
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
         for o in drawing.objects() {
-            if Some(o.id) == walker && is_person(&o.shape) {
+            if Some(o.id) == walker && can_walk(o) {
                 play.add_figure(o);
             } else if let Some(body) = play.add_body(o, &mut room) {
                 bodies.push((&**o, body));
@@ -565,18 +567,19 @@ impl Play {
         );
         let mass = real(WEIGHT * k * k * k);
         walker.solve_character_collision_impulses(real(dt), &mut pipeline, &*shape, mass, &met);
-        figure.is_grounded = moved.grounded;
+        figure.is_grounded = moved.grounded || self.is_plan;
         // The head hit something.
         if figure.rising > 0.0 && moved.translation.y < wanted.y * 0.5 {
             figure.rising = 0.0;
         }
-        let gone = f64::from(moved.translation.x);
-        figure.walked += gone.abs().max(if self.is_plan {
-            f64::from(moved.translation.y).abs()
+        // Seen from above, they're always on the ground, and walk any way.
+        let gone = if self.is_plan {
+            f64::from(moved.translation.length())
         } else {
-            0.0
-        });
-        figure.is_moving = gone.abs() > speed * dt * 0.05;
+            f64::from(moved.translation.x).abs()
+        };
+        figure.walked += gone;
+        figure.is_moving = gone > speed * dt * 0.05;
         if across != 0.0 {
             figure.looks_left = across < 0.0;
         }
@@ -665,9 +668,20 @@ fn between(shape: &Shape, ends: [Pt; 2], now: [Pt; 2]) -> Shape {
     })
 }
 
+/// A turn of nearly a quarter, a half or none as exactly that: what lies flat is off by a
+/// hair, and could then only be scaled as something askew.
+fn upright(turn: f64) -> f64 {
+    let quarter = (turn / 90.0).round() * 90.0;
+    if (turn - quarter).abs() < NEARLY {
+        quarter
+    } else {
+        turn
+    }
+}
+
 fn posed(o: &Object, home: Pt, pose: &Pose) -> Option<(Shape, Traits)> {
     let at = to_mm(pose.translation);
-    let turn = -f64::from(pose.rotation.angle()).to_degrees();
+    let turn = upright(-f64::from(pose.rotation.angle()).to_degrees());
     // What went out of the world stays at its edge.
     if !at.is_within(crate::drawing::REACH / 2.0) || !turn.is_finite() {
         return None;
@@ -679,9 +693,10 @@ fn posed(o: &Object, home: Pt, pose: &Pose) -> Option<(Shape, Traits)> {
     ))
 }
 
-pub fn is_person(shape: &Shape) -> bool {
+/// Whether it's someone who can be walked about.
+pub fn can_walk(o: &Object) -> bool {
     let person = Symbol::Person;
-    matches!(shape, Shape::Symbol { symbol, .. } if *symbol == person)
+    !o.traits.locked && matches!(o.shape, Shape::Symbol { symbol, .. } if symbol == person)
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -705,6 +720,8 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
     };
     let lines = o.shape.lines();
     let whole = match &o.shape {
+        // Only an outline: a room has space inside.
+        Shape::Rect { .. } | Shape::Ellipse { .. } | Shape::Polygon { .. } if !moves => None,
         Shape::Rect { turn, .. }
         | Shape::Picture { turn, .. }
         | Shape::Text { turn, .. }
@@ -1014,7 +1031,79 @@ mod tests {
         let up = at.y - play.figure_at().unwrap().y;
         assert!((400.0..600.0).contains(&up), "{up}");
         let kept = play.kept();
-        assert!(is_person(&kept.get(id).unwrap().shape));
+        assert!(can_walk(kept.get(id).unwrap()));
+    }
+
+    #[test]
+    fn a_room_has_space_inside_and_locked_people_stay() {
+        let b = Symbol::Person.standing_at(0.0);
+        let person = Shape::Symbol {
+            symbol: Symbol::Person,
+            a: b.min,
+            b: b.max,
+            turn: 0.0,
+            mirrored: false,
+        };
+        let mut d = Drawing::default();
+        d.add(STYLE, rect(-3000.0, -4000.0, 6000.0, 4000.0));
+        let id = d.add(STYLE, person.clone());
+        let ball = Shape::Ellipse {
+            a: pt(-2000.0, -1220.0),
+            b: pt(-1780.0, -1000.0),
+            turn: 0.0,
+        };
+        let ball = d.add_with(STYLE, ball, moving(Motion::Loose));
+        let right = Controls {
+            across: 1.0,
+            ..Controls::default()
+        };
+        let mut play = Play::new(&d, false, Some(id));
+        run(&mut play, 3.0, right);
+        let at = play.figure_at().unwrap();
+        assert!((2500.0..3000.0).contains(&at.x), "to the wall: {at:?}");
+        assert!((middle(&play.posed(), ball).y + 110.0).abs() < 20.0);
+        let mut d = Drawing::default();
+        let locked = Traits {
+            locked: true,
+            ..Traits::default()
+        };
+        let id = d.add_with(STYLE, person, locked);
+        assert!(!Play::new(&d, false, Some(id)).has_figure());
+    }
+
+    #[test]
+    fn what_lies_flat_is_kept_upright() {
+        let mut d = Drawing::default();
+        let shape = rect(0.0, -800.0, 700.0, 500.0);
+        let id = d.add_with(STYLE, shape, moving(Motion::Loose));
+        let mut play = Play::new(&d, false, None);
+        run(&mut play, 3.0, Controls::default());
+        assert_eq!(play.kept().get(id).unwrap().shape.turn(), 0.0);
+    }
+
+    #[test]
+    fn someone_seen_from_above_walks_any_way() {
+        let b = Symbol::Person.standing_at(0.0);
+        let person = Shape::Symbol {
+            symbol: Symbol::Person,
+            a: b.min,
+            b: b.max,
+            turn: 0.0,
+            mirrored: false,
+        };
+        let mut d = Drawing::default();
+        let id = d.add(STYLE, person);
+        let mut play = Play::new(&d, true, Some(id));
+        let up = Controls {
+            along: -1.0,
+            ..Controls::default()
+        };
+        run(&mut play, 0.5, up);
+        assert!(
+            play.figure
+                .as_ref()
+                .is_some_and(|f| f.is_moving && f.is_grounded)
+        );
     }
 
     #[test]

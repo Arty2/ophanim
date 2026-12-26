@@ -36,6 +36,8 @@ pub enum What {
 pub struct Editing {
     what: What,
     text: String,
+    /// As it was before it's typed over.
+    was: String,
     /// Where, if not beside the object.
     at: Option<Rect>,
     font: f32,
@@ -47,6 +49,7 @@ impl Editing {
     pub fn new(what: What, text: String, at: Option<Rect>, font: f32) -> Self {
         Self {
             what,
+            was: text.clone(),
             text,
             at,
             font,
@@ -282,8 +285,10 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
         return;
     }
     let (what, text) = (e.what, std::mem::take(&mut e.text));
+    // What's shown is rounded: leaving it alone mustn't round the object too.
+    let is_same = text == e.was;
     app.editing = None;
-    if escape {
+    if escape || is_same {
         return;
     }
     match what {

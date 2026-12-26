@@ -169,6 +169,17 @@ impl Stamp {
         self
     }
 
+    /// The same this high, in proportion.
+    pub fn tall(self, height: f64) -> Self {
+        let high = self.bounds().map_or(0.0, |b| b.height());
+        let width = self.width() * height / high;
+        if width.is_finite() {
+            self.sized(width, Some(height))
+        } else {
+            self
+        }
+    }
+
     fn bounds(&self) -> Option<Bounds> {
         let all = self.objects.iter().map(|(shape, _, _)| shape.bounds());
         all.reduce(Bounds::union)
@@ -594,7 +605,7 @@ impl Board {
             .get(id)
             .and_then(|o| size::retyped(&o.shape, text, self.unit));
         if let Some(shape) = shape {
-            self.drawing.set_shape(id, shape);
+            self.drawing.reshape(id, shape);
             self.keep(before);
         }
     }
@@ -989,13 +1000,13 @@ impl Board {
 
     pub fn undo(&mut self) {
         self.cancel();
-        self.history.undo(&mut self.drawing);
+        self.history.undo(&mut self.drawing, &mut self.background);
         self.forget_gone();
     }
 
     pub fn redo(&mut self) {
         self.cancel();
-        self.history.redo(&mut self.drawing);
+        self.history.redo(&mut self.drawing, &mut self.background);
         self.forget_gone();
     }
 
@@ -1300,7 +1311,7 @@ impl Board {
         }
         let foot = pt(b.center().x, b.max.y);
         let shape = shape.map(|p| foot + (p - foot) * k);
-        self.drawing.set_shape(picture, shape);
+        self.drawing.reshape(picture, shape);
         self.keep(before);
     }
 
@@ -1416,7 +1427,7 @@ impl Board {
                 }
                 _ => continue,
             };
-            self.drawing.set_shape(*id, shape);
+            self.drawing.reshape(*id, shape);
         }
         self.keep(before);
     }
@@ -1433,14 +1444,28 @@ impl Board {
         else {
             return;
         };
-        self.background = Some(Background {
+        let new = Background {
             picture,
             inverted,
             fit: Fit::Cover,
             brightness: BRIGHTNESS,
             tile_mm: o.shape.frame().width().clamp(*TILES.start(), *TILES.end()),
-        });
-        self.delete_selection();
+        };
+        let before = self.drawing.clone();
+        let was = self.background.replace(new);
+        self.drawing.remove(&self.selection);
+        self.selection.clear();
+        self.restyling = false;
+        self.history.push_with(before, was);
+    }
+
+    /// Takes the background away.
+    pub fn remove_background(&mut self) {
+        self.cancel();
+        if let Some(was) = self.background.take() {
+            self.restyling = false;
+            self.history.push_with(self.drawing.clone(), Some(was));
+        }
     }
 
     /// Takes on what a drawing looked like while it played, as one step.
@@ -2028,6 +2053,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pivot_stays_at_its_place_when_a_size_is_typed() {
+        let (mut b, id) = rect_board();
+        b.next_motion(None);
+        b.next_motion(Some(pt(500.0, -500.0)));
+        b.resize(id, "2000 x 1000");
+        let pivot = b.drawing().get(id).unwrap().traits.motion;
+        assert_eq!(pivot, Motion::Hinge(pt(1000.0, -500.0)));
+    }
+
+    #[test]
     fn a_known_length_makes_a_picture_true_where_it_stands() {
         let mut b = Board::default();
         let around = Bounds::of(pt(0.0, -500.0), pt(500.0, 0.0));
@@ -2048,6 +2083,18 @@ mod tests {
         b.use_as_background();
         assert!(b.drawing().objects().is_empty() && b.is_unsaved());
         assert_eq!(b.document().pictures.iter().count(), 1);
+        let first = b.background;
+        let around = Bounds::of(pt(0.0, -500.0), pt(500.0, 0.0));
+        b.add_picture(b"q".as_slice().into(), around, false);
+        b.use_as_background();
+        assert_ne!(b.background, first);
+        b.undo();
+        assert_eq!((b.background, b.drawing().objects().len()), (first, 1));
+        b.redo();
+        assert_ne!(b.background, first);
+        b.remove_background();
+        b.undo();
+        assert!(b.background.is_some());
     }
 
     #[test]

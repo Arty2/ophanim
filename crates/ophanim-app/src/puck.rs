@@ -110,6 +110,11 @@ impl Puck {
         self.at.into()
     }
 
+    /// Whether it's closed and not being dragged.
+    pub fn is_idle(&self) -> bool {
+        !self.is_open() && self.grab.is_none()
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }

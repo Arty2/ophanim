@@ -177,7 +177,7 @@ fn background(app: &mut App, ui: &mut Ui) {
     ui.checkbox(&mut b.inverted, app.i18n.t("invert"));
     app.board.background = Some(b);
     if ui.button(app.i18n.t("background-remove")).clicked() {
-        app.board.background = None;
+        app.board.remove_background();
     }
 }
 

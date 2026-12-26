@@ -148,6 +148,9 @@ pub struct Measured {
 pub struct Calibration {
     /// Which display, as [`crate::devices::Display::key`] names it.
     pub display: String,
+    /// The display's resolution, pixels: another has pixels of another size. Zero if it isn't
+    /// known.
+    pub resolution: [u32; 2],
     /// The canvas it was made on, pixels.
     pub canvas: [u32; 2],
     /// Where the rectangle's corners were dragged to, as parts of the canvas from its top
@@ -255,6 +258,7 @@ mod tests {
     fn calibration() -> Calibration {
         Calibration {
             display: "a".to_owned(),
+            resolution: [3782, 1200],
             canvas: [3782, 1200],
             corners: square_corners(),
             measured: Measured {

@@ -216,6 +216,8 @@ pub struct App {
     pub tray: Tray,
     pub exporting: Exporting,
     pub settings: Settings,
+    /// As they were when they were read or written last.
+    settings_were: Settings,
     settings_file: Option<PathBuf>,
     keeper: Keeper,
     /// Held while this copy keeps the session.
@@ -289,6 +291,7 @@ impl App {
             recent_words: Vec::new(),
             tray: Tray::default(),
             exporting: Exporting::default(),
+            settings_were: settings.clone(),
             settings,
             settings_file,
             keeper: Keeper::new(None, None),
@@ -690,7 +693,7 @@ impl App {
         let Some(file) = &self.settings_file else {
             return;
         };
-        if let Err(e) = self.settings.save(file) {
+        if let Err(e) = self.settings.save_since(&mut self.settings_were, file) {
             tracing::warn!("saving the settings: {e}");
         }
     }
@@ -727,16 +730,18 @@ impl App {
         };
         match read {
             Ok(read) => {
-                let Some(read) = tray::take_picture(self, &path, read) else {
+                let Some(read) = tray::take_picture(self, ctx, &path, read) else {
                     return;
                 };
                 let (at, placed) = &mut self.dropped;
                 let apart = egui::Vec2::splat(DROPPED_APART * *placed as f32);
                 let at = at.map(|at| at + apart);
                 *placed += 1;
+                self.playing = None;
                 canvas::place(self, read, at, ctx.pixels_per_point());
             }
             Err(why) => {
+                tray::forget(self, &path);
                 let id = match why {
                     Refused::Unreadable => "picture-unreadable",
                     Refused::Unknown => "picture-unknown",
@@ -750,8 +755,25 @@ impl App {
         }
     }
 
+    /// Whether something that floats is over the drawing where a button was just pressed.
+    fn is_under_panel(&self, ctx: &Context) -> bool {
+        let at = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos, pressed: true, ..
+                } => Some(*pos),
+                _ => None,
+            })
+        });
+        let layer = at.and_then(|at| ctx.layer_id_at(at));
+        layer.is_some_and(|l| l.order > egui::Order::Background)
+    }
+
     fn show(&mut self, path: Option<PathBuf>, document: Document) {
         self.editing = None;
+        self.playing = None;
+        self.typing = None;
+        menu::close(self);
         self.board.replace(document);
         self.view = self.fresh_view();
         self.events.clear();
@@ -1104,11 +1126,13 @@ impl eframe::App for App {
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
+        let had_card = self.card;
         let taken = self.asking.is_none()
             && (self.card
                 || self.words.is_some()
                 || self.typing.is_some()
                 || chrome::input(self, ui, window)
+                || self.puck.is_idle() && self.is_under_panel(&ctx)
                 || has_controls
                     && (menu::input(self, ui, window) || puck::input(self, ui, window)));
         let map = canvas::show(self, ui, taken);
@@ -1123,7 +1147,8 @@ impl eframe::App for App {
         happening::show(self, ui, window, &map);
         if self.card {
             calibrate::card(self, ui, window, &map);
-            if ctx.input(|i| i.pointer.any_pressed()) {
+            // Not by the click that asked for it.
+            if had_card && ctx.input(|i| i.pointer.any_pressed()) {
                 self.card = false;
             }
             self.after(&ctx);

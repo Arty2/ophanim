@@ -575,6 +575,30 @@ impl Object {
     }
 }
 
+/// Where a point on `was` is once that's become `new`, which has the same kind of shape.
+fn carried(was: &Shape, new: &Shape, p: Pt) -> Pt {
+    if let (
+        Shape::Line { a, b } | Shape::Measure { a, b },
+        Shape::Line { a: c, b: d } | Shape::Measure { a: c, b: d },
+    ) = (was, new)
+    {
+        // Along and across the line.
+        let (u, v) = (*b - *a, *d - *c);
+        let long = (u.x * u.x + u.y * u.y).max(1e-9);
+        let q = p - *a;
+        let (along, aside) = (q.x * u.x + q.y * u.y, u.x * q.y - u.y * q.x);
+        return *c + (v * along + pt(-v.y, v.x) * aside) * (1.0 / long);
+    }
+    let (from, to) = (was.frame(), new.frame());
+    let p = p.turned(-was.turn(), from.center()) - from.center();
+    let k = |new: f64, was: f64| if was > 0.0 { new / was } else { 1.0 };
+    let p = pt(
+        p.x * k(to.width(), from.width()),
+        p.y * k(to.height(), from.height()),
+    );
+    (to.center() + p).turned(new.turn(), to.center())
+}
+
 /// Where to put objects among the others, front to back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -652,7 +676,16 @@ impl Drawing {
         self.objects.retain(|o| !ids.contains(&o.id));
     }
 
-    /// Changes an object's shape, if it's there.
+    /// Gives an object a new size; what it turns about goes to the same place on it.
+    pub fn reshape(&mut self, id: ObjectId, shape: Shape) {
+        let Some(o) = self.get(id) else {
+            return;
+        };
+        let traits = o.traits.map(|p| carried(&o.shape, &shape, p));
+        self.repose(|other| (other.id == id).then(|| (shape.clone(), traits)));
+    }
+
+    /// Changes an object's shape, if it's there; what it turns about stays.
     pub fn set_shape(&mut self, id: ObjectId, shape: Shape) {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             Arc::make_mut(o).shape = shape;

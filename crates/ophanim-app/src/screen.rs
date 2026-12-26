@@ -22,6 +22,8 @@ pub struct Screen {
     looked: Option<Instant>,
     /// Which display it is, for its calibrations. Several together have one of their own.
     key: String,
+    /// All of that display, or those, pixels; zero if it isn't known.
+    resolution: [u32; 2],
     /// The canvas, pixels.
     canvas: [u32; 2],
     /// All of the display, in the window's points: more than the window unless that's full
@@ -37,6 +39,10 @@ pub struct Screen {
 impl Screen {
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    pub fn resolution(&self) -> [u32; 2] {
+        self.resolution
     }
 
     pub fn canvas(&self) -> [u32; 2] {
@@ -78,12 +84,13 @@ impl Screen {
             let window = Rect::from_min_max(window.min * ppp, window.max * ppp);
             let (key, area) = place(&self.displays, window);
             self.key = key;
+            self.resolution = area.map_or([0; 2], |a| [a.width() as u32, a.height() as u32]);
             self.area = area.map(|a| {
                 let in_window = |p: Pos2| canvas.min + (p - window.min) / ppp;
                 Rect::from_min_max(in_window(a.min), in_window(a.max))
             });
         }
-        let found = settings.calibration(&self.key, self.canvas);
+        let found = settings.calibration(&self.key, self.resolution, self.canvas);
         self.is_calibrated = found.is_some();
         self.mm_per_px = found.map(|c| c.mm_per_px().x);
         self.warp = found.and_then(|c: &Calibration| c.warp(self.canvas));

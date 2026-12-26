@@ -47,9 +47,11 @@ pub fn start(app: &mut App, ctx: &Context) {
     // A projector is calibrated as it's used: all of it.
     let was_full = fill(ctx);
     let unit = app.board.unit;
-    let known = app
-        .settings
-        .calibration(app.screen.key(), app.screen.canvas());
+    let known = app.settings.calibration(
+        app.screen.key(),
+        app.screen.resolution(),
+        app.screen.canvas(),
+    );
     let corners = known.map_or_else(square_corners, |c| c.corners);
     // What was measured counts only for the canvas it was measured on, and that may only now
     // become full screen: better typed again than wrong.
@@ -90,6 +92,7 @@ impl Calibrating {
         let [width, height, a, b] = [0, 1, 2, 3].map(|i| app.board.unit.parse(&self.texts[i]));
         let made = Calibration {
             display: app.screen.key().to_owned(),
+            resolution: app.screen.resolution(),
             canvas: app.screen.canvas(),
             corners: self.corners,
             measured: Measured {

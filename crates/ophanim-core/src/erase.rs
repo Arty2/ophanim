@@ -1,12 +1,12 @@
 //! Rubbing out: what's left of a line after a round eraser passes over it.
 
 use crate::drawing::{Drawing, Shape};
-use crate::geom::{Pt, polyline_distance};
+use crate::geom::Pt;
 
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
 ///
 /// Strokes and lines lose the part under the eraser; other shapes go whole when it
-/// touches their outline, and pictures stay.
+/// touches their outline, or anywhere on a text or screen, and pictures stay.
 pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     // Circles this close together leave scallops of under 4 % of the radius.
     let steps = (from.dist(to) / (r * 0.5)).ceil().max(1.0);
@@ -19,17 +19,13 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
             return None;
         }
         let reach = r + o.style.width / 2.0;
-        let lines = o.shape.lines();
-        if !circles
-            .iter()
-            .any(|c| lines.iter().any(|l| polyline_distance(*c, l) < reach))
-        {
+        if !circles.iter().any(|c| o.hit(*c, r)) {
             return None;
         }
         if !matches!(o.shape, Shape::Stroke { .. } | Shape::Line { .. }) {
             return Some(Vec::new());
         }
-        let mut parts = lines;
+        let mut parts = o.shape.lines();
         for c in &circles {
             parts = parts.iter().flat_map(|p| cut(p, *c, reach)).collect();
         }
@@ -119,6 +115,18 @@ mod tests {
         d.add(STYLE, shape);
         erase(&mut d, from, to, r);
         d.objects().iter().map(|o| o.shape.clone()).collect()
+    }
+
+    #[test]
+    fn a_text_goes_when_its_letters_are_rubbed() {
+        let text = Shape::Text {
+            text: "a".to_owned(),
+            a: pt(0.0, -300.0),
+            b: pt(200.0, 0.0),
+            turn: 0.0,
+        };
+        let p = pt(100.0, -150.0);
+        assert!(after(text, p, p, 9.0).is_empty());
     }
 
     #[test]

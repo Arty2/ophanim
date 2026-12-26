@@ -26,7 +26,7 @@ pub const PATTERN: f64 = 0.4;
 
 /// What an export shows: all of the drawing with a little room around it. `None` if it's
 /// empty.
-pub fn area(drawing: &Drawing) -> Option<Bounds> {
+pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
     let around = |o: &Object| {
         let b = o.shape.bounds();
         let half = o.style.width / 2.0;
@@ -36,6 +36,11 @@ pub fn area(drawing: &Drawing) -> Option<Bounds> {
         }
     };
     let all = drawing.objects().iter().map(|o| around(o));
+    let numbers = drawing
+        .objects()
+        .iter()
+        .filter_map(|o| number(&o.shape, unit));
+    let all = all.chain(numbers.map(|(_, at)| at));
     let all = all.reduce(Bounds::union)?;
     let room = (all.width().max(all.height()) * MARGIN).max(1.0);
     Some(Bounds {
@@ -154,13 +159,22 @@ fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
         }
     }
     out.push_str("</g>\n");
-    if let (Shape::Measure { a, b }, Some(text)) = (&o.shape, size::of(&o.shape, unit)) {
-        let high = (a.dist(*b) * NUMBER).min(NUMBER_MOST);
-        // About as wide as digits are.
-        let wide = high * 0.5 * text.chars().count() as f64;
-        let at = a.lerp(*b, 0.5) - pt(wide / 2.0, high * 1.5);
-        write_text(out, &text, Bounds::of(at, at + pt(wide, high)), 0.0, &color);
+    if let Some((text, at)) = number(&o.shape, unit) {
+        write_text(out, &text, at, 0.0, &color);
     }
+}
+
+/// A measurement's number, and where it's written: above the middle of its line.
+fn number(shape: &Shape, unit: Unit) -> Option<(String, Bounds)> {
+    let Shape::Measure { a, b } = shape else {
+        return None;
+    };
+    let text = size::of(shape, unit)?;
+    let high = (a.dist(*b) * NUMBER).min(NUMBER_MOST);
+    // About as wide as digits are.
+    let wide = high * 0.5 * text.chars().count() as f64;
+    let at = a.lerp(*b, 0.5) - pt(wide / 2.0, high * 1.5);
+    Some((text, Bounds::of(at, at + pt(wide, high))))
 }
 
 fn path(out: &mut String, points: &[Pt], is_closed: bool, width: f64) {
@@ -241,7 +255,7 @@ mod tests {
     #[test]
     fn an_export_is_in_millimetres_and_holds_everything() {
         let mut d = Drawing::default();
-        assert!(area(&d).is_none());
+        assert!(area(&d, Unit::Mm).is_none());
         let mut pictures = Pictures::default();
         let picture = pictures.add(b"\x89PNG".as_slice().into());
         d.add(
@@ -276,7 +290,7 @@ mod tests {
                 ..Traits::default()
             },
         );
-        let at = area(&d).unwrap();
+        let at = area(&d, Unit::Mm).unwrap();
         let text = svg(&d, &pictures, at, true, Unit::Mm);
         assert!(text.contains(&format!("width=\"{:.2}mm\"", at.width())));
         assert!(text.contains("#0102ff"));

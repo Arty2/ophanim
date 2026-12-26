@@ -49,6 +49,8 @@ pub struct Event {
     pub stays: bool,
     /// Seconds since it started.
     pub age: f64,
+    /// The age at which it's gone.
+    ends: f64,
 }
 
 /// The canvas it happens on. Places are pixels from the top left.
@@ -108,27 +110,23 @@ impl Event {
             strength: strength.clamp(0.1, MOST),
             stays,
             age: 0.0,
+            ends: if stays { f64::INFINITY } else { LASTS },
         }
     }
 
     pub fn is_over(&self) -> bool {
-        !self.stays && self.age >= LASTS
+        self.age >= self.ends
     }
 
     /// Lets it fade from now.
     pub fn stop(&mut self) {
-        self.stays = false;
-        self.age = self.age.max(LASTS - FADES);
+        self.ends = self.ends.min(self.age + FADES);
     }
 
     /// How much of it there is now, of 1: it comes quickly, and fades.
     pub fn presence(&self) -> f64 {
         let coming = (self.age / 0.5).min(1.0);
-        let going = if self.stays {
-            1.0
-        } else {
-            ((LASTS - self.age) / FADES).clamp(0.0, 1.0)
-        };
+        let going = ((self.ends - self.age) / FADES).clamp(0.0, 1.0);
         coming * going
     }
 
@@ -432,7 +430,8 @@ impl Event {
             return 0.0;
         }
         let part = if self.stays {
-            (self.age / 3.0).min(1.0)
+            // It sinks again once it's stopped.
+            (self.age / 3.0).min(1.0) * self.presence()
         } else {
             (self.age / LASTS * std::f64::consts::PI).sin().max(0.0)
         };
@@ -536,6 +535,19 @@ mod tests {
             }
             assert_eq!(e.presence(), 0.0);
         }
+    }
+
+    #[test]
+    fn one_that_stays_fades_once_it_is_stopped() {
+        let mut flood = Event::new(Kind::Flood, 1, 1.0, true);
+        flood.age = 100.0;
+        assert_eq!(flood.presence(), 1.0);
+        let high = flood.water();
+        flood.stop();
+        flood.age += FADES / 2.0;
+        assert!((flood.presence() - 0.5).abs() < 1e-9 && flood.water() < high);
+        flood.age += FADES;
+        assert!(flood.is_over());
     }
 
     #[test]

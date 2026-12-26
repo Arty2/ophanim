@@ -243,6 +243,13 @@ fn shrunk(image: DynamicImage, most: u32) -> DynamicImage {
     image.thumbnail(most, most)
 }
 
+fn exactly(image: DynamicImage, (w, h): (u32, u32)) -> DynamicImage {
+    if (image.width(), image.height()) == (w, h) {
+        return image;
+    }
+    image.thumbnail_exact(w, h)
+}
+
 fn premultiplied(image: &RgbaImage) -> ColorImage {
     let size = [image.width() as usize, image.height() as usize];
     ColorImage::from_rgba_unmultiplied(size, image.as_raw())
@@ -495,7 +502,8 @@ fn frames(
     most: usize,
 ) -> Option<(Vec<ColorImage>, Vec<u32>)> {
     let since = Instant::now();
-    let mut level = level;
+    // All frames are as large as each other.
+    let mut size: Option<(u32, u32)> = None;
     let mut images: Vec<DynamicImage> = Vec::new();
     let mut delays = Vec::new();
     for frame in film(data)?.take(MAX_FRAMES) {
@@ -506,12 +514,17 @@ fn frames(
         let shows = Duration::from(frame.delay()).as_millis();
         let shows = u32::try_from(shows).unwrap_or(u32::MAX);
         delays.push(if shows < SOONEST { SOON } else { shows });
-        images.push(shrunk(DynamicImage::ImageRgba8(frame.into_buffer()), level));
-        let one = images[0].as_bytes().len();
-        if one * images.len() > most {
-            level = (images[0].width().max(images[0].height()) / 2).max(1);
+        let frame = DynamicImage::ImageRgba8(frame.into_buffer());
+        let to = *size.get_or_insert_with(|| {
+            let small = shrunk(frame.clone(), level);
+            (small.width(), small.height())
+        });
+        images.push(exactly(frame, to));
+        if images[0].as_bytes().len() * images.len() > most {
+            let half = (to.0.div_ceil(2), to.1.div_ceil(2));
+            size = Some(half);
             for image in &mut images {
-                *image = shrunk(std::mem::take(image), level);
+                *image = exactly(std::mem::take(image), half);
             }
         }
         if since.elapsed() > FILM_PATIENCE {
@@ -697,7 +710,7 @@ mod tests {
             inverted: false,
         };
         drawing.add(ophanim_core::board::Board::default().style, shape);
-        let area = ophanim_core::export::area(&drawing).unwrap();
+        let area = ophanim_core::export::area(&drawing, ophanim_core::units::Unit::Mm).unwrap();
         let unit = ophanim_core::units::Unit::default();
         let svg = ophanim_core::export::svg(&drawing, &pictures, area, true, unit);
         let png = decode(&export(svg.as_bytes(), 300).unwrap()).unwrap();

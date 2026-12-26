@@ -54,9 +54,11 @@ pub struct Wanted {
 
 /// An object being read, to be held or to appear.
 #[derive(Debug)]
-struct Fetch {
+pub struct Fetch {
     own: Own,
     wanted: Option<Wanted>,
+    /// Another was chosen in the meantime.
+    is_late: bool,
     /// The drawing, for the ones that are. Pictures come from `pictures.rs`.
     drawing: Option<Receiver<Result<file::Document, file::OpenError>>>,
 }
@@ -66,7 +68,7 @@ pub struct Tray {
     own: Vec<Own>,
     job: Option<Receiver<Vec<Own>>>,
     looked: Option<Instant>,
-    fetch: Option<Fetch>,
+    fetches: Vec<Fetch>,
     saving: Option<Receiver<std::io::Result<()>>>,
 }
 
@@ -177,19 +179,20 @@ pub fn poll(app: &mut App, ctx: &Context) {
             }
         }
     }
-    let Some(result) = app
-        .tray
-        .fetch
-        .as_ref()
-        .and_then(|f| f.drawing.as_ref()?.try_recv().ok())
-    else {
+    let ready = |(i, f): (usize, &Fetch)| Some((i, f.drawing.as_ref()?.try_recv().ok()?));
+    let Some((i, result)) = app.tray.fetches.iter().enumerate().find_map(ready) else {
         return;
     };
-    let Some(fetch) = app.tray.fetch.take() else {
-        return;
-    };
+    let fetch = app.tray.fetches.remove(i);
     match result {
-        Ok(document) => hold(app, Stamp::of(document), &fetch),
+        Ok(document) => {
+            let stamp = Stamp::of(document);
+            let stamp = match fetch.own.height {
+                Some(height) => stamp.tall(height),
+                None => stamp,
+            };
+            hold(app, ctx, stamp, &fetch);
+        }
         Err(e) => {
             tracing::warn!("reading an object: {e}");
             app.message = Some(app.open_message(&fetch.own.path, &e));
@@ -213,9 +216,15 @@ fn fetch(app: &mut App, ctx: &Context, own: Own, wanted: Option<Wanted>) {
         app.pictures.read([path]);
         None
     };
-    app.tray.fetch = Some(Fetch {
+    if wanted.is_none() {
+        // The hand holds one.
+        let held = app.tray.fetches.iter_mut().filter(|f| f.wanted.is_none());
+        held.for_each(|f| f.is_late = true);
+    }
+    app.tray.fetches.push(Fetch {
         own,
         wanted,
+        is_late: false,
         drawing,
     });
 }
@@ -227,10 +236,18 @@ pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
     }
 }
 
+/// Forgets that a picture was being read for the tray, if it was.
+pub fn forget(app: &mut App, path: &Path) -> Option<Fetch> {
+    let fetches = &mut app.tray.fetches;
+    let i = fetches
+        .iter()
+        .position(|f| f.drawing.is_none() && f.own.path == path)?;
+    Some(fetches.remove(i))
+}
+
 /// Takes a picture that was read for the tray; gives it back if it wasn't.
-pub fn take_picture(app: &mut App, path: &Path, read: Read) -> Option<Read> {
-    let fetch = &mut app.tray.fetch;
-    let Some(fetch) = fetch.take_if(|f| f.drawing.is_none() && f.own.path == path) else {
+pub fn take_picture(app: &mut App, ctx: &Context, path: &Path, read: Read) -> Option<Read> {
+    let Some(fetch) = forget(app, path) else {
         return Some(read);
     };
     let [w, h] = read.about.size;
@@ -252,12 +269,15 @@ pub fn take_picture(app: &mut App, path: &Path, read: Read) -> Option<Read> {
         objects: vec![(shape, Traits::default(), None)],
         pictures,
     };
-    hold(app, stamp, &fetch);
+    hold(app, ctx, stamp, &fetch);
     None
 }
 
 /// It's ready: in the hand, or where it was wanted.
-fn hold(app: &mut App, stamp: Stamp, fetch: &Fetch) {
+fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
+    if fetch.is_late {
+        return;
+    }
     let Some(wanted) = fetch.wanted else {
         app.board.stamp = stamp;
         app.board.set_tool(Tool::Stamp);
@@ -267,7 +287,7 @@ fn hold(app: &mut App, stamp: Stamp, fetch: &Fetch) {
         Some((w, h)) => stamp.sized(w, h),
         None => stamp,
     };
-    wordbox::put(app, stamp, wanted.at, wanted.count);
+    wordbox::put(app, ctx, stamp, wanted.at, wanted.count);
 }
 
 /// Keeps the selection as an object with this name; `false` if there's nowhere to.

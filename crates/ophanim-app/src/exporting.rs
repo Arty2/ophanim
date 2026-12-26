@@ -89,7 +89,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
 
 fn start(app: &mut App, ctx: &Context) {
     let drawing = app.board.drawing();
-    let Some(area) = export::area(drawing) else {
+    let Some(area) = export::area(drawing, app.board.unit) else {
         return;
     };
     let choice = app.exporting.choice;

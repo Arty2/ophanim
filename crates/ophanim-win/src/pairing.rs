@@ -135,15 +135,16 @@ impl Bluetooth {
         (got == ERROR_SUCCESS.0).then_some(info.address)
     }
 
-    /// The remotes in reach, and those Windows remembers. Takes a few seconds.
-    fn remotes(&self, radio: &Radio) -> Vec<BLUETOOTH_DEVICE_INFO> {
+    /// The remotes Windows remembers and, if it `looks`, those in reach. That takes a few
+    /// seconds.
+    fn remotes(&self, radio: &Radio, looks: bool) -> Vec<BLUETOOTH_DEVICE_INFO> {
         let params = BLUETOOTH_DEVICE_SEARCH_PARAMS {
             dwSize: size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
             fReturnAuthenticated: true.into(),
             fReturnRemembered: true.into(),
             fReturnUnknown: true.into(),
             fReturnConnected: true.into(),
-            fIssueInquiry: true.into(),
+            fIssueInquiry: looks.into(),
             cTimeoutMultiplier: SEARCH,
             hRadio: radio.0,
         };
@@ -211,6 +212,11 @@ impl Bluetooth {
     }
 }
 
+fn address_of(device: &BLUETOOTH_DEVICE_INFO) -> u64 {
+    // SAFETY: an address is the same number, however it's looked at.
+    unsafe { device.Address.Anonymous.ullLong }
+}
+
 struct Radio(HANDLE);
 
 impl Drop for Radio {
@@ -269,13 +275,27 @@ pub fn pair() -> Result<(), Failed> {
     if radios.is_empty() {
         return Err(Failed::NoBluetooth);
     }
+    // Windows also lists remotes it only remembers, and pairing one of those anew would lose
+    // it. One that's there now was seen since.
+    let known: Vec<_> = radios
+        .iter()
+        .flat_map(|radio| bluetooth.remotes(radio, false))
+        .collect();
+    let is_away = |now: &BLUETOOTH_DEVICE_INFO| {
+        known
+            .iter()
+            .any(|k| address_of(k) == address_of(now) && k.stLastSeen == now.stLastSeen)
+    };
     let since = Instant::now();
     let mut was_found = false;
     while since.elapsed() < PATIENCE {
         for radio in &radios {
-            for remote in bluetooth.remotes(radio) {
+            for remote in bluetooth.remotes(radio, true) {
                 if remote.fConnected.as_bool() {
                     return Ok(());
+                }
+                if remote.fRemembered.as_bool() && is_away(&remote) {
+                    continue;
                 }
                 was_found = true;
                 if bluetooth.connect(radio, remote) {

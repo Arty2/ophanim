@@ -88,16 +88,23 @@ impl Settings {
 
     /// The calibration for a canvas on a display. One made on another size of canvas there
     /// still tells how large its pixels are.
-    pub fn calibration(&self, display: &str, canvas: [u32; 2]) -> Option<&Calibration> {
-        let here = || self.calibrations.iter().filter(|c| c.display == display);
+    pub fn calibration(
+        &self,
+        display: &str,
+        resolution: [u32; 2],
+        canvas: [u32; 2],
+    ) -> Option<&Calibration> {
+        let is_here = |c: &&Calibration| c.display == display && c.resolution == resolution;
+        let here = || self.calibrations.iter().filter(is_here);
         let exact = here().find(|c| c.is_for(canvas));
         exact.or_else(|| here().next_back())
     }
 
     /// Keeps a calibration, in place of the one it replaces.
     pub fn set_calibration(&mut self, new: Calibration) {
-        self.calibrations
-            .retain(|c| c.display != new.display || !c.is_for(new.canvas));
+        self.calibrations.retain(|c| {
+            c.display != new.display || c.resolution != new.resolution || !c.is_for(new.canvas)
+        });
         self.calibrations.push(new);
         let extra = self.calibrations.len().saturating_sub(MOST_DISPLAYS);
         self.calibrations.drain(..extra);
@@ -121,14 +128,71 @@ impl Settings {
         self.aims.drain(..extra);
     }
 
+    /// Writes what changed since `was` into the file: another Ophanim may have written there
+    /// in the meantime. What that one calibrated is then known here too, and `was` is as this.
+    ///
+    /// # Errors
+    /// The folder or file couldn't be written, or what's in it can't be read any more.
+    pub fn save_since(&mut self, was: &mut Self, path: &Path) -> io::Result<()> {
+        let mut file = if path.exists() {
+            Self::load(path)?
+        } else {
+            was.clone()
+        };
+        let before = path.exists().then(|| file.clone());
+        macro_rules! take {
+            ($($field:ident)*) => {
+                $(if self.$field != was.$field {
+                    file.$field.clone_from(&self.$field);
+                })*
+            };
+        }
+        take!(check_updates calm guide_seen unit style palette puck);
+        take_changed(
+            &self.calibrations,
+            &was.calibrations,
+            &mut file.calibrations,
+            |c| &c.display,
+        );
+        take_changed(&self.aims, &was.aims, &mut file.aims, |a| &a.display);
+        if before.as_ref() != Some(&file) {
+            file.save(path)?;
+        }
+        self.calibrations = file.calibrations;
+        self.aims = file.aims;
+        was.clone_from(self);
+        Ok(())
+    }
+
     /// # Errors
     /// The folder or file couldn't be written.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
         write_atomic(path, &serde_json::to_vec_pretty(self)?)
     }
+}
+
+/// For each display whose entries changed from `was` to `ours`, puts ours into `file`.
+fn take_changed<T: Clone + PartialEq>(
+    ours: &[T],
+    was: &[T],
+    file: &mut Vec<T>,
+    display: impl Fn(&T) -> &str,
+) {
+    let of = |all: &[T], key: &str| -> Vec<T> {
+        all.iter().filter(|t| display(t) == key).cloned().collect()
+    };
+    let keys: std::collections::BTreeSet<&str> = ours.iter().chain(was).map(&display).collect();
+    for key in keys {
+        let mine = of(ours, key);
+        if mine != of(was, key) {
+            file.retain(|t| display(t) != key);
+            file.extend(mine);
+        }
+    }
+    file.drain(..file.len().saturating_sub(MOST_DISPLAYS));
 }
 
 #[cfg(test)]
@@ -151,6 +215,7 @@ mod tests {
         let mut calibrated = Settings::default();
         let calibration = |width| Calibration {
             display: "d".to_owned(),
+            resolution: [1920, 1080],
             canvas: [1920, 1080],
             corners: crate::calibrate::square_corners(),
             measured: crate::calibrate::Measured {
@@ -166,8 +231,21 @@ mod tests {
         calibrated.save(&path).unwrap();
         let back = Settings::load(&path).unwrap();
         assert_eq!(back.calibrations, [calibration(5000.0)]);
-        assert!(back.calibration("d", [1280, 720]).is_some());
-        assert!(back.calibration("other", [1920, 1080]).is_none());
+        let hd = [1920, 1080];
+        assert!(back.calibration("d", hd, [1280, 720]).is_some());
+        assert!(back.calibration("d", [3840, 2160], hd).is_none());
+        assert!(back.calibration("other", hd, hd).is_none());
+        // Two at once: one calibrates, the other then only changes the unit.
+        let (mut one, mut two) = (Settings::default(), Settings::default());
+        one.save(&path).unwrap();
+        let (mut was_one, mut was_two) = (one.clone(), two.clone());
+        one.set_calibration(calibration(3000.0));
+        one.save_since(&mut was_one, &path).unwrap();
+        two.unit = two.unit.next();
+        two.save_since(&mut was_two, &path).unwrap();
+        let both = Settings::load(&path).unwrap();
+        assert_eq!(both.calibrations, [calibration(3000.0)]);
+        assert_eq!(both, two);
         for bad in ["{", r#"{"schema_version": 99}"#] {
             fs::write(&path, bad).unwrap();
             Settings::load(&path).unwrap_err();

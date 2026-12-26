@@ -375,7 +375,10 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         let may = !is_playing && !is_aiming;
         if now && !before && may && !remote.held[i] && remote.at.is_some() {
             remote.held[i] = true;
-            remote.yielded = None;
+            // Out of sight of the bar, it goes on from where the mouse left the pointer.
+            if remote.yielded.take().is_some() && remote.pointed.is_none() {
+                remote.at = app.pointer.or(remote.at);
+            }
             press(raw, remote.at, mouse, true);
         } else if !now && std::mem::take(&mut remote.held[i]) {
             press(raw, remote.at, mouse, false);

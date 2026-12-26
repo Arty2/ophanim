@@ -10,7 +10,7 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::words::{self, Deed, What, Wish};
 
 use crate::app::{App, Command};
-use crate::{happening, theme, tray};
+use crate::{happening, playing, theme, tray};
 
 const WIDTH: f32 = 640.0;
 const TEXT: f32 = 40.0;
@@ -34,6 +34,8 @@ pub struct WordBox {
     offer: Option<String>,
     /// All words are listed.
     lists: bool,
+    /// The pass it was opened in, whose click isn't one elsewhere.
+    opened: u64,
 }
 
 pub fn toggle(app: &mut App, ctx: &Context) {
@@ -41,7 +43,10 @@ pub fn toggle(app: &mut App, ctx: &Context) {
         app.board.cancel();
         app.panel = None;
         app.tray.look(ctx, app.folder());
-        app.words = Some(WordBox::default());
+        app.words = Some(WordBox {
+            opened: ctx.cumulative_pass_nr(),
+            ..WordBox::default()
+        });
     }
 }
 
@@ -92,7 +97,8 @@ pub fn show(app: &mut App, ctx: &Context) {
                 });
         });
     // A click elsewhere closes it, but not the one that opened it.
-    let elsewhere = ctx.input(|i| i.pointer.any_pressed())
+    let elsewhere = b.opened != ctx.cumulative_pass_nr()
+        && ctx.input(|i| i.pointer.any_pressed())
         && ctx
             .pointer_latest_pos()
             .is_some_and(|p| !area.response.rect.contains(p));
@@ -303,7 +309,7 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 objects,
                 ..Default::default()
             };
-            put(app, stamp, at, count);
+            put(app, ctx, stamp, at, count);
         }
         What::Own(i) => tray::appear(app, ctx, i, tray::Wanted { at, count, size }),
     }
@@ -312,12 +318,17 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
 /// A thing to play with this near the floor stands on it, millimetres.
 const STANDS: f64 = 500.0;
 
-/// Puts so many of it side by side, about `at`.
-pub fn put(app: &mut App, stamp: ophanim_core::board::Stamp, at: Pt, count: usize) {
+/// Puts so many of it side by side, about `at`. While the drawing plays, it plays again from
+/// the start with them.
+pub fn put(app: &mut App, ctx: &Context, stamp: ophanim_core::board::Stamp, at: Pt, count: usize) {
     let wide = stamp.width() * APART;
     let first = at.x - wide * (count as f64 - 1.0) / 2.0;
     let places: Vec<Pt> = (0..count)
         .map(|i| pt(first + wide * i as f64, at.y))
         .collect();
+    let was_playing = app.playing.take().is_some();
     app.board.insert(stamp, &places);
+    if was_playing {
+        playing::toggle(app, ctx);
+    }
 }
