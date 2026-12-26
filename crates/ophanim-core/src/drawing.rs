@@ -132,6 +132,10 @@ pub struct Traits {
     pub motion: Motion,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+    /// Which of the frames that joined Seraphim shows in this screen: only a number, as what
+    /// lets it in stays on the PC where it joined ([`crate::link::Frames`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<u64>,
 }
 
 impl Traits {

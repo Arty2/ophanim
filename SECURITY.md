@@ -12,8 +12,13 @@ Ophanim runs on your own computer with your own rights. A security problem is an
 breaks one of these:
 
 - **Network.** Ophanim asks GitHub for the list of releases once at each start (this can be turned
-  off under Debug), and downloads one when you ask for it. It makes no other request, sends
+  off under Debug), and downloads one when you ask for it. Screens that you connect to Seraphim talk to the
+  address you typed, which has to be this PC or in a private network. Ophanim makes no other request, sends
   nothing about you, and listens for nothing.
+- **Seraphim.** Windows encrypts the connection (TLS 1.2). Seraphim makes its own certificate, so Ophanim shows its
+  fingerprint to compare before it sends the PIN to another PC, and refuses any other certificate later. What lets a
+  screen in again is kept in `%LOCALAPPDATA%\Ophanim\seraphim.json`, locked by Windows for your user, and never in a
+  drawing.
 - **Updates.** A download is installed only if its SHA-256 has a signed proof that this
   repository's release workflow built it from the tag it claims. Anything else that gets
   installed is a security problem.

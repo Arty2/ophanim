@@ -83,9 +83,17 @@ fn rows(app: &App) -> Vec<Row> {
             Shape::Text { .. } => {
                 rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
             }
-            Shape::Rect { .. } => rows.push(row(Icon::Screen, "make-screen", Command::Screen)),
+            Shape::Rect { .. } => {
+                rows.push(row(Icon::Screen, "make-screen", Command::Screen));
+                rows.push(row(Icon::Link, "link", Command::Link));
+            }
             Shape::Screen { .. } => {
                 rows.push(row(Icon::Screen, "next-proportions", Command::Screen));
+                rows.push(if app.links.has(o) {
+                    row(Icon::Unlink, "unlink", Command::Link)
+                } else {
+                    row(Icon::Link, "link", Command::Link)
+                });
             }
             _ => {}
         }

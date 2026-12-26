@@ -427,7 +427,8 @@ fn keys(ctx: &Context, which: Keys) -> Controls {
             run: is_first && i.modifiers.shift,
             jump: up || letter(Key::Space),
             crouch: down || is_first && i.modifiers.command,
-            act: letter(Key::E) || arrow(Key::Enter),
+            // Enter for who has the whole keyboard; of two, the first has E.
+            act: arrow(Key::Enter) || letter(Key::E),
         }
     })
 }

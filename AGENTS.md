@@ -13,7 +13,9 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - `ophanim-app`: the UI. Never waits on a file, dialog or device.
 - Lengths are millimetres in the real world everywhere; pixels only in `core/view.rs` and the canvas.
 - Mouse and remote both drive `core/board.rs` through `Pointer`; tools never learn which it was.
-- The updater is the only network traffic (`ophanim-win/src/http.rs`, by Windows' own WinHTTP). No HTTP/TLS crates
+- Network traffic is only the updater's (`ophanim-win/src/http.rs`, by Windows' own WinHTTP) and that of screens joined to
+  Seraphim (`win/link.rs`, by Windows' own Schannel; what's said is in `core/link.rs`, after Seraphim's
+  `docs/devices-protocol.md`; it runs on Linux against `cargo run -p seraphim-remote --example demo`). No HTTP/TLS crates
   (`deny.toml`), no telemetry. An update is installed only with a valid attestation (`core/update/`).
 - Files from others (pictures, drawings, the session) are read off the UI thread, with limits; pictures only ever in the helper
   process (`app/helper.rs`), as decoding one can crash, hang or eat all memory.

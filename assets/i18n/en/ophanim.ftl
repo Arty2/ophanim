@@ -59,6 +59,8 @@ as-background = Use as background
 edit-text = Edit text…
 make-screen = Turn into a screen
 next-proportions = Next proportions
+link = Show Seraphim…
+unlink = Disconnect
 lock = Lock
 unlock = Unlock
 fade = Fade
@@ -94,6 +96,31 @@ type-object-name = Name of the object
 type-no-sense = This value is not valid.
 ok = OK
 
+# A screen that joins Seraphim
+link-title = Connect to Seraphim
+link-address = Address
+link-pin = PIN
+link-tip = Both are under Devices in Seraphim.
+link-connect = Connect
+link-compare = Does Seraphim show this same certificate under Devices?
+link-same = It's the same
+link-wrong-address = This is not an address on this network.
+link-wrong-pin = Wrong PIN.
+link-wait = Too many wrong PINs. Try again in { $n } s.
+link-blocked = Seraphim keeps this PC out. Allow it under Devices.
+link-full = Seraphim has too many devices.
+link-most = No more than { $n } screens can connect.
+link-refused = Seraphim refused.
+link-no-answer = No answer. Is Devices on in Seraphim?
+link-connecting = Connecting…
+link-waiting = Waiting for Seraphim…
+link-lost = Seraphim is not reachable
+link-kept-out = Disconnected in Seraphim
+link-forgotten = Not connected
+link-stranger = Another certificate answers. Connect again
+link-newer = Update Ophanim to show this
+link-paused = Paused
+
 # Command Palette
 words-hint = 3 red balls, rain
 keys-english = English
@@ -106,7 +133,7 @@ voice-no-english = Add English speech in Windows' language settings.
 voice-failed = Speech recognition failed.
 
 # Playing
-play-walk = Walk: A D. Jump: Space. Use, throw: E. Change: − +. Second player: 2.
+play-walk = Walk: A D. Jump: Space. Use, throw: Enter. Change: − +. Second player: 2.
 play-walk-remote = Jump: A. Use, throw: B. Change: − +. Second player: 2.
 play-walk-plan = Walk: W A S D. Run: Shift. Change: − +. Second player: 2.
 play-two = Who you are: 1 or 2. Change: − +. Leave: hold 1 or 2.

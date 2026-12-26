@@ -16,6 +16,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Lines that look drawn by hand, wobbly or jittery, and move while the drawing plays
 - Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move
 - Rectangles become screens with their diagonal in inches, and step through the usual proportions
+- Screens join Seraphim as devices and show what it shows: timers, messages, pictures, masks and patterns
 - A laser pointer whose trail fades (hold Z, or 2 on the remote), and full screen across all displays (Shift+F11)
 - All boxes look alike, with their buttons in Windows' order, and an object's menu is short: arranging and pictures have their own
 - Colors, line, unit and the puck's place are kept, and a guide shows how to start (F1)

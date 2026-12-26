@@ -1522,6 +1522,27 @@ impl Board {
         self.keep(before);
     }
 
+    /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
+    /// rectangle.
+    pub fn join_screen(&mut self, id: ObjectId, joined: u64) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let Some(o) = before.get(id) else {
+            return;
+        };
+        if let Shape::Rect { a, b, turn } = o.shape {
+            self.drawing.reshape(id, Shape::Screen { a, b, turn });
+        } else if !matches!(o.shape, Shape::Screen { .. }) {
+            return;
+        }
+        let traits = Traits {
+            joined: Some(joined),
+            ..o.traits
+        };
+        self.drawing.set_traits(id, traits);
+        self.keep(before);
+    }
+
     /// Puts the selected picture behind the whole drawing.
     pub fn use_as_background(&mut self) {
         self.cancel();

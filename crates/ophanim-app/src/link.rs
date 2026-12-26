@@ -1,0 +1,820 @@
+//! Screens in the drawing that join Seraphim as its devices: the box that asks where it is and
+//! for its PIN, a thread for each frame that listens, and what they show.
+//!
+//! Every frame is a device of its own there, so each can be given another screen. Two threads
+//! work for one: one hears what's told, the other gets the pictures that are told of.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasher as _, Hasher as _};
+use std::io::{self, ErrorKind};
+use std::net::SocketAddrV4;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use egui::{Context, TextEdit, TextureHandle};
+use io::Read as _;
+use ophanim_core::drawing::{Object, ObjectId};
+use ophanim_core::geom::{Bounds, pt};
+use ophanim_core::link::{self, Ask, Event, Events, Frame, Frames, Print, Refused, Token};
+use ophanim_core::picture::{MAX_BYTES, PictureId};
+use ophanim_core::show::{self, Now, Piece, Set, Source, Told};
+
+use crate::app::App;
+use crate::canvas::{Brush, Map};
+use crate::dialog::{self, Buttons};
+use crate::i18n::I18n;
+use crate::icons::Icon;
+use crate::pictures::Pictures;
+use crate::theme;
+
+/// How long connecting, and an answer, may take.
+const WAIT: Duration = Duration::from_secs(8);
+/// How often a listening thread looks whether it's still wanted.
+const LOOK_UP: Duration = Duration::from_secs(1);
+/// Before trying again: at first, and at most.
+const RETRY: Duration = Duration::from_secs(1);
+const RETRY_MOST: Duration = Duration::from_secs(20);
+/// A frame not seen for this long is no longer listened for.
+const KEEP: Duration = Duration::from_secs(10);
+/// How long a frame says which one it is, when Seraphim asks.
+const REVEALS: Duration = Duration::from_secs(4);
+/// The most an answer to joining may be, bytes.
+const MOST_WORDS: usize = 8 << 10;
+/// What's written in a frame that shows nothing, for its height.
+const WORDS: f64 = 0.08;
+/// The device's name in Seraphim, with a number from the second on.
+const NAME: &str = "Ophanim";
+
+/// How it stands with a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    Connecting,
+    Shown,
+    /// No answer; it's tried again.
+    Lost,
+    /// Disconnected in Seraphim, until it's let in there.
+    KeptOut,
+    /// Seraphim no longer knows it.
+    Forgotten,
+    /// Another certificate answers.
+    Stranger,
+}
+
+impl Stands {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Connecting => "link-connecting",
+            Self::Shown => "link-waiting",
+            Self::Lost => "link-lost",
+            Self::KeptOut => "link-kept-out",
+            Self::Forgotten => "link-forgotten",
+            Self::Stranger => "link-stranger",
+        }
+    }
+
+    /// Trying again won't help.
+    fn is_final(self) -> bool {
+        matches!(self, Self::Forgotten | Self::Stranger)
+    }
+}
+
+type Still = (PictureId, Arc<[u8]>);
+
+/// What a frame's threads know.
+#[derive(Debug)]
+struct Seen {
+    stands: Stands,
+    told: Told,
+    /// How far the PC's clock is ahead.
+    ahead_ms: i64,
+    stills: HashMap<String, Still>,
+    /// The live desktop's last picture, of which one, and its version.
+    desktop: Option<(String, Option<String>, Still)>,
+    revealed: Option<Instant>,
+}
+
+#[derive(Debug)]
+struct Shared {
+    frame: Frame,
+    is_over: AtomicBool,
+    seen: Mutex<Seen>,
+    /// Something new was told.
+    news: Condvar,
+}
+
+impl Shared {
+    fn new(frame: Frame) -> Self {
+        Self {
+            frame,
+            is_over: AtomicBool::new(false),
+            seen: Mutex::new(Seen {
+                stands: Stands::Connecting,
+                told: Told::default(),
+                ahead_ms: 0,
+                stills: HashMap::new(),
+                desktop: None,
+                revealed: None,
+            }),
+            news: Condvar::new(),
+        }
+    }
+
+    /// What lets it in; `None` if another user of this PC joined, or the file was changed.
+    fn token(&self) -> Option<Token> {
+        let token = ophanim_win::link::unlock(&self.frame.locked).ok()?;
+        Token::new(std::str::from_utf8(&token).ok()?)
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_over(&self) -> bool {
+        self.is_over.load(Ordering::Relaxed)
+    }
+
+    fn stand(&self, stands: Stands, ctx: &Context) {
+        self.seen().stands = stands;
+        self.news.notify_all();
+        ctx.request_repaint();
+    }
+
+    /// Waits, unless it's over before.
+    fn rest(&self, long: Duration) {
+        let until = Instant::now() + long;
+        while !self.is_over() && Instant::now() < until {
+            std::thread::sleep(LOOK_UP.min(until.saturating_duration_since(Instant::now())));
+        }
+    }
+
+    /// A connection to the server that this frame joined, and no other.
+    fn connect(&self) -> Result<ophanim_win::link::Stream, Stands> {
+        match ophanim_win::link::connect(self.frame.address, WAIT) {
+            // Before anything is sent.
+            Ok((_, print)) if print != self.frame.print => Err(Stands::Stranger),
+            Ok((stream, _)) => Ok(stream),
+            Err(e) => {
+                tracing::debug!("connecting to Seraphim: {e}");
+                Err(Stands::Lost)
+            }
+        }
+    }
+
+    fn fetch(&self, token: &Token, what: Ask<'_>) -> Option<(link::Head, Vec<u8>)> {
+        let mut stream = self.connect().ok()?;
+        link::fetch(
+            &mut stream,
+            self.frame.address,
+            Some(token),
+            what,
+            MAX_BYTES,
+        )
+        .inspect_err(|e| tracing::debug!("asking Seraphim: {e}"))
+        .ok()
+    }
+}
+
+/// A frame that's listened for.
+struct Live {
+    shared: Arc<Shared>,
+    used: Instant,
+    /// The live desktop as last drawn, until the next picture is.
+    desktop: Option<TextureHandle>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.shared.is_over.store(true, Ordering::Relaxed);
+        self.shared.news.notify_all();
+    }
+}
+
+impl Live {
+    fn start(ctx: &Context, frame: &Frame) -> Self {
+        let shared = Arc::new(Shared::new(frame.clone()));
+        if let Some(token) = shared.token() {
+            for work in [listen, look] {
+                let (shared, token, ctx) = (Arc::clone(&shared), token.clone(), ctx.clone());
+                let thread = std::thread::Builder::new().name("seraphim".to_owned());
+                if let Err(e) = thread.spawn(move || work(&shared, &token, &ctx)) {
+                    tracing::warn!("a thread for Seraphim: {e}");
+                }
+            }
+        } else {
+            shared.seen().stands = Stands::Forgotten;
+        }
+        Self {
+            shared,
+            used: Instant::now(),
+            desktop: None,
+        }
+    }
+}
+
+/// Milliseconds since 1970, by this PC.
+fn now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Hears what's told, and connects again when that ends.
+fn listen(shared: &Shared, token: &Token, ctx: &Context) {
+    let mut pause = RETRY;
+    while !shared.is_over() {
+        let since = Instant::now();
+        let stands = hear(shared, token, ctx);
+        if shared.is_over() {
+            return;
+        }
+        shared.stand(stands, ctx);
+        if stands.is_final() {
+            return;
+        }
+        if since.elapsed() > RETRY_MOST {
+            pause = RETRY;
+        }
+        shared.rest(pause);
+        pause = (pause * 2).min(RETRY_MOST);
+    }
+}
+
+/// Hears until the connection ends; gives how it stands then.
+fn hear(shared: &Shared, token: &Token, ctx: &Context) -> Stands {
+    let address = shared.frame.address;
+    if let Some((_, body)) = shared.fetch(token, Ask::Time)
+        && let Some(ahead) = link::ahead_ms(&body, now_ms())
+    {
+        shared.seen().ahead_ms = ahead;
+    }
+    let mut stream = match shared.connect() {
+        Ok(stream) => stream,
+        Err(stands) => return stands,
+    };
+    let (head, first) = match link::ask(&mut stream, address, Some(token), Ask::Events) {
+        Ok(answer) => answer,
+        Err(_) => return Stands::Lost,
+    };
+    match head.status {
+        200 => {}
+        // Kept out or forgotten: only this says which.
+        401 | 403 => {
+            return match shared.fetch(token, Ask::Me).map(|(head, _)| head.status) {
+                Some(403) => Stands::KeptOut,
+                Some(401) => Stands::Forgotten,
+                _ => Stands::Lost,
+            };
+        }
+        _ => return Stands::Lost,
+    }
+    if stream.set_wait(LOOK_UP).is_err() {
+        return Stands::Lost;
+    }
+    let mut events = Events::default();
+    events.add(&first);
+    let mut heard = Instant::now();
+    let mut part = vec![0; 16 << 10];
+    loop {
+        loop {
+            match events.take() {
+                Ok(None) => break,
+                Ok(Some(Event::State(told))) => {
+                    let mut seen = shared.seen();
+                    // The first one isn't news.
+                    let was = std::mem::replace(&mut seen.told, *told);
+                    if was != Told::default() && seen.told.me.flash > was.me.flash {
+                        seen.revealed = Some(Instant::now());
+                    }
+                    drop(seen);
+                    shared.stand(Stands::Shown, ctx);
+                }
+                Ok(Some(Event::Gone { blocked })) => {
+                    return if blocked {
+                        Stands::KeptOut
+                    } else {
+                        Stands::Forgotten
+                    };
+                }
+                Ok(Some(Event::Ping | Event::Other)) => {}
+                Err(_) => return Stands::Lost,
+            }
+        }
+        match stream.read(&mut part) {
+            Ok(0) => return Stands::Lost,
+            Ok(n) => {
+                heard = Instant::now();
+                events.add(&part[..n]);
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return Stands::Lost,
+        }
+        let is_quiet = heard.elapsed().as_secs() >= link::QUIET_SECS;
+        if shared.is_over() || is_quiet {
+            return Stands::Lost;
+        }
+    }
+}
+
+/// Gets the pictures that what's told needs, and looks at a live desktop again and again.
+fn look(shared: &Shared, token: &Token, ctx: &Context) {
+    let every = Duration::from_secs(1) / link::DESKTOP_FPS;
+    // Those that can't be had, for a while.
+    let mut failed: HashMap<String, Instant> = HashMap::new();
+    while !shared.is_over() {
+        failed.retain(|_, at| at.elapsed() < RETRY_MOST);
+        let (wanted, desktop, tag) = {
+            let mut seen = shared.seen();
+            if seen.stands != Stands::Shown {
+                let waited = shared.news.wait_timeout(seen, LOOK_UP);
+                drop(waited);
+                continue;
+            }
+            let screen = seen.told.show.watched().cloned().unwrap_or_default();
+            let needed: Vec<String> = screen.stills().map(str::to_owned).collect();
+            seen.stills.retain(|id, _| needed.contains(id));
+            let missing = |id: &String| !seen.stills.contains_key(id) && !failed.contains_key(id);
+            let wanted = needed.into_iter().find(missing);
+            let has = screen.desktop.as_ref();
+            let before = seen.desktop.take_if(|(id, ..)| Some(&*id) == has);
+            let tag = before.as_ref().and_then(|(_, tag, _)| tag.clone());
+            seen.desktop = before;
+            if wanted.is_none() && has.is_none() {
+                drop(shared.news.wait_timeout(seen, LOOK_UP));
+                continue;
+            }
+            (wanted, screen.desktop, tag)
+        };
+        if let Some(id) = wanted {
+            match shared.fetch(token, Ask::Picture(&id)) {
+                Some((head, body)) if head.status == 200 => {
+                    let still = (PictureId::of(&body), body.into());
+                    shared.seen().stills.insert(id, still);
+                    ctx.request_repaint();
+                }
+                _ => drop(failed.insert(id, Instant::now())),
+            }
+        }
+        if let Some(id) = desktop {
+            let since = Instant::now();
+            if let Some((head, body)) = shared.fetch(token, Ask::Desktop(&id, tag.as_deref()))
+                && head.status == 200
+            {
+                let still = (PictureId::of(&body), body.into());
+                shared.seen().desktop = Some((id, head.tag, still));
+                ctx.request_repaint();
+            }
+            shared.rest(every.saturating_sub(since.elapsed()));
+        }
+    }
+}
+
+/// What the box is at.
+enum Step {
+    /// Typing where it is and its PIN.
+    Asks,
+    /// Looking at what answers there.
+    Meets(Receiver<Result<Print, &'static str>>),
+    /// The person compares its certificate.
+    Compares(Print),
+    Joins(Receiver<Result<Frame, Failed>>),
+}
+
+type Failed = (&'static str, u64);
+
+struct Joining {
+    /// The rectangle or screen it's for.
+    object: ObjectId,
+    step: Step,
+    address: Option<SocketAddrV4>,
+    /// What went wrong, and a number in it.
+    wrong: Option<Failed>,
+}
+
+/// The frames that joined, and those that are listened for.
+pub struct Links {
+    file: Option<PathBuf>,
+    frames: Frames,
+    live: HashMap<u64, Live>,
+    joining: Option<Joining>,
+    address: String,
+    pin: String,
+}
+
+impl Links {
+    pub fn new(folder: Option<PathBuf>) -> Self {
+        let file = folder.map(|f| f.join(link::FILE));
+        let mut links = Self {
+            file,
+            frames: Frames::default(),
+            live: HashMap::new(),
+            joining: None,
+            address: "127.0.0.1".to_owned(),
+            pin: String::new(),
+        };
+        links.load();
+        links
+    }
+
+    fn load(&mut self) {
+        match self.file.as_deref().map(Frames::load) {
+            Some(Ok(frames)) => self.frames = frames,
+            Some(Err(e)) => {
+                tracing::warn!("the frames can't be read, and stay as they are: {e}");
+                self.file = None;
+            }
+            None => {}
+        }
+        if let Some(last) = self.frames.0.last() {
+            self.address = last.address.to_string();
+        }
+    }
+
+    fn save(&self) {
+        let saved = self.file.as_deref().map(|f| self.frames.save(f));
+        if let Some(Err(e)) = saved {
+            tracing::warn!("keeping the frames: {e}");
+        }
+    }
+
+    pub fn is_asking(&self) -> bool {
+        self.joining.is_some()
+    }
+
+    /// Whether this screen is one of the frames that joined here.
+    pub fn has(&self, o: &Object) -> bool {
+        o.traits.joined.is_some_and(|id| self.frame(id).is_some())
+    }
+
+    fn frame(&self, id: u64) -> Option<&Frame> {
+        self.frames.0.iter().find(|f| f.id == id)
+    }
+
+    /// Stops listening for those that are no longer seen.
+    pub fn tidy(&mut self) {
+        self.live.retain(|_, l| l.used.elapsed() < KEEP);
+    }
+}
+
+/// Joins with the selected rectangle or screen, or leaves.
+pub fn toggle(app: &mut App, ctx: &Context) {
+    let Some(o) = app.board.only_selected() else {
+        return;
+    };
+    if app.links.has(o) {
+        let id = o.traits.joined.unwrap_or_default();
+        leave(app, ctx, id);
+        return;
+    }
+    app.links.joining = Some(Joining {
+        object: o.id,
+        step: Step::Asks,
+        address: None,
+        wrong: None,
+    });
+}
+
+/// Leaves, and tells Seraphim so.
+fn leave(app: &mut App, ctx: &Context, id: u64) {
+    let links = &mut app.links;
+    links.load();
+    links.live.remove(&id);
+    let Some(i) = links.frames.0.iter().position(|f| f.id == id) else {
+        return;
+    };
+    let frame = Shared::new(links.frames.0.remove(i));
+    links.save();
+    let work = move || {
+        if let Some(token) = frame.token() {
+            // It may be gone already, and then lists the frame as not connected.
+            let _ = frame.fetch(&token, Ask::Leave);
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().spawn(work) {
+        tracing::warn!("a thread for Seraphim: {e}");
+    }
+    ctx.request_repaint();
+}
+
+/// What came of a job on a thread; `None` while it's at work.
+fn done<T, E>(job: &Receiver<Result<T, E>>, gone: E) -> Option<Result<T, E>> {
+    match job.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err(gone)),
+    }
+}
+
+fn start<T: Send + 'static>(
+    ctx: &Context,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    let thread = std::thread::Builder::new().name("seraphim".to_owned());
+    let started = thread.spawn(move || {
+        // Fails if the box was closed meanwhile.
+        let _ = tx.send(work());
+        ctx.request_repaint();
+    });
+    if let Err(e) = started {
+        tracing::warn!("a thread for Seraphim: {e}");
+    }
+    rx
+}
+
+fn meet(address: SocketAddrV4) -> Result<Print, &'static str> {
+    let met = ophanim_win::link::connect(address, WAIT);
+    let met = met.inspect_err(|e| tracing::warn!("connecting to Seraphim: {e}"));
+    met.map(|(_, print)| print).map_err(|_e| "link-no-answer")
+}
+
+/// Joins the server that has this certificate, and keeps what lets it in again.
+fn join(address: SocketAddrV4, print: Print, pin: &str, name: &str) -> Result<Frame, Failed> {
+    let no_answer = |e: io::Error| {
+        tracing::warn!("joining Seraphim: {e}");
+        ("link-no-answer", 0)
+    };
+    let (mut stream, its) = ophanim_win::link::connect(address, WAIT).map_err(no_answer)?;
+    if its != print {
+        return Err(("link-stranger", 0));
+    }
+    let what = Ask::Join { pin, name };
+    let answer = link::fetch(&mut stream, address, None, what, MOST_WORDS);
+    let (head, body) = answer.map_err(no_answer)?;
+    let token = link::joined(head, &body).map_err(|why| match why {
+        Refused::Pin => ("link-wrong-pin", 0),
+        Refused::Wait(secs) => ("link-wait", secs),
+        Refused::Blocked => ("link-blocked", 0),
+        Refused::Full => ("link-full", 0),
+        Refused::Other => ("link-refused", 0),
+    })?;
+    let locked = ophanim_win::link::lock(token.secret().as_bytes()).map_err(no_answer)?;
+    // Only told from the others by it.
+    let id = std::hash::RandomState::new().build_hasher().finish() >> 1;
+    Ok(Frame {
+        id,
+        address,
+        print,
+        locked,
+    })
+}
+
+enum Answer {
+    Go,
+    Same,
+    Cancel,
+}
+
+/// The box that asks where Seraphim is.
+pub fn show(app: &mut App, ctx: &Context) {
+    let Some(mut joining) = app.links.joining.take() else {
+        return;
+    };
+    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut met = None;
+    match &joining.step {
+        Step::Meets(job) => match done(job, "link-no-answer") {
+            Some(Ok(print)) => met = Some(print),
+            Some(Err(why)) => {
+                joining.wrong = Some((why, 0));
+                joining.step = Step::Asks;
+            }
+            None => {}
+        },
+        Step::Joins(job) => match done(job, ("link-no-answer", 0)) {
+            Some(Ok(frame)) => {
+                let links = &mut app.links;
+                // Another copy of Ophanim may have added some.
+                links.load();
+                links.address = frame.address.to_string();
+                app.board.join_screen(joining.object, frame.id);
+                links.frames.0.push(frame);
+                links.save();
+                return;
+            }
+            Some(Err(why)) => {
+                joining.wrong = Some(why);
+                joining.step = Step::Asks;
+            }
+            None => {}
+        },
+        Step::Asks | Step::Compares(_) => {}
+    }
+    if let (Some(print), Some(address)) = (met, joining.address) {
+        // On this PC, or met before: nobody is in between.
+        let knows = |f: &Frame| f.address == address && f.print == print;
+        if address.ip().is_loopback() || app.links.frames.0.iter().any(knows) {
+            joining.step = joins(app, ctx, address, print);
+        } else {
+            joining.step = Step::Compares(print);
+        }
+    }
+    let Some(answer) = ask(app, ctx, &joining) else {
+        if !escape {
+            app.links.joining = Some(joining);
+        }
+        return;
+    };
+    match (answer, &joining.step) {
+        (Answer::Cancel, _) => return,
+        (Answer::Same, Step::Compares(print)) => {
+            if let Some(address) = joining.address {
+                joining.step = joins(app, ctx, address, *print);
+            }
+        }
+        _ => {
+            joining.address = link::address(&app.links.address);
+            joining.wrong = None;
+            if app.links.frames.0.len() >= link::MOST_FRAMES {
+                joining.wrong = Some(("link-most", link::MOST_FRAMES as u64));
+            } else if let Some(address) = joining.address {
+                joining.step = Step::Meets(start(ctx, move || meet(address)));
+            } else {
+                joining.wrong = Some(("link-wrong-address", 0));
+            }
+        }
+    }
+    app.links.joining = Some(joining);
+}
+
+fn joins(app: &App, ctx: &Context, address: SocketAddrV4, print: Print) -> Step {
+    let pin = app.links.pin.trim().to_owned();
+    let name = match app.links.frames.0.len() {
+        0 => NAME.to_owned(),
+        n => format!("{NAME} {}", n + 1),
+    };
+    Step::Joins(start(ctx, move || join(address, print, &pin, &name)))
+}
+
+fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
+    let App { i18n, links, .. } = app;
+    let t = |id: &str| i18n.t(id);
+    dialog::show(ctx, "link", &t("link-title"), dialog::MEDIUM, |ui| {
+        if let Step::Compares(print) = &joining.step {
+            ui.label(t("link-compare"));
+            dialog::tip(ui, 3, |ui| {
+                let text = egui::RichText::new(print.to_string()).monospace();
+                ui.label(text);
+            });
+            return Buttons::new()
+                .main(t("link-same"), Answer::Same, true)
+                .then(t("cancel"), Answer::Cancel);
+        }
+        let is_idle = matches!(joining.step, Step::Asks);
+        let field = |ui: &mut egui::Ui, name: &str, text: &mut String, example: &str| {
+            let mut resp = None;
+            dialog::choice(ui, t(name), |ui| {
+                let field = TextEdit::singleline(text)
+                    .hint_text(example)
+                    .desired_width(f32::INFINITY);
+                resp = Some(ui.add_enabled(is_idle, field));
+            });
+            resp
+        };
+        field(ui, "link-address", &mut links.address, "192.168.1.5");
+        let pin = field(ui, "link-pin", &mut links.pin, "1234");
+        // Once: the address can be typed over too.
+        if let Some(pin) = pin.filter(|_| ui.memory(|m| m.focused().is_none())) {
+            pin.request_focus();
+        }
+        dialog::tip(ui, 1, |ui| {
+            let (color, text) = match joining.wrong {
+                Some((why, n)) => {
+                    let args = [("n", n.into())];
+                    (theme::WARNING, i18n.t_args(why, &args))
+                }
+                None if !is_idle => (theme::TEXT2, t("link-connecting")),
+                None => (theme::TEXT2, t("link-tip")),
+            };
+            ui.colored_label(color, text);
+        });
+        let has_pin = !links.pin.trim().is_empty();
+        Buttons::new()
+            .main(t("link-connect"), Answer::Go, is_idle && has_pin)
+            .then(t("cancel"), Answer::Cancel)
+    })
+}
+
+/// Paints what Seraphim shows in the screen `o`; `false` if it didn't join here.
+pub fn paint(
+    (links, pictures, i18n): (&mut Links, &mut Pictures, &I18n),
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+) -> bool {
+    let Some(id) = o.traits.joined else {
+        return false;
+    };
+    let ctx = painter.ctx();
+    if !links.live.contains_key(&id) {
+        let Some(frame) = links.frame(id) else {
+            return false;
+        };
+        let live = Live::start(ctx, frame);
+        links.live.insert(id, live);
+    }
+    let Some(live) = links.live.get_mut(&id) else {
+        return false;
+    };
+    live.used = Instant::now();
+    let frame = o.shape.frame();
+    let size = pt(frame.width(), frame.height());
+    let brush = Brush::new(painter, map, o);
+    let all = Bounds::of(pt(0.0, 0.0), size);
+    let shared = Arc::clone(&live.shared);
+    let seen = shared.seen();
+    let place = show::corners;
+    brush.fill(place(all), all, egui::Color32::BLACK);
+    let show = &seen.told.show;
+    let screen = show.watched();
+    let is_known = (1..=show::VERSION).contains(&show.version);
+    let screen = screen.filter(|_| seen.stands == Stands::Shown && is_known);
+    let Some(screen) = screen else {
+        let words = if show.version > show::VERSION {
+            "link-newer"
+        } else {
+            seen.stands.words()
+        };
+        let high = size.x.min(size.y) * WORDS;
+        let middle = Bounds::of(
+            pt(0.0, (size.y - high) / 2.0),
+            pt(size.x, (size.y + high) / 2.0),
+        );
+        brush.text(&i18n.t(words), place(middle), all, Set::Line, theme::TEXT2);
+        return true;
+    };
+    let placed = screen.placed(size);
+    let ms = now_ms().saturating_add(seen.ahead_ms);
+    let now = Now::new(ms.div_euclid(1000), show.utc_offset_secs);
+    if screen.ticks() {
+        let left = 1000 - ms.rem_euclid(1000);
+        ctx.request_repaint_after(Duration::from_millis(left.unsigned_abs() + 5));
+    }
+    let its = pt(f64::from(screen.width), f64::from(screen.height));
+    let Some(shown) = Bounds::around([placed.at(pt(0.0, 0.0)), placed.at(its)]) else {
+        return true;
+    };
+    let shown = Bounds::of(
+        pt(shown.min.x.max(0.0), shown.min.y.max(0.0)),
+        pt(shown.max.x.min(size.x), shown.max.y.min(size.y)),
+    );
+    for piece in screen.pieces(now, show.cues, &i18n.t("link-paused")) {
+        match piece {
+            Piece::Fill(b, color) => {
+                brush.fill(place(b).map(|p| placed.at(p)), shown, theme::color(color));
+            }
+            Piece::Text {
+                text,
+                at,
+                set,
+                color,
+            } => {
+                let at = place(at).map(|p| placed.at(p));
+                brush.text(&text, at, shown, set, theme::color(color));
+            }
+            Piece::Mark(mark, at, color) => {
+                let icon = match mark {
+                    show::Mark::Bell => Icon::Notification,
+                    show::Mark::Bells => Icon::NotificationNew,
+                };
+                let at = place(at).map(|p| placed.at(p));
+                brush.icon(icon, at, shown, theme::color(color));
+            }
+            Piece::Picture(source, quad) => {
+                let quad = quad.map(|p| placed.at(p));
+                let px = brush.px(quad);
+                let texture = match &source {
+                    Source::Still(name) => seen.stills.get(name).and_then(|(id, data)| {
+                        pictures.texture(ctx, (*id, false), data, px, false)
+                    }),
+                    Source::Desktop(name) => {
+                        let still = seen.desktop.as_ref().filter(|(of, ..)| of == name);
+                        let texture = still.and_then(|(_, _, (id, data))| {
+                            pictures.texture(ctx, (*id, false), data, px, false)
+                        });
+                        if texture.is_some() {
+                            live.desktop = texture;
+                        }
+                        live.desktop.clone()
+                    }
+                };
+                if let Some(texture) = texture {
+                    brush.picture(texture.id(), quad, shown);
+                }
+            }
+        }
+    }
+    if let Some(at) = seen.revealed.filter(|at| at.elapsed() < REVEALS) {
+        ctx.request_repaint_after(REVEALS.saturating_sub(at.elapsed()));
+        let half = pt(size.x.min(size.y), size.x.min(size.y)) * 0.25;
+        let square = Bounds::of(size * 0.5 - half, size * 0.5 + half);
+        brush.fill(place(square), all, theme::ACCENT);
+        let inner = Bounds::of(size * 0.5 - half * 0.5, size * 0.5 + half * 0.5);
+        let black = egui::Color32::BLACK;
+        brush.text(&screen.letter(), place(inner), all, Set::Capitals, black);
+    }
+    true
+}

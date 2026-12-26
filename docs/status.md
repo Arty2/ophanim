@@ -16,6 +16,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs` |
+| Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
 | Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
 | SVG export | `core/export.rs`, `app/exporting.rs` |
@@ -27,6 +28,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players.
+- Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection was never run.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
@@ -42,8 +44,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 
 ## Left out
 
-Video, Seraphim's picture in a screen, `.toml` files beside objects, sounds, languages other than English, things picked up by the
-figure, a second player, and what the plan has under *After the MVP*.
+Video, `.toml` files beside objects, sounds, languages other than English, and what the plan has under *After the MVP*.
 
 ## Next action
 

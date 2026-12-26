@@ -26,6 +26,7 @@ use crate::helper::Refused;
 use crate::i18n::I18n;
 use crate::keeper::Keeper;
 use crate::laser::Laser;
+use crate::link::Links;
 use crate::panels::Panel;
 use crate::pictures::Pictures;
 use crate::playing::Playing;
@@ -36,7 +37,7 @@ use crate::tray::Tray;
 use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
-use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser};
+use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
 use crate::{menu, panels, pictures, playing, puck, remote, screen, sizes, theme, tray};
 use crate::{typing, wordbox};
 
@@ -85,6 +86,8 @@ pub enum Command {
     Motion,
     /// Makes a screen of a rectangle, and gives one its next proportions.
     Screen,
+    /// Joins Seraphim with the selected screen or rectangle, or leaves.
+    Link,
     /// Puts the selected picture behind everything.
     AsBackground,
     /// Changes what this text says.
@@ -223,6 +226,7 @@ pub struct App {
     /// The words used last, the last one first.
     pub recent_words: Vec<String>,
     pub tray: Tray,
+    pub links: Links,
     pub exporting: Exporting,
     pub settings: Settings,
     /// As they were when they were read or written last.
@@ -303,6 +307,7 @@ impl App {
             words: None,
             recent_words: Vec::new(),
             tray: Tray::default(),
+            links: Links::new(start.folder.clone()),
             exporting: Exporting::default(),
             settings_were: settings.clone(),
             settings,
@@ -423,6 +428,7 @@ impl App {
         self.asking.is_some()
             || self.calibrating.is_some()
             || self.aiming.is_some()
+            || self.links.is_asking()
             || self.typing.is_some()
     }
 
@@ -518,6 +524,7 @@ impl App {
                 self.board.next_motion(at.map(|p| self.view.to_world(p)));
             }
             Command::Screen => self.board.screen_selection(),
+            Command::Link => link::toggle(self, ctx),
             Command::AsBackground => {
                 self.board.use_as_background();
                 self.panel = Some(Panel::Background);
@@ -917,7 +924,10 @@ impl App {
 
     fn keys(&mut self, ctx: &Context) {
         // A field gives its focus back on Esc, before that gets to the box it's in.
-        let has_box = self.asking.is_some() || self.typing.is_some() || self.words.is_some();
+        let has_box = self.asking.is_some()
+            || self.typing.is_some()
+            || self.words.is_some()
+            || self.links.is_asking();
         if has_box || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1175,6 +1185,7 @@ impl eframe::App for App {
             && (self.card
                 || self.words.is_some()
                 || self.typing.is_some()
+                || self.links.is_asking()
                 || chrome::input(self, ui, window)
                 || self.puck.is_idle() && self.is_under_panel(&ctx)
                 || has_controls
@@ -1211,6 +1222,7 @@ impl eframe::App for App {
         labels::playing(self, &ctx);
         panels::show(self, &ctx);
         typing::show(self, &ctx);
+        link::show(self, &ctx);
         wordbox::show(self, &ctx);
         self.after(&ctx);
     }

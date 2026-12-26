@@ -4,7 +4,7 @@
 //! newer than this build; then, when the user asks for it, its zip checked
 //! ([`download`]: its SHA-256, its build-provenance attestation, its contents) and staged
 //! beside the running copy ([`install`]). The requests themselves are made by
-//! `ophanim-win` (WinHTTP); they're the only network requests Ophanim makes, and the
+//! `ophanim-win` (WinHTTP); they're the only requests Ophanim makes to the internet, and the
 //! check can be turned off under Debug.
 
 pub mod attest;

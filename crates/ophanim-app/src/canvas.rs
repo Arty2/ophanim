@@ -12,13 +12,15 @@ use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::swaying;
 use ophanim_core::hand;
 use ophanim_core::pen;
+use ophanim_core::show::{self, Set};
 use ophanim_core::size;
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
+use crate::icons::Icon;
 use crate::pictures::{Pictures, Read};
-use crate::{happening, sizes, theme};
+use crate::{happening, link, sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
@@ -198,6 +200,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 let wind = wind + 0.7 * passed;
                 let is_above = o.traits.role.is_some_and(|r| r.from != r.to);
                 (wind + quake > 0.0).then(|| swaying(&o.shape, is_above, wind, quake, time))
+            } else if let drawing::Shape::Screen { a, b, turn } = o.shape {
+                let parts = (&mut app.links, &mut app.pictures, &app.i18n);
+                // Without the test pattern.
+                let plain = drawing::Shape::Rect { a, b, turn };
+                link::paint(parts, &painter, &map, o).then_some(plain)
             } else {
                 None
             };
@@ -212,6 +219,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         }
     }
     app.pictures.tidy();
+    app.links.tidy();
     let color = theme::color(app.board.style.color);
     if let Some(shape) = app.board.preview() {
         object(&painter, &map, &shape, app.board.style, color, 0);
@@ -479,6 +487,168 @@ fn paste(
     for i in (0..n as u32).flat_map(|row| (0..n as u32).map(move |c| first + row * wide + c)) {
         mesh.add_triangle(i, i + 1, i + wide);
         mesh.add_triangle(i + 1, i + wide, i + wide + 1);
+    }
+}
+
+/// Paints on a screen of the drawing. Places are in millimetres from its left top corner, and
+/// nothing shows outside the part that's given.
+pub struct Brush<'a> {
+    painter: &'a egui::Painter,
+    map: &'a Map,
+    frame: Bounds,
+    turn: f64,
+    light: f32,
+    /// The pieces it's bent in, each way.
+    pieces: usize,
+}
+
+impl<'a> Brush<'a> {
+    pub fn new(painter: &'a egui::Painter, map: &'a Map, o: &Object) -> Self {
+        let frame = o.shape.frame();
+        let long = frame.min.dist(frame.max) * map.view.px_per_mm();
+        let is_bent = map.warp.is_some_and(|w| !w.is_straight());
+        Self {
+            painter,
+            map,
+            frame,
+            turn: o.shape.turn(),
+            light: if o.traits.faded { FADED as f32 } else { 1.0 },
+            pieces: if is_bent {
+                ((long / BENT_PX).ceil() as usize).clamp(1, BENT)
+            } else {
+                1
+            },
+        }
+    }
+
+    fn pos(&self, p: Pt) -> Pos2 {
+        let at = (self.frame.min + p).turned(self.turn, self.frame.center());
+        self.map.pos(at)
+    }
+
+    /// The longest side of a place, pixels.
+    pub fn px(&self, quad: [Pt; 4]) -> f64 {
+        let side = quad[0].dist(quad[1]).max(quad[0].dist(quad[3]));
+        side * self.map.view.px_per_mm()
+    }
+
+    /// Adds what's within `part` of a texture's part `uv`, laid on `quad`.
+    fn lay(
+        &self,
+        mesh: &mut egui::Mesh,
+        quad: [Pt; 4],
+        part: Bounds,
+        uv: Rect,
+        tint: egui::Color32,
+    ) {
+        let n = self.pieces;
+        let step = pt(part.width() / n as f64, part.height() / n as f64);
+        for (x, y) in (0..n).flat_map(|y| (0..n).map(move |x| (x, y))) {
+            let min = part.min + pt(step.x * x as f64, step.y * y as f64);
+            let shape = show::cut(quad, Bounds::of(min, min + step));
+            let first = mesh.vertices.len() as u32;
+            for (p, u) in &shape {
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: self.pos(*p),
+                    uv: uv.lerp_inside(egui::vec2(u.x as f32, u.y as f32)),
+                    color: tint,
+                });
+            }
+            for i in 2..shape.len() as u32 {
+                mesh.add_triangle(first, first + i - 1, first + i);
+            }
+        }
+    }
+
+    pub fn fill(&self, quad: [Pt; 4], part: Bounds, color: egui::Color32) {
+        let mut mesh = egui::Mesh::default();
+        let white = Rect::from_min_max(egui::epaint::WHITE_UV, egui::epaint::WHITE_UV);
+        self.lay(&mut mesh, quad, part, white, self.dim(color));
+        self.painter.add(mesh);
+    }
+
+    pub fn picture(&self, texture: egui::TextureId, quad: [Pt; 4], part: Bounds) {
+        self.textured(texture, quad, part, egui::Color32::WHITE);
+    }
+
+    pub fn icon(&self, icon: Icon, quad: [Pt; 4], part: Bounds, color: egui::Color32) {
+        let side = (self.px(quad).ceil() as u32)
+            .next_power_of_two()
+            .clamp(16, 256);
+        if let Some(texture) = icon.texture(self.painter.ctx(), [side, side]) {
+            self.textured(texture.id(), quad, part, color);
+        }
+    }
+
+    fn textured(&self, id: egui::TextureId, quad: [Pt; 4], part: Bounds, tint: egui::Color32) {
+        let mut mesh = egui::Mesh::with_texture(id);
+        let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
+        self.lay(&mut mesh, quad, part, whole, self.dim(tint));
+        self.painter.add(mesh);
+    }
+
+    fn dim(&self, color: egui::Color32) -> egui::Color32 {
+        if self.light < 1.0 {
+            color.gamma_multiply(self.light)
+        } else {
+            color
+        }
+    }
+
+    /// Writes in the middle of `quad`, letter by letter, as each may be cut off or bent.
+    pub fn text(&self, words: &str, quad: [Pt; 4], part: Bounds, set: Set, color: egui::Color32) {
+        let [from, right, _, down] = quad;
+        let (wide, high) = (from.dist(right), from.dist(down));
+        let px = high * self.map.view.px_per_mm() / self.map.ppp;
+        // Too small to read, and to lay out.
+        if px < 1.0 || wide <= 0.0 {
+            return;
+        }
+        let font = (px as f32).log2().ceil().exp2().clamp(8.0, LARGEST_FONT);
+        let font = egui::FontId::proportional(font);
+        let lay_out = |words: &str| {
+            let words = words.to_owned();
+            self.painter.layout_no_wrap(words, font.clone(), color)
+        };
+        let galley = lay_out(words);
+        let (around, k) = match set {
+            Set::Line => {
+                let size = galley.size();
+                let k = (high / f64::from(size.y)).min(wide * 0.96 / f64::from(size.x.max(1.0)));
+                (Rect::from_min_size(Pos2::ZERO, size), k)
+            }
+            Set::Capitals => {
+                let capital = lay_out("0").mesh_bounds.height();
+                (galley.mesh_bounds, high / f64::from(capital.max(1.0)))
+            }
+        };
+        let (across, along) = ((right - from) * (1.0 / wide), (down - from) * (1.0 / high));
+        let middle = quad[0].lerp(quad[2], 0.5);
+        let at = |p: Pos2| {
+            let p = (p - around.center()) * k as f32;
+            middle + across * f64::from(p.x) + along * f64::from(p.y)
+        };
+        let [w, h] = self.painter.ctx().fonts(|f| f.font_image_size());
+        let mut mesh = egui::Mesh::default();
+        for row in &galley.rows {
+            // Four corners a letter.
+            for letter in row.visuals.mesh.vertices.chunks_exact(4) {
+                let corner = |i: usize| letter[i].pos + row.pos.to_vec2();
+                let its = Rect::from_points(&[corner(0), corner(1), corner(2), corner(3)]);
+                let uv = letter
+                    .iter()
+                    .map(|v| egui::pos2(v.uv.x / w as f32, v.uv.y / h as f32));
+                let uv = Rect::from_points(&uv.collect::<Vec<_>>());
+                let quad = [
+                    its.left_top(),
+                    its.right_top(),
+                    its.right_bottom(),
+                    its.left_bottom(),
+                ];
+                self.lay(&mut mesh, quad.map(at), part, uv, self.dim(color));
+            }
+        }
+        self.painter.add(mesh);
     }
 }
 

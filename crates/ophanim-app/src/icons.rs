@@ -33,7 +33,7 @@ impl Icon {
     }
 
     /// The icon drawn white at `px`, from the cache or drawn now.
-    fn texture(self, ctx: &Context, px: [u32; 2]) -> Option<TextureHandle> {
+    pub fn texture(self, ctx: &Context, px: [u32; 2]) -> Option<TextureHandle> {
         let id = Id::unique("icon textures");
         let key = (self, px);
         // Looked up in place: `get_temp` would clone the whole cache.

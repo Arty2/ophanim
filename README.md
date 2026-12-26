@@ -142,7 +142,7 @@ the one nearest to the middle:
 
 | | Walk | Run | Jump | Crouch | Use |
 | --- | --- | --- | --- | --- | --- |
-| Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> | <kbd>E</kbd> |
+| Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> | <kbd>Enter</kbd> |
 | Remote with a Nunchuk | Stick | Stick pushed fully, <kbd>Z</kbd> | <kbd>A</kbd> | <kbd>C</kbd> | <kbd>B</kbd> |
 | Remote held sideways | Arrows | | <kbd>A</kbd> | Down | <kbd>B</kbd> |
 | Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | Stick down, <kbd>LT</kbd> | <kbd>B</kbd> |
@@ -162,7 +162,7 @@ it. **Use** does what is nearest:
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
-else the arrow keys and <kbd>Enter</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
+else the arrow keys and <kbd>Enter</kbd>, and the first then uses things with <kbd>E</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
 player wave. Held, it fills the player with air until they burst and are gone.
 
 <kbd>−</kbd> and <kbd>+</kbd> change who the player is: six people, taller and shorter, heavier and
@@ -185,6 +185,18 @@ to the front, sent to the back, or moved one step past the next object it overla
 be flipped horizontally or vertically, locked, shown faintly, duplicated or deleted there. A
 rectangle can become a screen, with its diagonal in inches. This works with any tool, and on locked
 objects too.
+
+### Show Seraphim in a screen
+
+A rectangle can show what [Seraphim](https://github.com/Arty2/seraphim) shows, on the same PC or on another one in the
+same network. Turn on **Devices** in Seraphim, choose **Show Seraphim** in the rectangle's menu, and enter
+the address and PIN that Seraphim shows. For another PC, Ophanim also shows the fingerprint of the
+certificate it met, to compare with the one in Seraphim.
+
+The rectangle becomes a screen and is listed in Seraphim as a device, where another screen can be chosen for it. It
+shows timers, messages, pictures, masks and patterns. Videos show as a still picture, and a live desktop as a small
+picture, twice a second. It connects again by itself after a restart. **Disconnect** in the menu ends it. Up to 8
+can connect.
 
 ### Work with sizes
 

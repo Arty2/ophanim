@@ -20,6 +20,7 @@ mod keeper;
 mod keyboard;
 mod labels;
 mod laser;
+mod link;
 mod menu;
 mod panels;
 mod pictures;

@@ -55,6 +55,66 @@ pub mod http {
     }
 }
 
+/// In the clear, for Seraphim's `demo` server, which only this PC can reach. Nothing is locked.
+pub mod link {
+    use std::io::{self, Read, Write};
+    use std::net::{SocketAddrV4, TcpStream};
+    use std::time::Duration;
+
+    use ophanim_core::link::Print;
+
+    #[derive(Debug)]
+    pub struct Stream(TcpStream);
+
+    impl Stream {
+        /// # Errors
+        /// The socket is gone.
+        pub fn set_wait(&self, wait: Duration) -> io::Result<()> {
+            self.0.set_read_timeout(Some(wait))
+        }
+    }
+
+    impl Read for Stream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Stream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    /// # Errors
+    /// There's no server, or it's on another PC.
+    pub fn connect(address: SocketAddrV4, wait: Duration) -> io::Result<(Stream, Print)> {
+        if !address.ip().is_loopback() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        let socket = TcpStream::connect_timeout(&address.into(), wait)?;
+        socket.set_read_timeout(Some(wait))?;
+        socket.set_write_timeout(Some(wait))?;
+        Ok((Stream(socket), Print::of(b"in the clear")))
+    }
+
+    /// # Errors
+    /// None here.
+    pub fn lock(secret: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(secret.to_vec())
+    }
+
+    /// # Errors
+    /// None here.
+    pub fn unlock(locked: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(locked.to_vec())
+    }
+}
+
 pub mod os {
     use ophanim_core::devices::Display;
 
