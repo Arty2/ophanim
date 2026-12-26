@@ -441,6 +441,11 @@ impl App {
             || self.typing.is_some()
     }
 
+    /// Whether a question waits that nothing else may be over.
+    pub fn is_asked(&self) -> bool {
+        self.asking.is_some() || self.links.is_asking()
+    }
+
     /// Whether what's on the canvas is there again after a restart.
     pub fn keeps_session(&self) -> bool {
         self.running.is_some() && self.keeper.is_on()

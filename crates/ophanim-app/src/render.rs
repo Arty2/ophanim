@@ -4,13 +4,23 @@
 //! larger than the picture, and there's none where the clip changes nothing.
 
 use resvg::tiny_skia::{
-    BlendMode, FillRule, IntRect, Mask, Paint, PathSegment, Pixmap, PixmapMut, PixmapPaint, Rect,
-    Transform,
+    BlendMode, FillRule, IntRect, Mask, MaskType, Paint, PathBuilder, PathSegment, Pixmap,
+    PixmapMut, PixmapPaint, Rect, Transform,
 };
+use resvg::usvg::filter::{ColorInterpolation, ColorMatrixKind, Filter, Kind};
 use resvg::usvg::{self, ClipPath, Group, ImageKind, Node, Path};
 
 /// Room around what's clipped for its soft edges, pixels.
 const SOFT: f32 = 2.0;
+
+/// The colors an export gives an inverted picture, which `core/export.rs` writes.
+#[rustfmt::skip]
+const INVERSION: [f32; 20] = [
+    -1.0, 0.0, 0.0, 0.0, 1.0,
+    0.0, -1.0, 0.0, 0.0, 1.0,
+    0.0, 0.0, -1.0, 0.0, 1.0,
+    0.0, 0.0, 0.0, 1.0, 0.0,
+];
 
 /// Draws all of an SVG onto `canvas`, moved and scaled.
 pub fn render(tree: &usvg::Tree, by: Transform, canvas: &mut PixmapMut<'_>) {
@@ -25,7 +35,7 @@ fn group(group: &Group, by: Transform, canvas: &mut PixmapMut<'_>) {
 
 fn node(node: &Node, by: Transform, canvas: &mut PixmapMut<'_>) {
     match node {
-        Node::Group(g) if g.mask().is_none() && g.filters().is_empty() => {
+        Node::Group(g) if g.filters().iter().all(|f| is_inversion(f)) => {
             // `None` is a layer with nothing in sight.
             let _ = layer(g, by, canvas);
         }
@@ -59,16 +69,25 @@ fn layer(g: &Group, by: Transform, canvas: &mut PixmapMut<'_>) -> Option<()> {
     let sight: IntRect = sight.round_out()?;
     let is_only_clipped = g.opacity() == usvg::Opacity::ONE
         && g.blend_mode() == usvg::BlendMode::Normal
-        && !g.isolate();
-    if is_only_clipped && clips(g).all(|clip| shows_all(clip, by, sight.to_rect())) {
+        && !g.isolate()
+        && g.mask().is_none()
+        && g.filters().is_empty();
+    let has_no_edge = || clips(g).all(|clip| shows_all(clip, by, sight.to_rect()));
+    if is_only_clipped && has_no_edge() && !mixes(g) {
         group(g, by, canvas);
         return Some(());
     }
     let mut pixels = Pixmap::new(sight.width(), sight.height())?;
     let inside = by.post_translate(-sight.x() as f32, -sight.y() as f32);
     group(g, inside, &mut pixels.as_mut());
+    for _ in g.filters() {
+        invert(&mut pixels);
+    }
     for clip in clips(g) {
         pixels.apply_mask(&cut_out(clip, inside, sight.width(), sight.height())?);
+    }
+    for mask in std::iter::successors(g.mask(), |mask| mask.mask()) {
+        pixels.apply_mask(&shown_by(mask, inside, sight.width(), sight.height())?);
     }
     let paint = PixmapPaint {
         opacity: g.opacity().get(),
@@ -78,6 +97,52 @@ fn layer(g: &Group, by: Transform, canvas: &mut PixmapMut<'_>) -> Option<()> {
     let (x, y) = (sight.x(), sight.y());
     canvas.draw_pixmap(x, y, pixels.as_ref(), &paint, Transform::identity(), None);
     Some(())
+}
+
+/// Whether something in it changes with what's behind it: only its own layer, if it has one.
+fn mixes(group: &Group) -> bool {
+    group.children().iter().any(|node| match node {
+        Node::Group(g) => g.blend_mode() != usvg::BlendMode::Normal || mixes(g),
+        _ => false,
+    })
+}
+
+/// Whether a filter is the one that an export inverts pictures with, and resvg isn't needed.
+fn is_inversion(filter: &Filter) -> bool {
+    let [only] = filter.primitives() else {
+        return false;
+    };
+    let Kind::ColorMatrix(matrix) = only.kind() else {
+        return false;
+    };
+    let ColorMatrixKind::Matrix(matrix) = matrix.kind() else {
+        return false;
+    };
+    only.color_interpolation() == ColorInterpolation::SRGB && matrix[..] == INVERSION
+}
+
+fn invert(pixels: &mut Pixmap) {
+    for pixel in pixels.data_mut().chunks_exact_mut(4) {
+        // Premultiplied: full light is as much as is seen.
+        for i in 0..3 {
+            pixel[i] = pixel[3].saturating_sub(pixel[i]);
+        }
+    }
+}
+
+/// How much a mask shows.
+fn shown_by(mask: &usvg::Mask, by: Transform, w: u32, h: u32) -> Option<Mask> {
+    let mut pixels = Pixmap::new(w, h)?;
+    group(mask.root(), by, &mut pixels.as_mut());
+    let mut around = Mask::new(w, h)?;
+    let area = PathBuilder::from_rect(mask.rect().to_rect());
+    around.fill_path(&area, FillRule::Winding, true, by);
+    pixels.apply_mask(&around);
+    let kind = match mask.kind() {
+        usvg::MaskType::Luminance => MaskType::Luminance,
+        usvg::MaskType::Alpha => MaskType::Alpha,
+    };
+    Some(Mask::from_pixmap(pixels.as_ref(), kind))
 }
 
 /// What clips a group: its clip, that clip's own, and so on.
@@ -252,6 +317,8 @@ fn blend_mode(mode: usvg::BlendMode) -> BlendMode {
 
 #[cfg(test)]
 mod tests {
+    use resvg::tiny_skia::PremultipliedColorU8;
+
     use super::*;
 
     #[test]
@@ -265,7 +332,10 @@ mod tests {
             </clipPath>
             <clipPath id="e"/>
             <linearGradient id="g"><stop stop-color="red"/><stop offset="1"/></linearGradient>
-            <mask id="m"><rect width="70" height="70" fill="gray"/></mask></defs>"#;
+            <mask id="m"><rect width="70" height="70" fill="gray"/></mask>
+            <mask id="n" mask="url(#m)" style="mask-type:alpha"><circle cx="40" cy="50" r="30"/></mask>
+            <filter id="i" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">
+              <feColorMatrix values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"/></filter></defs>"#;
         for inside in [
             r#"<path d="M0 50H100M50 0V100" stroke="red" stroke-width="3"/>"#,
             r#"<g clip-path="url(#a)"><path d="M0 20H100" stroke="red" stroke-width="3"/></g>"#,
@@ -280,6 +350,10 @@ mod tests {
                <circle cx="50" cy="50" r="30" fill="red" style="mix-blend-mode:multiply"/>"#,
             r#"<rect x="5" y="5" width="80" height="80" fill="url(#g)" stroke="blue"/>"#,
             r#"<rect width="100" height="100" fill="red" mask="url(#m)"/>"#,
+            r#"<rect width="100" height="100" fill="red" mask="url(#n)"/>"#,
+            r#"<rect width="80" height="80" fill="red" opacity=".4" filter="url(#i)"/>"#,
+            r#"<rect width="100" height="100" fill="lime"/><g clip-path="url(#a)">
+               <rect width="100" height="100" fill="red" style="mix-blend-mode:multiply"/></g>"#,
         ] {
             let svg = format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{defs}{inside}</svg>"#
@@ -290,10 +364,16 @@ mod tests {
                 let [mut ours, mut theirs] = [(); 2].map(|()| Pixmap::new(130, 130).unwrap());
                 render(&tree, by, &mut ours.as_mut());
                 resvg::render(&tree, by, &mut theirs.as_mut());
-                let both = ours.data().iter().zip(theirs.data());
-                // Round edges come out a little different where they're cut elsewhere.
-                let other = both.filter(|(a, b)| a.abs_diff(**b) > 2).count();
-                assert!(other < 130, "{other} {scale} {inside}");
+                let both = ours.pixels().iter().zip(theirs.pixels());
+                // Round edges come out a little different where they're cut elsewhere, and so
+                // may a side of what's inverted.
+                let parts = |p: &PremultipliedColorU8| [p.red(), p.green(), p.blue(), p.alpha()];
+                let differs = |(a, b)| {
+                    let mut both = parts(a).into_iter().zip(parts(b));
+                    both.any(|(a, b)| a.abs_diff(b) > 2)
+                };
+                let other = both.filter(|(a, b)| differs((*a, *b))).count();
+                assert!(other <= 130, "{other} {scale} {inside}");
             }
         }
     }

@@ -43,6 +43,12 @@ const PDF_START: usize = 1024;
 const GROUP: &str = "    <g";
 const CLIPPED: &str = "    <g clip-path=\"";
 const CLOSED: &str = "    </g>\n";
+/// How it says that something mixes with what's behind it, that it's a line, and how wide.
+const MIXES: &str = "mix-blend-mode";
+const STROKED: &str = " stroke=\"";
+const WIDTH: &str = " stroke-width=\"";
+/// The thinnest line of a page, points: about the thinnest pen.
+const HAIRLINE: f64 = 0.25;
 const JPEG_QUALITY: u8 = 92;
 /// The most memory a moving picture's frames take once they're drawn; larger ones are made
 /// smaller.
@@ -386,7 +392,7 @@ fn read_page(data: Vec<u8>, page: usize) -> Result<(About, Vec<u8>), Refused> {
         &InterpreterSettings::default(),
         &SvgRenderSettings::default(),
     );
-    let svg = joined(&svg);
+    let svg = tidied(&svg);
     let read = parse_svg_with(svg.as_bytes(), false)?;
     // Without a word, the page would seem to be empty.
     if read.has_left_out.load(Ordering::Relaxed) {
@@ -402,24 +408,66 @@ fn read_page(data: Vec<u8>, page: usize) -> Result<(About, Vec<u8>), Refused> {
 }
 
 /// A page has a group for each line that's clipped. Those that follow one another with the same
-/// clip become one here: a plan is a third as large then, and drawn far sooner.
-fn joined(svg: &str) -> String {
+/// clip become one here: a plan is a third as large then, and drawn far sooner. Its lines are
+/// made wide enough to be seen.
+fn tidied(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
-    // The last group at the top, and whether it was just closed.
-    let (mut group, mut closed) = ("", false);
+    // The last group at the top, whether it was just closed, where the one that joined it last
+    // starts, and whether what's in it mixes with what's behind it, which it has to itself.
+    let (mut group, mut closed, mut seam, mut mixes) = ("", false, None, false);
     for line in svg.split_inclusive('\n') {
-        if line.starts_with(CLIPPED) && line == group && closed {
+        if line.starts_with(CLIPPED) && line == group && closed && !mixes {
             out.truncate(out.len() - CLOSED.len());
+            seam = Some(out.len());
             closed = false;
             continue;
         }
         if line.starts_with(GROUP) {
-            group = line;
+            (group, seam, mixes) = (line, None, false);
+        }
+        if line.contains(MIXES) {
+            mixes = true;
+            if let Some(seam) = seam.take() {
+                out.insert_str(seam, &format!("{CLOSED}{group}"));
+            }
         }
         closed = line == CLOSED;
-        out += line;
+        match wide_enough(line) {
+            Some(line) => out += &line,
+            None => out += line,
+        }
     }
     out
+}
+
+/// A line of a page's SVG, if what it draws has a thinner line than [`HAIRLINE`]. Nothing says
+/// how wide a line of no width is in a PDF, but that it's seen; in an SVG it's not.
+fn wide_enough(line: &str) -> Option<String> {
+    let value = |name: &str, end: char| {
+        let from = line.find(name)? + name.len();
+        let long = line[from..].find(end)?;
+        Some(&line[from..from + long])
+    };
+    let limit = line.find(STROKED)?;
+    let width = value(WIDTH, '"');
+    let mut scale = 1.0;
+    if let Some(matrix) = value(" transform=\"matrix(", ')') {
+        let m: Vec<f64> = matrix.split(' ').filter_map(|n| n.parse().ok()).collect();
+        let [a, b, c, d, ..] = m[..] else {
+            return None;
+        };
+        scale = (a * d - b * c).abs().sqrt();
+    }
+    let wide = width.map_or(Some(1.0), |w| w.parse::<f64>().ok())?;
+    let least = HAIRLINE / scale;
+    if wide >= least || !least.is_finite() {
+        return None;
+    }
+    let was = width.map_or_else(String::new, |w| format!("{WIDTH}{w}\""));
+    let (before, after) = line.split_at(limit);
+    let [before, after] =
+        [before, after].map(|s| s.replacen(&was, "", usize::from(!was.is_empty())));
+    Some(format!("{before}{WIDTH}{least}\"{after}"))
 }
 
 /// Whether a page is light once it's on white paper, as nearly all are.
@@ -931,10 +979,38 @@ mod tests {
         assert_eq!(text.matches("</g>").count(), 1);
         let others = format!("{CLIPPED}a\">\n{CLOSED}{GROUP} opacity=\".5\">\n{CLOSED}");
         let twice = others.repeat(2);
-        assert_eq!(joined(&twice), twice);
+        assert_eq!(tidied(&twice), twice);
         // Far closer than the page, where a layer for each clip would take gigabytes.
         let part = draw_part(&svg, ([0.4, 0.75], [0.44, 0.77]), [2048, 1448], false);
         assert!(part.is_some_and(|p| p.pixels.iter().any(|p| p.a() > 0)));
+    }
+
+    #[test]
+    fn the_thinnest_lines_of_a_page_are_seen() {
+        for lines in [
+            "0 w 100 300 m 400 300 l S",
+            ".01 0 0 .01 0 0 cm 9 w 0 0 50000 9000 re S",
+        ] {
+            let (_, svg) = read_page(pdf(&[lines], ""), 0).unwrap();
+            let image = draw(&svg, 842, false).unwrap();
+            let most = image.pixels.iter().map(Color32::a).max();
+            // Faint, at a quarter of a pixel, but there.
+            assert!(most > Some(20), "{most:?} {lines}");
+        }
+        let line = "        <path d=\"M0,0\" stroke-width=\"2\" stroke=\"#000000\"/>\n";
+        assert_eq!(wide_enough(line), None);
+    }
+
+    #[test]
+    fn what_mixes_keeps_its_own_group() {
+        let clipped = |inside: &str| format!("{CLIPPED}a\">\n{inside}\n{CLOSED}");
+        let [plain, mixed] = ["<path/>", "<path style=\"mix-blend-mode:multiply\"/>"];
+        let all = [plain, plain, mixed, plain, plain].map(clipped).concat();
+        let both = clipped("<path/>\n<path/>");
+        assert_eq!(
+            tidied(&all),
+            [&both, &clipped(mixed), &both].map(|s| &**s).concat()
+        );
     }
 
     #[test]

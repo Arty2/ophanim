@@ -49,8 +49,8 @@ impl Plans {
 
 /// Opens the box for a PDF.
 pub fn start(app: &mut App, ctx: &Context, path: PathBuf) {
-    // These have the whole window.
-    if app.calibrating.is_some() || app.aiming.is_some() {
+    // One box at a time, but another file may take this one's place.
+    if (app.is_busy() && !app.plans.is_open()) || app.words.is_some() {
         return;
     }
     if app.plans.scale.is_empty() {
@@ -107,6 +107,10 @@ fn written(scale: f64) -> String {
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
+    // These can't wait, and this can.
+    if app.is_asked() {
+        return;
+    }
     let Some(mut open) = app.plans.open.take() else {
         return;
     };
