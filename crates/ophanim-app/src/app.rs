@@ -186,6 +186,8 @@ pub struct App {
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
     /// What to do once the save under way is done.
+    /// Once what's being written is there.
+    leaving_later: Option<Leaving>,
     after_save: Option<Leaving>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
@@ -271,6 +273,7 @@ impl App {
             files: Files::default(),
             asking: None,
             after_save: None,
+            leaving_later: None,
             quit: false,
             title: String::new(),
             pictures: Pictures::default(),
@@ -629,7 +632,18 @@ impl App {
         }
     }
 
+    /// Whether a file is being written that ending now would lose.
+    fn is_writing(&self) -> bool {
+        self.exporting.is_writing() || self.tray.is_saving()
+    }
+
     fn go(&mut self, ctx: &Context, to: Leaving) {
+        let ends = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
+        if ends && self.is_writing() {
+            self.message = Some(self.i18n.t("leaving-later"));
+            self.leaving_later = Some(to);
+            return;
+        }
         match to {
             Leaving::New => self.show(None, Document::default()),
             Leaving::Open(path) => {
@@ -1079,6 +1093,11 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.leave(ctx, Leaving::Quit);
             }
+        }
+        if !self.is_writing()
+            && let Some(to) = self.leaving_later.take()
+        {
+            self.leave(ctx, to);
         }
         if let Some(at) = self.steady_at {
             let left = at.saturating_duration_since(Instant::now());

@@ -41,8 +41,9 @@ const FILM_PATIENCE: Duration = Duration::from_secs(10);
 /// browsers show those this long too.
 const SOONEST: u32 = 20;
 const SOON: u32 = 100;
-/// The largest exported PNG, pixels: half a gigabyte while it's drawn.
-const MAX_EXPORT: f64 = 128e6;
+/// The largest exported PNG, pixels. An inverted picture over all of it needs that three
+/// times over while it's drawn, which must fit in the helper's memory beside the picture.
+const MAX_EXPORT: f64 = 64e6;
 /// Millimetres in a CSS pixel, which SVG's lengths are in.
 const MM_PER_CSS_PX: f64 = 25.4 / 96.0;
 

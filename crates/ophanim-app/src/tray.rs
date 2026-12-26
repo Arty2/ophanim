@@ -124,6 +124,10 @@ fn find(folder: &Path) -> Vec<Own> {
 }
 
 impl Tray {
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.own.iter().map(|o| o.name.clone()).collect()
     }

@@ -153,14 +153,17 @@ impl Stamp {
 
     /// The same this wide, and this high or in proportion, about its foot.
     pub fn sized(mut self, width: f64, height: Option<f64>) -> Self {
-        let Some(b) = self
-            .bounds()
-            .filter(|b| b.width() > 0.0 && b.height() > 0.0)
-        else {
+        let Some(b) = self.bounds() else {
             return self;
         };
-        let across = width / b.width();
-        let up = height.map_or(across, |h| h / b.height());
+        let times = |new: f64, was: f64| (was > 0.0).then(|| new / was);
+        let across = times(width, b.width());
+        let up = height.map_or(across, |h| times(h, b.height()));
+        // An upright or level line has only one side: its length.
+        let Some(k) = across.or(up).or_else(|| times(width, b.height())) else {
+            return self;
+        };
+        let (across, up) = (across.unwrap_or(k), up.unwrap_or(k));
         let f = |p: Pt| pt(p.x * across, p.y * up);
         for (shape, traits, _) in &mut self.objects {
             // One that's turned has sides of its own: those nearest to across and up count.
@@ -2161,6 +2164,22 @@ mod tests {
         };
         let b = stamp.sized(400.0, Some(100.0)).bounds().unwrap();
         assert!((b.width() - 400.0).abs() < 1e-6 && (b.height() - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_upright_line_is_stamped_as_long_as_asked() {
+        let line = Shape::Line {
+            a: pt(0.0, -500.0),
+            b: pt(0.0, 0.0),
+        };
+        let stamp = Stamp {
+            objects: vec![(line, Traits::default(), None)],
+            ..Stamp::default()
+        };
+        let long = |s: Stamp| s.bounds().unwrap().height();
+        assert_eq!(long(stamp.clone().sized(2400.0, None)), 2400.0);
+        assert_eq!(long(stamp.clone().sized(100.0, Some(900.0))), 900.0);
+        assert_eq!(long(stamp.tall(700.0)), 700.0);
     }
 
     #[test]

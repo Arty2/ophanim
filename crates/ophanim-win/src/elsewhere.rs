@@ -78,6 +78,7 @@ pub mod pairing {
         NoBluetooth,
         NoneFound,
         Refused,
+        NotKept,
     }
 
     /// # Errors

@@ -52,6 +52,8 @@ const POINTER: f32 = 9.0;
 /// After the mouse was used, the remote takes the pointer back once it has moved this far,
 /// points: one that lies on the table in sight of the bar only trembles.
 const TAKES_OVER: f32 = 30.0;
+/// Reports older than this only count if there's none newer.
+const STALE: Duration = Duration::from_millis(500);
 
 /// What the thread is asked for.
 enum Order {
@@ -253,8 +255,12 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
     if raw.events.iter().any(is_mouse) && app.remote.held == [false; 2] {
         app.remote.yielded = app.remote.at.or(Some(app.window.center()));
     }
-    for h in heard {
+    let is_input = |h: &Heard| matches!(h, Heard::Report(_, Report::Input(_)));
+    let newest = heard.iter().rposition(is_input);
+    for (i, h) in heard.into_iter().enumerate() {
         match h {
+            // Presses from while the app was busy or out of sight aren't meant any more.
+            Heard::Report(at, Report::Input(_)) if Some(i) != newest && at.elapsed() > STALE => {}
             Heard::Connected => app.remote.state = State::Connected,
             Heard::Lost => {
                 app.remote.lose();
@@ -266,7 +272,10 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
             }
             // Until it's found among the devices.
             Heard::Paired(Ok(())) => app.remote.state = State::Looking,
-            Heard::Paired(Err(why)) => app.remote.state = State::Failed(why),
+            Heard::Paired(Err(why)) => {
+                tracing::warn!("pairing the remote: {why:?}");
+                app.remote.state = State::Failed(why);
+            }
             Heard::NotRecorded => app.remote.is_recording = false,
             Heard::Report(_, Report::Status { battery, .. }) => {
                 app.remote.battery = Some(battery);
@@ -631,6 +640,8 @@ impl Thread {
         let mut was_plugged = false;
         let mut was = Input::default();
         let mut was_busy = false;
+        // The last report didn't fit: the next one says how things stand.
+        let mut is_owed = false;
         loop {
             match self.orders.try_recv() {
                 // It's here already.
@@ -679,11 +690,13 @@ impl Thread {
                 }
             };
             let is_watched = self.watched.load(Ordering::Relaxed);
+            let is_worth_it = is_worth_it || is_owed;
             if is_worth_it || is_watched || told.elapsed() > STILL_EVERY {
                 told = Instant::now();
                 use std::sync::mpsc::TrySendError;
                 match self.tell.try_send(Heard::Report(told, report)) {
-                    Ok(()) | Err(TrySendError::Full(_)) => {}
+                    Ok(()) => is_owed = false,
+                    Err(TrySendError::Full(_)) => is_owed = true,
                     Err(TrySendError::Disconnected(_)) => return Ok(()),
                 }
                 if is_worth_it || is_watched {

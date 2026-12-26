@@ -87,6 +87,13 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     }
 }
 
+impl Exporting {
+    /// Whether a file was chosen and isn't complete yet.
+    pub fn is_writing(&self) -> bool {
+        matches!(self.work, Some(Work::Drawing(..) | Work::Writing(_)))
+    }
+}
+
 fn start(app: &mut App, ctx: &Context) {
     let drawing = app.board.drawing();
     let Some(area) = export::area(drawing, app.board.unit) else {

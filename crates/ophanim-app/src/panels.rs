@@ -75,6 +75,7 @@ fn remote_panel(app: &mut App, ui: &mut Ui) {
         State::Failed(Failed::NoBluetooth) => ("remote-no-bluetooth", theme::WARNING),
         State::Failed(Failed::NoneFound) => ("remote-none-found", theme::WARNING),
         State::Failed(Failed::Refused) => ("remote-refused", theme::WARNING),
+        State::Failed(Failed::NotKept) => ("remote-not-kept", theme::WARNING),
     };
     ui.colored_label(color, app.i18n.t(id));
     if !app.remote.is_connected() {

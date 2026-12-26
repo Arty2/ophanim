@@ -35,6 +35,8 @@ pub enum Failed {
     NoneFound,
     /// One was found, and didn't connect.
     Refused,
+    /// One connected, but will have to be paired again once it's switched off.
+    NotKept,
 }
 
 /// Windows' Bluetooth functions, where it has them.
@@ -174,33 +176,37 @@ impl Bluetooth {
     }
 
     /// Pairs one remote for good, and has Windows use it as an input device.
-    fn connect(&self, radio: &Radio, mut device: BLUETOOTH_DEVICE_INFO) -> bool {
+    fn connect(&self, radio: &Radio, mut device: BLUETOOTH_DEVICE_INFO) -> Result<(), Failed> {
+        let mut is_kept = false;
         if device.fRemembered.as_bool() {
             // Paired before, and it doesn't connect by that any more, or it wouldn't blink.
             // SAFETY: an address to read.
             unsafe { (self.remove)(&device.Address) };
         }
         if let Some(address) = self.address(radio) {
-            let answer = Answer {
+            // Never freed: Windows doesn't say when the last call of `give_pin` returned. It's
+            // a few bytes for each remote that's paired.
+            let answer: &'static Answer = Box::leak(Box::new(Answer {
                 respond: self.respond,
                 radio: radio.0,
                 address,
-            };
+            }));
             let mut registration = 0;
-            // SAFETY: `answer` outlives the registration, which ends right after the pairing
-            // it's for. Windows ends no pairing before its answer returned.
+            // SAFETY: `answer` lives as long as the app; the device and the registration are
+            // there for the length of each call.
             unsafe {
-                let context = (&raw const answer).cast();
+                let context = std::ptr::from_ref(answer).cast();
                 let on = (self.register)(&device, &mut registration, Some(give_pin), context);
                 if on == ERROR_SUCCESS.0 {
                     // If it fails, the remote may still connect, until it's switched off.
-                    let _ = (self.authenticate)(
+                    let paired = (self.authenticate)(
                         HWND::default(),
                         radio.0,
                         &mut device,
                         std::ptr::null(),
                         MITMProtectionNotRequiredBonding,
                     );
+                    is_kept = paired == ERROR_SUCCESS.0;
                     let _ = (self.unregister)(registration);
                 }
             }
@@ -208,7 +214,11 @@ impl Bluetooth {
         // SAFETY: the radio is open, the device and the service are there to read.
         let set =
             unsafe { (self.set_service)(radio.0, &device, &HID_SERVICE, BLUETOOTH_SERVICE_ENABLE) };
-        set == ERROR_SUCCESS.0
+        match (set == ERROR_SUCCESS.0, is_kept) {
+            (true, true) => Ok(()),
+            (true, false) => Err(Failed::NotKept),
+            (false, _) => Err(Failed::Refused),
+        }
     }
 }
 
@@ -237,7 +247,7 @@ unsafe extern "system" fn give_pin(
     context: *const c_void,
     asked: *const BLUETOOTH_AUTHENTICATION_CALLBACK_PARAMS,
 ) -> BOOL {
-    // SAFETY: `connect` gave its own `Answer`, which lives until this isn't called any more;
+    // SAFETY: `connect` gave its own `Answer`, which is never freed;
     // Windows gives what's asked for the length of the call.
     let (Some(answer), Some(asked)) =
         (unsafe { (context.cast::<Answer>().as_ref(), asked.as_ref()) })
@@ -298,8 +308,9 @@ pub fn pair() -> Result<(), Failed> {
                     continue;
                 }
                 was_found = true;
-                if bluetooth.connect(radio, remote) {
-                    return Ok(());
+                match bluetooth.connect(radio, remote) {
+                    Err(Failed::Refused) => {}
+                    end => return end,
                 }
             }
         }
