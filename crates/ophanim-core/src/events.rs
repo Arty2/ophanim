@@ -120,9 +120,14 @@ impl Event {
         self.age >= self.ends
     }
 
-    /// Whether it ends by itself, or fades now.
-    pub fn is_ending(&self) -> bool {
-        self.ends.is_finite()
+    /// The age at which it's gone: endless until it's stopped, for one that stays.
+    pub fn ends(&self) -> f64 {
+        self.ends
+    }
+
+    /// Whether it's on its way out: asked for again, it comes anew.
+    pub fn is_fading(&self) -> bool {
+        self.ends - self.age <= FADES
     }
 
     /// Lets it fade from now.
@@ -468,7 +473,10 @@ impl Event {
             // It sinks again once it's stopped.
             (self.age / 3.0).min(1.0) * self.presence()
         } else {
-            (self.age / LASTS * std::f64::consts::PI).sin().max(0.0)
+            // By itself it's gone when it ends; sooner only if it's stopped.
+            let sinks = ((self.ends - self.age) / FADES).clamp(0.0, 1.0);
+            let sinks = if self.ends < LASTS { sinks } else { 1.0 };
+            (self.age / LASTS * std::f64::consts::PI).sin().max(0.0) * sinks
         };
         (0.3 * self.strength).min(0.8) * part
     }
@@ -583,6 +591,19 @@ mod tests {
         assert!((flood.presence() - 0.5).abs() < 1e-9 && flood.water() < high);
         flood.age += FADES;
         assert!(flood.is_over());
+    }
+
+    #[test]
+    fn one_that_is_stopped_early_fades_too() {
+        let mut flood = Event::new(Kind::Flood, 1, 1.0, false);
+        flood.age = 3.0;
+        assert!(!flood.is_fading());
+        let high = flood.water();
+        flood.stop();
+        assert!(flood.is_fading() && flood.ends() < LASTS);
+        assert!((flood.water() - high).abs() < 1e-9);
+        flood.age += FADES * 0.99;
+        assert!(flood.water() < high * 0.05);
     }
 
     #[test]

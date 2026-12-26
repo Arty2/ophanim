@@ -20,9 +20,10 @@ const MOST: usize = 4;
 /// A torch's edge has this many sides.
 const TORCH: usize = 64;
 
-/// Starts `kind`, or ends it if it's going on.
+/// Starts `kind`, or ends it if it's going on. One that's fading already comes anew.
 pub fn toggle(app: &mut App, kind: Kind, strength: f64, stays: bool) {
-    if let Some(e) = app.events.iter_mut().find(|e| e.kind == kind) {
+    let mut events = app.events.iter_mut();
+    if let Some(e) = events.find(|e| e.kind == kind && !e.is_fading()) {
         e.stop();
         return;
     }
@@ -41,21 +42,21 @@ pub fn stop(app: &mut App) {
 /// What's heard of the events now: anything else is played instead.
 #[derive(Debug, Default)]
 pub struct Heard {
-    /// What each of them is, and how it goes on.
-    events: Vec<(Kind, u64, bool)>,
+    /// What each of them is, and when it ends.
+    events: Vec<(Kind, u64, f64)>,
 }
 
 /// Has what's happening be heard, once that's something else than before.
 fn sound(app: &mut App) {
     let is_on = app.settings.sounds;
     let events = app.events.iter().filter(|_| is_on);
-    let now: Vec<_> = events.map(|e| (e.kind, e.seed, e.is_ending())).collect();
+    let now: Vec<_> = events.map(|e| (e.kind, e.seed, e.ends())).collect();
     if now == app.heard.events {
         return;
     }
     app.heard.events = now;
     let events: Vec<Event> = app.events.iter().filter(|_| is_on).copied().collect();
-    let repeats = events.iter().any(|e| !e.is_ending());
+    let repeats = events.iter().any(|e| e.ends().is_infinite());
     static LAST: AtomicU64 = AtomicU64::new(0);
     let number = LAST.fetch_add(1, Ordering::SeqCst) + 1;
     // Off this thread: it's made in a moment, but Windows may take long to begin.

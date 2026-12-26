@@ -1,6 +1,6 @@
 //! What stands in for a title bar, which there is none of: the logo and version at the top
-//! left, by which the window is moved; the drawing's name in the middle; its buttons at the top right; and its edges, which
-//! resize it. None of it shows in full screen.
+//! left, by which the window is moved; the drawing's name in the middle; its buttons at the
+//! top right; and its edges, which resize it. None of it shows in full screen.
 
 use egui::text::LayoutJob;
 use egui::{Align2, Area, Color32, Context, CursorIcon, Event, FontId, Id, PointerButton, Pos2};

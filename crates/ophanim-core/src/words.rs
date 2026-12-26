@@ -297,7 +297,8 @@ fn singles(word: &str) -> impl Iterator<Item = &str> {
 
 /// What a text asks for; `None` if it's no word. `own` are the names of the user's objects.
 pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
-    let text = text.trim();
+    let whole = text.trim().to_lowercase();
+    let text = whole.as_str();
     let scale = text.strip_prefix("scale").unwrap_or(text).trim();
     if (scale.contains([':', '/']) || scale != text)
         && let Some(scale) = parse_scale(scale)
@@ -311,9 +312,8 @@ pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
         found.map(|(_, m)| *m)
     };
     // As it stands first: an object may be called `red 5`.
-    let whole = text.to_lowercase();
-    let read = read(&whole);
-    let (meaning, read) = match find(&whole) {
+    let read = read(text);
+    let (meaning, read) = match find(text) {
         Some(meaning) => (meaning, Read::default()),
         None => {
             let core = read.core.join(" ");
@@ -506,6 +506,7 @@ mod tests {
         assert_eq!(wish("stop", &[]), Some(Wish::Stop));
         assert_eq!(wish("full screen", &[]), Some(Wish::Do(Deed::FullScreen)));
         assert_eq!(wish("scale 25", &[]), Some(Wish::Scale(25.0)));
+        assert_eq!(wish("Scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("1:25", &[]), Some(Wish::Scale(25.0)));
     }
 

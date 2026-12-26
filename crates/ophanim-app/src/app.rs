@@ -189,10 +189,9 @@ pub struct App {
     files: Files,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
-    /// What to do once the save under way is done.
-    /// Once what's being written is there.
     /// What to do once nothing is being written, and what was drawn when it was asked for.
     leaving_later: Option<(Leaving, Document)>,
+    /// What to do once the save under way is done.
     after_save: Option<Leaving>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
@@ -1197,15 +1196,14 @@ impl eframe::App for App {
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         let had_card = self.card;
-        let taken = self.asking.is_none()
-            && (self.card
-                || self.words.is_some()
-                || self.typing.is_some()
-                || self.links.is_asking()
-                || chrome::input(self, ui, window)
-                || self.puck.is_idle() && self.is_under_panel(&ctx)
-                || has_controls
-                    && (menu::input(self, ui, window) || puck::input(self, ui, window)));
+        let taken = self.asking.is_some()
+            || self.card
+            || self.words.is_some()
+            || self.typing.is_some()
+            || self.links.is_asking()
+            || chrome::input(self, ui, window)
+            || self.puck.is_idle() && self.is_under_panel(&ctx)
+            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window));
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),

@@ -367,7 +367,7 @@ impl Pictures {
     }
 }
 
-/// Whether a file dropped on the canvas is to be read as a picture.
+/// Whether a file is one of Ophanim's drawings. Any other is read as a picture.
 pub fn is_drawing(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(ophanim_core::file::EXTENSION))

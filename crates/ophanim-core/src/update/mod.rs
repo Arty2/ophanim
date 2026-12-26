@@ -5,7 +5,7 @@
 //! ([`download`]: its SHA-256, its build-provenance attestation, its contents) and staged
 //! beside the running copy ([`install`]). The requests themselves are made by
 //! `ophanim-win` (WinHTTP); they're the only requests Ophanim makes to the internet, and the
-//! check can be turned off under Debug.
+//! check can be turned off in Settings.
 
 pub mod attest;
 pub mod install;
@@ -70,8 +70,6 @@ pub fn current() -> String {
 pub struct Release {
     /// "v0.2.0".
     pub tag: String,
-    /// The release page, for the Download link.
-    pub url: String,
     /// The zip for this build's processor, if the release has one with a published hash.
     pub zip: Option<Asset>,
 }
@@ -243,7 +241,6 @@ pub fn parse_releases(json: &str, prerelease: bool) -> Option<Release> {
         .map(|(_, l)| Release {
             zip: pick_zip(&l.tag_name, l.assets),
             tag: l.tag_name,
-            url: l.html_url,
         })
 }
 
@@ -407,7 +404,6 @@ mod tests {
     ) -> (Result<String, Refusal>, Vec<Fetch>) {
         let release = Release {
             tag: "v9.9.9".into(),
-            url: String::new(),
             zip: Some(Asset {
                 name: zip_name("v9.9.9"),
                 url: "https://github.com/Arty2/ophanim/releases/download/v9.9.9/z.zip".into(),
@@ -458,7 +454,6 @@ mod tests {
         // A failed request.
         let release = Release {
             tag: "v9.9.9".into(),
-            url: String::new(),
             zip: None,
         };
         assert!(matches!(

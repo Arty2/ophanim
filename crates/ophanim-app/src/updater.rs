@@ -166,8 +166,11 @@ impl Updates {
         if !self.is_release() {
             return Some(News::Say("update-not-a-release"));
         }
-        if matches!(self.state, State::Idle | State::Newer(_)) {
-            self.ask(ctx, true);
+        match &mut self.state {
+            State::Idle | State::Newer(_) => self.ask(ctx, true),
+            // The one at the start is under way: its answer is wanted now.
+            State::Checking(_, aloud) => *aloud = true,
+            _ => {}
         }
         None
     }
@@ -275,7 +278,11 @@ impl Updates {
         if let Some(at) = self.look_at {
             let left = at.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                self.ask(ctx, false);
+                self.look_at = None;
+                // Not in the middle of an update.
+                if matches!(self.state, State::Idle | State::Newer(_)) {
+                    self.ask(ctx, false);
+                }
             } else {
                 ctx.request_repaint_after(left);
             }

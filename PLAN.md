@@ -168,7 +168,7 @@ mouse ────────────────────────�
 | Laser pointer, while it's held | 2, or the Nunchuk's stick when the bar isn't seen | Z |
 | Play, or stop | 1; while playing, 1 and 2 are the players', − and + change them | F5 |
 | The Command Palette | Home twice | Ctrl with Shift and P |
-| Walk, run, jump, crouch while playing | The Nunchuk's stick, Z and C; or the remote held sideways: arrows, B, 2 | A and D, Shift, Space, Ctrl |
+| Walk, run, jump, crouch while playing | The Nunchuk's stick, Z, A and C; or the remote held sideways: arrows, A and down | A and D, Shift, Space, Ctrl |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 

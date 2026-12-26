@@ -634,6 +634,7 @@ impl Play {
         if figure.air >= 1.0 {
             // As full as it gets: only the bursting is left.
             figure.leaving = Some(SWELLS);
+            self.be_airy(figure, true);
             return;
         }
         if figure.air > 0.05 {
@@ -718,6 +719,9 @@ impl Play {
             .filter(|u| u.role.what != Use::SitFront)
             .map(|u| u.id)
             .collect();
+        // Only one of them pushes a wall.
+        let others = self.figures.iter().flatten();
+        let hauled: Vec<_> = others.filter_map(|f| f.hauls).map(|h| h.body).collect();
         let mut best: Option<(f64, Using)> = None;
         for (id, body, role, bounds) in &self.uses {
             let mover = self.movers.iter().find(|m| m.id == *id);
@@ -726,6 +730,7 @@ impl Play {
             let is_still = matches!(role.what, Use::Open | Use::Stroke | Use::Tree | Use::Push);
             if role.what == Use::Stand
                 || taken.contains(id)
+                || hauled.contains(body)
                 || is_still && is_loose
                 || self.is_held(*body)
             {
@@ -816,8 +821,14 @@ impl Play {
         if using.role.what == Use::Tree {
             figure.looks_left = to_metres(using.role.from).x < foot.x;
         }
+        if std::mem::take(&mut figure.is_crouched)
+            && let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation())
+        {
+            let up = figure.height * (1.0 - CROUCHED) / 2.0;
+            let shape = figure.shape(1.0);
+            self.take_shape(figure, shape, at + Vector::new(0.0, real(up)));
+        }
         figure.using = Some(using);
-        figure.is_crouched = false;
         figure.rising = 0.0;
         if using.is_driven() {
             // From now on it's all of it that moves about.
@@ -1720,6 +1731,49 @@ mod tests {
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, RIGHT);
         assert!((x(&play) - there).abs() < 20.0);
+    }
+
+    #[test]
+    fn only_one_player_pushes_a_wall() {
+        let (mut play, _) = beside("wall", 450.0);
+        play.join(STYLE);
+        run(&mut play, 0.5, NONE);
+        for _ in 0..6 {
+            play.step([ACT; 2], &Forces::default());
+        }
+        let hauls = |f: &Option<Figure>| f.as_ref().is_some_and(|f| f.hauls.is_some());
+        assert_eq!(play.figures.iter().filter(|f| hauls(f)).count(), 1);
+    }
+
+    #[test]
+    fn who_sat_down_crouching_stands_up_again() {
+        for word in ["chair", "bed"] {
+            let (mut play, _) = beside(word, 0.0);
+            let crouch = Controls {
+                crouch: true,
+                ..NONE
+            };
+            run(&mut play, 0.5, crouch);
+            run(
+                &mut play,
+                0.1,
+                Controls {
+                    act: true,
+                    ..crouch
+                },
+            );
+            assert!(play.figures[0].as_ref().unwrap().using.is_some(), "{word}");
+            run(&mut play, 4.0, NONE);
+            run(&mut play, 0.1, ACT);
+            run(&mut play, 4.0, NONE);
+            let f = play.figures[0].as_ref().unwrap();
+            assert!(f.using.is_none(), "{word}");
+            assert!(foot(&play).y.abs() < 40.0, "{word}: {:?}", foot(&play));
+            let body = play.world.bodies.get(f.body).unwrap();
+            let collider = play.world.colliders.get(body.colliders()[0]).unwrap();
+            let high = f64::from(collider.compute_aabb().half_extents().y) * 2.0;
+            assert!((high - f.height).abs() < 0.01, "{word}: {high}");
+        }
     }
 
     #[test]

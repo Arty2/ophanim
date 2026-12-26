@@ -483,7 +483,9 @@ pub fn act(app: &mut App, ctx: &Context) {
             Act::Play if app.playing.as_ref().is_some_and(Playing::has_figure) => continue,
             Act::Play => Command::Play,
         };
-        if !app.is_busy() {
+        // Behind the box of words nothing happens; the same button closes it.
+        let is_behind = app.words.is_some() && command != Command::Words;
+        if !app.is_busy() && !is_behind {
             app.run(ctx, command);
         }
     }
