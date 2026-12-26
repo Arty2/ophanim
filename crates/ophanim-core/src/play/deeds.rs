@@ -128,6 +128,9 @@ impl Play {
         if self.is_away(o.id) {
             return self.balloon(o);
         }
+        if let Some(to) = self.petted(o.id) {
+            return Some(o.shape.flat().map(to));
+        }
         let animal = self.animals.iter().find(|a| a.id == o.id)?;
         Some(animal.seen(&o.shape))
     }
@@ -191,7 +194,13 @@ impl Play {
         figure.looks.stroke();
     }
 
-    fn x_of(&self, figure: &Figure) -> Option<f64> {
+    /// Whether an animal is glad to be stroked, rather than wanting to be picked up.
+    pub(super) fn lets_stroke(&self, id: ObjectId) -> bool {
+        let animal = self.animals.iter().find(|a| a.id == id);
+        animal.is_some_and(Animal::lets_stroke)
+    }
+
+    pub(super) fn x_of(&self, figure: &Figure) -> Option<f64> {
         let body = self.world.bodies.get(figure.body)?;
         Some(f64::from(body.translation().x))
     }

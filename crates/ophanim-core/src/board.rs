@@ -915,6 +915,26 @@ impl Board {
         self.keep(before);
     }
 
+    /// Whether something made by chance is selected, as a tree.
+    pub fn can_reroll(&self) -> bool {
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().varies()))
+    }
+
+    /// Takes another shape for what's made by chance: same place, height and turn.
+    pub fn reroll_selection(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id).filter(|o| !o.traits.locked)
+                && let Some(model) = o.shape.model().filter(|m| m.kind().varies())
+            {
+                self.drawing.reshape(*id, Shape::Model(model.another()));
+            }
+        }
+        self.keep(before);
+    }
+
     /// The object whose size is offered for typing: the one selected, else the last drawn.
     pub fn sized(&self) -> Option<&Object> {
         let object = match self.selection.as_slice() {
@@ -3276,6 +3296,35 @@ mod tests {
         b.mark_saved(file);
         b.fit_texts(|_| 1.0 / 0.7);
         assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn a_plant_is_rerolled_where_it_stands() {
+        for plan in [false, true] {
+            let things = [
+                ("strelitzia", 0.0, 0.0),
+                ("tree", 4000.0, 0.0),
+                ("table", 9000.0, 0.0),
+            ];
+            let (mut b, ids) = room(plan, &things);
+            b.selection = vec![ids[2]];
+            assert!(!b.can_reroll());
+            b.selection = ids.clone();
+            assert!(b.can_reroll());
+            let was = b.drawing().clone();
+            b.reroll_selection();
+            for (i, id) in ids.iter().enumerate() {
+                let [old, new] = [&was, b.drawing()].map(|d| d.get(*id).unwrap());
+                let [a, z] = [old, new].map(|o| o.shape.model().unwrap());
+                assert_eq!(old.shape == new.shape, i == 2);
+                assert!((a.size()[2] - z.size()[2]).abs() < 1e-6);
+                assert_eq!(a.yaw(), z.yaw());
+                let by = old.shape.bounds().center() - new.shape.bounds().center();
+                assert!(plan || by.y.abs() < 1.0, "{by:?}");
+            }
+            b.undo();
+            assert_eq!(b.drawing().objects(), was.objects());
+        }
     }
 
     #[test]

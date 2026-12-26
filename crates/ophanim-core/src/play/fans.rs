@@ -1,7 +1,6 @@
 //! Fans that are turned on: they turn from side to side, and blow at what's before them.
 
 use super::*;
-use crate::model::Model;
 
 /// How long a fan takes to be at its full speed, and to stop, seconds.
 const STARTS: f64 = 1.6;
@@ -145,10 +144,9 @@ mod tests {
     fn a_fan_blows_a_ball_and_the_plants_to_both_sides() {
         let things = [("person", -500.0), ("fan", 0.0), ("ball", 900.0)];
         let (mut play, ids) = scene(&things, None);
-        run(&mut play, 1.0, NONE);
+        // It runs from the start.
         let ball = bounds(&play, ids[2]).center();
         let still = play.posed().get(ids[1]).unwrap().shape.lines();
-        run(&mut play, 0.1, ACT);
         let plant = |x: f64| Bounds::of(pt(x - 500.0, -2200.0), pt(x + 500.0, 0.0));
         let (mut left, mut right) = (0.0_f64, 0.0_f64);
         let mut far = 0.0_f64;
@@ -166,8 +164,8 @@ mod tests {
             play.kept().get(ids[1]).unwrap().shape,
             play.before.get(ids[1]).unwrap().shape
         );
-        // Off again, it comes to rest.
-        play.turn_on(ids[1]);
+        // Turned off, it comes to rest.
+        run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, NONE);
         assert!(play.wind_at(plant(1500.0)).abs() < 1e-9);
     }

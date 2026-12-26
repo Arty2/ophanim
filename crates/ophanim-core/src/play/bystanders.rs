@@ -20,6 +20,8 @@ const EVERY: f64 = 26.0;
 const FOR: f64 = 12.0;
 /// Who's shorter than this is a child, metres: the shortest of the others is 1.57.
 const CHILD: f64 = 1.4;
+/// Two whose heights differ by less than this part look straight at each other.
+const LOOKS_LEVEL: f64 = 0.15;
 /// How often someone seen from above looks about, seconds, and how far, degrees.
 const GLANCES: f64 = 8.0;
 const FAR: f64 = 24.0;
@@ -111,6 +113,7 @@ impl Play {
     pub(super) fn live(&mut self, gravity: f64, forces: &Forces) {
         for i in PLAYERS..self.figures.len() {
             if let Some(mut figure) = self.figures[i].take() {
+                self.idle(&mut figure, false);
                 self.go_on(&mut figure, gravity, forces);
                 self.take_note(&mut figure);
                 self.figures[i] = Some(figure);
@@ -141,11 +144,13 @@ impl Play {
             above.way = above.from + above.glance;
             return;
         }
-        if figure.spot.is_some() && !figure.other.has_gone {
+        let must_go = figure.spot.is_some() || self.is_carried_along(figure);
+        if must_go && !figure.other.has_gone {
             figure.other.has_gone = true;
             self.raise(figure, 1.0);
         }
-        if !figure.is_busy() {
+        let is_about = figure.idles.is_about() || figure.paints.is_some() || figure.pets.is_some();
+        if !figure.is_busy() && !is_about {
             figure.spot = None;
         }
         if figure.other.has_gone {
@@ -261,6 +266,11 @@ impl Play {
             let is_down = since.is_some() && f.using.is_none() && f.height() >= CHILD;
             let level = child.filter(|_| is_down).map(|child| child / f.height());
             f.looks.stoop(level);
+            // They look at each other's face.
+            let other = other.and_then(|i| tall[i]).filter(|_| since.is_some());
+            let is_other = |tall: &f64| (tall / f.height() - 1.0).abs() > LOOKS_LEVEL;
+            let is_shorter = other.filter(is_other).map(|tall| tall < f.height());
+            f.looks.look_at(is_shorter);
         }
         self.talks = talks;
     }

@@ -77,11 +77,15 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
-        // People's sizes are known; theirs shows only when asked for by selecting them.
-        let known = o.shape.person().is_some();
-        (app.board.sizes && !known)
-            || matches!(o.shape, Shape::Measure { .. })
-            || app.board.selection() == [o.id]
+        // What lives shows none; the dial has it.
+        let is_alive = match o.shape.model() {
+            Some(model) => model.kind().is_known_by_height(),
+            None => o.shape.person().is_some(),
+        };
+        !is_alive
+            && (app.board.sizes
+                || matches!(o.shape, Shape::Measure { .. })
+                || app.board.selection() == [o.id])
     };
     app.board
         .drawing()

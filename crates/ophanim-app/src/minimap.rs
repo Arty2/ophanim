@@ -1,5 +1,5 @@
-//! The round map at the top right: the room from above, what's in sight of it, and where the
-//! players are. What's in sight is lighter. A click goes there.
+//! The round map at the top right: from above, the part of the room that's in the window, and
+//! where the players are. A click goes there.
 
 use std::time::Duration;
 
@@ -56,19 +56,23 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     });
     if let Some(at) = clicked {
         let sight = canvas::sight(app, ctx);
-        let (is_plan, now) = (app.board.is_plan(), sight.center());
+        let now = sight.center();
         let map = look(app, ctx);
         let v = (at - center) / RADIUS;
-        let to = map.middle + pt(f64::from(v.x), f64::from(v.y)) * map.reach;
-        // On the wall only aside: the floor stays where it is.
-        let to = if is_plan { to } else { pt(to.x, now.y) };
+        let to = map.goes_to(pt(f64::from(v.x), f64::from(v.y)), now);
         let by = app.view.to_screen(now) - app.view.to_screen(to);
         app.view.pan(by);
         return true;
     }
-    // What began on the canvas, as moving the view, goes on across the map.
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
-    began.is_none_or(|p| is_on(&p)) && ctx.pointer_hover_pos().is_some_and(|p| is_on(&p))
+    takes(center, began, ctx.pointer_hover_pos())
+}
+
+/// Whether the pointer is the map's. What `began` on the canvas, as moving the view, goes on
+/// across it.
+fn takes(center: Pos2, began: Option<Pos2>, now: Option<Pos2>) -> bool {
+    let is_on = |p: Pos2| p.distance(center) <= RADIUS;
+    began.is_none_or(is_on) && now.is_some_and(is_on)
 }
 
 fn look(app: &mut App, ctx: &Context) -> Map {
@@ -99,15 +103,11 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         let v = (p - map.middle) * (1.0 / map.reach);
         center + Vec2::new(v.x as f32, v.y as f32) * RADIUS
     };
-    let sight = Rect::from_min_max(pos(map.sight.min), pos(map.sight.max));
-    let in_sight = painter.with_clip_rect(painter.clip_rect().intersect(sight));
     painter.circle_filled(center, RADIUS, theme::PANEL);
-    in_sight.circle_filled(center, RADIUS, theme::HOVER);
     let wall = map.wall.iter().map(<[Pt; 2]>::as_slice);
     for line in map.lines.iter().map(Vec::as_slice).chain(wall) {
         let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
-        painter.line(line.clone(), Stroke::new(WIDTH, theme::OFF));
-        in_sight.line(line, Stroke::new(WIDTH, theme::TEXT));
+        painter.line(line, Stroke::new(WIDTH, theme::TEXT));
     }
     players(app, painter, &map, pos);
     painter.circle_stroke(center, RADIUS, Stroke::new(WIDTH, theme::TEXT));
@@ -140,5 +140,25 @@ fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Po
         if at.dist(map.middle) < map.reach {
             painter.circle_filled(pos(at), DOT, color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::pos2;
+
+    #[test]
+    fn moving_the_view_goes_on_across_the_map() {
+        let center = pos2(500.0, 100.0);
+        let (on, off) = (pos2(510.0, 110.0), pos2(100.0, 400.0));
+        assert!(takes(center, None, Some(on)));
+        assert!(takes(center, Some(on), Some(on)));
+        assert!(!takes(center, Some(off), Some(on)));
+        assert!(!takes(center, None, Some(off)));
+        assert!(!takes(center, None, None));
+        // Round: its corners are the canvas's.
+        let corner = center + Vec2::splat(RADIUS * 0.9);
+        assert!(!takes(center, None, Some(corner)));
     }
 }

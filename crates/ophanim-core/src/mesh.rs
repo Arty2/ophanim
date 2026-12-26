@@ -53,6 +53,8 @@ struct Side {
     corners: Vec<usize>,
     /// It has no inside: it's seen from both sides.
     is_sheet: bool,
+    /// Where it turns away there's an outline, however short it is.
+    is_hoop: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,6 +71,10 @@ pub(crate) struct Mesh {
     sides: Vec<Side>,
     edges: HashMap<(usize, usize), Edge>,
     wires: Vec<Vec<Spot>>,
+    /// Glass: seen through, and drawn only where it's shaded.
+    panes: Vec<Vec<Spot>>,
+    /// The lines along its leaves, from the stem to the tip.
+    ribs: Vec<Vec<Spot>>,
     /// How far it'll be turned, degrees, so that what's round has its outline where it's
     /// seen.
     turn: f64,
@@ -122,7 +128,11 @@ impl Mesh {
             edge.sides.push(side);
             edge.is_sharp |= is_sharp(i);
         }
-        self.sides.push(Side { corners, is_sheet });
+        self.sides.push(Side {
+            corners,
+            is_sheet,
+            is_hoop: false,
+        });
     }
 
     /// A solid with no hollows, of sides given by their corners.
@@ -210,7 +220,11 @@ impl Mesh {
 
     /// A round bar.
     pub(crate) fn tube(&mut self, a: Spot, b: Spot, r: f64) {
-        const SIDES: usize = 8;
+        self.pipe(a, b, r, 8);
+    }
+
+    /// A round bar of so many sides.
+    pub(crate) fn pipe(&mut self, a: Spot, b: Spot, r: f64, sides: usize) {
         let along = unit(less(b, a));
         let other = if along[2].abs() > 0.9 {
             [1.0, 0.0, 0.0]
@@ -220,9 +234,9 @@ impl Mesh {
         let u = unit(cross(along, other));
         let v = cross(along, u);
         let ring = |at: Spot| -> Vec<Spot> {
-            (0..SIDES)
+            (0..sides)
                 .map(|i| {
-                    let (sin, cos) = (i as f64 / SIDES as f64 * std::f64::consts::TAU).sin_cos();
+                    let (sin, cos) = (i as f64 / sides as f64 * std::f64::consts::TAU).sin_cos();
                     std::array::from_fn(|k| at[k] + (u[k] * cos + v[k] * sin) * r)
                 })
                 .collect()
@@ -255,6 +269,17 @@ impl Mesh {
         let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
         let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
         self.rings(&ends, true);
+    }
+
+    /// An upright hoop, open at both ends, that looks towards who looks at the wall.
+    pub(crate) fn hoop(&mut self, [x, y, z]: Spot, r: f64, wide: f64) {
+        let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
+        let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
+        let first = self.sides.len();
+        self.rings(&ends, false);
+        for side in &mut self.sides[first..] {
+            side.is_hoop = true;
+        }
     }
 
     /// The skin around rings of as many corners each, closed at its ends or not.
@@ -356,9 +381,26 @@ impl Mesh {
         self.wires.push(spots.into_iter().collect());
     }
 
+    /// A flat piece of glass, which draws no line itself.
+    pub(crate) fn pane(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        self.panes.push(spots.into_iter().collect());
+    }
+
+    /// A line along a leaf.
+    pub(crate) fn rib(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        self.ribs.push(spots.into_iter().collect());
+        self.wires.extend(self.ribs.last().cloned());
+    }
+
+    pub(crate) fn ribs(&self) -> &[Vec<Spot>] {
+        &self.ribs
+    }
+
     /// Everything where `f` says.
     pub(crate) fn map(&mut self, f: impl Fn(Spot) -> Spot, is_mirrored: bool) {
-        for spot in self.spots.iter_mut().chain(self.wires.iter_mut().flatten()) {
+        let lines = self.wires.iter_mut().chain(&mut self.panes);
+        let lines = lines.chain(&mut self.ribs);
+        for spot in self.spots.iter_mut().chain(lines.flatten()) {
             *spot = f(*spot);
         }
         if is_mirrored {
@@ -417,7 +459,8 @@ impl Mesh {
                 _ => true,
             };
             if edge.sides.iter().any(|s| is_seen(*s)) && (edge.is_sharp || is_outline()) {
-                let is_fold = !edge.is_sharp && edge.sides.iter().all(|s| self.sides[*s].is_sheet);
+                let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
+                let is_fold = !edge.is_sharp && edge.sides.iter().all(is_curve);
                 let lines = if is_fold { &mut folds } else { &mut lines };
                 keep(self.spots[*a], self.spots[*b], &edge.sides, lines);
             }

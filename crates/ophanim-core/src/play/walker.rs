@@ -9,14 +9,16 @@ use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline};
 
 use super::bystanders::Other;
 use super::deeds::{Carried, Spot};
+use super::idling::Idles;
 use super::paintings::{Paints, stop_painting};
+use super::petting::{Pets, stop_petting};
 use super::toys::Kicked;
 use super::*;
 use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, CHILD, DRAWN};
 use crate::drawing::Style;
 use crate::mesh::View;
-use crate::model::{Kind, Model};
+use crate::model::Kind;
 use crate::outline::triangles;
 
 /// A head is above the ceiling, and not only at it, from here on, metres.
@@ -83,10 +85,15 @@ const LEAPS: f64 = 2.4;
 /// they jump, and the most. Metres a second.
 const BOUNCES: f64 = 1.4;
 const BOUNCED: (f64, f64, f64) = (0.62, 1.3, 5.2);
-/// How fast someone walks with a wall on castors, of the usual.
-const HAULS: f64 = 0.6;
+/// How fast someone walks with what rolls on castors, and with what doesn't, of the usual.
+const ROLLS: f64 = 0.7;
+const DRAGS: f64 = 0.4;
 /// How long they go to its side at most, seconds.
-const REACHES_WALL: f64 = 1.0;
+const REACHES_SIDE: f64 = 1.0;
+/// How long the button is held for that: a shorter press uses the thing, seconds.
+const HOLDS: f64 = 0.3;
+/// How far above or below a top's line someone's feet are who stands on it, metres.
+const STANDS: f32 = 0.05;
 /// What's kicked is at most this large, metres, and flies ahead and up, metres a second.
 const KICKED: f32 = 0.35;
 const KICK: (f64, f64) = (5.0, 2.4);
@@ -103,6 +110,8 @@ pub(super) struct Above {
     pub(super) way: f64,
     /// How much of that is only a glance aside, degrees.
     pub(super) glance: f64,
+    /// Where they have a hand, from their middle, in parts of their height, y up.
+    pub(super) reaches: Option<Pt>,
     /// Seconds since they began to turn from side to side, to show who they are.
     shown: f64,
 }
@@ -133,6 +142,7 @@ impl Above {
             from,
             way: from,
             glance: 0.0,
+            reaches: None,
             shown: 0.0,
         }
     }
@@ -182,10 +192,26 @@ impl Above {
         // With y up it's the other way round.
         let turn = -(self.turned() + shakes);
         let place = |p: &Pt| built(*p).turned(turn, Pt::default()) + MIDDLE;
-        self.lines
-            .iter()
-            .map(|l| l.iter().map(place).collect())
-            .collect()
+        let lines = self.lines.iter();
+        let mut lines: Vec<Vec<Pt>> = lines.map(|l| l.iter().map(place).collect()).collect();
+        if let Some(to) = self.reaches {
+            // From the shoulder, which is so far aside.
+            const FROM: f64 = 0.09;
+            const ARM: [f64; 2] = [0.042, 0.03];
+            let along = to * (1.0 / to.len().max(1e-6));
+            let from = along * 0.05 + pt(-along.y, along.x) * -FROM;
+            let mut arm = crate::outline::limb(from + MIDDLE, to + MIDDLE, ARM);
+            arm.extend(arm.first().copied());
+            lines.push(arm);
+        }
+        lines
+    }
+
+    /// Turns towards what's there from their middle, millimetres.
+    pub(super) fn looks_to(&mut self, to: Pt, dt: f64) {
+        let to = to.y.atan2(to.x).to_degrees();
+        let off = (to - self.way + 180.0).rem_euclid(360.0) - 180.0;
+        self.way += off * (1.0 - (-dt * TURNS).exp());
     }
 }
 
@@ -215,9 +241,15 @@ pub(super) struct Figure {
     is_pushing: bool,
     /// The canvas they're at.
     pub(super) paints: Option<Paints>,
+    /// The plant they pet.
+    pub(super) pets: Option<Pets>,
+    /// The button has been held so long beside something they could push, seconds.
+    holds: Option<f64>,
+    /// What they do by themselves.
+    pub(super) idles: Idles,
     /// What only those have who aren't players.
     pub(super) other: Other,
-    /// What they push about on its castors.
+    /// What they push about.
     hauls: Option<Hauled>,
     is_running: bool,
     /// How fast they're thrown up by what they landed on, metres a second.
@@ -252,7 +284,7 @@ pub(super) struct Figure {
     pub(super) is_airy: bool,
 }
 
-/// Something on castors that's pushed about.
+/// Something that's pushed about.
 #[derive(Debug, Clone, Copy)]
 struct Hauled {
     body: RigidBodyHandle,
@@ -261,6 +293,8 @@ struct Hauled {
     goes: f64,
     /// They have their hands on it.
     is_held: bool,
+    /// It's on castors.
+    rolls: bool,
 }
 
 /// What someone's on.
@@ -389,6 +423,11 @@ impl Figure {
         Some(using.id)
     }
 
+    /// Whether they leave, or are full of air.
+    pub(super) fn leaving_or_full(&self) -> bool {
+        self.leaving.is_some() || self.is_filling || self.air > 0.0
+    }
+
     /// Whether they stand there and stay, whatever they do.
     pub(super) fn is_there(&self) -> bool {
         self.leaving.is_none() && self.air == 0.0 && self.is_grounded && !self.is_moving
@@ -411,6 +450,7 @@ impl Figure {
             && self.carries.is_none()
             && self.kicks.is_none()
             && self.paints.is_none()
+            && self.pets.is_none()
             && self.leaving.is_none()
             && self.air == 0.0
             && self.is_grounded
@@ -558,6 +598,7 @@ impl Play {
         };
         figure.leaving.get_or_insert(0.0);
         stop_painting(&mut figure);
+        stop_petting(&mut figure);
         self.release(&mut figure, false, 0.0);
         self.stop_hauling(&mut figure);
         if let Some(using) = figure.using {
@@ -829,6 +870,9 @@ impl Play {
             gets_up: None,
             is_pushing: false,
             paints: None,
+            pets: None,
+            holds: None,
+            idles: Idles::default(),
             other: Other::default(),
             hauls: None,
             is_running: false,
@@ -909,7 +953,8 @@ impl Play {
             self.release(figure, false, 0.0);
             self.stop_hauling(figure);
             stop_painting(figure);
-            (figure.spot, figure.kicks) = (None, None);
+            stop_petting(figure);
+            (figure.spot, figure.kicks, figure.holds) = (None, None, None);
         }
         if figure.air >= 1.0 {
             // As full as it gets: only the bursting is left.
@@ -947,8 +992,19 @@ impl Play {
             } else {
                 controls = Controls::default();
             }
+        } else if let Some(pets) = &figure.pets {
+            let is_told = controls.across != 0.0
+                || controls.jump
+                || controls.crouch
+                || self.is_plan && controls.along != 0.0;
+            if is_told || acts && pets.is_at_it() {
+                stop_petting(figure);
+                controls.jump = false;
+            } else {
+                controls = Controls::default();
+            }
         } else if figure.hauls.is_some() {
-            if acts {
+            if !controls.act {
                 self.stop_hauling(figure);
             }
             (controls.jump, controls.crouch, controls.run) = (false, false, false);
@@ -970,10 +1026,37 @@ impl Play {
         } else if figure.is_busy() {
             // Until that's done.
             controls = Controls::default();
-        } else if acts && figure.is_grounded && !self.is_plan && self.get_on(figure) {
-            return;
+        } else if let Some(held) = figure.holds {
+            let held = held + 1.0 / STEPS;
+            figure.holds = Some(held);
+            if !controls.act {
+                figure.holds = None;
+                if figure.is_grounded && self.get_on(figure) {
+                    return;
+                }
+            } else if held > HOLDS {
+                figure.holds = None;
+                if let Some(id) = self.pushed_beside(figure) {
+                    self.haul(figure, id);
+                }
+            }
+        } else if acts && self.is_plan {
+            if let Some(plant) = self.plant_beside(figure) {
+                self.begin_petting(figure, plant);
+            }
+        } else if acts && figure.is_grounded {
+            // Whether it's a short press is only known once it's let go.
+            if self.pushed_beside(figure).is_some() {
+                figure.holds = Some(0.0);
+            } else if self.get_on(figure) {
+                return;
+            }
         }
-        if !figure.is_busy() && figure.paints.is_none() {
+        if !figure.is_busy()
+            && figure.paints.is_none()
+            && figure.pets.is_none()
+            && !figure.idles.is_about()
+        {
             figure.spot = None;
         }
         self.walk(figure, controls, gravity, forces);
@@ -1016,11 +1099,10 @@ impl Play {
         }
     }
 
-    /// Gets on the nearest thing that's of use, if one's near.
-    fn get_on(&mut self, figure: &mut Figure) -> bool {
-        let Some(foot) = self.foot(figure).map(to_metres) else {
-            return false;
-        };
+    /// The nearest thing that's of use, if one's near, and how far it is; only that one if
+    /// it's said which.
+    fn near(&self, figure: &Figure, only: Option<ObjectId>) -> Option<(f64, Using)> {
+        let foot = self.foot(figure).map(to_metres)?;
         let k = figure.height / TALL;
         let taken: Vec<_> = self
             .figures
@@ -1030,13 +1112,14 @@ impl Play {
             .filter(|u| !seats_two(&u.role, k))
             .map(|u| u.id)
             .collect();
-        // Only one of them pushes a wall.
+        // Only one of them pushes a thing.
         let others = self.figures.iter().flatten();
         let hauled: Vec<_> = others.filter_map(|f| f.hauls).map(|h| h.body).collect();
         let others = self.figures.iter().flatten();
         let painted: Vec<_> = others.filter_map(|f| f.paints).map(|p| p.easel()).collect();
         let mut best: Option<(f64, Using)> = None;
-        for (id, body, role, bounds) in &self.uses {
+        let uses = self.uses.iter().filter(|u| only.is_none_or(|id| u.0 == id));
+        for (id, body, role, bounds) in uses {
             let mover = self.movers.iter().find(|m| m.id == *id);
             // A door that swings, or a cat that falls, does that already.
             let is_loose = mover.is_some_and(|m| m.motion != Motion::Fixed);
@@ -1049,8 +1132,9 @@ impl Play {
                     | Use::Lift
                     | Use::Paint
                     | Use::Blow
+                    | Use::Pet
             );
-            if role.what == Use::Stand
+            if matches!(role.what, Use::Stand | Use::Push)
                 || taken.contains(id)
                 || hauled.contains(body)
                 || is_still && is_loose
@@ -1080,7 +1164,9 @@ impl Play {
             let y = f64::from(foot.y);
             let off = (left - x).max(x - right).max(0.0);
             let is_level = y > low - STEP * k * 2.0 && y < high + STEP * k;
-            if off > NEAR * k || !is_level {
+            // An animal stops a little farther off, and the hand goes down to it.
+            let near = if role.what == Use::Stroke { 1.3 } else { 1.0 } * NEAR;
+            if off > near * k || !is_level {
                 continue;
             }
             let [from, to] = [role.from, role.to].map(|p| self.now(*id, *body, *bounds, p));
@@ -1112,6 +1198,16 @@ impl Play {
                 best = Some((far, using));
             }
         }
+        best
+    }
+
+    /// Gets on the nearest thing that's of use, or does what there's to do with it, if one's
+    /// near.
+    fn get_on(&mut self, figure: &mut Figure) -> bool {
+        let Some(foot) = self.foot(figure).map(to_metres) else {
+            return false;
+        };
+        let best = self.near(figure, None);
         let deed = self.deed(figure, foot);
         if let Some((far, deed)) = deed
             && best.as_ref().is_none_or(|(least, _)| far <= *least)
@@ -1120,7 +1216,21 @@ impl Play {
             // They go on to where they do it.
             return false;
         }
-        let Some((_, using)) = best else {
+        best.is_some_and(|(_, using)| self.use_it(figure, using))
+    }
+
+    /// Uses this one, if it's near.
+    pub(super) fn use_that(&mut self, figure: &mut Figure, id: ObjectId) -> bool {
+        let Some((_, using)) = self.near(figure, Some(id)) else {
+            return false;
+        };
+        self.use_it(figure, using);
+        true
+    }
+
+    /// Whether they're on it now, and don't walk any more.
+    fn use_it(&mut self, figure: &mut Figure, using: Using) -> bool {
+        let Some(foot) = self.foot(figure).map(to_metres) else {
             return false;
         };
         match using.role.what {
@@ -1143,8 +1253,8 @@ impl Play {
                 self.begin_painting(figure, using.id, using.role);
                 return false;
             }
-            Use::Push => {
-                self.haul(figure, using);
+            Use::Pet => {
+                self.begin_petting(figure, using.id);
                 return false;
             }
             Use::Stroke => {
@@ -1186,29 +1296,81 @@ impl Play {
         true
     }
 
-    /// Takes hold of something on castors.
-    fn haul(&mut self, figure: &mut Figure, using: Using) {
-        let Some(x) = self
-            .world
-            .bodies
-            .get(figure.body)
-            .map(|b| b.translation().x)
-        else {
+    /// The nearest thing beside someone that can be pushed about.
+    fn pushed_beside(&self, figure: &Figure) -> Option<ObjectId> {
+        let foot = self.foot(figure).map(to_metres)?;
+        let k = figure.scale();
+        let hands: Vec<_> = self
+            .figures
+            .iter()
+            .flatten()
+            .filter_map(|f| f.hauls)
+            .map(|h| h.body)
+            .collect();
+        let near = self.movers.iter().filter(|m| m.motion == Motion::Fixed);
+        let near = near.filter_map(|m| {
+            let o = self.before.get(m.id)?;
+            o.shape.model()?.is_pushed()?;
+            let at = self.world.bodies.get(m.body)?.translation();
+            let up = f64::from(foot.y - (at.y - m.size.y / 2.0));
+            let off = f64::from((foot.x - at.x).abs() - m.size.x / 2.0).max(0.0);
+            let is_near = off < NEAR * k && up.abs() < STEP * k && !hands.contains(&m.body);
+            is_near.then_some((off + f64::from((foot.x - at.x).abs()) * 0.01, m.id))
+        });
+        let nearest = near.min_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.map(|(_, id)| id)
+    }
+
+    /// Takes hold of something to push or pull it.
+    fn haul(&mut self, figure: &mut Figure, id: ObjectId) {
+        let x = self.world.bodies.get(figure.body);
+        let Some(x) = x.map(|b| b.translation().x) else {
             return;
         };
-        if let Some(body) = self.world.bodies.get_mut(using.body) {
+        let model = self.before.get(id).and_then(|o| o.shape.model());
+        let rolls = model.and_then(Model::is_pushed).unwrap_or(false);
+        let Some(mover) = self.movers.iter().find(|m| m.id == id) else {
+            return;
+        };
+        if let Some(body) = self.world.bodies.get_mut(mover.body) {
             body.set_body_type(RigidBodyType::KinematicPositionBased, true);
             // At the nearer of its sides, as far off as the arms reach.
             let middle = f64::from(body.translation().x);
-            let half = using.bounds.width() / 2000.0 + 0.36 * figure.height;
+            let half = f64::from(mover.size.x) / 2.0 + 0.36 * figure.height;
             let is_right = f64::from(x) > middle;
             figure.hauls = Some(Hauled {
-                body: using.body,
+                body: mover.body,
                 x: middle + if is_right { half } else { -half },
                 goes: 0.0,
                 is_held: false,
+                rolls,
             });
         }
+    }
+
+    /// How far what someone stands on goes in this step, metres.
+    fn carried_along(&self, figure: &Figure) -> f32 {
+        let Some(foot) = self.foot(figure).map(to_metres) else {
+            return 0.0;
+        };
+        let on = self.tops.iter().find_map(|top| {
+            let body = self.world.bodies.get(top.body)?;
+            let at = body.position().inverse_transform_point(foot);
+            let [first, last] = [top.line.first()?.x, top.line.last()?.x];
+            // Also with only the side of a foot on an edge.
+            let wide = real(0.12 * figure.height);
+            let under = [-wide, 0.0, wide].map(|by| at.x + by);
+            let is_on = under.into_iter().any(|x| {
+                (first..=last).contains(&x) && (at.y - height_at(&top.line, x)).abs() < STANDS
+            });
+            (is_on && body.is_kinematic()).then(|| body.linvel().x)
+        });
+        on.unwrap_or(0.0) * real(1.0 / STEPS)
+    }
+
+    /// Whether what someone stands on is pushed about now.
+    pub(super) fn is_carried_along(&self, figure: &Figure) -> bool {
+        self.carried_along(figure).abs() > 1e-5
     }
 
     fn stop_hauling(&mut self, figure: &mut Figure) {
@@ -1371,7 +1533,7 @@ impl Play {
         pipeline.intersect_shape(there, &*shape).next().is_some()
     }
 
-    fn get_off(&mut self, figure: &mut Figure, using: Using) {
+    pub(super) fn get_off(&mut self, figure: &mut Figure, using: Using) {
         if using.role.what == Use::Tree {
             self.climb_off(figure, using);
             return;
@@ -1836,8 +1998,8 @@ impl Play {
         if figure.is_crouched {
             speed *= 0.5;
         }
-        if figure.hauls.is_some_and(|h| h.is_held) {
-            speed *= HAULS;
+        if let Some(hauled) = figure.hauls.filter(|h| h.is_held) {
+            speed *= if hauled.rolls { ROLLS } else { DRAGS };
         }
         figure.is_running = controls.run && !figure.is_crouched;
         let mut across = controls.across.clamp(-1.0, 1.0) * speed;
@@ -1848,7 +2010,7 @@ impl Play {
         if let Some(hauled) = figure.hauls.as_mut().filter(|h| !h.is_held) {
             hauled.goes += dt;
             let off = hauled.x - f64::from(at.x);
-            hauled.is_held = off.abs() < 0.03 || hauled.goes > REACHES_WALL;
+            hauled.is_held = off.abs() < 0.03 || hauled.goes > REACHES_SIDE;
             across = (off / 0.12).clamp(-1.0, 1.0) * speed;
         }
         let mut wanted = Vector::new(real(across * dt), 0.0);
@@ -1874,6 +2036,12 @@ impl Play {
             }
             wanted.y = real(figure.rising * dt);
         }
+        let along = if self.is_plan || figure.rising > 0.0 {
+            0.0
+        } else {
+            self.carried_along(figure)
+        };
+        wanted.x += along;
         let shape = figure.shape(1.0);
         let fell = -figure.rising;
         let moved = self.slide(figure, &shape, wanted, WEIGHT, None);
@@ -1898,7 +2066,7 @@ impl Play {
         let gone = if self.is_plan {
             f64::from(moved.length())
         } else {
-            f64::from(moved.x).abs()
+            f64::from(moved.x - along).abs()
         };
         figure.is_moving = gone > speed * dt * 0.05;
         self.carry(figure, moved);
@@ -2159,6 +2327,7 @@ mod tests {
         act: false,
     };
     const ACT: Controls = Controls { act: true, ..NONE };
+    const PULL: Controls = Controls { act: true, ..RIGHT };
     const RIGHT: Controls = Controls {
         across: 1.0,
         ..NONE
@@ -2255,13 +2424,105 @@ mod tests {
         let (mut play, wall) = beside("wall", 600.0);
         let x = |play: &Play| play.kept().get(wall).unwrap().shape.bounds().center().x;
         let was = x(&play);
+        // A short press isn't enough.
         run(&mut play, 0.1, ACT);
-        run(&mut play, 3.0, RIGHT);
+        run(&mut play, 0.5, NONE);
+        assert!((x(&play) - was).abs() < 1.0);
+        run(&mut play, 1.0, ACT);
+        run(&mut play, 3.0, PULL);
         let there = x(&play);
         assert!(there > was + 700.0, "{was} {there}");
-        run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, RIGHT);
         assert!((x(&play) - there).abs() < 20.0);
+    }
+
+    #[test]
+    fn furniture_is_dragged_while_the_button_is_held_and_a_car_stays() {
+        let mut far = Vec::new();
+        for word in ["steps", "chair", "sofa", "bed", "fan", "car"] {
+            let (mut play, id) = beside(word, 600.0);
+            let x = |play: &Play| play.kept().get(id).unwrap().shape.bounds().center().x;
+            let was = x(&play);
+            run(&mut play, 0.6, ACT);
+            run(&mut play, 2.0, PULL);
+            let hauls = play.figures[0].as_ref().unwrap().hauls.is_some();
+            assert_eq!(hauls, word != "car", "{word}");
+            if !hauls {
+                // It's driven instead.
+                continue;
+            }
+            run(&mut play, 0.1, NONE);
+            let f = play.figures[0].as_ref().unwrap();
+            assert!(f.hauls.is_none() && f.using.is_none(), "{word}");
+            far.push(x(&play) - was);
+        }
+        let rolls = far[0];
+        assert!(rolls > 900.0, "{far:?}");
+        let is_slower = |d: &f64| (300.0..rolls * 0.8).contains(d);
+        assert!(far[1..].iter().all(is_slower), "{far:?}");
+    }
+
+    #[test]
+    fn the_steps_are_walked_up_and_carry_who_stands_on_them() {
+        let (play, id) = beside("steps", 1500.0);
+        let foot_of = |play: &Play, i: usize| play.foot(play.figures[i].as_ref().unwrap()).unwrap();
+        let stairs = play.before.get(id).unwrap().shape.model().unwrap().clone();
+        let mut d = Drawing::default();
+        let turned = stairs;
+        let (from, to) = {
+            let line = turned.stairs().unwrap();
+            (line[0], *line.last().unwrap())
+        };
+        let shape = Shape::Model(turned);
+        let traits = Traits::default().of(&shape);
+        let steps = d.add_with(STYLE, shape, traits);
+        let way = (to.x - from.x).signum();
+        let thing = THINGS.iter().find(|t| t.words.contains(&"person")).unwrap();
+        let (shape, traits) = thing.placed(pt(from.x - way * 500.0, 0.0), None).remove(0);
+        let person = d.add_with(STYLE, shape, traits);
+        let mut play = Play::new(&d, false, Some(person));
+        let up = Controls {
+            across: way,
+            ..NONE
+        };
+        let mut highest = 0.0_f64;
+        for _ in 0..200 {
+            play.step([up, NONE], &Forces::default());
+            highest = highest.min(foot_of(&play, 0).y);
+            if foot_of(&play, 0).y < to.y + 30.0 {
+                break;
+            }
+        }
+        assert!((highest - to.y).abs() < 40.0, "{highest} {to:?}");
+        run(&mut play, 0.5, NONE);
+        let stood = foot_of(&play, 0);
+        assert!((stood.y - to.y).abs() < 40.0, "{stood:?}");
+        // Someone else pushes them.
+        play.join(STYLE);
+        let body = play.figures[1].as_ref().unwrap().body;
+        let at = to_metres(pt(from.x - way * 350.0, 0.0)) + Vector::new(0.0, 0.95);
+        play.world
+            .bodies
+            .get_mut(body)
+            .unwrap()
+            .set_translation(at, true);
+        run(&mut play, 0.5, NONE);
+        let x = |play: &Play| play.kept().get(steps).unwrap().shape.bounds().center().x;
+        let was = x(&play);
+        for t in 0..150 {
+            let pushes = Controls {
+                across: if t > 70 { way } else { 0.0 },
+                ..ACT
+            };
+            play.step([NONE, pushes], &Forces::default());
+        }
+        let gone = x(&play) - was;
+        assert!(gone * way > 400.0, "{gone}");
+        let along = foot_of(&play, 0) - stood;
+        assert!(
+            (along.x - gone).abs() < 40.0 && along.y.abs() < 20.0,
+            "{along:?} {gone}"
+        );
     }
 
     #[test]
@@ -2269,7 +2530,7 @@ mod tests {
         let (mut play, _) = beside("wall", 450.0);
         play.join(STYLE);
         run(&mut play, 0.5, NONE);
-        for _ in 0..6 {
+        for _ in 0..60 {
             play.step([ACT; 2], &Forces::default());
         }
         let hauls = |f: &Option<Figure>| f.as_ref().is_some_and(|f| f.hauls.is_some());
@@ -2293,6 +2554,7 @@ mod tests {
                     ..crouch
                 },
             );
+            play.step([crouch, NONE], &Forces::default());
             assert!(play.figures[0].as_ref().unwrap().using.is_some(), "{word}");
             run(&mut play, 4.0, NONE);
             run(&mut play, 0.1, ACT);
@@ -2376,13 +2638,10 @@ mod tests {
     fn furniture_is_used_and_left_again() {
         for word in ["chair", "stool", "sofa", "bed"] {
             let (mut play, _) = beside(word, 400.0);
-            run(&mut play, 1.0, ACT);
+            run(&mut play, 0.2, ACT);
+            run(&mut play, 1.0, NONE);
             let using = |play: &Play| play.figures[0].as_ref().unwrap().using.is_some();
             assert!(using(&play), "{word}");
-            // Held on, it's the same press.
-            run(&mut play, 1.0, ACT);
-            assert!(using(&play), "{word}");
-            run(&mut play, 0.2, NONE);
             run(&mut play, 0.2, ACT);
             assert!(!using(&play), "{word}");
             run(&mut play, 1.0, NONE);

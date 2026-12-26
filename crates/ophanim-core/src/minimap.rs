@@ -8,13 +8,11 @@ use crate::geom::{Bounds, Pt, pt};
 use crate::model::{Kind, Model};
 use crate::outline::is_in;
 
-/// How much farther the map goes than what's in sight, and how far it goes at least,
-/// millimetres: zoomed in, it still shows what's around.
-const FARTHER: f64 = 1.4;
-const LEAST: f64 = 2500.0;
 /// Where the wall is when that's what is looked at: so far up from the middle, of the way to
 /// the edge.
 const WALL: f64 = 0.6;
+/// How far the map goes at least, millimetres, so that there's always one.
+const LEAST: f64 = 1.0;
 /// The shortest stroke that's worth drawing, of the way from the middle to the edge.
 const FINEST: f64 = 0.01;
 /// The most parts one stroke of a thing is looked at in, however large it is.
@@ -46,8 +44,6 @@ pub struct Map {
     pub reach: f64,
     /// The lines of all that's there, cut off where the map ends.
     pub lines: Vec<Vec<Pt>>,
-    /// The part that's in sight: from the wall on, when that's what is looked at.
-    pub sight: Bounds,
     /// The wall, when that's what is looked at.
     pub wall: Option<[Pt; 2]>,
 }
@@ -56,22 +52,21 @@ impl Minimap {
     /// Of what's drawn `now`. `sight` is the part of the drawing in the window.
     pub fn look(&mut self, now: &Drawing, played: &Played, is_plan: bool, sight: Bounds) -> Map {
         let at = sight.center();
-        let seen = if is_plan {
-            sight.width().hypot(sight.height())
+        let reach = if is_plan {
+            // All of the window's part is on it, also its corners.
+            sight.width().hypot(sight.height()) / 2.0
         } else {
-            sight.width()
+            // The wall on the map is as long as what's in sight of it.
+            sight.width() / 2.0 / (1.0 - WALL * WALL).sqrt()
         };
-        let reach = (seen / 2.0 * FARTHER).max(LEAST);
+        let reach = reach.max(LEAST);
         let mut map = Map {
             middle: pt(at.x, if is_plan { at.y } else { reach * WALL }),
             reach,
             lines: Vec::new(),
-            sight,
             wall: None,
         };
         if !is_plan {
-            let far = map.middle.y + reach;
-            map.sight = Bounds::of(pt(sight.min.x, 0.0), pt(sight.max.x, far));
             map.wall = map.cut([pt(at.x - reach, 0.0), pt(at.x + reach, 0.0)]);
         }
         let mut known = HashMap::new();
@@ -117,8 +112,8 @@ impl Minimap {
     }
 }
 
-/// A thing's outline without the lines inside it, which are too fine for a map: of those
-/// that are seen, what has the floor on one side.
+/// A thing's outline: of the lines that are seen, what has the floor on one side. Most of those
+/// inside it are too fine for a map; the few that say what it is are drawn with it.
 fn around(model: &Model) -> Vec<Vec<Pt>> {
     /// How finely a line is looked along, and how far to its sides, millimetres.
     const PART: f64 = 60.0;
@@ -167,6 +162,10 @@ fn around(model: &Model) -> Vec<Vec<Pt>> {
             }
         }
     }
+    kept.extend(model.marks().into_iter().map(|line| {
+        let foot = model.foot();
+        line.into_iter().map(|p| foot + p).collect()
+    }));
     kept
 }
 
@@ -197,6 +196,18 @@ fn standing(o: &Object, was: &Object, sitters: &[ObjectId]) -> Option<Model> {
 }
 
 impl Map {
+    /// What a click on the map brings to the middle of the window, where `now` is: `at` is
+    /// from the map's middle, of the way to its edge. On the wall it only goes aside: the
+    /// floor stays where it is.
+    pub fn goes_to(&self, at: Pt, now: Pt) -> Pt {
+        let to = self.middle + at * self.reach;
+        if self.wall.is_some() {
+            pt(to.x, now.y)
+        } else {
+            to
+        }
+    }
+
     fn draw(&mut self, line: &[Pt], from: Pt) {
         let least = self.reach * FINEST;
         let mut points = line.iter().map(|p| *p + from);
@@ -246,7 +257,7 @@ mod tests {
     use crate::start;
 
     fn sight() -> Bounds {
-        Bounds::of(pt(0.0, -2400.0), pt(3840.0, 0.0))
+        Bounds::of(pt(0.0, -2400.0), pt(5600.0, 0.0))
     }
 
     fn bounds(map: &Map) -> Bounds {
@@ -260,10 +271,9 @@ mod tests {
         let map = minimap.look(&drawing, &Played::default(), false, sight());
         // From the wall on, and all of what's in sight.
         assert!(bounds(&map).min.y > -100.0 && bounds(&map).max.y > 1500.0);
-        assert_eq!((map.sight.min, map.sight.max.x), (pt(0.0, 0.0), 3840.0));
-        // The wall goes on to the map's edges.
+        // The wall is as long as what's in sight of it.
         let [left, right] = map.wall.unwrap();
-        assert!(left.x < -100.0 && right.x > 3940.0 && left.y == 0.0);
+        assert!(left.dist(pt(0.0, 0.0)) < 1.0 && right.dist(pt(5600.0, 0.0)) < 1.0);
         assert_eq!(minimap.known.len(), drawing.objects().len());
         // The same again, from what's kept.
         assert_eq!(
@@ -278,11 +288,35 @@ mod tests {
         let mut minimap = Minimap::default();
         let wall = minimap.look(&drawing, &Played::default(), false, sight());
         drawing.aim(View::Above);
-        let above = Bounds::of(pt(0.0, -500.0), pt(3840.0, 2500.0));
+        let above = Bounds::of(pt(0.0, -500.0), pt(5600.0, 2500.0));
         let floor = minimap.look(&drawing, &Played::default(), true, above);
         let (a, b) = (bounds(&wall), bounds(&floor));
         assert!(a.min.dist(b.min) < 1.0 && a.max.dist(b.max) < 1.0);
-        assert_eq!((floor.sight, floor.wall), (above, None));
+        assert_eq!(floor.wall, None);
+        // It goes to the window's corners and no farther, however near one looks.
+        assert!((floor.middle.dist(above.min) - floor.reach).abs() < 1e-6);
+        let close = Bounds::of(pt(1000.0, 200.0), pt(1300.0, 600.0));
+        let map = minimap.look(&drawing, &Played::default(), true, close);
+        assert_eq!((map.middle, map.reach), (close.center(), 250.0));
+    }
+
+    #[test]
+    fn a_click_goes_there() {
+        let drawing = start::scene().versions.remove(0);
+        let look = |is_plan| {
+            let mut minimap = Minimap::default();
+            minimap.look(&drawing, &Played::default(), is_plan, sight())
+        };
+        let now = sight().center();
+        for is_plan in [true, false] {
+            let map = look(is_plan);
+            // A thing's place on the map, clicked.
+            let ball = pt(4000.0, 900.0);
+            let at = (ball - map.middle) * (1.0 / map.reach);
+            let to = map.goes_to(at, now);
+            let wanted = if is_plan { ball } else { pt(4000.0, now.y) };
+            assert!(to.dist(wanted) < 1e-6, "{to:?}");
+        }
     }
 
     #[test]
@@ -304,11 +338,40 @@ mod tests {
             drawing.add(style, shape);
         }
         for is_plan in [true, false] {
-            let near = Bounds::of(pt(900.0, 0.0), pt(900.0, 0.0));
+            let near = Bounds::of(pt(0.0, -900.0), pt(1800.0, 0.0));
             let map = Minimap::default().look(&drawing, &Played::default(), is_plan, near);
-            assert!(!map.lines.is_empty() && map.reach == LEAST);
+            assert!(!map.lines.is_empty());
             for p in map.lines.iter().flatten() {
                 assert!(p.dist(map.middle) < map.reach + 1.0, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_thing_has_its_marks_inside_its_outline() {
+        for kind in Kind::ALL {
+            for yaw in [0.0, 20.0, 200.0] {
+                let model = Model::new(kind, View::Front, Pt::default(), 0).spun(yaw);
+                let model = model.at_rest();
+                let around = Shape::Model(model.clone()).bounds();
+                let marks = model.marks();
+                for p in marks.iter().flatten() {
+                    assert!(
+                        around.meets(&Bounds::of(*p, *p), 1.0),
+                        "{kind:?} {yaw}: {p:?}"
+                    );
+                }
+                let is_marked = matches!(
+                    kind,
+                    Kind::Car
+                        | Kind::Person
+                        | Kind::Sitting
+                        | Kind::Child
+                        | Kind::Chair
+                        | Kind::Sofa
+                        | Kind::Bed
+                );
+                assert!(!is_marked || !marks.is_empty(), "{kind:?}");
             }
         }
     }

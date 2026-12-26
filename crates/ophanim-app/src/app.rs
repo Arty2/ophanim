@@ -73,6 +73,8 @@ pub enum Command {
     },
     /// Sends the lift of what's selected up or down.
     Lift,
+    /// Another shape for a plant or a tree.
+    Reroll,
     Delete,
     Duplicate,
     SelectAll,
@@ -596,6 +598,7 @@ impl App {
                 }
             }
             Command::Lift => self.board.lift_selection(),
+            Command::Reroll => self.board.reroll_selection(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);

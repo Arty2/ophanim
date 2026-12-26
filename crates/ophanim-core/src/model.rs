@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::drawing::{REACH, Role, Use};
 use crate::furniture::{self, Cutout};
 use crate::geom::{Bounds, Pt, pt};
+use crate::grown::Grown;
 use crate::mesh::{Mesh, Spot, View};
 use crate::symbol::Symbol;
 
@@ -24,6 +25,8 @@ pub enum Kind {
     Dog,
     Tree,
     Chair,
+    /// Of steel rod and two shells.
+    StackingChair,
     Stool,
     Table,
     Sofa,
@@ -37,6 +40,8 @@ pub enum Kind {
     Strelitzia,
     Monstera,
     Riser,
+    /// Three on castors, with rails.
+    Steps,
     Monitor,
     Easel,
     Lounge,
@@ -48,7 +53,7 @@ pub enum Kind {
 
 impl Kind {
     /// All of them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::Person,
         Self::Sitting,
         Self::Child,
@@ -56,6 +61,7 @@ impl Kind {
         Self::Dog,
         Self::Tree,
         Self::Chair,
+        Self::StackingChair,
         Self::Stool,
         Self::Table,
         Self::Sofa,
@@ -68,6 +74,7 @@ impl Kind {
         Self::Strelitzia,
         Self::Monstera,
         Self::Riser,
+        Self::Steps,
         Self::Monitor,
         Self::Easel,
         Self::Lounge,
@@ -89,6 +96,11 @@ impl Kind {
                 self,
                 Self::Cat | Self::Dog | Self::Tree | Self::Strelitzia | Self::Monstera
             )
+    }
+
+    /// Whether it's made by chance, so that no two are the same.
+    pub fn varies(self) -> bool {
+        matches!(self, Self::Tree | Self::Strelitzia | Self::Monstera)
     }
 
     /// Whether it's round, and rolls.
@@ -220,7 +232,7 @@ struct Natural {
 }
 
 fn natural(kind: Kind, number: u64) -> Natural {
-    if let Some(Cutout { front, above }) = furniture::cutout(kind, number) {
+    if let Some(Cutout { front, above, .. }) = furniture::cutout(kind, number) {
         let size = |lines: &[Vec<Pt>]| {
             let around = Bounds::around(lines.iter().flatten().copied());
             around.map_or(pt(1.0, 1.0), |b| pt(b.width(), b.height()))
@@ -305,6 +317,20 @@ impl Model {
         self.blades = blades;
         self.look = OnceLock::new();
         self
+    }
+
+    /// Another of its kind in its place, turned as it is and just as high.
+    pub fn another(&self) -> Self {
+        let number = self.number.wrapping_add(1);
+        let (was, is) = (natural(self.kind, self.number), natural(self.kind, number));
+        let scale = |i: usize| self.size[i] / was.size[i];
+        // Stretched as this one was, not to its width: a thin tree stays thin.
+        let k = self.size[2] / (is.size[2] * scale(2));
+        let mut new = self.clone();
+        new.number = number;
+        new.size = std::array::from_fn(|i| is.size[i] * scale(i) * k);
+        new.look = OnceLock::new();
+        new
     }
 
     /// How high the pot is that it grows in, millimetres, if it's a potted plant.
@@ -636,6 +662,55 @@ impl Model {
         }
     }
 
+    /// It as solids, placed and turned as it is from its foot, in centimetres, as what's near
+    /// and what's the same is told in those; `None` if it's a cutout.
+    pub(crate) fn mesh(&self) -> Option<Mesh> {
+        if furniture::is_cutout(self.kind) {
+            return None;
+        }
+        let natural = natural(self.kind, self.number);
+        let turn = if self.mirrored { -self.yaw } else { self.yaw };
+        let mut mesh = Mesh::new(turn);
+        let state = match self.kind {
+            Kind::Fan => self.blades,
+            _ => self.lift,
+        };
+        furniture::build(&mut mesh, self.kind, state, self.number);
+        let place = self.place(&natural);
+        mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);
+        Some(mesh)
+    }
+
+    /// The lines along a plant's leaves as they're seen, from the stem to the tip.
+    pub fn leaves(&self) -> Vec<Vec<Pt>> {
+        let Some(mesh) = self.pot().and_then(|_| self.mesh()) else {
+            return Vec::new();
+        };
+        let see = |spot: &Spot| self.view.see(*spot).0 * CM;
+        let ribs = mesh.ribs().iter();
+        let ribs: Vec<Vec<Pt>> = ribs.map(|rib| rib.iter().map(see).collect()).collect();
+        self.moved(&ribs)
+    }
+
+    /// Whether it's furniture one can push about, and whether it rolls on castors.
+    pub fn is_pushed(&self) -> Option<bool> {
+        match self.kind {
+            Kind::Wall | Kind::Steps | Kind::Monitor | Kind::Easel => Some(true),
+            Kind::Chair
+            | Kind::StackingChair
+            | Kind::Stool
+            | Kind::Table
+            | Kind::Sofa
+            | Kind::Bed
+            | Kind::Shelf
+            | Kind::Lounge
+            | Kind::Riser
+            | Kind::Fan
+            | Kind::Sitting => Some(false),
+            _ => None,
+        }
+    }
+
     fn seen(&self) -> Look {
         let (mut lines, pieces) = if self.kind == Kind::Door && self.view == View::Above {
             let natural = natural(self.kind, self.number);
@@ -657,17 +732,7 @@ impl Model {
         } else if let Some(cutout) = furniture::cutout(self.kind, self.number) {
             self.seen_cutout(cutout)
         } else {
-            let natural = natural(self.kind, self.number);
-            let turn = if self.mirrored { -self.yaw } else { self.yaw };
-            let mut mesh = Mesh::new(turn);
-            let state = match self.kind {
-                Kind::Fan => self.blades,
-                _ => self.lift,
-            };
-            furniture::build(&mut mesh, self.kind, state, self.number);
-            // Kept in centimetres, as what's near and what's the same is told in those.
-            let place = self.place(&natural);
-            mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);
+            let mesh = self.mesh().unwrap_or_default();
             let (mut lines, mut pieces) = mesh.seen(self.view);
             for p in lines.iter_mut().chain(&mut pieces).flatten() {
                 *p = *p * CM;
@@ -716,6 +781,36 @@ impl Model {
             grown.pieces.iter_mut().for_each(|p| p.reverse());
         }
         (grown.lines, grown.pieces)
+    }
+
+    /// The lines that tell on a small map what it is, from its foot, as it's seen from above.
+    pub(crate) fn marks(&self) -> Vec<Vec<Pt>> {
+        let natural = natural(self.kind, self.number);
+        if let Some(cutout) = furniture::cutout(self.kind, self.number) {
+            let above = Grown {
+                lines: cutout.marks,
+                pieces: Vec::new(),
+            };
+            let model = Self {
+                view: View::Above,
+                ..self.clone()
+            };
+            let cutout = Cutout {
+                front: above.clone(),
+                above,
+                marks: Vec::new(),
+            };
+            return model.seen_cutout(cutout).0;
+        }
+        let place = self.place(&natural);
+        let line = |line: Vec<(f64, f64)>| {
+            let on = line
+                .into_iter()
+                .map(|(x, y)| place([x, y, natural.foot[2]]));
+            on.map(|[x, y, _]| pt(x, y)).collect()
+        };
+        let marks = furniture::marks(self.kind);
+        marks.into_iter().map(line).collect()
     }
 
     /// Where what it shows is seen, if it's a monitor that's turned this way.
@@ -796,9 +891,8 @@ impl Model {
             }
             Kind::Easel => whole(Use::Behind),
             Kind::Monitor => whole(Use::Lift),
-            Kind::Sitting | Kind::Child | Kind::Shelf | Kind::Strelitzia | Kind::Monstera => {
-                whole(Use::Behind)
-            }
+            Kind::Strelitzia | Kind::Monstera => whole(Use::Pet),
+            Kind::Sitting | Kind::Child | Kind::Shelf => whole(Use::Behind),
             Kind::Cat | Kind::Dog => whole(Use::Stroke),
             Kind::Door => {
                 let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
@@ -814,6 +908,21 @@ impl Model {
                     from: tilted(top - pt(half, 0.0)),
                     to: tilted(top + pt(half, 0.0)),
                 })
+            }
+            Kind::Steps => {
+                let ([from, to], high) = furniture::STEPS[2];
+                let half = (to - from) / 2.0;
+                let middle = f64::midpoint(from, to);
+                let d = 24.0;
+                if is_from_side {
+                    role(
+                        Use::Stand,
+                        [middle - half, 0.0, high],
+                        [middle + half, 0.0, high],
+                    )
+                } else {
+                    role(Use::Stand, [middle, -d, high], [middle, d, high])
+                }
             }
             // On the mattress, which is as high as the boards.
             Kind::Bed => along(Use::Lie, [30.0, 0.0, 30.0], [198.0, 0.0, 30.0]),
@@ -832,6 +941,7 @@ impl Model {
             }
             // From its back to its front, and as wide as one can sit.
             Kind::Chair => self.seat(&see, [5.0, 0.0, 44.3], [52.0, 0.0, 47.0], 20.0),
+            Kind::StackingChair => self.seat(&see, [11.0, 0.0, 44.0], [51.0, 0.0, 44.5], 20.0),
             Kind::Lounge => self.seat(&see, [0.0, -13.0, 38.5], [0.0, 31.0, 40.5], 20.0),
             Kind::Sofa => {
                 let z = 49.0;
@@ -839,6 +949,32 @@ impl Model {
             }
             Kind::Person | Kind::Ball | Kind::Balloon | Kind::Rocket => None,
         }
+    }
+
+    /// The line one walks up on, from the floor to the top of the last step, if it's stairs that
+    /// are seen from the side.
+    pub fn stairs(&self) -> Option<Vec<Pt>> {
+        /// Lines go to one side only, so a step's front leans that much, centimetres.
+        const LEANS: f64 = 0.2;
+        let is_from_side = self.yaw.to_radians().cos().abs() >= FROM_SIDE;
+        if self.kind != Kind::Steps || self.view == View::Above || !is_from_side {
+            return None;
+        }
+        let place = self.place(&natural(self.kind, self.number));
+        let middle = self.frame().center();
+        let see = |x: f64, z: f64| {
+            (self.foot() + self.view.see(place([x, 0.0, z])).0).turned(self.tilt(), middle)
+        };
+        let mut line = Vec::new();
+        let mut was = 0.0;
+        for (i, ([from, _], high)) in furniture::STEPS.iter().enumerate() {
+            line.extend([see(from - LEANS, was), see(*from, *high)]);
+            was = *high;
+            if i + 1 == furniture::STEPS.len() {
+                line.push(see(furniture::STEPS[i].0[1], was));
+            }
+        }
+        Some(line)
     }
 
     /// How it can be sat on: from the side, or else from the front or behind along its width.

@@ -4,7 +4,8 @@
 use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
-use crate::body::during;
+use crate::body::{during, eased, mix};
+use crate::model::Kind;
 
 /// How long an animal is glad, seconds.
 const GLAD: f64 = 1.6;
@@ -30,6 +31,49 @@ const STEP: f64 = 0.7;
 /// The part of their height that's legs, and the part from which on it's a tail behind them.
 const LEGS: f64 = 0.42;
 const TAIL: f64 = 0.6;
+
+/// How long one stands before it sits down, seconds.
+const SITS_AFTER: f64 = 2.2;
+/// What hangs from someone's hands: how hard it swings back, how soon it's still, and how far
+/// it lags behind when it's carried on, degrees.
+const SWINGS_BACK: f64 = 34.0;
+const SWINGS_LESS: f64 = 2.6;
+const LAGS: f64 = 190.0;
+
+/// Where an animal bends, as its catalog drawing has it, looking right: parts of its width from
+/// behind and of its height.
+#[derive(Debug, Clone, Copy)]
+struct Joints {
+    shoulder: Pt,
+    pelvis: Pt,
+    neck: Pt,
+    nose: Pt,
+    front: Pt,
+    hind: Pt,
+    tail: Pt,
+    tip: Pt,
+}
+
+const CAT: Joints = Joints {
+    shoulder: pt(0.76, 0.43),
+    pelvis: pt(0.24, 0.43),
+    neck: pt(0.8, 0.56),
+    nose: pt(0.94, 0.74),
+    front: pt(0.75, 0.0),
+    hind: pt(0.27, 0.0),
+    tail: pt(0.12, 0.55),
+    tip: pt(0.02, 1.0),
+};
+const DOG: Joints = Joints {
+    shoulder: pt(0.67, 0.58),
+    pelvis: pt(0.17, 0.56),
+    neck: pt(0.69, 0.74),
+    nose: pt(0.96, 0.86),
+    front: pt(0.67, 0.0),
+    hind: pt(0.175, 0.0),
+    tail: pt(0.085, 0.7),
+    tip: pt(0.0, 0.92),
+};
 
 #[derive(Debug)]
 pub(super) struct Animal {
@@ -62,6 +106,16 @@ pub(super) struct Animal {
     ignores: f64,
     /// How long it has lain still since it was let go of.
     rests: f64,
+    /// How long it has stood, seconds, how far it has sat down, and how much it hangs in
+    /// someone's hands, from 0 to 1.
+    stood: f64,
+    sits: f64,
+    hangs: f64,
+    is_held: bool,
+    /// How far what hangs swings, degrees, and how fast, and how fast it's carried, metres a
+    /// second.
+    swing: f64,
+    swings: f64,
 }
 
 /// Someone it looks at.
@@ -100,6 +154,12 @@ impl Animal {
             greets: 0.0,
             ignores: 0.0,
             rests: 0.0,
+            stood: SITS_AFTER * hash(o.id.0 ^ 7),
+            sits: 0.0,
+            hangs: 0.0,
+            is_held: false,
+            swing: 0.0,
+            swings: 0.0,
         }
     }
 
@@ -117,6 +177,11 @@ impl Animal {
         self.glad = 0.0;
         self.to = None;
         true
+    }
+
+    /// Whether it's glad to be stroked, rather than wanting to be picked up.
+    pub(super) fn lets_stroke(&self) -> bool {
+        self.since >= COUNTS || self.stroked < STROKED
     }
 
     /// The next of its random numbers, from 0 to 1.
@@ -167,8 +232,8 @@ impl Animal {
         if let Some(to) = self.to {
             self.looks_right = to > x;
             let way = if self.looks_right { 1.0 } else { -1.0 };
-            // Once it has turned there.
-            if self.facing * way > 0.6 {
+            // Once it has turned there, and got up.
+            if self.facing * way > 0.6 && self.sits < 0.25 {
                 gone = way * (PACE * dt).min((to - x).abs());
             }
             if (to - x).abs() < 0.01 {
@@ -176,6 +241,20 @@ impl Animal {
                 self.next = self.time + 1.5 + 4.0 * self.any();
             }
         }
+        // Glad to see someone, it only wags its tail while it sits.
+        let is_stroked = self.since < GLAD;
+        self.stood = if self.to.is_some() || is_stroked || self.greets > 0.0 || self.is_held {
+            0.0
+        } else {
+            self.stood + dt
+        };
+        let nears = |now: &mut f64, is: bool, rate: f64| {
+            *now += (f64::from(u8::from(is)) - *now) * (1.0 - (-dt * rate).exp());
+        };
+        nears(&mut self.sits, self.stood > SITS_AFTER, 6.0);
+        nears(&mut self.hangs, self.is_held, 4.0);
+        self.swings += (-self.swing * SWINGS_BACK - self.swings * SWINGS_LESS) * dt;
+        self.swing = (self.swing + self.swings * dt).clamp(-40.0, 40.0);
         let faces = if self.looks_right { 1.0 } else { -1.0 };
         self.facing += (faces - self.facing) * (1.0 - (-dt * 12.0).exp());
         let walks = f64::from(u8::from(gone != 0.0));
@@ -194,6 +273,106 @@ impl Animal {
         (self.facing >= 0.0) != self.is_drawn_right
     }
 
+    /// It sitting on its hind legs or hanging in someone's hands, as far as it does: its parts
+    /// turn about their joints, and run into each other there.
+    fn posed(&self, shape: &Shape) -> Shape {
+        /// The longest straight piece of it that's bent, of its height.
+        const PIECE: f64 = 0.09;
+        /// How far from its back end, where it stood, the hands are that hold it, millimetres.
+        const HANDS: f64 = 250.0;
+        let (sits, hangs) = (eased(self.sits) * (1.0 - self.hangs), eased(self.hangs));
+        if sits + hangs < 0.002 {
+            return shape.flat();
+        }
+        let b = shape.bounds();
+        let (wide, high) = (b.width().max(1.0), b.height().max(1.0));
+        let is_dog = shape
+            .model()
+            .map_or(wide > high * 1.2, |m| m.kind() == Kind::Dog);
+        let joints = if is_dog { DOG } else { CAT };
+        let way = if self.is_mirrored() == self.is_drawn_right {
+            -1.0
+        } else {
+            1.0
+        };
+        // To the front and up, in its height, from under its back end.
+        let from = pt(b.center().x - way * wide / 2.0, b.max.y);
+        let inwards = |p: Pt| pt((p.x - from.x) * way / high, (from.y - p.y) / high);
+        let outwards = |p: Pt| pt(from.x + p.x * way * high, from.y - p.y * high);
+        let joint = |p: Pt| pt(p.x * wide / high, p.y);
+        let [shoulder, pelvis, neck, nose] =
+            [joints.shoulder, joints.pelvis, joints.neck, joints.nose].map(joint);
+        let [front, hind, tail, tip] =
+            [joints.front, joints.hind, joints.tail, joints.tip].map(joint);
+        // Down to its haunches on the floor.
+        let low = pelvis.y * 0.42;
+        // With its chest up.
+        let rise = 0.24 * shoulder.y;
+        let down = ((shoulder.y + rise - low) / shoulder.dist(pelvis)).clamp(-0.9, 0.9);
+        let level = ((shoulder.y - pelvis.y) / shoulder.dist(pelvis)).asin();
+        let sitting = (down.asin() - level).to_degrees();
+        // Up is up here: what turns by more than 0 goes counterclockwise.
+        let trunk = sitting * sits + (68.0 - self.swing * 0.5) * hangs;
+        let turned = |p: Pt, by: f64, about: Pt| p.turned(by, about);
+        let rise = pt(0.0, rise * sits);
+        let hip = turned(pelvis, trunk, shoulder) + rise;
+        let root = turned(tail, trunk, shoulder) + rise;
+        let short = mix(1.0, (hip.y / pelvis.y).clamp(0.2, 1.0), sits);
+        let legs = (24.0 - self.swing * 1.2) * hangs;
+        let paws = 38.0 * hangs + 5.0 * sits;
+        let behind = 82.0 * sits + (166.0 - self.swing * 1.7) * hangs;
+        let ends = [
+            (shoulder, pelvis),
+            (neck, nose),
+            (shoulder, front),
+            (pelvis, hind),
+            (tail, tip),
+        ];
+        let bent = |p: Pt| {
+            let p = inwards(p);
+            let folded = pt(
+                hip.x
+                    + (p.x - pelvis.x) * mix(1.0, 1.7, sits)
+                    + 0.05 * sits * (1.0 - p.y / pelvis.y),
+                hip.y + (p.y - pelvis.y) * short,
+            );
+            let to = [
+                turned(p, trunk, shoulder) + rise,
+                turned(p, -4.0 * sits, neck) + rise,
+                turned(p, paws, shoulder) + rise * (p.y / shoulder.y).clamp(0.0, 1.0),
+                turned(folded, legs, hip),
+                turned(p, behind, tail) + root - tail,
+            ];
+            let (mut sum, mut all) = (Pt::default(), 0.0);
+            for ((a, b), to) in ends.iter().zip(to) {
+                let far = crate::geom::segment_distance(p, *a, *b);
+                let near = 1.0 / (far * far + 2e-4).powi(2);
+                sum = sum + to * near;
+                all += near;
+            }
+            let mut to = sum * (1.0 / all);
+            // On the floor, not in it.
+            if hangs < 0.01 {
+                to.y = to.y.max(if p.y < 0.02 { 0.0 } else { 0.012 });
+            }
+            // Its chest is in the hands, which are nearer to who carries it than its middle.
+            let hands = pt(HANDS / high + 0.04 - shoulder.x, 0.53 - shoulder.y);
+            outwards(to + hands * hangs)
+        };
+        let lines = shape.lines().into_iter().map(|line| {
+            let mut points = Vec::with_capacity(line.len() * 3);
+            for w in line.windows(2) {
+                let n = (w[0].dist(w[1]) / high / PIECE).ceil().max(1.0) as u32;
+                points.extend((0..n).map(|i| bent(w[0].lerp(w[1], f64::from(i) / f64::from(n)))));
+            }
+            points.extend(line.last().map(|p| bent(*p)));
+            points
+        });
+        Shape::Figure {
+            lines: lines.collect(),
+        }
+    }
+
     /// It as it is now: `shape` is where it is, and looks the way it does.
     pub(super) fn seen(&self, shape: &Shape) -> Shape {
         let b = shape.bounds();
@@ -201,7 +380,8 @@ impl Animal {
         let turns = self.steps * std::f64::consts::TAU;
         let glad = during(self.glad, 0.3, 0.5, GLAD - 0.3, GLAD);
         let hops = (self.glad * std::f64::consts::TAU * 1.3).sin().abs();
-        let up = high * (0.16 * hops * glad + 0.02 * turns.sin().abs() * self.moves);
+        let up =
+            high * (0.16 * hops * glad * (1.0 - self.sits) + 0.02 * turns.sin().abs() * self.moves);
         // Where its feet are, to know which leg is which.
         let mut feet: Vec<f64> = shape
             .lines()
@@ -216,7 +396,8 @@ impl Animal {
         let middle = b.center().x;
         let narrow = self.facing.abs().max(0.1);
         let wags = ((2.0 + 9.0 * glad) * self.time).sin() * (0.03 + 0.05 * glad);
-        shape.flat().map(|p| {
+        let posed = self.posed(shape);
+        posed.map(|p| {
             let above = (b.max.y - p.y) / high;
             let mut to = p;
             if above < LEGS {
@@ -280,6 +461,7 @@ impl Play {
                 self.wait(animal);
                 continue;
             };
+            animal.is_held = false;
             let x = f64::from(at.x);
             let met = met.or_else(|| self.looked_at(animal, at));
             animal.decide(x, met);
@@ -320,9 +502,18 @@ impl Play {
         animal.stays();
         animal.greets = 0.0;
         let holds = |f: &&Figure| f.carries.is_some_and(|c| c.body() == animal.body);
-        if let Some(figure) = self.figures.iter().flatten().find(holds) {
+        let holder = self.figures.iter().flatten().find(holds);
+        let is_taken = |f: &Figure| f.carries.is_some_and(|c| c.is_taken());
+        animal.is_held = holder.is_some_and(is_taken);
+        if let Some(figure) = holder {
             animal.looks_right = !figure.looks_left;
             animal.rests = 0.0;
+            // It lags behind when it's carried on.
+            let way = if animal.looks_right { 1.0 } else { -1.0 };
+            let speed = self.world.bodies.get(animal.body);
+            let speed = speed.map_or(0.0, |b| f64::from(b.linvel().x)) * way;
+            let time = animal.time * 2.3;
+            animal.swings += (speed.clamp(-3.0, 3.0) * LAGS + 14.0 * time.sin()) / STEPS;
         }
         animal.step(0.0);
         let Some(body) = self.world.bodies.get_mut(animal.body) else {
@@ -434,6 +625,32 @@ mod tests {
         for _ in 0..600 {
             run(&mut play, 0.1);
             assert!(at(&play, 0) < 0.1, "{}", at(&play, 0));
+        }
+    }
+
+    #[test]
+    fn one_that_waits_sits_and_gets_up_to_be_stroked_and_hangs_when_held() {
+        for word in ["cat", "dog"] {
+            let (mut play, ids) = scene(&[("person", 0.0), (word, 700.0)], None);
+            let high = |play: &Play| play.posed().get(ids[1]).unwrap().shape.bounds();
+            let stood = high(&play);
+            run(&mut play, 6.0);
+            assert!(play.animals[0].sits > 0.9, "{word}");
+            assert!(high(&play).max.y < 20.0);
+            let mut act = NONE;
+            act[0].act = true;
+            for i in 0..3 {
+                for _ in 0..6 {
+                    play.step(act, &Forces::default());
+                }
+                run(&mut play, 1.0);
+                assert!(play.animals[0].sits < 0.3, "{word} {i}");
+                run(&mut play, 1.0);
+            }
+            assert!(play.animals[0].hangs > 0.9, "{word}");
+            let hangs = high(&play);
+            assert!(hangs.max.y < -300.0, "{word}: {hangs:?}");
+            assert!(hangs.height() > stood.height(), "{word}: {hangs:?}");
         }
     }
 

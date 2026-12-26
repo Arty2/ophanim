@@ -116,6 +116,8 @@ pub enum Use {
     Paint,
     /// A fan to turn on and off.
     Blow,
+    /// A plant whose leaves are there to pet.
+    Pet,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.

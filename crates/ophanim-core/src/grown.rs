@@ -7,6 +7,7 @@ use crate::drawing::{Object, Shape, Use};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::hash;
 use crate::mesh::View;
+use crate::model::Kind;
 use crate::outline::{hull, limb, outline};
 
 /// Numbers that look random, the same for the same tree or plant.
@@ -498,6 +499,20 @@ pub fn sitting_above() -> Grown {
     Grown::of(&[chair, shoes, legs, body, head])
 }
 
+/// The outline of the head of someone, or of an animal, as it's drawn from above.
+pub(crate) fn head_above(kind: Kind) -> Option<Vec<Pt>> {
+    let mut head = match kind {
+        Kind::Person => round((0.0, -1.0), (8.5, 9.5)),
+        Kind::Child => round((0.0, -0.5), (11.0, 10.5)),
+        Kind::Sitting => round((26.0, 0.0), (9.0, 7.8)),
+        Kind::Cat => round((37.0, 0.0), (5.2, 5.0)),
+        Kind::Dog => round((69.0, 0.0), (8.5, 7.4)),
+        _ => return None,
+    };
+    head.push(*head.first()?);
+    Some(head)
+}
+
 /// A cat looking right.
 pub fn cat_above() -> Grown {
     let mut body = vec![
@@ -551,7 +566,7 @@ pub fn dog_above() -> Grown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Kind, Model};
+    use crate::model::Model;
 
     #[test]
     fn no_two_trees_are_the_same_but_each_is_a_tree() {

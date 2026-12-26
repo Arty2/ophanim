@@ -156,6 +156,25 @@ const HAND: f64 = 0.04;
 const BRUSH: f64 = 0.085;
 const HAIRS: f64 = 0.024;
 
+/// How far down the head goes to someone short, and up to someone tall, degrees.
+const DOWN: f64 = 15.0;
+const UP: f64 = -17.0;
+/// How long someone sits there quietly before they take out a book, how long they have it, and
+/// how long they do without it then, seconds.
+const QUIET: f64 = 3.5;
+const READS: f64 = 27.0;
+const PAUSES: f64 = 11.0;
+/// When the book is in their hand, before them, and open; and before the end the other way round.
+const TAKEN: f64 = 0.5;
+const HELD: f64 = 1.2;
+const OPEN: f64 = 1.9;
+/// How often a page is turned, and how long that takes.
+const PAGE: f64 = 6.5;
+const TURNS: f64 = 0.8;
+/// How wide and high the book is, and how far its halves are apart, degrees.
+const BOOK: [f64; 2] = [0.082, 0.12];
+const SPREAD: f64 = 64.0;
+
 /// A leg in one stride, from when its heel comes down: at which part, the hip, the knee, the
 /// toes. As people's are measured to be.
 const WALKING_LEG: [(f64, [f64; 3]); 8] = [
@@ -659,6 +678,11 @@ pub struct Rest {
     pub sits: f64,
 }
 
+/// How long ago the book was taken out, as it's held: before it's put away it all goes back.
+fn since_taken(read: Option<f64>) -> f64 {
+    read.map_or(HELD, |since| since.min(READS - since))
+}
+
 /// How far who cycles leans forward to hold a handlebar, which is there from the hip, and how
 /// both arms are for it: the shoulder forward, the elbow bent.
 fn holding(bar: Pt) -> (f64, [f64; 2]) {
@@ -694,12 +718,12 @@ fn holding(bar: Pt) -> (f64, [f64; 2]) {
 
 /// How far who paints leans forward for the tip of their brush to be there, from their feet,
 /// and how the arm is for it, as [`holding`] has it.
-fn stretch(tip: Pt) -> (f64, [f64; 2]) {
+fn stretch(tip: Pt, past_wrist: f64) -> (f64, [f64; 2]) {
     let lean = (0..=9).map(|i| 1.0 + 4.0 * f64::from(i));
     let is_near =
-        |lean: &f64| (tip - shoulder(*lean)).len() < (UPPER_ARM + FOREARM + HAND + BRUSH) * 0.97;
+        |lean: &f64| (tip - shoulder(*lean)).len() < (UPPER_ARM + FOREARM + past_wrist) * 0.97;
     let lean = lean.clone().find(is_near).unwrap_or(37.0);
-    (lean, stretch_leaning(tip, lean))
+    (lean, stretch_leaning(tip, lean, past_wrist))
 }
 
 /// Where the shoulder of someone standing is, from their feet.
@@ -709,8 +733,8 @@ fn shoulder(lean: f64) -> Pt {
 }
 
 /// How the arm is then, leaning that far.
-fn stretch_leaning(tip: Pt, lean: f64) -> [f64; 2] {
-    let lower = FOREARM + HAND + BRUSH;
+fn stretch_leaning(tip: Pt, lean: f64, past_wrist: f64) -> [f64; 2] {
+    let lower = FOREARM + past_wrist;
     let to = tip - shoulder(lean);
     let far = to
         .len()
@@ -932,8 +956,17 @@ pub struct Body {
     threw: f64,
     kicked: f64,
     opened: f64,
+    /// How far the head is tilted to who they talk with, and is to be, degrees.
+    gaze: f64,
+    gazes: f64,
+    /// How long they've sat there with nothing else to do, seconds, and how much they have a
+    /// book before them, from 0 to 1.
+    quiet: f64,
+    reads: f64,
     /// Where the tip of their brush is, ahead of their feet and up, while they paint or just
-    /// did, how much they do, how long they have, seconds, and how far they lean for it.
+    /// did, how much they do, how long they have, seconds, and how far they lean for it. Without
+    /// a brush it's the tip of their hand.
+    has_brush: bool,
     tip: Pt,
     is_painting: bool,
     paints: f64,
@@ -981,6 +1014,11 @@ impl Default for Body {
             threw: THROWS,
             kicked: KICKS,
             opened: OPENS,
+            gaze: 0.0,
+            gazes: 0.0,
+            quiet: 0.0,
+            reads: 0.0,
+            has_brush: true,
             tip: Pt::default(),
             is_painting: false,
             paints: 0.0,
@@ -1087,7 +1125,38 @@ impl Body {
     /// up; or not any more.
     pub fn paint(&mut self, tip: Option<Pt>) {
         self.is_painting = tip.is_some();
+        self.has_brush |= tip.is_some();
         self.tip = tip.unwrap_or(self.tip);
+    }
+
+    /// They hold their hand there, as [`Self::paint`] has it; or not any more.
+    pub fn touch(&mut self, tip: Option<Pt>) {
+        self.is_painting = tip.is_some();
+        if let Some(tip) = tip {
+            self.has_brush = false;
+            self.tip = tip;
+        }
+    }
+
+    /// They look down to someone who's shorter, up to someone who's taller, or neither.
+    pub(crate) fn look_at(&mut self, is_shorter: Option<bool>) {
+        self.gazes = is_shorter.map_or(0.0, |is| if is { DOWN } else { UP });
+    }
+
+    /// How long they've had the book, seconds, if they do.
+    fn read(&self) -> Option<f64> {
+        let since = (self.quiet - QUIET).rem_euclid(READS + PAUSES);
+        (self.quiet > QUIET && since < READS).then_some(since)
+    }
+
+    /// Whether they have a book in their hands.
+    pub fn is_reading(&self) -> bool {
+        self.reads > 0.5
+    }
+
+    /// How far ahead the hand reaches past the forearm.
+    fn past_wrist(&self) -> f64 {
+        HAND + if self.has_brush { BRUSH } else { 0.0 }
     }
 
     /// Lets the arm down that said hello.
@@ -1174,11 +1243,23 @@ impl Body {
         to(&mut self.paints, self.is_painting, 9.0);
         if self.is_painting {
             self.painted += dt;
-            let leans = stretch(self.tip).0;
+            let leans = stretch(self.tip, self.past_wrist()).0;
             self.reaches += (leans - self.reaches) * (1.0 - (-dt * 6.0).exp());
         } else if self.paints < 0.01 {
             (self.painted, self.reaches) = (0.0, 0.0);
         }
+        self.gaze += (self.gazes - self.gaze) * (1.0 - (-dt * 4.0).exp());
+        let sits = doing
+            .rest
+            .is_some_and(|r| matches!(r.how, How::Sits | How::SitsFront));
+        let is_quiet = sits && self.rests >= 1.0 && !self.is_waving() && !self.is_chatting;
+        if is_quiet {
+            self.quiet += dt;
+        } else if self.reads < 0.01 {
+            self.quiet = 0.0;
+        }
+        let has_book = is_quiet && self.read().is_some();
+        to(&mut self.reads, has_book, 7.0);
         if self.is_busy() || self.is_chatting || self.is_painting || doing.is_carrying {
             // Turned to what they do.
             self.still = 0.0;
@@ -1208,6 +1289,59 @@ impl Body {
         } else {
             self.rested += dt;
         }
+    }
+
+    /// The book before them, as its two halves and the page that's turned are seen, for who sits
+    /// there in that pose. It's as deep in the room as it's wide.
+    fn book(&self, pose: &Pose, angle: f64, rest: Option<(Rest, f64)>) -> Vec<Vec<Pt>> {
+        /// How thick a half is, and how far it leans back from upright, degrees.
+        const THICK: f64 = 0.007;
+        const LEANS: f64 = 38.0;
+        let since = since_taken(self.read());
+        let (side, front) = angle.to_radians().sin_cos();
+        let up = rest.map_or(HIP, |(rest, _)| rest.up);
+        let toward = |angle: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            pt(sin, -cos)
+        };
+        // Between the hands: where the further one is.
+        let [forward, bent] = pose.arms[1];
+        let forward = forward - pose.lean * ALONG;
+        let (sin, cos) = pose.lean.to_radians().sin_cos();
+        let elbow = pt(sin, cos) * SHOULDER + toward(forward) * UPPER_ARM;
+        let hand = elbow + toward(forward + bent) * (FOREARM + HAND * 0.6);
+        let (tilt_sin, tilt_cos) = LEANS.to_radians().sin_cos();
+        // So far up the page, aside, and off it towards who reads.
+        let seen = |along: f64, aside: f64, off: f64| {
+            let ahead = hand.x + along * tilt_sin - off * tilt_cos;
+            let high = hand.y + along * tilt_cos + off * tilt_sin;
+            pt(ahead * side + aside * front, high + up)
+        };
+        let half = |angle: f64, thick: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let [wide, high] = BOOK;
+            let corners = [0.0, 1.0].into_iter().flat_map(|out| {
+                [-0.3, 0.7]
+                    .into_iter()
+                    .flat_map(move |up| [0.0, thick].map(move |off| (up * high, out * wide, off)))
+            });
+            let corners = corners.map(|(along, out, off)| {
+                seen(
+                    along,
+                    out * sin - off * cos * sin.signum(),
+                    out * cos + off * sin.abs(),
+                )
+            });
+            hull(&corners.collect::<Vec<_>>())
+        };
+        let spread = mix(4.0, SPREAD, eased((since - HELD) / (OPEN - HELD)));
+        let mut book = vec![half(spread, THICK), half(-spread, THICK)];
+        let time = self.read().unwrap_or(0.0);
+        let turned = (time.rem_euclid(PAGE) - (PAGE - TURNS)) / TURNS;
+        if turned > 0.0 && since > OPEN {
+            book.push(half(mix(spread, -spread, eased(turned)), THICK * 0.2));
+        }
+        book
     }
 
     /// Its lines: x to the right of its middle, y up from its feet.
@@ -1375,8 +1509,12 @@ impl Body {
         if self.paints > 0.001 {
             // From the pocket behind them up to the canvas.
             let up = eased((self.painted - IN_HAND) / (TAKES_OUT - IN_HAND));
-            let [forward, bent] = stretch_leaning(self.tip, self.reaches);
-            let (forward, bent) = (mix(-38.0, forward, up), mix(52.0, bent, up));
+            let [forward, bent] = stretch_leaning(self.tip, self.reaches, self.past_wrist());
+            let (forward, bent, up) = if self.has_brush {
+                (mix(-38.0, forward, up), mix(52.0, bent, up), up)
+            } else {
+                (forward, bent, 1.0)
+            };
             pose.lean = mix(pose.lean, self.reaches * up, self.paints);
             pose.nod = mix(pose.nod, -0.4 * self.reaches * up, self.paints);
             pose.arms[1] = [
@@ -1416,14 +1554,37 @@ impl Body {
                     1.0
                 },
             );
+            if self.reads > 0.001 {
+                // From beside them up before the chest, where both hands have it.
+                let up = eased((since_taken(self.read()) - TAKEN) / (HELD - TAKEN));
+                rests.arms = [
+                    [
+                        mix(rests.arms[0][0], 27.0, self.reads * up),
+                        mix(rests.arms[0][1], 76.0, self.reads * up),
+                    ],
+                    [
+                        mix(rests.arms[1][0], mix(-34.0, 33.0, up), self.reads),
+                        mix(rests.arms[1][1], mix(48.0, 72.0, up), self.reads),
+                    ],
+                ];
+                rests.nod += 17.0 * self.reads * up;
+            }
             pose = pose.mixed(rests, part);
             if rest.how == How::SitsFront {
                 angle *= 1.0 - part;
             }
         }
-        let is_in_hand = self.painted > IN_HAND && self.paints > 0.3;
+        pose.nod += self.gaze * (1.0 - eased(self.front));
+        let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
+        let since = since_taken(self.read());
+        let mut parts = pose.layers(angle, self.in_air, rest, &self.build);
+        if self.reads > 0.3 && since > TAKEN && part >= 1.0 {
+            // Behind the arm that's nearer to us.
+            let last = parts.len() - usize::from(parts.len() > 1);
+            parts.insert(last, self.book(&pose, angle, rest));
+        }
         Some(Layers {
-            parts: pose.layers(angle, self.in_air, rest, &self.build),
+            parts,
             angle,
             rest,
             brush: if is_in_hand {
