@@ -86,7 +86,7 @@ both diagonals, and type them in.
 
 **Scale is a multiplier on top.** Objects are always stored in real mm; the view uses
 `pixels per mm × scale`. At 1:1 a 900 mm door is 900 mm on the wall; at 1:10 it's 90 mm. Measurements
-always read 900 mm. The current scale stays visible, with a clear "Not calibrated" until it is.
+always read 900 mm. The scale is chosen in Settings. "Not calibrated" shows until it is.
 
 One pixel is about 3 mm on the largest projection, which limits how exact anything can look.
 

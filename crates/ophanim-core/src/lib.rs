@@ -20,6 +20,7 @@ pub mod erase;
 pub mod events;
 pub mod export;
 pub mod file;
+pub mod fire;
 mod front;
 pub mod geom;
 mod greek;

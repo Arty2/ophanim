@@ -29,10 +29,10 @@ Download the zip, unpack it into an empty folder, and run `ophanim.exe`. There i
 installer. If no release is listed yet, [CONTRIBUTING.md](CONTRIBUTING.md) says how to get a
 test build. Ophanim needs Windows 11 24H2 or later.
 
-The bottom of the window is the floor, unless it is raised in Settings. Press <kbd>F11</kbd> for full screen. The window has no
+The bottom of the window is the floor, unless it is raised in Settings. Press <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> for full screen. The window has no
 title bar: drag it by the logo at the top left, and resize it from any edge or corner.
 
-In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
+In full screen only the drawing and the puck are shown. The same key leaves it.
 
 Until the projection is calibrated, one pixel counts as 3 mm, and an orange note says so.
 
@@ -107,7 +107,7 @@ right together also drags. The tools are a pen, a rectangle, text, a measuring l
 pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and one
 sitting on a chair.
 
-The pen has three modes, which <kbd>X</kbd> and the dial go through:
+The pen has three modes. <kbd>X</kbd>, or the pen's button at the top of the dial, takes the pen and then goes through them:
 
 - **Freehand** keeps the stroke as it was drawn.
 - **Auto shapes** turns a stroke that is nearly a regular shape into that shape. Ophanim
@@ -171,6 +171,10 @@ The keys on the screen write too, for use without a keyboard. The globe key swit
 and Greek. Words can be written in English or Greek, such as `3 κόκκινες μπάλες` or `βροχή`. Rain, thunder and other
 events have sounds, which can be turned off in Settings.
 
+`fire` sets one object in sight alight, at random. What touches it catches fire too. People and animals don't burn, trees do. While
+something burns, the pointer is an extinguisher: hold the left button to throw dust on the fire. Rain puts it out too. A few seconds
+after the fire is out, everything that burned comes back.
+
 The microphone at the end of the line listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
 runs on the computer, and nothing that is said is sent or stored.
@@ -201,6 +205,9 @@ it. **Use** does what is nearest:
 - Takes hold of a wall on castors, to push and pull it.
 - Opens or closes a door, or slaps hands with the other player.
 - Strokes the cat or the dog. The third time picks it up, and once more puts it down.
+
+In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
+words of people who talk do.
 
 Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. Two people
 who stand close and face each other start to talk. Lightning throws loose things about.
@@ -258,7 +265,8 @@ tool and type. Sizes can also be typed while drawing:
 
 <kbd>Shift</kbd>+<kbd>M</kbd> writes the area and the way around in closed shapes.
 
-The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Sizes always read
+The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Choose it under
+**Scale** in Settings. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
@@ -277,7 +285,7 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, the floor and the ceiling, and the check for updates.
+The gear at the top left opens the settings: calibration, the Wii Remote, units, the scale, the floor and the ceiling, the grid, and the check for updates.
 
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
 are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
@@ -288,7 +296,12 @@ higher than the room, starts above the ceiling or hangs on something.
 
 **Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops earthquakes from shaking, lightning from
-flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
+flashing, and hand-drawn lines from moving while the drawing plays. 
+
+The keyboard icon beside the gear opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
+Nunchuk and a gamepad does: white while drawing, and in the accent color while the drawing plays.
+
+Under the drawing's name is how much of the processor and memory Ophanim uses.
 
 A box can be moved by its title, or from anywhere on it with the middle button, or with <kbd>A</kbd> and <kbd>B</kbd> held on the
 remote.
@@ -310,7 +323,7 @@ report. It contains no names of people, computers or drawings.
 | --- | --- |
 | Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
-| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>1</kbd> to <kbd>6</kbd> scale 1:1 to 1:50, <kbd>0</kbd> type a scale, <kbd>U</kbd> units |
+| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>U</kbd> units |
 | Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> next pen mode |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
@@ -322,10 +335,10 @@ report. It contains no names of people, computers or drawings.
 | Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
 | Command Palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
-| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
+| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
 | Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |
-| Help | <kbd>F1</kbd> keyboard shortcuts, <kbd>Ctrl</kbd>+<kbd>,</kbd> settings, <kbd>F12</kbd> Debug |
+| Help | <kbd>F1</kbd> controls, <kbd>Ctrl</kbd>+<kbd>,</kbd> settings, <kbd>F12</kbd> Debug |
 
 ## Limitations
 

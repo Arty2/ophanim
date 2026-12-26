@@ -88,6 +88,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Buttons::new()
             .main(t("ok"), true, true)
             .then(t("cancel"), false)
+            .closes(t("close"), false)
     });
     let (ok, cancel) = (answer == Some(true), escape || answer == Some(false));
     if cancel {

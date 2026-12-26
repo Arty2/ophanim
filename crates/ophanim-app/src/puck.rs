@@ -272,6 +272,11 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
     match spot {
         Spot::Sector(i) => match &sectors(page, false, app.board.mode)[i].does {
             Does::Turn(page) => app.puck.open = Some(*page),
+            // Taken in hand, it's to draw with; another mode is often not the last one.
+            Does::Run(Command::NextMode) if app.board.tool() != Tool::Pen => {
+                close(app);
+                app.run(ctx, Command::NextMode);
+            }
             Does::Run(command) => {
                 // These are often wanted several times over.
                 if !matches!(
@@ -372,12 +377,12 @@ fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
     let full_icon = if full { Icon::Minimize } else { Icon::Maximize };
     match page {
         Page::Tools | Page::Hues => [
-            tool(Icon::Draw, "tool-pen", Tool::Pen),
+            run(mode_icon(mode), "tool-pen", Command::NextMode),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
-            run(mode_icon(mode), "pen-mode", Command::NextMode),
+            tool(Icon::TextCreation, "tool-text", Tool::Text),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
-            tool(Icon::TextCreation, "tool-text", Tool::Text),
+            tool(Icon::Sitting, "tool-sitting", Tool::Symbol(Symbol::Sitting)),
             turn(Icon::More, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
             run(Icon::DiagonalLineDashed, "line-style", Command::NextDash),
@@ -407,7 +412,7 @@ fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
             run(Icon::CenterCircle, "snap", Command::Snap),
             run(Icon::Target, "squares", Command::Squares),
             turn(Icon::ArrowLeft, "back", Page::More),
-            run(Icon::ZoomReset, "scale", Command::TypeScale),
+            run(Icon::Settings, "settings", Command::Panel(Panel::Settings)),
             run(Icon::Floorplan, "plan", Command::Plan),
             run(Icon::RotateClockwise, "turn-view", Command::TurnView),
             run(Icon::Activity, "hand-drawn", Command::NextHand),
@@ -418,7 +423,7 @@ fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
 
 fn mode_icon(mode: PenMode) -> Icon {
     match mode {
-        PenMode::Freehand => Icon::Pen,
+        PenMode::Freehand => Icon::Draw,
         PenMode::Shapes => Icon::Shapes,
         PenMode::Spray => Icon::SprayPaint,
     }
@@ -434,11 +439,10 @@ fn mode_name(mode: PenMode) -> &'static str {
 
 /// The icon of the tool in hand.
 fn tool_icon(tool: Tool, mode: PenMode) -> Option<Icon> {
-    // Only on a key: the pen draws lines too, with shapes on.
+    // The line is only on a key: the pen draws them too, with shapes on.
     match tool {
-        Tool::Pen if mode == PenMode::Spray => return Some(Icon::SprayPaint),
+        Tool::Pen => return Some(mode_icon(mode)),
         Tool::Line => return Some(Icon::DiagonalLineSolid),
-        Tool::Symbol(Symbol::Sitting) => return Some(Icon::Sitting),
         Tool::Measure => return Some(Icon::RulerAlt),
         Tool::Known(_) => return Some(Icon::Target),
         Tool::Stamp => return Some(Icon::Catalog),
@@ -669,7 +673,6 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
                 Does::Run(Command::NextMode) => Some(app.i18n.t(mode_name(app.board.mode))),
                 Does::Run(Command::NextHand) => Some(app.i18n.t(hand_name(app.board.hand()))),
                 Does::Run(Command::Units) => Some(app.board.unit.text(1000.0)),
-                Does::Run(Command::TypeScale) => Some(app.view.scale_text()),
                 _ => None,
             };
             if let Some(now) = now {

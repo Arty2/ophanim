@@ -95,6 +95,7 @@ pub(crate) const EVENTS: &[(Kind, &[&str])] = &[
     (Kind::Confetti, &["confetti", "party"]),
     (Kind::Bubbles, &["bubbles"]),
     (Kind::Stars, &["stars"]),
+    (Kind::Fire, &["fire", "burn", "flames"]),
 ];
 
 pub(crate) const COLORS: &[(&str, Rgb)] = &[

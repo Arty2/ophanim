@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, PenMode, Tool};
+use ophanim_core::board::{Ask, Board, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
@@ -13,7 +13,7 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::symbol::Symbol;
-use ophanim_core::view::{SCALES, UNCALIBRATED_MM_PER_PX, View};
+use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
 use crate::calibrate::Calibrating;
@@ -126,8 +126,6 @@ pub enum Command {
     TurnView,
     /// The next way lines look drawn by hand.
     NextHand,
-    /// Show the drawing at one to this.
-    Scale(f64),
     TypeScale,
     /// Show or hide the puck and labels.
     Controls,
@@ -210,6 +208,8 @@ pub struct App {
     /// What words made happen, while it does.
     pub events: Vec<Event>,
     pub heard: crate::happening::Heard,
+    pub burning: Option<crate::burning::Burning>,
+    pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
     /// Who fades in again after playing, and since when.
@@ -303,6 +303,8 @@ impl App {
             laser: Laser::default(),
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
+            burning: None,
+            usage: crate::labels::Usage::default(),
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
@@ -491,7 +493,7 @@ impl App {
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
-            Command::NextMode => (self.board.mode != PenMode::Freehand, true),
+            Command::NextMode => (self.board.tool() == Tool::Pen, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -537,8 +539,10 @@ impl App {
             Command::Squares => self.board.squares = !self.board.squares,
             Command::NextMode => {
                 self.board.cancel();
-                self.board.mode = self.board.mode.next();
-                // It's the pen's.
+                // With another tool in hand it only takes the pen.
+                if self.board.tool() == Tool::Pen {
+                    self.board.mode = self.board.mode.next();
+                }
                 self.board.set_tool(Tool::Pen);
             }
             Command::NextDash => self.board.next_dash(),
@@ -598,7 +602,6 @@ impl App {
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.next_hand(),
-            Command::Scale(scale) => self.set_scale(ctx, scale),
             Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -636,6 +639,8 @@ impl App {
                     self.card = false;
                 } else if self.playing.is_some() {
                     self.playing = None;
+                } else if happening::put_out(self) {
+                    // The pointer is an extinguisher no more.
                 } else if self.menu.is_some() {
                     menu::close(self);
                 } else if self.puck.is_open() {
@@ -851,6 +856,7 @@ impl App {
         self.board.replace(document);
         self.view = self.fresh_view();
         self.events.clear();
+        self.burning = None;
         self.path = path;
         self.message = None;
     }
@@ -923,6 +929,7 @@ impl App {
                     .main(t("save"), Answer::Save, true)
                     .then(t("dont-save"), Answer::Discard)
                     .then(t("cancel"), Answer::Cancel)
+                    .closes(t("close"), Answer::Cancel)
             })
         });
         dialog::follow(ctx, id, &modal.response);
@@ -1078,6 +1085,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::N, Command::New),
         ctrl(Key::O, Command::Open(None)),
         ctrl(Key::A, Command::SelectAll),
+        ctrl(Key::Enter, Command::FullScreen),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::Num0, Command::ResetView),
         ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
@@ -1118,13 +1126,6 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::O, Command::Panel(Panel::Tray)),
         key(Key::K, Command::Card),
         key(Key::U, Command::Units),
-        key(Key::Num1, Command::Scale(SCALES[0])),
-        key(Key::Num2, Command::Scale(SCALES[1])),
-        key(Key::Num3, Command::Scale(SCALES[2])),
-        key(Key::Num4, Command::Scale(SCALES[3])),
-        key(Key::Num5, Command::Scale(SCALES[4])),
-        key(Key::Num6, Command::Scale(SCALES[5])),
-        key(Key::Num0, Command::TypeScale),
         key(Key::F1, Command::Panel(Panel::Keys)),
         key(Key::F5, Command::Play),
         key(Key::F11, Command::FullScreen),

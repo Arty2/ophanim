@@ -1,16 +1,18 @@
 //! The panels, one at a time: the tray, the remote, exporting, the background, the settings and
-//! the keyboard shortcuts.
+//! the controls.
 
-use egui::{Context, Frame, RichText, Slider, Stroke, Ui, vec2};
+use egui::{Context, Slider, Ui, vec2};
+use ophanim_core::board::GRID_MIN_PX;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::units::Unit;
+use ophanim_core::view::{SCALES, grid_step};
 use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
 use crate::i18n::I18n;
 use crate::remote::{self, State};
-use crate::{aiming, exporting, theme, tray};
+use crate::{aiming, controls, exporting, theme, tray};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -19,7 +21,7 @@ pub enum Panel {
     Export,
     Background,
     Settings,
-    /// The keyboard shortcuts.
+    /// The controls.
     Keys,
 }
 
@@ -57,7 +59,8 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Keys => "shortcuts",
     };
     let width = match panel {
-        Panel::Tray | Panel::Keys => dialog::WIDE,
+        Panel::Tray => dialog::WIDE,
+        Panel::Keys => dialog::WIDEST,
         _ => dialog::MEDIUM,
     };
     let title = app.i18n.t(title);
@@ -67,7 +70,10 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Export => exporting::panel(app, ui),
         Panel::Background => background(app, ui),
         Panel::Settings => settings(app, ui),
-        Panel::Keys => keys(app, ui),
+        Panel::Keys => {
+            controls::panel(&app.i18n, ui);
+            Buttons::new().closes(app.i18n.t("close"), Press::Close)
+        }
     });
     match answer {
         None => {}
@@ -112,7 +118,7 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
         let is_free = app.remote.state != State::Pairing;
         return Buttons::new()
             .main(t("remote-pair"), Press::Pair, is_free)
-            .then(t("close"), Press::Close);
+            .closes(t("close"), Press::Close);
     }
     let is_aimed = app.settings.aim(app.screen.key()).is_some();
     readings(app, ui, is_aimed);
@@ -134,7 +140,7 @@ fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
     Buttons::new()
         .apart(t(record), Press::Record)
         .main(t("remote-aim"), Press::Align, true)
-        .then(t("close"), Press::Close)
+        .closes(t("close"), Press::Close)
 }
 
 /// What the remote reports, in two columns.
@@ -179,7 +185,7 @@ fn dots_missing(app: &App) -> bool {
 fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let Some(mut b) = app.board.background else {
         ui.label(app.i18n.t("background-how"));
-        return Buttons::new().then(app.i18n.t("close"), Press::Close);
+        return Buttons::new().closes(app.i18n.t("close"), Press::Close);
     };
     ui.horizontal(|ui| {
         for (fit, id) in [
@@ -202,7 +208,7 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     app.board.background = Some(b);
     Buttons::new()
         .apart(app.i18n.t("remove"), Press::RemoveBackground)
-        .then(app.i18n.t("close"), Press::Close)
+        .closes(app.i18n.t("close"), Press::Close)
 }
 
 /// What's set once, then what's switched on and off.
@@ -264,6 +270,26 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             dialog::pick(ui, &mut app.board.unit, unit, app.i18n.t(id));
         }
     });
+    let scale_now = app.view.scale_text();
+    let scales = SCALES.map(|s| (s, format!("1:{s}")));
+    dialog::choice(ui, app.i18n.t("scale"), |ui| {
+        // All of them beside each other.
+        ui.spacing_mut().button_padding.x = 5.0;
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for (scale, text) in &scales {
+            let mut picked = scale_now.clone();
+            if dialog::pick(ui, &mut picked, text.clone(), text.clone()) {
+                app.set_scale(&ctx, *scale);
+            }
+        }
+        // Another one, typed or zoomed to.
+        let is_other = !scales.iter().any(|(_, text)| *text == scale_now);
+        let other = if is_other { &*scale_now } else { "…" };
+        let mut shown = is_other;
+        if dialog::pick(ui, &mut shown, true, other) {
+            app.run(&ctx, Command::TypeScale);
+        }
+    });
     let (unit, was) = (app.board.unit, [app.settings.floor, app.settings.ceiling]);
     let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
     let mut edges = was;
@@ -284,6 +310,10 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
+    let step = grid_step(app.view.px_per_mm(), GRID_MIN_PX);
+    let step = app.board.unit.text(step) + &unit_name(app.board.unit, &app.i18n);
+    let step = [("step", step.into())];
+    dialog::check(ui, &mut app.board.grid, app.i18n.t_args("grid-step", &step));
     let mut now = (app.settings.sounds, app.settings.calm);
     let sounds = dialog::check(ui, &mut now.0, app.i18n.t("sounds"));
     let calm = dialog::check(ui, &mut now.1, app.i18n.t("calm"));
@@ -297,19 +327,23 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             app.run(&ctx, Command::CheckAtStart(on));
         }
     }
-    Buttons::new().then(app.i18n.t("close"), Press::Close)
+    Buttons::new().closes(app.i18n.t("close"), Press::Close)
 }
 
-/// A length to drag, or to click and type. Whether it's set now: not while it's dragged.
-fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool {
+/// What goes after a length: feet are written with their marks.
+fn unit_name(unit: Unit, i18n: &I18n) -> String {
     let name = match unit {
         Unit::Mm => Some("unit-mm"),
         Unit::Cm => Some("unit-cm"),
         Unit::M => Some("unit-m"),
-        // Written with its marks.
         Unit::Feet => None,
     };
-    let name = name.map_or(String::new(), |id| format!(" {}", i18n.t(id)));
+    name.map_or(String::new(), |id| format!(" {}", i18n.t(id)))
+}
+
+/// A length to drag, or to click and type. Whether it's set now: not while it's dragged.
+fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool {
+    let name = unit_name(unit, i18n);
     let field = egui::DragValue::new(mm)
         .range(0.0..=most)
         // One set on a larger wall is kept.
@@ -326,119 +360,3 @@ fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool
 const DRAGGED: f64 = 5.0;
 /// The width of the buttons beside each other's rows, points.
 const SET_UP: f32 = 96.0;
-/// Room for the keys, before what they do.
-const KEYS_WIDE: f32 = 116.0;
-/// The most of the window's height that the shortcuts take.
-const KEYS_PART: f32 = 0.7;
-
-/// The keyboard shortcuts, in two columns of groups.
-fn keys(app: &App, ui: &mut Ui) -> Buttons<Press> {
-    let high = ui.ctx().content_rect().height() * KEYS_PART;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .max_height(high)
-        .show(ui, |ui| {
-            dialog::halves(ui, |left, right| {
-                for (ui, groups) in [(left, LEFT), (right, RIGHT)] {
-                    for (title, rows) in groups {
-                        let title = RichText::new(app.i18n.t(title)).color(theme::ACCENT);
-                        ui.label(title);
-                        for (keys, id) in *rows {
-                            shortcut(ui, keys, app.i18n.t(id));
-                        }
-                        ui.add_space(8.0);
-                    }
-                }
-            });
-        });
-    Buttons::new().then(app.i18n.t("close"), Press::Close)
-}
-
-/// A row: each key in an outline of its own, then what they do.
-fn shortcut(ui: &mut Ui, keys: &str, does: String) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let start = ui.cursor().min.x;
-        for key in keys.split(' ') {
-            if key == "–" {
-                ui.colored_label(theme::TEXT2, key);
-                continue;
-            }
-            Frame::new()
-                .stroke(Stroke::new(1.0, theme::LINE))
-                .corner_radius(3)
-                .inner_margin(egui::Margin::symmetric(5, 0))
-                .show(ui, |ui| ui.label(RichText::new(key).size(12.0)));
-        }
-        ui.add_space((start + KEYS_WIDE - ui.cursor().min.x).max(0.0));
-        ui.colored_label(theme::TEXT2, does);
-    });
-}
-
-/// Groups of shortcuts: the keys of each, and what they do.
-type Groups = &'static [(&'static str, &'static [(&'static str, &'static str)])];
-
-const LEFT: Groups = &[
-    (
-        "keys-tools",
-        &[
-            ("V", "tool-select"),
-            ("P", "tool-pen"),
-            ("L", "tool-line"),
-            ("R", "tool-rect"),
-            ("I", "tool-text"),
-            ("Y", "tool-measure"),
-            ("E", "tool-eraser"),
-            ("F", "tool-person"),
-            ("Z", "key-laser"),
-            ("Home", "key-puck"),
-        ],
-    ),
-    (
-        "keys-edit",
-        &[
-            ("Ctrl Z", "undo"),
-            ("Ctrl Y", "redo"),
-            ("Ctrl D", "duplicate"),
-            ("Del", "delete"),
-            ("Shift L", "lock"),
-            ("Shift F", "fade"),
-            ("C", "add-version"),
-        ],
-    ),
-];
-
-const RIGHT: Groups = &[
-    (
-        "keys-size",
-        &[
-            ("Ctrl K", "calibrate"),
-            ("K", "key-card"),
-            ("1 – 6", "key-scales"),
-            ("0", "key-scale"),
-            ("U", "units"),
-        ],
-    ),
-    (
-        "keys-view",
-        &[
-            ("G", "grid"),
-            ("N", "snap"),
-            ("M", "sizes"),
-            ("Shift G", "plan"),
-            ("Shift T", "turn-view"),
-            ("F11", "full-screen"),
-            ("H", "key-hide"),
-        ],
-    ),
-    (
-        "keys-open",
-        &[
-            ("Ctrl Shift P", "words"),
-            ("O", "tray"),
-            ("F5", "play"),
-            ("Ctrl E", "export"),
-            ("Ctrl ,", "settings"),
-        ],
-    ),
-];

@@ -99,7 +99,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     }
     Buttons::new()
         .main(t("export-to"), Press::Export, is_free)
-        .then(t("close"), Press::Close)
+        .closes(t("close"), Press::Close)
 }
 
 impl Exporting {

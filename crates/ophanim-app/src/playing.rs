@@ -2,6 +2,7 @@
 //! ends, everything is where it was, unless it's kept.
 
 use egui::{Context, Key};
+use ophanim_core::body::Horn;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::geom::{Pt, pt};
@@ -27,6 +28,8 @@ pub struct Playing {
     is_ending: bool,
     /// Trees that someone passed, and how much they still rustle.
     rustling: Vec<(ObjectId, f64)>,
+    /// Seconds since each player came, while they're here.
+    came: [Option<f64>; PLAYERS],
 }
 
 /// How long 1 or 2 is held before it's more than a press.
@@ -92,6 +95,11 @@ impl Playing {
         self.walker
     }
 
+    /// How many seconds ago each player came, if they're here.
+    pub fn came(&self) -> [Option<f64>; PLAYERS] {
+        self.came
+    }
+
     /// The drawing as it is now.
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
@@ -104,6 +112,11 @@ impl Playing {
     /// Whether there's someone to walk about.
     pub fn has_figure(&self) -> bool {
         self.play.has_anyone()
+    }
+
+    /// How many horns and bells sounded, and the last of them.
+    pub fn horn(&self) -> (u32, Horn) {
+        self.play.horn()
     }
 
     /// Whether two play.
@@ -197,6 +210,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         changed: [[true; 2]; 1 + PLAYERS],
         is_ending: false,
         rustling: Vec::new(),
+        came: [None; PLAYERS],
     });
 }
 
@@ -241,6 +255,10 @@ pub fn advance(app: &mut App, ctx: &Context) {
         return;
     };
     let dt = f64::from(ctx.input(|i| i.stable_dt));
+    for (player, came) in playing.came.iter_mut().enumerate() {
+        let is_here = playing.play.has_figure(player);
+        *came = is_here.then(|| came.map_or(0.0, |ago| ago + dt));
+    }
     let mut controls = [Controls::default(); PLAYERS];
     if is_walking && !playing.is_ending {
         let there = std::array::from_fn(|player| playing.play.has_figure(player));

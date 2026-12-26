@@ -28,6 +28,9 @@ pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 /// The laser pointer.
 pub const LASER: Color32 = Color32::from_rgb(0xff, 0x2d, 0x2d);
 
+/// What glows in a fire.
+pub const EMBER: Color32 = Color32::from_rgb(0xff, 0x8a, 0x2e);
+
 /// The puck's and dial's icons and text.
 pub const DIAL: Color32 = Color32::WHITE;
 /// What can't be used now, on the dial.

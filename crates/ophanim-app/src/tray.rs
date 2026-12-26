@@ -20,9 +20,8 @@ use ophanim_core::picture::Pictures;
 use ophanim_core::units::Unit;
 
 use crate::app::App;
-use crate::dialog::{self, Buttons};
+use crate::dialog::Buttons;
 use crate::files::stem;
-use crate::icons::Icon;
 use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
 use crate::{theme, wordbox};
@@ -435,12 +434,6 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let mut thing = None;
     let mut own = None;
     let is_top = app.tray.is_top.unwrap_or(app.board.plan);
-    dialog::corner(ui, |ui| {
-        let size = egui::Vec2::splat(dialog::CLOSE);
-        if dialog::icon(ui, size, Icon::Close, theme::TEXT, &app.i18n.t("close")) {
-            app.panel = None;
-        }
-    });
     let [front, toys] = [Group::Wall, Group::Play].map(|group| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
@@ -507,6 +500,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             Press::View { is_top: true },
             is_top,
         )
+        .closes(app.i18n.t("close"), Press::Close)
 }
 
 /// The names of the user's own objects, in columns. Gives the one clicked.

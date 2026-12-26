@@ -1,6 +1,6 @@
 //! The one look all boxes and panels share, as Windows' own dialogs have it: a title, what
-//! it's about, and the buttons at the bottom right. What goes on comes first there, what
-//! leaves comes last. Buttons at the bottom left don't close it. A box is moved by its title, or
+//! it's about, an × at the top right that closes it, and the buttons at the bottom right. What
+//! goes on comes first there, and Cancel last; there's no button that only closes. Buttons at the bottom left don't close it. A box is moved by its title, or
 //! anywhere with the middle button or both others, which are A and B on the remote.
 
 use egui::{
@@ -20,6 +20,9 @@ pub const LARGE: f32 = 480.0;
 /// For what goes from left to right: the objects.
 pub const WIDE: f32 = 640.0;
 
+/// For the controls: keys beside pictures.
+pub const WIDEST: f32 = 1212.0;
+
 const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
 const BUTTON: f32 = 80.0;
@@ -35,6 +38,8 @@ const LOW: f32 = 0.08;
 pub struct Buttons<T> {
     left: Vec<Button<T>>,
     right: Vec<Button<T>>,
+    /// The × at the top right: its name, and what it answers.
+    close: Option<(String, T)>,
 }
 
 struct Button<T> {
@@ -52,6 +57,7 @@ impl<T> Buttons<T> {
         Self {
             left: Vec::new(),
             right: Vec::new(),
+            close: None,
         }
     }
 
@@ -64,6 +70,12 @@ impl<T> Buttons<T> {
             is_main: true,
             is_picked: false,
         });
+        self
+    }
+
+    /// The × at the top right. Every box has one.
+    pub fn closes(mut self, name: String, answer: T) -> Self {
+        self.close = Some((name, answer));
         self
     }
 
@@ -230,12 +242,22 @@ pub fn inside<T>(
     let by_title = held.dragged_by(PointerButton::Primary);
     ui.data_mut(|d| d.get_temp_mut_or_default::<Moved>(area).by_title = by_title);
     ui.add_space(GAP);
-    let Buttons { left, right } = body(ui);
+    let Buttons { left, right, close } = body(ui);
+    let mut answer = None;
+    if let Some((name, closes)) = close {
+        let layout = Layout::right_to_left(Align::Center);
+        let place = Rect::from_center_size(bar.center(), vec2(bar.width(), CLOSE));
+        let place = place.translate(vec2(0.0, title.center().y - bar.center().y));
+        let place = place.with_max_x(ui.max_rect().right());
+        let ui = &mut ui.new_child(UiBuilder::new().max_rect(place).layout(layout));
+        if icon(ui, Vec2::splat(CLOSE), Icon::Close, theme::TEXT, &name) {
+            answer = Some(closes);
+        }
+    }
     if left.is_empty() && right.is_empty() {
-        return None;
+        return answer;
     }
     ui.add_space(2.0 * GAP);
-    let mut answer = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         for button in left {
@@ -312,16 +334,19 @@ pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
 }
 
 /// One of several to pick from: the picked one is outlined, as keys on the keyboard are.
-pub fn pick<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, text: impl Into<String>) {
+/// Whether it was clicked, also if it's the picked one.
+pub fn pick<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, text: impl Into<String>) -> bool {
     let text = RichText::new(text);
     let button = if *value == this {
         egui::Button::new(text.color(theme::ACCENT)).stroke(Stroke::new(1.0, theme::ACCENT))
     } else {
         egui::Button::new(text)
     };
-    if ui.add(button).clicked() {
+    let is_clicked = ui.add(button).clicked();
+    if is_clicked {
         *value = this;
     }
+    is_clicked
 }
 
 /// On or off. Whether it was changed.

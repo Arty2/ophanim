@@ -193,6 +193,8 @@ pub(super) struct Figure {
     using: Option<Using>,
     /// Whether the button for that is still held from before.
     acted: bool,
+    /// The horn's button was held already.
+    honked: bool,
     /// Where they went from or to while they get on or off something: the feet, metres.
     apart: Vector,
     /// Seconds since they came, and since they began to leave.
@@ -595,6 +597,7 @@ impl Play {
             above,
             using: None,
             acted: true,
+            honked: true,
             apart: Vector::ZERO,
             here: 0.0,
             is_new: id.is_none(),
@@ -1074,6 +1077,16 @@ impl Play {
     ) {
         let dt = 1.0 / STEPS;
         let mut gone = 0.0;
+        // There's no jumping in a car: that button sounds the horn.
+        if using.is_driven() && controls.jump && !figure.honked && figure.looks.rests() > 0.9 {
+            let horn = match using.role.what {
+                Use::Drive => Horn::Car,
+                _ => Horn::Bicycle,
+            };
+            figure.looks.honk(horn);
+            self.horns = (self.horns.0 + 1, horn);
+        }
+        figure.honked = controls.jump;
         if using.is_driven() {
             let speed = match using.role.what {
                 Use::Drive => DRIVES,
@@ -1092,8 +1105,7 @@ impl Play {
                 self.face(&using, wanted < 0.0);
             }
             if figure.is_grounded {
-                let hops = controls.jump && using.role.what == Use::Ride;
-                figure.rising = if hops { (GRAVITY * JUMP).sqrt() } else { 0.0 };
+                figure.rising = 0.0;
             }
             figure.rising -= gravity.max(GRAVITY * 0.05) * dt;
             let by = Vector::new(real(using.speed * dt), real(figure.rising * dt));
@@ -1172,6 +1184,7 @@ impl Play {
     fn rest(&self, figure: &Figure, using: Using) -> Rest {
         let (foot, hip) = self.place(figure, using);
         let role = using.role;
+        let bar = self.now(using.id, using.body, using.bounds, role.to);
         // As large as this bicycle is, of the catalog's.
         let k = role.from.dist(role.to) / 10.0 / TO_BAR.len();
         let height = figure.height * 100.0;
@@ -1186,6 +1199,11 @@ impl Play {
             },
             up: f64::from(hip.y - foot.y) / figure.height,
             pedals: TO_PEDALS * (k / height) - pt(0.0, 0.045),
+            // Where it is now, up a slope too.
+            bar: pt(
+                f64::from((bar.x - hip.x).abs()) / figure.height,
+                f64::from(bar.y - hip.y) / figure.height,
+            ),
             sits: eased(using.sits),
         }
     }
@@ -1957,13 +1975,38 @@ mod tests {
         let (mut play, id) = beside("bicycle", 300.0);
         run(&mut play, 1.5, ACT);
         run(&mut play, 0.2, NONE);
-        let hop = Controls { jump: true, ..NONE };
-        run(&mut play, 0.2, hop);
+        for _ in 0..12 {
+            let rider = play.figures[0].as_mut().unwrap();
+            (rider.is_grounded, rider.rising) = (false, 3.0);
+            play.step([NONE; 2], &Forces::default());
+        }
         let low = |play: &Play| play.posed().get(id).unwrap().shape.bounds().max.y;
         assert!(low(&play) < -50.0, "{}", low(&play));
         play.leave(0);
         run(&mut play, 2.0, NONE);
         assert!(low(&play) > -30.0, "{}", low(&play));
+    }
+
+    #[test]
+    fn who_drives_honks_and_who_cycles_rings() {
+        for (name, horn) in [("car", Horn::Car), ("bicycle", Horn::Bicycle)] {
+            let (mut play, _) = beside(name, 300.0);
+            assert_eq!(play.horn().0, 0);
+            run(&mut play, 1.5, ACT);
+            run(&mut play, 3.0, NONE);
+            let top = |play: &Play| {
+                let drawn = play.drawn(play.figures[0].as_ref().unwrap());
+                -drawn.unwrap().bounds().min.y
+            };
+            let head = top(&play);
+            // Held, it sounds once.
+            run(&mut play, 0.5, Controls { jump: true, ..NONE });
+            assert_eq!(play.horn(), (1, horn));
+            assert!(top(&play) > head + 200.0, "{name}");
+            run(&mut play, 1.0, NONE);
+            let now = top(&play);
+            assert!((now - head).abs() < 30.0, "{name}: {now} {head}");
+        }
     }
 
     #[test]

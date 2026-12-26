@@ -162,9 +162,11 @@ pub fn guide(app: &mut App, ctx: &Context) {
             }
         });
         if is_check {
-            Buttons::new().main(t("close"), (), true)
+            Buttons::new()
+                .main(t("ok"), (), true)
+                .closes(t("close"), ())
         } else {
-            Buttons::new().then(t("cancel"), ())
+            Buttons::new().closes(t("close"), ())
         }
     });
     if answer.is_some() {

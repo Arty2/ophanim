@@ -5,8 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use egui::{Context, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use ophanim_core::body::Horn;
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::{Event, Kind, Mark, Scene};
+use ophanim_core::fire::Around;
 use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::play::Forces;
 use ophanim_core::sound;
@@ -32,6 +34,8 @@ pub fn toggle(app: &mut App, kind: Kind, strength: f64, stays: bool) {
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let seed = now.unwrap_or_default().subsec_nanos().into();
+    // A fire goes on until nothing burns.
+    let stays = stays || kind == Kind::Fire;
     app.events.push(Event::new(kind, seed, strength, stays));
 }
 
@@ -39,16 +43,33 @@ pub fn stop(app: &mut App) {
     app.events.iter_mut().for_each(Event::stop);
 }
 
+/// Ends a fire. Whether there was one.
+pub fn put_out(app: &mut App) -> bool {
+    let mut events = app.events.iter_mut();
+    let fire = events.find(|e| e.kind == Kind::Fire && !e.is_fading());
+    fire.map(Event::stop).is_some()
+}
+
 /// What's heard of the events now: anything else is played instead.
 #[derive(Debug, Default)]
 pub struct Heard {
     /// What each of them is, and when it ends.
     events: Vec<(Kind, u64, f64)>,
+    /// How many horns sounded.
+    horns: u32,
 }
 
 /// Has what's happening be heard, once that's something else than before.
 fn sound(app: &mut App) {
     let is_on = app.settings.sounds;
+    let (horns, horn) = app.playing.as_ref().map_or((0, Horn::Car), |p| p.horn());
+    let is_new = horns > app.heard.horns;
+    app.heard.horns = horns;
+    // Among other sounds it's only seen: one at a time is all there is.
+    if is_new && is_on && app.events.is_empty() && app.heard.events.is_empty() {
+        play(move || Some(sound::horn(horn)), false);
+        return;
+    }
     let events = app.events.iter().filter(|_| is_on);
     let now: Vec<_> = events.map(|e| (e.kind, e.seed, e.ends())).collect();
     if now == app.heard.events {
@@ -57,11 +78,15 @@ fn sound(app: &mut App) {
     app.heard.events = now;
     let events: Vec<Event> = app.events.iter().filter(|_| is_on).copied().collect();
     let repeats = events.iter().any(|e| e.ends().is_infinite());
+    play(move || sound::wav(&events), repeats);
+}
+
+fn play(make: impl FnOnce() -> Option<Vec<u8>> + Send + 'static, repeats: bool) {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let number = LAST.fetch_add(1, Ordering::SeqCst) + 1;
     // Off this thread: it's made in a moment, but Windows may take long to begin.
     std::thread::spawn(move || {
-        let wav = sound::wav(&events);
+        let wav = make();
         // One after the other, and not if something else happened in the meantime.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -124,6 +149,29 @@ pub fn forces(app: &App, sight: Bounds) -> Forces {
         }
     }
     forces
+}
+
+/// What a fire feels of it. The canvas's own pixels are points.
+pub fn around_fire(app: &App, canvas: Rect, map: &Map, sprayed: Option<egui::Pos2>) -> Around {
+    let forces = forces(app, map.sight(canvas));
+    let wets = |e: &Event| {
+        let much = match e.kind {
+            Kind::Rain => 1.0,
+            Kind::Thunderstorm => 1.5,
+            Kind::Snow => 0.3,
+            _ => 0.0,
+        };
+        much * e.strength * e.presence()
+    };
+    let water = app.events.iter().map(Event::water).fold(0.0, f64::max);
+    let place = |p: egui::Pos2| pt((p.x - canvas.min.x).into(), (p.y - canvas.min.y).into());
+    Around {
+        wind: forces.wind,
+        rain: app.events.iter().map(wets).sum(),
+        water: (water > 0.0).then(|| f64::from(canvas.height()) * (1.0 - water)),
+        sprayed: sprayed.map(place),
+        stops: false,
+    }
 }
 
 /// How much the wind moves the trees, and how much the ground.

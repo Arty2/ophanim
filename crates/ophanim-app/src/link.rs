@@ -661,7 +661,8 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
             });
             return Buttons::new()
                 .main(t("link-same"), Answer::Same, true)
-                .then(t("cancel"), Answer::Cancel);
+                .then(t("cancel"), Answer::Cancel)
+                .closes(t("close"), Answer::Cancel);
         }
         let is_idle = matches!(joining.step, Step::Asks);
         let field = |ui: &mut egui::Ui, name: &str, text: &mut String, example: &str| {
@@ -695,6 +696,7 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
         Buttons::new()
             .main(t("link-connect"), Answer::Go, is_idle && has_pin)
             .then(t("cancel"), Answer::Cancel)
+            .closes(t("close"), Answer::Cancel)
     })
 }
 

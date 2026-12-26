@@ -2,12 +2,14 @@
 
 use ophanim_core::devices::{Display, display_key};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{FILETIME, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
     EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     EDD_GET_DEVICE_INTERFACE_NAME, GetCursorPos, MONITORINFOF_PRIMARY,
@@ -27,6 +29,31 @@ pub fn windows_build() -> Option<u32> {
     // instead of GetVersionEx because it isn't subject to manifest-based version lies.
     let status = unsafe { RtlGetVersion(&mut info) };
     status.is_ok().then_some(info.dwBuildNumber)
+}
+
+/// The processor time that Ophanim has used since it started, seconds on one core, and the
+/// memory it has now, bytes.
+pub fn usage() -> Option<(f64, u64)> {
+    let mut times = [FILETIME::default(); 4];
+    let [born, ended, kernel, user] = &mut times;
+    let mut memory = PROCESS_MEMORY_COUNTERS::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: the process is this one, and every pointer is to a value of its own that's
+    // written only during the call.
+    unsafe {
+        let this = GetCurrentProcess();
+        GetProcessTimes(this, born, ended, kernel, user).ok()?;
+        GetProcessMemoryInfo(this, &raw mut memory, size).ok()
+    }?;
+    // They count in 100 nanoseconds.
+    let seconds = |t: FILETIME| {
+        let count = u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        count as f64 / 1e7
+    };
+    Some((
+        seconds(times[2]) + seconds(times[3]),
+        memory.WorkingSetSize as u64,
+    ))
 }
 
 /// The displays in use, from left to right.

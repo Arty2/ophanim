@@ -3,9 +3,11 @@
 
 mod aiming;
 mod app;
+mod burning;
 mod calibrate;
 mod canvas;
 mod chrome;
+mod controls;
 mod data;
 mod debug;
 mod dialog;

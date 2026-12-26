@@ -24,12 +24,12 @@ use ophanim_core::view::{View, grid_step};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::pictures::{Pictures, Read};
-use crate::{happening, link, sizes, theme};
+use crate::{burning, happening, link, sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
 /// Lines thinner than this look broken on a projector, points.
-const THINNEST: f32 = 1.0;
+pub const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
 /// How far a notch of the wheel turns what's held, degrees.
 const TURN: f64 = 15.0;
@@ -140,12 +140,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map::new(app, rect, ui.pixels_per_point());
+    let is_covered = taken;
+    let is_aiming = burning::is_on(app);
     let taken = taken || app.playing.is_some() || sizes::input(app, ui, &map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
         navigate(app, ui, &resp, &mut map);
     }
-    draw(app, ui, &resp, &mut map, taken || pan_key);
+    draw(app, ui, &resp, &mut map, taken || pan_key || is_aiming);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -183,11 +185,29 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if !sleepy.is_empty() || returns.is_some() {
         ui.ctx().request_repaint();
     }
+    let sprayed = resp
+        .hover_pos()
+        .filter(|_| is_aiming && !is_covered && resp.is_pointer_button_down_on());
+    let around = happening::around_fire(app, rect, &map, sprayed);
+    let now = burning::Now {
+        drawing,
+        before: app.board.drawing(),
+        is_plan: app.board.plan,
+        canvas: rect,
+        map: &map,
+        around,
+        dt: ui.input(|i| i.stable_dt).into(),
+    };
+    burning::advance(&mut app.burning, &mut app.events, &now);
+    if app.burning.is_some() {
+        ui.ctx().request_repaint();
+    }
     let (wind, quake) = happening::sways(app);
     for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
-            picture(&mut app.pictures, &app.board, &painter, &map, o);
-            app.sprays.show(&painter, &map, o, 1.0);
+            let seen = burning::seen(app.burning.as_ref(), o.id);
+            picture(&mut app.pictures, &app.board, &painter, &map, o, seen);
+            app.sprays.show(&painter, &map, o, seen);
         } else {
             let mut color = shade(o);
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
@@ -216,16 +236,27 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             } else {
                 None
             };
-            object(
-                &painter,
-                &map,
-                moved.as_ref().unwrap_or(&o.shape),
-                o.style,
-                color,
-                pen::seed(o, frame),
-            );
+            let shape = moved.as_ref().unwrap_or(&o.shape);
+            let seed = pen::seed(o, frame);
+            let burned = app.burning.as_ref().and_then(|b| b.burned(o.id));
+            if let Some(burned) = burned {
+                let part = burned.whole().part as f32;
+                if let drawing::Shape::Text { .. } = shape {
+                    color = color.gamma_multiply(part);
+                    object(&painter, &map, shape, o.style, color, seed);
+                } else {
+                    let place = (&map, rect);
+                    burning::object(&painter, place, (shape, o.style), color, seed, burned);
+                }
+                app.sprays.show(&painter, &map, o, seen as f32 * part);
+                continue;
+            }
+            object(&painter, &map, shape, o.style, color, seed);
             app.sprays.show(&painter, &map, o, seen as f32);
         }
+    }
+    if let Some(burning) = &mut app.burning {
+        burning.show(&painter, rect);
     }
     app.sprays.tidy();
     app.pictures.tidy();
@@ -248,6 +279,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let free = resp.hover_pos().filter(|_| !taken);
     if app.playing.is_none() {
         sizes::show(app, &painter, &map, free);
+    }
+    if is_aiming && !is_covered {
+        if let Some(at) = resp.hover_pos() {
+            let wide = map.length(app.board.style.width).max(THINNEST);
+            burning::extinguisher(&painter, at, rect, wide);
+        }
+        return map;
     }
     if taken {
         return map;
@@ -519,7 +557,14 @@ const FINEST: f32 = 0.5;
 const ROUND: f32 = 1.5;
 
 /// A picture, or its outline until it can be shown.
-fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map: &Map, o: &Object) {
+fn picture(
+    pictures: &mut Pictures,
+    board: &Board,
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    seen: f32,
+) {
     let drawing::Shape::Picture {
         picture,
         mirrored,
@@ -554,7 +599,7 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
         return;
     };
     let light = if o.traits.faded { FADED as f32 } else { 1.0 };
-    let tint = egui::Color32::WHITE.gamma_multiply(light);
+    let tint = egui::Color32::WHITE.gamma_multiply(light * seen);
     let uv = |u: f64, v: f64| (if mirrored { 1.0 - u } else { u }, v);
     let mut mesh = egui::Mesh::with_texture(texture.id());
     paste(&mut mesh, map, at, uv, tint);

@@ -101,7 +101,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             });
         Buttons::new()
             .then(t("copy"), None)
-            .then(t("close"), Some(Command::Debug))
+            .closes(t("close"), Some(Command::Debug))
     });
     match copy {
         Some(None) => ctx.copy_text(app.debug.text.clone()),

@@ -11,6 +11,7 @@ use egui::text_edit::TextEditState;
 use egui::{Align2, Area, Button, Context, FontId, Id, Key, Order, RichText, TextEdit};
 use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
+use ophanim_core::events::Kind;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::speech;
 use ophanim_core::words::{self, Deed, What, Wish};
@@ -20,7 +21,7 @@ use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
 use crate::icons::Icon;
 use crate::keyboard::{self, Keyboard, Pressed};
-use crate::{happening, playing, theme, tray};
+use crate::{burning, happening, playing, theme, tray};
 
 const TEXT: f32 = 32.0;
 const MATCH: f32 = 18.0;
@@ -384,7 +385,13 @@ fn say(app: &mut App, ctx: &Context, mut b: WordBox, text: &str, own: &[String])
             kind,
             strength,
             stays,
-        } => happening::toggle(app, kind, strength, stays),
+        } => {
+            if kind == Kind::Fire && !burning::has_fuel(app, ctx) {
+                app.message = Some(app.i18n.t("fire-nothing"));
+                return;
+            }
+            happening::toggle(app, kind, strength, stays);
+        }
         Wish::Stop => {
             happening::stop(app);
             if app.playing.is_some() {

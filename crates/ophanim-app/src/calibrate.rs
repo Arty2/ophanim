@@ -306,6 +306,7 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
             .apart(t("remote"), Some(Done::Remote))
             .main(t("save"), made.map(Done::Save), is_made)
             .then(t("cancel"), Some(Done::Cancel))
+            .closes(t("close"), Some(Done::Cancel))
     });
     done.or(answer.flatten())
 }

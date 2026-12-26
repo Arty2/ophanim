@@ -60,7 +60,8 @@ fn generate_icons(assets: &Path) {
         ("more", more),
     ];
     // A pictogram, drawn with thinner lines than the icons it's among.
-    for (_, svg) in files.iter_mut().filter(|(n, _)| n == "resourceful") {
+    let thin = ["resourceful"];
+    for (_, svg) in files.iter_mut().filter(|(n, _)| thin.contains(&n.as_str())) {
         *svg = svg.replacen(
             "<path ",
             "<path stroke=\"#ffffff\" stroke-width=\"0.8\" ",

@@ -10,6 +10,7 @@ use rapier2d::prelude::{
     SharedShape, SpringJointBuilder, Vector,
 };
 
+use crate::body::Horn;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
@@ -184,6 +185,8 @@ pub struct Play {
     was_slippery: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
+    /// How many times a horn or bell sounded, and the last of them.
+    horns: (u32, Horn),
 }
 
 impl std::fmt::Debug for Play {
@@ -251,6 +254,7 @@ impl Play {
             steps: 0,
             was_slippery: false,
             struck: None,
+            horns: (0, Horn::Car),
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -274,6 +278,11 @@ impl Play {
             play.link(o, &bodies);
         }
         play
+    }
+
+    /// How many times a horn or bell sounded so far, and which the last one was.
+    pub fn horn(&self) -> (u32, Horn) {
+        self.horns
     }
 
     /// Puts walls around what's in `sight`, and around everything drawn, so that nobody walks

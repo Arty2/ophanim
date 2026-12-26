@@ -1,11 +1,12 @@
 //! The lines of text around the canvas.
 
-use egui::{Align2, Area, Context, Frame, Id};
-use ophanim_core::board::GRID_MIN_PX;
-use ophanim_core::view::grid_step;
+use std::time::{Duration, Instant};
+
+use egui::{Align2, Area, Context, FontId, Frame, Id, LayerId, Order, Vec2, vec2};
 
 use crate::app::{App, Command};
 use crate::chrome::{self, MARGIN};
+use crate::icons::Icon;
 use crate::screen::is_full_screen;
 use crate::{dialog, theme};
 
@@ -16,8 +17,38 @@ const BETWEEN: f32 = 4.0;
 /// The versions' letters, large enough to read from afar.
 const VERSION: f32 = 32.0;
 
-/// The version shown, at the top left, and in the middle whether it's calibrated, the scale
-/// and the grid. In full screen only the version, if there are several.
+/// How often that's looked at.
+const LOOKS: Duration = Duration::from_secs(2);
+
+/// What Ophanim takes of the PC.
+#[derive(Debug, Default)]
+pub struct Usage {
+    /// When it was last looked at, and the processor's seconds until then.
+    last: Option<(Instant, f64)>,
+    /// The part of all cores it took since, and its memory, bytes.
+    now: Option<(f64, u64)>,
+}
+
+impl Usage {
+    fn look(&mut self) {
+        let is_new = self.last.is_none_or(|(at, _)| at.elapsed() >= LOOKS);
+        if !is_new {
+            return;
+        }
+        let Some((spent, memory)) = ophanim_win::os::usage() else {
+            return;
+        };
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let part = self.last.map_or(0.0, |(at, before)| {
+            (spent - before) / at.elapsed().as_secs_f64() / cores as f64
+        });
+        self.last = Some((Instant::now(), spent));
+        self.now = Some((part.clamp(0.0, 1.0), memory));
+    }
+}
+
+/// The version shown, at the top left, and in the middle whether it's calibrated, and what
+/// Ophanim takes of the PC. In full screen only the version, if there are several.
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
     let top = if is_full { MARGIN } else { TOP };
@@ -47,7 +78,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         return;
     }
     let mut top = TOP;
-    // Under the drawing's name, to be clicked, and under that the scale.
+    // Under the drawing's name, to be clicked, and under that how busy the PC is with it.
     let mut calibrate = false;
     if !app.screen.is_calibrated() {
         let shown = Area::new(Id::unique("not calibrated"))
@@ -58,66 +89,94 @@ pub fn show(app: &mut App, ctx: &Context) {
             });
         top = shown.response.rect.bottom() + BETWEEN;
     }
-    let shown = Area::new(Id::unique("scale and grid"))
+    app.usage.look();
+    let shown = Area::new(Id::unique("usage"))
         .anchor(Align2::CENTER_TOP, [0.0, top])
         .interactable(false)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                let scale = app.view.scale_text();
-                ui.colored_label(
-                    theme::TEXT2,
-                    app.i18n.t_args("scale-now", &[("scale", scale.into())]),
-                );
-                if app.board.grid {
-                    let step = app
-                        .board
-                        .unit
-                        .text(grid_step(app.view.px_per_mm(), GRID_MIN_PX));
-                    ui.colored_label(
-                        theme::TEXT2,
-                        app.i18n.t_args("grid-step", &[("step", step.into())]),
-                    );
-                }
-            });
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if let Some((cpu, memory)) = app.usage.now {
+                let megabytes = format!("{:.0}", memory as f64 / 1_048_576.0);
+                let args = [
+                    ("cpu", format!("{:.0}", cpu * 100.0).into()),
+                    ("ram", megabytes.into()),
+                ];
+                ui.colored_label(theme::TEXT2, app.i18n.t_args("usage", &args));
+            }
         });
+    // It's looked at again even if nothing else changes.
+    ctx.request_repaint_after(LOOKS);
     app.top = shown.response.rect.bottom() + BETWEEN;
     if calibrate {
         app.run(ctx, Command::Calibrate);
     }
 }
 
-/// What can be done while the drawing plays, and with which keys.
+/// How long who came is named, and the end of it in which that fades, seconds.
+const NAMED: f64 = 2.0;
+const FADES: f64 = 0.5;
+/// How large that is, points, and what's under it.
+const PLAYER: f32 = 44.0;
+const START: f32 = 22.0;
+/// How long the buttons stay after the pointer moved, seconds.
+const STAYS: f32 = 3.0;
+
+/// Who came to play, and, once the pointer moves, the buttons that end it.
 pub fn playing(app: &mut App, ctx: &Context) {
     let Some(playing) = &app.playing else {
         return;
     };
-    let hint = if playing.has_second() {
-        "play-two"
-    } else if playing.has_figure() && app.board.plan {
-        "play-walk-plan"
-    } else if playing.has_figure() && app.remote.is_connected() {
-        "play-walk-remote"
-    } else if playing.has_figure() {
-        "play-walk"
-    } else {
-        "play-watch"
-    };
+    let window = ctx.content_rect();
+    let came: Vec<_> = playing
+        .came()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(player, ago)| Some((player, ago.filter(|ago| *ago < NAMED)?)))
+        .collect();
+    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("came")));
+    for (player, ago) in &came {
+        // The first at the left, the second at the right.
+        let x = window.width() * (*player + 1) as f32 / 3.0;
+        let at = window.left_top() + vec2(x, window.height() * 0.2);
+        let shown = ((NAMED - ago) / FADES).min(1.0) as f32;
+        // As they are drawn.
+        let color = [theme::TEXT, theme::ACCENT][*player].gamma_multiply(shown);
+        let name = [("n", (player + 1).to_string().into())];
+        let write = |down: f32, text: String, size: f32| {
+            let font = FontId::proportional(size);
+            painter.text(
+                at + vec2(0.0, down),
+                Align2::CENTER_CENTER,
+                text,
+                font,
+                color,
+            );
+        };
+        write(0.0, app.i18n.t_args("player", &name), PLAYER);
+        write(PLAYER, app.i18n.t("player-start"), START);
+    }
+
+    let id = Id::unique("playing");
+    let is_over = ctx.memory(|m| m.area_rect(id)).is_some_and(|rect| {
+        let at = ctx.pointer_latest_pos();
+        at.is_some_and(|at| rect.contains(at))
+    });
+    let is_still = ctx.input(|i| i.pointer.time_since_last_movement()) > STAYS;
+    if is_still && !is_over {
+        return;
+    }
     let mut asked = None;
-    let shown = Area::new(Id::unique("playing"))
+    let shown = Area::new(id)
         // Clear of the floor, where the figure walks.
         .anchor(Align2::CENTER_TOP, [0.0, app.top])
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                dialog::row(ui, |ui| {
-                    ui.colored_label(theme::TEXT2, app.i18n.t(hint));
-                    if ui.button(app.i18n.t("play-keep")).clicked() {
-                        asked = Some(Command::KeepPlay);
-                    }
-                    if ui.button(app.i18n.t("play-stop")).clicked() {
-                        asked = Some(Command::Play);
-                    }
-                });
+            dialog::row(ui, |ui| {
+                if ui.button(app.i18n.t("play-keep")).clicked() {
+                    asked = Some(Command::KeepPlay);
+                }
+                if ui.button(app.i18n.t("play-stop")).clicked() {
+                    asked = Some(Command::Play);
+                }
             });
         });
     app.top = shown.response.rect.bottom() + BETWEEN;
@@ -137,7 +196,9 @@ pub fn message(app: &mut App, ctx: &Context) {
             Frame::window(ui.style()).show(ui, |ui| {
                 dialog::row(ui, |ui| {
                     ui.label(text);
-                    if ui.button(app.i18n.t("close")).clicked() {
+                    let size = Vec2::splat(ui.spacing().interact_size.y);
+                    let close = app.i18n.t("close");
+                    if dialog::icon(ui, size, Icon::Close, theme::TEXT, &close) {
                         app.message = None;
                     }
                 });

@@ -8,6 +8,7 @@ mode-spray = Spray paint
 tool-line = Line
 tool-rect = Rectangle
 tool-person = Person
+tool-sitting = Sitting person
 tool-text = Text
 tool-measure = Measure
 tool-eraser = Eraser
@@ -80,11 +81,12 @@ motion-rope = In play: rope
 
 # Around the canvas
 not-calibrated = Not calibrated. Click to calibrate.
-scale-now = Scale { $scale }
+usage = CPU { $cpu } % · RAM { $ram } MB
 around = Around { $around }
 area-crossed = The line crosses itself
 grid-step = Grid { $step }
 
+fire-nothing = There is nothing here that can burn.
 reading-pictures = Reading pictures…
 
 # The window
@@ -137,11 +139,8 @@ voice-no-english = Add English speech in Windows' language settings.
 voice-failed = Speech recognition failed.
 
 # Playing
-play-walk = Walk: A D. Jump: Space. Use, throw: Enter. Change: − +. Second player: 2.
-play-walk-remote = Jump: A. Use, throw: B. Change: − +. Second player: 2.
-play-walk-plan = Walk: W A S D. Run: Shift. Change: − +. Second player: 2.
-play-two = Who you are: 1 or 2. Change: − +. Leave: hold 1 or 2.
-play-watch = Add a person to walk, or press 2.
+player = Player { $n }
+player-start = START
 play-stop = Stop
 play-keep = Keep
 
@@ -297,18 +296,39 @@ sounds = Action sounds
 calm = Reduce motion
 
 # The keyboard shortcuts
-shortcuts = Keyboard shortcuts
+shortcuts = Controls
 keys-tools = Tools
 keys-edit = Edit
 keys-size = Real size
 keys-view = View
 keys-open = Open
 key-puck = Dial of tools
-key-laser = Laser pointer (hold)
 key-card = Check card
-key-scales = Scale 1:1 to 1:50
-key-scale = Type a scale
 key-hide = Hide the controls
+controls-draw = Draw
+controls-play = Play
+controls-gamepad = Gamepad
+controls-nunchuk = Nunchuk
+does-swap-width = Swap tools, line width
+does-draw = Draw
+does-erase = Erase
+does-drag = Drag, menu
+does-both = A and B together: drag, menu
+does-dial = Dial
+does-laser = Laser (hold)
+does-slow = Slower pointer
+does-pointer = Pointer
+does-turn = Turn
+does-walk = Walk
+does-walk-sideways = Walk, held sideways
+does-run = Run
+does-jump = Jump, honk
+does-crouch = Crouch
+does-use = Use
+does-who = Who they are
+does-first = First player
+does-second = Second player
+does-players = Players
 
 # Debug and updates
 debug = Debug
