@@ -101,6 +101,8 @@ pub(super) struct Above {
     /// Which way they looked as they're drawn, and look now, degrees.
     pub(super) from: f64,
     pub(super) way: f64,
+    /// How much of that is only a glance aside, degrees.
+    pub(super) glance: f64,
     /// Seconds since they began to turn from side to side, to show who they are.
     shown: f64,
 }
@@ -109,6 +111,14 @@ pub(super) struct Above {
 const SHOWS: f64 = 1.6;
 const SHAKES: f64 = 35.0;
 const TURNS: f64 = 12.0;
+
+/// How wide something is that two can sit on, as a sofa, millimetres.
+const SEATS_TWO: f64 = 900.0;
+
+/// Whether two so tall fit on it beside each other, `k` of [`TALL`].
+fn seats_two(role: &Role, k: f64) -> bool {
+    role.what == Use::SitFront && (role.to.x - role.from.x).abs() >= SEATS_TWO * k
+}
 
 impl Above {
     fn new(home: Pt, lines: &[Vec<Pt>], role: Role, height: f64) -> Self {
@@ -122,6 +132,7 @@ impl Above {
             lines: lines.map(Iterator::collect).collect(),
             from,
             way: from,
+            glance: 0.0,
             shown: 0.0,
         }
     }
@@ -151,6 +162,7 @@ impl Above {
             // The short way around.
             let off = (to - self.way + 180.0).rem_euclid(360.0) - 180.0;
             self.way += off * (1.0 - (-dt * TURNS).exp());
+            self.glance = 0.0;
         }
     }
 
@@ -1015,7 +1027,7 @@ impl Play {
             .iter()
             .flatten()
             .filter_map(|f| f.using)
-            .filter(|u| u.role.what != Use::SitFront)
+            .filter(|u| !seats_two(&u.role, k))
             .map(|u| u.id)
             .collect();
         // Only one of them pushes a wall.
@@ -1292,7 +1304,7 @@ impl Play {
             return false;
         };
         self.uses.iter().any(|(id, body, role, bounds)| {
-            if !matches!(role.what, Use::Lie | Use::SitFront) {
+            if role.what != Use::Lie && !seats_two(role, figure.height / TALL) {
                 return false;
             }
             let [a, b] = [role.from, role.to].map(|p| self.now(*id, *body, *bounds, p));
@@ -2209,6 +2221,18 @@ mod tests {
         assert!(play.figures[0].as_ref().unwrap().using.is_none());
         run(&mut play, 2.0, RIGHT);
         assert!(foot(&play).y.abs() < 40.0 && foot(&play).x > before.x + 1000.0);
+    }
+
+    #[test]
+    fn a_sofa_seats_two_and_a_chair_that_faces_the_viewer_one() {
+        let seats = |kind, yaw| {
+            let model = Model::new(kind, View::Front, Pt::default(), 0).spun(yaw);
+            let role = model.role().unwrap();
+            assert_eq!(role.what, Use::SitFront);
+            seats_two(&role, 1.0)
+        };
+        assert!(seats(Kind::Sofa, 0.0));
+        assert!(!seats(Kind::Chair, 90.0));
     }
 
     #[test]

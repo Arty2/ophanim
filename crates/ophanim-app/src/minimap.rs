@@ -67,8 +67,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return true;
     }
     // What began on the canvas, as moving the view, goes on across the map.
-    let is_held = ui.input(|i| i.pointer.any_down());
-    !is_held && ctx.pointer_hover_pos().is_some_and(|p| is_on(&p))
+    let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
+    began.is_none_or(|p| is_on(&p)) && ctx.pointer_hover_pos().is_some_and(|p| is_on(&p))
 }
 
 fn look(app: &mut App, ctx: &Context) -> Map {

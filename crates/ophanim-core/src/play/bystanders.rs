@@ -137,7 +137,8 @@ impl Play {
             let own = hash(figure.seen_as.0) * GLANCES;
             let at = (figure.here + own).rem_euclid(GLANCES);
             let looks = during(at, 0.0, 0.6, 1.6, 2.2) - during(at, 2.0, 2.8, 3.8, 4.4);
-            above.way = above.from + FAR * looks;
+            above.glance = FAR * looks;
+            above.way = above.from + above.glance;
             return;
         }
         if figure.spot.is_some() && !figure.other.has_gone {
@@ -447,6 +448,12 @@ mod tests {
             let now = bounds(&play, ids[1]);
             most = most.max(now.height() - was.height());
             assert!(now.center().dist(was.center()) < 60.0);
+            // They're kept as they were drawn, also while they look aside.
+            let kept = play.kept();
+            assert_eq!(
+                kept.get(ids[1]).unwrap().shape,
+                d.get(ids[1]).unwrap().shape
+            );
         }
         assert!(most > 20.0, "{most}");
         // Loose things bounce off them.

@@ -1038,7 +1038,7 @@ impl Board {
         self.cancel();
         if self.selection.is_empty() {
             let hit = p.and_then(|p| self.drawing.hit(p.at, p.mm(PICK_PX)));
-            self.selection.extend(hit);
+            self.selection = self.drawing.with_groups(hit.into_iter().collect());
         }
         let Some(b) = self.selection_bounds() else {
             return;
@@ -1308,12 +1308,13 @@ impl Board {
                 let turn = snapped_turn(*turn);
                 if *moved || turn != 0.0 {
                     let mut turned = before.clone();
+                    let axis = common_axis(&before, &self.selection);
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
                             if let Shape::Model(m) = &o.shape
                                 && m.view() == View::Front
                             {
-                                let spun = Shape::Model(m.clone().spun(turn));
+                                let spun = Shape::Model(turned_in_room(m, turn, axis));
                                 turned.reshape(*id, spun);
                                 continue;
                             }
@@ -1325,6 +1326,10 @@ impl Board {
                     }
                     let from = if *moved { *from } else { p.at };
                     self.move_selection(&turned, from, p);
+                    if axis.is_some() {
+                        // Some may be in front now that weren't.
+                        self.drawing.sort_by_nearness();
+                    }
                 } else {
                     self.drawing = before.clone();
                 }
@@ -2209,6 +2214,28 @@ impl Board {
     }
 }
 
+/// Where someone looking from above sees the middle of several things on the wall, about
+/// which they turn together; `None` for one alone, which turns where it stands.
+fn common_axis(drawing: &Drawing, held: &[ObjectId]) -> Option<Pt> {
+    let models = held.iter().filter_map(|id| drawing.get(*id)?.shape.model());
+    let on_wall = models.filter(|m| m.view() == View::Front);
+    let feet: Vec<_> = on_wall.map(|m| pt(m.foot().x, m.from_wall())).collect();
+    let sum = feet.iter().fold(Pt::default(), |sum, foot| sum + *foot);
+    (feet.len() > 1).then(|| sum * (1.0 / feet.len() as f64))
+}
+
+/// Something on the wall, turned about its own upright axis and with others about `axis`.
+fn turned_in_room(model: &Model, turn: f64, axis: Option<Pt>) -> Model {
+    let spun = model.clone().spun(turn);
+    let Some(axis) = axis else {
+        return spun;
+    };
+    let was = pt(model.foot().x, model.from_wall());
+    let foot = was.turned(turn, axis);
+    spun.map(|p| p + pt(foot.x - was.x, 0.0))
+        .put_from_wall(foot.y)
+}
+
 fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
     Shape::Picture {
         picture,
@@ -2652,6 +2679,36 @@ mod tests {
         b.turn_held(-90.0, at(0.0, 1000.0));
         b.button(Button::Drag, false, at(0.0, 1000.0));
         assert_eq!(*only(&b), before);
+    }
+
+    #[test]
+    fn a_group_on_the_wall_is_turned_and_scaled_as_one() {
+        let mut b = board();
+        let ids = [0.0, 1000.0].map(|x| {
+            let chair = Model::new(Kind::Chair, View::Front, pt(x, 0.0), 0).put_from_wall(2000.0);
+            b.drawing.add(b.style, Shape::Model(chair))
+        });
+        b.selection = ids.to_vec();
+        b.group_selection();
+        b.selection.clear();
+        let models =
+            |b: &Board| ids.map(|id| b.drawing().get(id).unwrap().shape.model().unwrap().clone());
+        let before = models(&b);
+        let on = at(0.0, -before[0].frame().height() / 2.0);
+        b.scale_by_step(true, Some(on));
+        for (was, is) in before.iter().zip(models(&b)) {
+            assert!(is.frame().height() > was.frame().height());
+        }
+        b.undo();
+        b.button(Button::Drag, true, on);
+        assert!(b.turn_held(90.0, on));
+        b.button(Button::Drag, false, on);
+        // They stand one behind the other now, as far apart as before.
+        let [p, q] = models(&b);
+        assert!((p.foot().x - q.foot().x).abs() < 1e-6);
+        assert!((q.from_wall() - p.from_wall() - 1000.0).abs() < 1e-6);
+        b.undo();
+        assert_eq!(models(&b), before);
     }
 
     #[test]

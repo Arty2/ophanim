@@ -179,7 +179,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds greek_keys guide_seen unit floor ceiling grid style palette players puck);
+        take!(check_updates calm sounds map greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -273,6 +273,7 @@ mod tests {
         one.set_calibration(calibration(3000.0));
         one.save_since(&mut was_one, &path).unwrap();
         two.unit = two.unit.next();
+        two.map = !two.map;
         two.save_since(&mut was_two, &path).unwrap();
         let both = Settings::load(&path).unwrap();
         assert_eq!(both.calibrations, [calibration(3000.0)]);

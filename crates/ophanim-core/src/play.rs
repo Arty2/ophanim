@@ -843,8 +843,10 @@ impl Play {
                 continue;
             };
             if let Some(above) = &figure.above {
-                let (from, turn) = (above.home, above.turned());
+                let (from, turn) = (above.home, above.turned() - above.glance);
                 let to = foot - pt(0.0, figure.below());
+                let has_stayed = turn.abs() < NEARLY && to.dist(from) < STAYED;
+                let (to, turn) = if has_stayed { (from, 0.0) } else { (to, turn) };
                 let f = |p: Pt| p.turned(turn, from) + to - from;
                 drawing.repose(|o| {
                     let o = self.before.get(o.id).filter(|o| o.id == id)?;
