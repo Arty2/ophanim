@@ -5,7 +5,7 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::walker::TALL;
 use super::*;
-use crate::body::{BENDS, GRASPS, REACHES, during, eased};
+use crate::body::{BENDS, GRASPS, REACHES, eased};
 
 /// How near something must be to reach it, metres.
 const NEAR: f64 = 0.45;
@@ -22,8 +22,9 @@ const THROWN: (f64, f64) = (3.4, 2.6);
 /// How far from another player's someone stands to slap hands, and how far at most, metres.
 const APART: f64 = 0.95;
 const MEETS: f64 = 1.3;
-/// How long an animal is glad, seconds.
-const GLAD: f64 = 1.6;
+/// How near two stand to talk, metres, and how long before they begin, seconds.
+const TALKS: f64 = 1.8;
+const BEGINS: f64 = 1.0;
 
 /// Something in someone's hands.
 #[derive(Debug, Clone, Copy)]
@@ -64,13 +65,6 @@ pub(super) struct Door {
     open: f64,
 }
 
-#[derive(Debug)]
-pub(super) struct Pet {
-    id: ObjectId,
-    /// Seconds.
-    since: f64,
-}
-
 /// What's there to do.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Deed {
@@ -105,7 +99,7 @@ impl Carried {
 }
 
 impl Play {
-    /// Lets the doors and animals go on, for one step.
+    /// Lets the doors go on, for one step.
     pub(super) fn pass_time(&mut self) {
         let dt = 1.0 / STEPS;
         for door in &mut self.doors {
@@ -113,22 +107,42 @@ impl Play {
             door.open = (door.open + by).clamp(0.0, 1.0);
         }
         self.doors.retain(|d| d.is_open || d.open > 0.0);
-        for pet in &mut self.pets {
-            pet.since += dt;
-        }
-        self.pets.retain(|p| p.since < GLAD);
     }
 
-    /// An open door, or an animal that's glad.
+    /// Lets two who are near and look at each other talk, once they've been for a bit.
+    pub(super) fn chat(&mut self) {
+        let is_facing = match &self.figures {
+            [Some(a), Some(b)] if a.is_idle() && b.is_idle() => {
+                let at = [a, b].map(|f| self.foot(f).map(to_metres));
+                let k = (a.scale() + b.scale()) / 2.0;
+                at[0].zip(at[1]).is_some_and(|(p, q)| {
+                    let (across, up) = (f64::from(q.x - p.x), f64::from(q.y - p.y));
+                    let faces = a.looks_left == (across < 0.0) && b.looks_left == (across > 0.0);
+                    faces && across.abs() < TALKS * k && up.abs() < 0.6 * k
+                })
+            }
+            _ => false,
+        };
+        self.together = if is_facing {
+            self.together + 1.0 / STEPS
+        } else {
+            0.0
+        };
+        let since = self.together - BEGINS;
+        for (i, figure) in self.figures.iter_mut().enumerate() {
+            if let Some(f) = figure {
+                f.looks.chat((since > 0.0).then_some((since, i == 0)));
+            }
+        }
+    }
+
+    /// An open door, or an animal as it is now.
     pub(super) fn changed(&self, o: &Object) -> Option<Shape> {
         if let Some(door) = self.doors.iter().find(|d| d.id == o.id) {
             return opened(o, eased(door.open));
         }
-        let pet = self.pets.iter().find(|p| p.id == o.id)?;
-        let glad = during(pet.since, 0.3, 0.5, GLAD - 0.3, GLAD);
-        let up = (pet.since * std::f64::consts::TAU * 1.3).sin().abs();
-        let high = o.shape.bounds().height() * 0.16 * up * glad;
-        Some(o.shape.map(|p| p - pt(0.0, high)))
+        let animal = self.animals.iter().find(|a| a.id == o.id)?;
+        Some(animal.seen(&o.shape))
     }
 
     /// A tree that rustles, as someone climbs it.
@@ -152,21 +166,40 @@ impl Play {
         }
     }
 
-    pub(super) fn stroke(&mut self, figure: &mut Figure, id: ObjectId, bounds: Bounds) {
-        let Some(x) = self.x_of(figure) else {
+    /// Strokes an animal, or picks it up if it was stroked before.
+    pub(super) fn stroke(&mut self, figure: &mut Figure, id: ObjectId) {
+        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        let Some((x, animal)) = self
+            .world
+            .bodies
+            .get(figure.body)
+            .map(|b| f64::from(b.translation().x))
+            .zip(animal)
+        else {
             return;
         };
-        let middle = bounds.center().x / 1000.0;
-        // At the side where they are, close enough for the hand to be on its back.
+        let Some(at) = self.world.bodies.get(animal.body).map(|b| b.translation()) else {
+            return;
+        };
+        if !animal.is_stroked() {
+            let carried = Carried {
+                body: animal.body,
+                half: animal.half,
+                at,
+                now: Held::Goes(0.0),
+            };
+            self.act(figure, Deed::Carry(carried));
+            return;
+        }
+        let middle = f64::from(at.x);
+        // At the side where they are, close enough for the hand to be on its head.
         let is_right = x > middle;
-        let off = bounds.width() / 2000.0 * 0.5 + 0.2 * figure.scale();
+        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
         figure.spot = Some(Spot {
             x: middle + if is_right { off } else { -off },
             looks_left: is_right,
         });
         figure.looks.stroke();
-        self.pets.retain(|p| p.id != id);
-        self.pets.push(Pet { id, since: 0.0 });
     }
 
     fn x_of(&self, figure: &Figure) -> Option<f64> {
@@ -273,7 +306,7 @@ impl Play {
     }
 
     /// Whether a thing touches others.
-    fn let_touch(&mut self, body: RigidBodyHandle, touches: bool) {
+    pub(super) fn let_touch(&mut self, body: RigidBodyHandle, touches: bool) {
         let colliders = self.world.bodies.get(body);
         let colliders: Vec<_> = colliders.map_or(Vec::new(), |b| b.colliders().to_vec());
         for handle in colliders {
@@ -372,6 +405,8 @@ impl Play {
             return;
         };
         self.let_touch(carried.body, true);
+        // Nobody throws an animal.
+        let is_thrown = is_thrown && !self.is_animal(carried.body);
         let Some(at) = self.world.bodies.get(carried.body).map(|b| b.translation()) else {
             return;
         };
@@ -635,8 +670,47 @@ mod tests {
             up = up.max(was.max.y - bounds(&play, cat).max.y);
         }
         assert!(up > 20.0, "{up}");
+        // Stroked twice, it's picked up the third time, and put down on its feet.
+        run(&mut play, 1.6, NONE);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 1.6, NONE);
+        assert!(play.figures[0].as_ref().unwrap().carries.is_none());
+        run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, NONE);
-        assert_eq!(bounds(&play, cat), was);
+        assert!(play.figures[0].as_ref().unwrap().carries.is_some());
+        assert!(bounds(&play, cat).max.y < -500.0);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 2.5, NONE);
+        assert!(play.figures[0].as_ref().unwrap().carries.is_none());
+        assert!(bounds(&play, cat).max.y > -100.0);
+        assert!(!play.world.bodies[play.animals[0].body].is_dynamic());
+    }
+
+    #[test]
+    fn two_who_face_each_other_talk_until_one_goes() {
+        let (mut play, _) = beside("ball", 5000.0);
+        play.join(STYLE);
+        run(&mut play, 0.5, NONE);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 1.6, NONE);
+        // Words are above the head, which is as high as they are.
+        let talks = |play: &Play| {
+            [0, 1].map(|i| {
+                let f = play.figures[i].as_ref().unwrap();
+                play.drawn(f).unwrap().bounds().height() > f.height() * 1040.0
+            })
+        };
+        assert_eq!(talks(&play), [false; 2]);
+        run(&mut play, 1.6, NONE);
+        assert_eq!(talks(&play), [true, false]);
+        run(&mut play, 2.8, NONE);
+        assert_eq!(talks(&play), [false, true]);
+        let walks = Controls {
+            across: -1.0,
+            ..NONE
+        };
+        run(&mut play, 0.8, walks);
+        assert_eq!(talks(&play), [false; 2]);
     }
 
     #[test]

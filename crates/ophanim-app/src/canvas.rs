@@ -356,7 +356,10 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
         within(middle.y, window.min.y + half.y, window.max.y - half.y),
     );
     let at = Bounds::of(middle - half, middle + half);
-    app.board.add_picture(read.data, at, read.about.inverted);
+    let id = app.board.add_picture(read.data, at, read.about.inverted);
+    if let Some(video) = read.video {
+        app.board.add_video(id, &video);
+    }
 }
 
 /// How long someone takes to be back after playing, seconds.
@@ -435,10 +438,13 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
     };
     let px = frame.width().max(frame.height()) * map.view.px_per_mm();
     let moving = !o.traits.paused;
-    let texture = board
-        .pictures()
-        .get(picture)
-        .and_then(|data| pictures.texture(painter.ctx(), (picture, inverted), data, px, moving));
+    let video = board.pictures().video(picture);
+    let frame_now =
+        video.and_then(|path| pictures.video(painter.ctx(), (picture, inverted), path, px, moving));
+    let texture = frame_now.or_else(|| {
+        let data = board.pictures().get(picture)?;
+        pictures.texture(painter.ctx(), (picture, inverted), data, px, moving)
+    });
     let Some(texture) = texture else {
         let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
         let corners = corners.map(|(u, v)| map.bend(at(u, v)));
@@ -452,6 +458,15 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
     let mut mesh = egui::Mesh::with_texture(texture.id());
     paste(&mut mesh, map, at, uv, tint);
     painter.add(mesh);
+    if video.is_some() && !moving {
+        // A tap plays it.
+        let middle = map.bend(at(0.5, 0.5));
+        let room = map.rect(o.shape.bounds()).size().min_elem();
+        let size = (room / 3.0).min(theme::PLAY_SIGN);
+        let around = Rect::from_center_size(middle, egui::Vec2::splat(size));
+        painter.circle_filled(middle, size * 0.75, theme::CANVAS.gamma_multiply(0.6));
+        Icon::Play.paint(painter, around, theme::TEXT);
+    }
 }
 
 /// Adds a picture to `mesh`: `at` gives the view's pixel for each part across and down, `uv`

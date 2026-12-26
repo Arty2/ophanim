@@ -181,7 +181,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                         said = said.take().or_else(|| Some(b.text.clone()));
                     }
                     if b.lists {
-                        lists(ui, &own, &mut said);
+                        lists(ui, &own, app.settings.greek_keys, &mut said);
                     }
                     // Enter does it; there's no need for buttons.
                     Buttons::<()>::new()
@@ -327,9 +327,9 @@ fn letters(app: &mut App, ui: &mut Ui, b: &mut WordBox) -> bool {
     false
 }
 
-fn lists(ui: &mut Ui, own: &[String], said: &mut Option<String>) {
+fn lists(ui: &mut Ui, own: &[String], in_greek: bool, said: &mut Option<String>) {
     ui.separator();
-    for list in words::list(own) {
+    for list in words::list(own, in_greek) {
         ui.horizontal_wrapped(|ui| {
             for text in list {
                 let label = RichText::new(&text).size(14.0).color(theme::TEXT2);

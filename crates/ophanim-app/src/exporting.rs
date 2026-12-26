@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::{Context, Ui};
-use ophanim_core::export;
+use ophanim_core::export::{self, Behind};
 use ophanim_core::file::write_atomic;
 
 use crate::app::App;
@@ -16,12 +16,20 @@ use crate::theme;
 /// The widths a PNG can have, pixels.
 const WIDTHS: [u32; 4] = [2000, 4000, 8000, 16000];
 
+/// What to have behind the lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ground {
+    /// The drawing's background, if it has one.
+    Picture,
+    Black,
+    Nothing,
+}
+
 /// What's chosen in the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Choice {
     is_png: bool,
-    /// Black, or nothing behind the lines.
-    is_black: bool,
+    ground: Ground,
     width: u32,
 }
 
@@ -45,7 +53,7 @@ impl Default for Exporting {
         Self {
             choice: Choice {
                 is_png: false,
-                is_black: true,
+                ground: Ground::Picture,
                 width: WIDTHS[1],
             },
             work: None,
@@ -62,8 +70,13 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         dialog::pick(ui, &mut c.is_png, true, "PNG");
     });
     dialog::choice(ui, t("background"), |ui| {
-        dialog::pick(ui, &mut c.is_black, true, t("export-black"));
-        dialog::pick(ui, &mut c.is_black, false, t("export-clear"));
+        if app.board.background.is_some() {
+            dialog::pick(ui, &mut c.ground, Ground::Picture, t("export-picture"));
+        } else if c.ground == Ground::Picture {
+            c.ground = Ground::Black;
+        }
+        dialog::pick(ui, &mut c.ground, Ground::Black, t("export-black"));
+        dialog::pick(ui, &mut c.ground, Ground::Nothing, t("export-clear"));
     });
     if c.is_png {
         dialog::choice(ui, t("export-width"), |ui| {
@@ -79,9 +92,6 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         (None, Some("exported")) => Some(("exported", theme::ACCENT)),
         (None, Some(id)) => Some((id, theme::WARNING)),
         (None, None) if is_empty => Some(("export-empty", theme::TEXT2)),
-        (None, None) if app.board.background.is_some() => {
-            Some(("export-no-background", theme::TEXT2))
-        }
         (None, None) => None,
     };
     if let Some((id, color)) = said {
@@ -105,13 +115,16 @@ pub fn start(app: &mut App, ctx: &Context) {
         return;
     };
     let choice = app.exporting.choice;
-    let svg = export::svg(
-        drawing,
-        app.board.pictures(),
-        area,
-        choice.is_black,
-        app.board.unit,
-    );
+    let behind = match (choice.ground, app.board.background) {
+        (Ground::Nothing, _) => Behind::Nothing,
+        // One that can't be shown isn't exported either.
+        (Ground::Picture, Some(b)) => match app.pictures.aspect((b.picture, b.inverted)) {
+            Some(aspect) => Behind::Picture(b, aspect),
+            None => Behind::Black,
+        },
+        _ => Behind::Black,
+    };
+    let svg = export::svg(drawing, app.board.pictures(), area, behind, app.board.unit);
     let (tx, rx) = channel();
     let kind = if choice.is_png { "png" } else { "svg" };
     let name = format!("{}.{kind}", app.name());

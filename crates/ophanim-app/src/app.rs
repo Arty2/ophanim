@@ -206,6 +206,7 @@ pub struct App {
     pub laser: Laser,
     /// What words made happen, while it does.
     pub events: Vec<Event>,
+    pub heard: crate::happening::Heard,
     /// While the drawing plays.
     pub playing: Option<Playing>,
     /// Who fades in again after playing, and since when.
@@ -295,6 +296,7 @@ impl App {
             remote: Remote::new(ctx),
             laser: Laser::default(),
             events: Vec::new(),
+            heard: crate::happening::Heard::default(),
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
@@ -786,6 +788,7 @@ impl App {
                     Refused::Unknown => "picture-unknown",
                     Refused::TooLarge => "picture-too-large",
                     Refused::TooSlow => "picture-too-slow",
+                    Refused::Elsewhere => "video-elsewhere",
                 };
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let args = [("name", name.into_owned().into())];

@@ -274,6 +274,21 @@ impl Figure {
         Some(using.id)
     }
 
+    /// Whether they stand there and stay, whatever they do.
+    pub(super) fn is_there(&self) -> bool {
+        self.leaving.is_none() && self.air == 0.0 && self.is_grounded && !self.is_moving
+    }
+
+    /// Whether they stand or sit there and could talk.
+    pub(super) fn is_idle(&self) -> bool {
+        let sits = |u: &Using| {
+            let what = u.role.what;
+            matches!(what, Use::Sit | Use::Perch) && self.looks.rests() >= 1.0
+        };
+        let is_resting = self.using.as_ref().is_some_and(sits) && self.leaving.is_none();
+        (is_resting || self.is_free() && !self.is_moving) && self.above.is_none()
+    }
+
     /// Whether they stand there with nothing to do.
     pub(super) fn is_free(&self) -> bool {
         self.using.is_none()
@@ -646,7 +661,12 @@ impl Play {
                 self.stop_hauling(figure);
             }
             (controls.jump, controls.crouch, controls.run) = (false, false, false);
-        } else if acts && controls.crouch && figure.carries.is_some_and(|c| c.is_held()) {
+        } else if acts
+            && figure.carries.is_some_and(|c| {
+                // Nobody throws an animal.
+                c.is_held() && (controls.crouch || self.is_animal(c.body()))
+            })
+        {
             self.put_down(figure);
             controls = Controls::default();
         } else if acts && figure.carries.is_some_and(|c| c.is_held()) {
@@ -704,7 +724,11 @@ impl Play {
             // A door that swings, or a cat that falls, does that already.
             let is_loose = mover.is_some_and(|m| m.motion != Motion::Fixed);
             let is_still = matches!(role.what, Use::Open | Use::Stroke | Use::Tree | Use::Push);
-            if role.what == Use::Stand || taken.contains(id) || is_still && is_loose {
+            if role.what == Use::Stand
+                || taken.contains(id)
+                || is_still && is_loose
+                || self.is_held(*body)
+            {
                 continue;
             }
             let corners = bounds.corners().map(|p| self.now(*id, *body, *bounds, p));
@@ -780,7 +804,7 @@ impl Play {
                 return false;
             }
             Use::Stroke => {
-                self.stroke(figure, using.id, using.bounds);
+                self.stroke(figure, using.id);
                 return false;
             }
             _ => {}

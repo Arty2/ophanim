@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
 use crate::drawing::{Drawing, Object};
-use crate::picture::{PictureId, Pictures};
+use crate::picture::{PictureId, Pictures, Videos};
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
@@ -45,6 +45,9 @@ struct Contents<T> {
     versions: Vec<Objects<T>>,
     #[serde(default)]
     pictures: Pictures,
+    /// The files of the videos some of them stand for.
+    #[serde(default, skip_serializing_if = "Videos::is_empty")]
+    videos: Videos,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     plan: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +141,7 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
     serde_json::to_string(&Contents {
         schema_version: SCHEMA_VERSION,
         pictures: document.pictures.clone(),
+        videos: document.pictures.videos().clone(),
         plan: document.plan,
         background: document.background,
         versions: document
@@ -177,6 +181,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
             schema_version,
             versions: vec![serde_json::from_str::<Objects<Object>>(text)?],
             pictures: Pictures::default(),
+            videos: Videos::default(),
             plan: false,
             background: None,
         }
@@ -194,9 +199,13 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         .into_iter()
         .map(|v| Drawing::from_objects(v.objects).ok_or(OpenError::Invalid))
         .collect::<Result<_, _>>()?;
+    let mut pictures = contents.pictures;
+    for (still, path) in &contents.videos {
+        pictures.add_video(*still, path);
+    }
     Ok(Document {
         versions,
-        pictures: contents.pictures,
+        pictures,
         plan: contents.plan,
         background: contents.background,
     })

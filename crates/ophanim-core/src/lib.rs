@@ -3,6 +3,7 @@
 //! All lengths and positions are millimetres in the real world, x to the right and y down.
 //! `y = 0` is the floor, so what stands above it has a negative y.
 
+pub mod about;
 pub mod aim;
 pub mod area;
 pub mod board;
@@ -21,6 +22,7 @@ pub mod export;
 pub mod file;
 mod front;
 pub mod geom;
+mod greek;
 pub mod grown;
 pub mod hand;
 pub mod history;
@@ -36,6 +38,7 @@ pub mod settings;
 pub mod show;
 pub mod size;
 pub mod snap;
+pub mod sound;
 pub mod speech;
 pub mod symbol;
 pub mod units;

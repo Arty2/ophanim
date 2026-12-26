@@ -16,10 +16,12 @@ use crate::hand::hash;
 use crate::outline::hull;
 use crate::symbol::Symbol;
 
+mod animals;
 mod deeds;
 mod walker;
 
-use deeds::{Door, Pet};
+use animals::Animal;
+use deeds::Door;
 use walker::Figure;
 pub use walker::can_walk;
 
@@ -66,6 +68,11 @@ const DRAG: f64 = 3.0;
 const STIFFNESS: f64 = 800.0;
 const CALMS: f64 = 20.0;
 
+/// How near lightning must strike to kick something, metres, and how fast that is then, aside
+/// and up, metres a second.
+const STRUCK: f64 = 0.4;
+const KICKED: (f64, f64) = (1.6, 4.5);
+
 /// What the figure is told to do.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Controls {
@@ -94,6 +101,8 @@ pub struct Forces {
     /// The height of the water above the floor, millimetres.
     pub water: f64,
     pub is_slippery: bool,
+    /// Lightning strikes here, millimetres from the drawing's zero, and which strike it is.
+    pub strike: Option<(u64, f64)>,
     /// How fast the figure gets on, of the usual.
     pub pace: f64,
 }
@@ -106,6 +115,7 @@ impl Default for Forces {
             wind: 0.0,
             water: 0.0,
             is_slippery: false,
+            strike: None,
             pace: 1.0,
         }
     }
@@ -156,15 +166,19 @@ pub struct Play {
     walker: Option<ObjectId>,
     /// What there is to use, with its role as it's drawn.
     uses: Vec<(ObjectId, RigidBodyHandle, Role, Bounds)>,
-    /// The doors that were opened, and the animals that are stroked.
+    /// The doors that were opened.
     doors: Vec<Door>,
-    pets: Vec<Pet>,
+    animals: Vec<Animal>,
+    /// How long the players have been facing each other, seconds.
+    together: f64,
     /// Where a guest comes, if nobody else is there.
     middle: Pt,
     /// Time that wasn't enough for a step yet, seconds.
     left: f64,
     steps: u64,
     was_slippery: bool,
+    /// The last strike of lightning.
+    struck: Option<u64>,
 }
 
 impl std::fmt::Debug for Play {
@@ -224,11 +238,13 @@ impl Play {
             uses: Vec::new(),
             walker: None,
             doors: Vec::new(),
-            pets: Vec::new(),
+            animals: Vec::new(),
+            together: 0.0,
             middle: Pt::default(),
             left: 0.0,
             steps: 0,
             was_slippery: false,
+            struck: None,
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -332,7 +348,17 @@ impl Play {
             }
         }
         let is_driven = role.is_some_and(|r| matches!(r.what, Use::Drive | Use::Ride | Use::Push));
-        if moves || is_driven {
+        // One that's drawn as loose only falls.
+        let is_animal = !moves && role.is_some_and(|r| r.what == Use::Stroke);
+        if let Some(role) = role.filter(|_| is_animal) {
+            self.animals.push(Animal::new(o, role, body));
+            if let Some(body) = self.world.bodies.get_mut(body) {
+                body.set_body_type(RigidBodyType::KinematicPositionBased, true);
+                // It lands on its feet.
+                body.lock_rotations(true, true);
+            }
+        }
+        if moves || is_driven || is_animal {
             let b = o.shape.bounds();
             self.movers.push(Mover {
                 id: o.id,
@@ -504,13 +530,16 @@ impl Play {
             }
         }
         self.push(gravity, forces);
+        self.strike(forces.strike);
         for (i, controls) in controls.into_iter().enumerate() {
             if let Some(mut figure) = self.figures[i].take() {
                 self.move_on(&mut figure, controls, gravity, forces);
                 self.figures[i] = (!figure.is_gone()).then_some(figure);
             }
         }
+        self.chat();
         self.pass_time();
+        self.roam();
         self.world.step();
     }
 
@@ -569,13 +598,34 @@ impl Play {
         }
     }
 
+    /// Lightning kicks the loose things it hits, once.
+    fn strike(&mut self, strike: Option<(u64, f64)>) {
+        let Some((number, x)) = strike.filter(|(number, _)| self.struck != Some(*number)) else {
+            return;
+        };
+        self.struck = Some(number);
+        for mover in self.movers.iter().filter(|m| m.motion == Motion::Loose) {
+            let Some(body) = self.world.bodies.get_mut(mover.body) else {
+                continue;
+            };
+            let off = f64::from(body.translation().x) - x / 1000.0;
+            if !body.is_dynamic() || off.abs() > STRUCK + f64::from(mover.size.x) / 2.0 {
+                continue;
+            }
+            let aside = if off < 0.0 { -1.0 } else { 1.0 };
+            let kick = Vector::new(real(aside * KICKED.0), real(KICKED.1));
+            body.set_linvel(body.linvel() + kick, true);
+            body.set_angvel(real(-aside * 6.0), true);
+        }
+    }
+
     /// The drawing as it is now.
     pub fn posed(&self) -> Drawing {
         let mut drawing = self.moved();
         // Only while it plays: a door is drawn closed again.
         let mut figures = self.figures.iter().flatten();
         let is_climbed = figures.any(|f| f.climbs().is_some());
-        if !self.doors.is_empty() || !self.pets.is_empty() || is_climbed {
+        if !self.doors.is_empty() || !self.animals.is_empty() || is_climbed {
             drawing.repose(|o| Some((self.changed(o).or_else(|| self.rustled(o))?, o.traits)));
         }
         drawing
@@ -848,6 +898,22 @@ mod tests {
         dash: crate::dash::Dash::Solid,
         hand: crate::hand::Hand::Clean,
     };
+
+    /// Things of the catalog with their places, and something else. A person walks.
+    pub(super) fn scene(things: &[(&str, f64)], also: Option<Shape>) -> (Play, Vec<ObjectId>) {
+        let mut d = Drawing::default();
+        let ids = things.iter().map(|(word, x)| {
+            let thing = THINGS.iter().find(|t| t.words.contains(word)).unwrap();
+            let (shape, traits) = thing.placed(pt(*x, 0.0), None).remove(0);
+            d.add_with(STYLE, shape, traits)
+        });
+        let ids: Vec<_> = ids.collect();
+        if let Some(also) = also {
+            d.add(STYLE, also);
+        }
+        let person = things.iter().position(|(word, _)| *word == "person");
+        (Play::new(&d, false, person.map(|i| ids[i])), ids)
+    }
 
     fn rect(x: f64, y: f64, w: f64, h: f64) -> Shape {
         Shape::Rect {
@@ -1191,6 +1257,25 @@ mod tests {
             assert!(sight.contains(&Bounds::of(at, at)), "{at:?}");
             assert!(at.x.abs() > 1000.0, "{at:?}");
         }
+    }
+
+    #[test]
+    fn lightning_kicks_what_it_hits_once() {
+        let (mut play, ids) = scene(&[("ball", 0.0), ("box", 3000.0)], None);
+        run(&mut play, 0.5, Controls::default());
+        let was = ids.clone().into_iter().map(|id| middle(&play.posed(), id));
+        let was: Vec<_> = was.collect();
+        let forces = Forces {
+            strike: Some((3, 100.0)),
+            ..Forces::default()
+        };
+        let mut high = 0.0_f64;
+        for _ in 0..90 {
+            play.advance(1.0 / 59.0, [Controls::default(); PLAYERS], &forces);
+            high = high.max(was[0].y - middle(&play.posed(), ids[0]).y);
+        }
+        assert!((800.0..1300.0).contains(&high), "{high}");
+        assert!((was[1].y - middle(&play.posed(), ids[1]).y).abs() < 5.0);
     }
 
     #[test]

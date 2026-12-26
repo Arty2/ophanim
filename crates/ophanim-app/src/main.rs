@@ -33,6 +33,7 @@ mod theme;
 mod tray;
 mod typing;
 mod updater;
+mod video;
 mod wordbox;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};

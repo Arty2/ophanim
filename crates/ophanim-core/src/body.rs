@@ -137,6 +137,11 @@ pub(crate) const CLIMBS: f64 = 0.4;
 /// How long two take to slap hands, and to stroke a cat, seconds.
 const GREETS: f64 = 1.1;
 const STROKES: f64 = 1.5;
+/// How long one of two talks before the other does, when their words come, and how long each
+/// is seen, seconds.
+const TALKS: f64 = 2.8;
+const SAID: [f64; 2] = [0.1, 1.0];
+const HEARD: f64 = 1.7;
 /// Who lies this long sleeps, seconds.
 const SLEEPS: f64 = 3.0;
 
@@ -611,6 +616,48 @@ fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
     letters.collect()
 }
 
+/// What someone says, rising from their head since some seconds. It has to be read from left to
+/// right in a mirror too.
+fn saying(since: f64, head: Pt, mirror: f64, much: f64) -> Vec<Vec<Pt>> {
+    /// "blah", each letter in one line from where it starts.
+    const LETTERS: [(f64, &[(f64, f64)]); 4] = [
+        (
+            0.0,
+            &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
+        ),
+        (0.8, &[(0.0, 1.0), (0.0, 0.0)]),
+        (
+            1.1,
+            &[
+                (0.0, 0.6),
+                (0.5, 0.6),
+                (0.5, 0.0),
+                (0.0, 0.0),
+                (0.0, 0.32),
+                (0.5, 0.32),
+            ],
+        ),
+        (
+            1.9,
+            &[(0.0, 1.0), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
+        ),
+    ];
+    const WIDE: f64 = 2.4;
+    let words = SAID.iter().zip([-0.05, 0.05]).filter_map(|(from, aside)| {
+        let part = (since - from) / HEARD;
+        let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
+        (size > 0.001).then(|| {
+            let at = head + pt(aside * mirror, 0.05 + 0.24 * part);
+            LETTERS.map(|(x, line)| {
+                let place =
+                    |(px, py): &(f64, f64)| at + pt((x + px - WIDE / 2.0) * mirror, *py) * size;
+                line.iter().map(place).collect()
+            })
+        })
+    });
+    words.flatten().collect()
+}
+
 /// What the figure does at one moment.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Doing {
@@ -658,6 +705,11 @@ pub struct Body {
     is_mirrored: bool,
     carries: f64,
     pushes: f64,
+    /// How much they talk with someone, from 0 to 1, for how many seconds, and whether they
+    /// began.
+    chats: f64,
+    chat: Option<(f64, bool)>,
+    is_chatting: bool,
     /// Seconds since they began to slap hands with someone, and to stroke a cat.
     greeted: f64,
     stroked: f64,
@@ -695,6 +747,9 @@ impl Default for Body {
             is_mirrored: false,
             carries: 0.0,
             pushes: 0.0,
+            chats: 0.0,
+            chat: None,
+            is_chatting: false,
             greeted: GREETS,
             stroked: STROKES,
             bent: BENDS,
@@ -726,6 +781,20 @@ impl Body {
     pub fn greet(&mut self) {
         self.greeted = 0.0;
         self.still = 0.0;
+    }
+
+    /// They talk with someone before them since so many seconds, as the first of the two or
+    /// as the other; or not any more.
+    pub fn chat(&mut self, chat: Option<(f64, bool)>) {
+        self.chat = chat.or(self.chat.filter(|_| self.chats > 0.01));
+        self.is_chatting = chat.is_some();
+    }
+
+    /// How long they've been talking now, if it's their turn.
+    fn talks(&self) -> Option<f64> {
+        let (since, is_first) = self.chat?;
+        let is_their_turn = (since / TALKS).rem_euclid(2.0) < 1.0;
+        (is_their_turn == is_first).then(|| since.rem_euclid(TALKS))
     }
 
     /// Bends down to stroke an animal before them.
@@ -817,7 +886,8 @@ impl Body {
         self.opened += dt;
         to(&mut self.carries, doing.is_carrying, 12.0);
         to(&mut self.pushes, doing.is_pushing, 9.0);
-        if self.is_busy() || doing.is_carrying {
+        to(&mut self.chats, self.is_chatting, 6.0);
+        if self.is_busy() || self.is_chatting || doing.is_carrying {
             // Turned to what they do.
             self.still = 0.0;
         }
@@ -897,6 +967,22 @@ impl Body {
         };
         hello(&mut pose, self.carries);
         pose.lean += 9.0 * self.pushes - 4.0 * self.carries;
+        if self.chats > 0.0 {
+            // Who talks moves a hand along, and who listens nods.
+            let time = self.chat.map_or(0.0, |(since, _)| since);
+            if let Some(since) = self.talks() {
+                let much = self.chats * during(since, 0.0, 0.3, TALKS - 0.5, TALKS);
+                let waves = (time * std::f64::consts::TAU * 1.1).sin();
+                pose.arms[1] = [
+                    mix(pose.arms[1][0], 34.0 + 9.0 * waves, much),
+                    mix(pose.arms[1][1], 62.0 + 20.0 * waves, much),
+                ];
+                pose.nod += 3.0 * waves * much;
+            } else {
+                let nods = (time * std::f64::consts::TAU * 0.9).sin().max(0.0);
+                pose.nod += 9.0 * nods * self.chats;
+            }
+        }
         let greets = during(self.greeted, 0.0, 0.3, 0.45, GREETS);
         // The arm that's away from us, up and forward.
         pose.arms[1] = [
@@ -961,6 +1047,12 @@ impl Body {
                 pt(-0.4 * side, rest.up + 0.1),
                 mirror,
             ));
+        }
+        if let Some(since) = self.talks().filter(|_| self.chats > 0.01) {
+            let head = lines.iter().flatten().copied();
+            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
+                lines.extend(saying(since, head, mirror, self.chats));
+            }
         }
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;

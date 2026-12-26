@@ -1,11 +1,15 @@
 //! What words make happen over the drawing: rain, an earthquake, night. None of it changes
 //! the drawing.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
 use egui::{Context, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::{Event, Kind, Mark, Scene};
 use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::play::Forces;
+use ophanim_core::sound;
 
 use crate::app::App;
 use crate::canvas::Map;
@@ -34,8 +38,41 @@ pub fn stop(app: &mut App) {
     app.events.iter_mut().for_each(Event::stop);
 }
 
+/// What's heard of the events now: anything else is played instead.
+#[derive(Debug, Default)]
+pub struct Heard {
+    /// What each of them is, and how it goes on.
+    events: Vec<(Kind, u64, bool)>,
+}
+
+/// Has what's happening be heard, once that's something else than before.
+fn sound(app: &mut App) {
+    let is_on = app.settings.sounds;
+    let events = app.events.iter().filter(|_| is_on);
+    let now: Vec<_> = events.map(|e| (e.kind, e.seed, e.is_ending())).collect();
+    if now == app.heard.events {
+        return;
+    }
+    app.heard.events = now;
+    let events: Vec<Event> = app.events.iter().filter(|_| is_on).copied().collect();
+    let repeats = events.iter().any(|e| !e.is_ending());
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let number = LAST.fetch_add(1, Ordering::SeqCst) + 1;
+    // Off this thread: it's made in a moment, but Windows may take long to begin.
+    std::thread::spawn(move || {
+        let wav = sound::wav(&events);
+        // One after the other, and not if something else happened in the meantime.
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        if LAST.load(Ordering::SeqCst) == number && !ophanim_win::sound::play(wav, repeats) {
+            tracing::warn!("the sound can't be played");
+        }
+    });
+}
+
 /// Lets time pass.
 pub fn advance(app: &mut App, ctx: &Context) {
+    sound(app);
     if app.events.is_empty() {
         return;
     }
@@ -69,7 +106,14 @@ pub fn forces(app: &App, sight: Bounds) -> Forces {
             Kind::Earthquake => forces.quake += strength,
             Kind::Wind => forces.wind += strength,
             Kind::ZeroGravity => forces.gravity = 0.0,
-            Kind::Rain | Kind::Thunderstorm => forces.is_slippery = true,
+            Kind::Rain | Kind::Thunderstorm => {
+                forces.is_slippery = true;
+                // Without flashes there's none to be hit by.
+                let strike = e.strike().filter(|_| !app.settings.calm);
+                forces.strike = strike
+                    .map(|(number, part)| (number, sight.min.x + part * sight.width()))
+                    .or(forces.strike);
+            }
             Kind::Snow => forces.pace = 0.6,
             Kind::Flood => {
                 // It rises from the canvas's edge, wherever the floor is.

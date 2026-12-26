@@ -14,6 +14,8 @@ const FADES: f64 = 1.5;
 /// Lightning strikes this often at most, seconds: never near three flashes a second, which can
 /// cause seizures.
 const STRIKES: f64 = 2.2;
+/// How long it's seen, seconds.
+const STRUCK: f64 = 0.35;
 /// The brightest a flash gets, of 1.
 const FLASH: f64 = 0.18;
 /// The most of it: a heavy storm on a wide projection is some thousand marks.
@@ -116,6 +118,11 @@ impl Event {
 
     pub fn is_over(&self) -> bool {
         self.age >= self.ends
+    }
+
+    /// Whether it ends by itself, or fades now.
+    pub fn is_ending(&self) -> bool {
+        self.ends.is_finite()
     }
 
     /// Lets it fade from now.
@@ -269,16 +276,44 @@ impl Event {
         }
     }
 
+    /// When its strike `i` comes, seconds since the start.
+    fn strikes_at(&self, i: u64) -> f64 {
+        i as f64 * STRIKES + 0.4 * self.random(i, 1)
+    }
+
+    /// Which one's there now, and since when.
+    fn struck(&self, age: f64) -> Option<(u64, f64)> {
+        let strike = (age / STRIKES) as u64;
+        let since = age - self.strikes_at(strike);
+        (0.0..STRUCK).contains(&since).then_some((strike, since))
+    }
+
+    /// How long ago lightning last struck at an age, seconds, whether or not it's still seen.
+    pub(crate) fn since_strike(&self, age: f64) -> f64 {
+        let strike = (age / STRIKES) as u64;
+        let since = age - self.strikes_at(strike);
+        match strike.checked_sub(1) {
+            Some(last) if since < 0.0 => age - self.strikes_at(last),
+            _ => since,
+        }
+    }
+
+    /// Where lightning strikes now, as a part of the canvas from the left, and which strike
+    /// that is.
+    pub fn strike(&self) -> Option<(u64, f64)> {
+        let storms = self.kind == Kind::Thunderstorm && self.presence() > 0.0;
+        let (strike, _) = self.struck(self.age).filter(|_| storms)?;
+        Some((strike, 0.1 + 0.8 * self.random(strike, 2)))
+    }
+
     fn lightning(&self, scene: &Scene, unit: f64, here: f64, marks: &mut Vec<Mark>) {
         if scene.calm {
             return;
         }
-        let strike = (self.age / STRIKES) as u64;
-        let since = self.age - strike as f64 * STRIKES - 0.4 * self.random(strike, 1);
-        if !(0.0..0.35).contains(&since) {
+        let Some((strike, since)) = self.struck(self.age) else {
             return;
-        }
-        let light = (1.0 - since / 0.35) * here;
+        };
+        let light = (1.0 - since / STRUCK) * here;
         marks.push(Mark::Veil {
             color: Rgb([200, 215, 255]),
             light: FLASH * light,

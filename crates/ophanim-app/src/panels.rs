@@ -237,6 +237,11 @@ fn guide(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         app.settings.calm = calm;
         app.save_settings();
     }
+    let mut sounds = app.settings.sounds;
+    if dialog::check(ui, &mut sounds, app.i18n.t("sounds")) {
+        app.settings.sounds = sounds;
+        app.save_settings();
+    }
     Buttons::new().then(app.i18n.t("close"), Press::Close)
 }
 

@@ -7,15 +7,17 @@
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use ophanim_core::picture::{MAX_BYTES, PictureId};
+use ophanim_core::picture::{self, MAX_BYTES, PictureId};
+use ophanim_win::helper::Limits;
 
 use crate::helper::{self, About, Answer, LARGEST, Refused, Task};
+use crate::video::{self, Player};
 
 const SMALLEST: u32 = 64;
 /// The memory a helper may take: a picture of a hundred megapixels, twice over.
@@ -29,6 +31,8 @@ const MAX_ANSWER: u64 = MAX_BYTES as u64 * 2;
 const MAX_PNG: u64 = 1 << 30;
 /// How many moving pictures move at once: each takes up to a hundred megabytes.
 const MOVING: usize = 4;
+/// How many videos play at once; the others wait on their stills.
+const VIDEOS: usize = 3;
 /// How many are worked on at once.
 const AT_ONCE: usize = 2;
 /// A picture not seen for this long is let go of.
@@ -39,16 +43,18 @@ const KEEP: Duration = Duration::from_secs(10);
 pub struct Read {
     pub data: Arc<[u8]>,
     pub about: About,
+    /// The file of the video it stands for.
+    pub video: Option<String>,
 }
 
 /// The helper at work, for the one who waits to end it.
-type Helper = Arc<Mutex<Running>>;
+pub type Helper = Arc<Mutex<Running>>;
 
 #[derive(Default)]
-struct Running {
+pub struct Running {
     child: Option<Child>,
     /// No longer wanted, should it only start now.
-    is_over: bool,
+    pub is_over: bool,
 }
 
 /// Something worked on by a thread, with a helper.
@@ -66,7 +72,7 @@ impl<T> Drop for Job<T> {
     }
 }
 
-fn end(helper: &Helper) {
+pub fn end(helper: &Helper) {
     let mut helper = helper.lock().unwrap_or_else(PoisonError::into_inner);
     helper.is_over = true;
     if let Some(mut child) = helper.child.take() {
@@ -179,6 +185,7 @@ pub struct Pictures {
     filming: Option<(Key, u32, Job<Option<Frames>>)>,
     films: HashMap<Key, Film>,
     failed: HashMap<Key, (u32, Instant)>,
+    videos: HashMap<Key, Player>,
 }
 
 impl Pictures {
@@ -205,6 +212,12 @@ impl Pictures {
         let (path, _) = self.reading.take()?;
         ctx.request_repaint();
         Some((path, done.unwrap_or_else(Err)))
+    }
+
+    /// A picture's width by its height, if it's shown now.
+    pub fn aspect(&self, key: Key) -> Option<f64> {
+        let [w, h] = self.shown.get(&key)?.texture.as_ref()?.size();
+        (w > 0 && h > 0).then(|| w as f64 / h as f64)
     }
 
     /// The picture, for a longest side of `px` pixels: as last drawn until it's ready at
@@ -258,6 +271,34 @@ impl Pictures {
             }
         }
         self.shown.get(&key)?.texture.clone()
+    }
+
+    /// A video's frame for now, for a longest side of `px` pixels. `None` before the first and if
+    /// it can't be played, as when its file is gone: its still is shown then.
+    pub fn video(
+        &mut self,
+        ctx: &Context,
+        key: Key,
+        path: &str,
+        px: f64,
+        moves: bool,
+    ) -> Option<TextureHandle> {
+        let level = (px.min(f64::from(video::LARGEST)) as u32)
+            .next_power_of_two()
+            .clamp(SMALLEST, video::LARGEST);
+        // One that's paused and never played stays on its still. One that's now shown larger is
+        // started again only if that's much: it begins at its start then.
+        let is_enough = match self.videos.get(&key) {
+            Some(player) => player.level >= level / 2,
+            None => !moves || self.videos.len() >= VIDEOS,
+        };
+        if !is_enough {
+            match Player::start(ctx, path.to_owned(), level, key.1) {
+                Ok(player) => drop(self.videos.insert(key, player)),
+                Err(e) => tracing::warn!("starting a video: {e}"),
+            }
+        }
+        self.videos.get_mut(&key)?.show(ctx, moves)
     }
 
     /// A moving picture's frame for now, once it's read.
@@ -319,6 +360,7 @@ impl Pictures {
         self.drawing
             .retain(|_, (_, job)| job.since.elapsed() < PATIENCE + KEEP);
         self.films.retain(|_, f| f.seen.elapsed() < KEEP);
+        self.videos.retain(|_, v| v.seen.elapsed() < KEEP);
         self.failed.retain(|_, (_, seen)| seen.elapsed() < KEEP);
         self.filming
             .take_if(|(_, _, job)| job.since.elapsed() >= PATIENCE + KEEP);
@@ -331,8 +373,8 @@ pub fn is_drawing(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(ophanim_core::file::EXTENSION))
 }
 
-/// Has a helper do `task` with `data`: its answer, and the bytes that came with it.
-fn ask(task: Task, data: &[u8], most: u64, helper: &Helper) -> std::io::Result<(Answer, Vec<u8>)> {
+/// Starts a helper on `task` with `data`. Its limits hold as long as they're kept.
+pub fn spawn(task: Task, data: &[u8], helper: &Helper) -> std::io::Result<(Limits, ChildStdout)> {
     let start = || -> std::io::Result<_> {
         let mut running = helper.lock().unwrap_or_else(PoisonError::into_inner);
         if running.is_over {
@@ -354,9 +396,14 @@ fn ask(task: Task, data: &[u8], most: u64, helper: &Helper) -> std::io::Result<(
             pipes.ok_or_else(|| std::io::Error::other("no pipes"))?,
         ))
     };
-    let answer = start().and_then(|(_limits, (mut stdin, stdout))| {
-        stdin.write_all(data)?;
-        drop(stdin);
+    let (limits, (mut stdin, stdout)) = start()?;
+    stdin.write_all(data)?;
+    Ok((limits, stdout))
+}
+
+/// Has a helper do `task` with `data`: its answer, and the bytes that came with it.
+fn ask(task: Task, data: &[u8], most: u64, helper: &Helper) -> std::io::Result<(Answer, Vec<u8>)> {
+    let answer = spawn(task, data, helper).and_then(|(_limits, stdout)| {
         let mut stdout = BufReader::new(stdout.take(most));
         let mut line = Vec::new();
         stdout.read_until(b'\n', &mut line)?;
@@ -382,6 +429,22 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
     if !about.is_file() {
         return Err(Refused::Unknown);
     }
+    let kind = path.extension().and_then(|e| e.to_str());
+    let kind = kind.unwrap_or_default().to_ascii_lowercase();
+    if picture::VIDEOS.contains(&kind.as_str()) {
+        let name = path.to_str().filter(|p| picture::is_video(p));
+        let name = name.ok_or(Refused::Elsewhere)?;
+        let answer = ask(Task::Still, name.as_bytes(), MAX_ANSWER, helper);
+        return match answer.map_err(unreadable)? {
+            (Answer::Read(about), still) if !still.is_empty() => Ok(Read {
+                data: still.into(),
+                about,
+                video: Some(name.to_owned()),
+            }),
+            (Answer::Refused(why), _) => Err(why),
+            _ => Err(Refused::Unreadable),
+        };
+    }
     if about.len() > MAX_BYTES as u64 {
         return Err(Refused::TooLarge);
     }
@@ -399,6 +462,7 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
         (Answer::Read(about), smaller) => Ok(Read {
             data: if smaller.is_empty() { data } else { smaller }.into(),
             about,
+            video: None,
         }),
         _ => Err(Refused::Unreadable),
     }
@@ -420,7 +484,7 @@ fn draw(data: &[u8], level: u32, inverted: bool, helper: &Helper) -> Option<Stil
     }
 }
 
-fn is_size(size: [usize; 2]) -> bool {
+pub fn is_size(size: [usize; 2]) -> bool {
     size.iter().all(|s| (1..=LARGEST as usize).contains(s))
 }
 

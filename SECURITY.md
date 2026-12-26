@@ -25,7 +25,7 @@ breaks one of these:
 - **Files.** Ophanim reads the drawings and pictures you open or drop, and writes the drawings you save.
   It keeps its own files in `%LOCALAPPDATA%\Ophanim`: settings, what's on the canvas, and crash
   reports, which stay on your computer. Objects of your own are read from `objects` there, and from `assets\objects`
-  beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures are read by a separate process with limited memory and time. A drawing or picture that runs code, reads another file, reaches the
+  beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures and videos are read by a separate process with limited memory, pictures also with limited time. A drawing names the files of its videos, and Ophanim opens them if they are videos on this computer (`.mp4`, `.m4v`, `.mov`), never on another one. Apart from that, a drawing or picture that runs code, reads another file, reaches the
   network, or makes Ophanim write anywhere else is a security problem.
 - **Microphone.** Ophanim listens only after you click the microphone in the box of words, until a phrase is heard or
   8 seconds have passed. The sound goes to Windows' own recognizer on your computer, and Ophanim neither keeps nor

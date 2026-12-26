@@ -14,7 +14,7 @@ use crate::file::{Background, Document, Fit, TILES};
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
-use crate::picture::Pictures;
+use crate::picture::{PictureId, Pictures};
 use crate::recognize::recognize;
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
@@ -302,6 +302,8 @@ enum Drag {
     Move {
         from: Pt,
         moved: bool,
+        /// A tap with the Select tool, unless it goes somewhere: that plays a video.
+        taps: bool,
         /// How far it was turned while held, degrees clockwise, before it snaps.
         turn: f64,
     },
@@ -551,11 +553,12 @@ impl Board {
     }
 
     /// Puts a picture in the drawing, in front of the others, and selects it.
-    pub fn add_picture(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool) {
+    pub fn add_picture(&mut self, data: Arc<[u8]>, at: Bounds, inverted: bool) -> PictureId {
         self.set_tool(Tool::Select);
         let before = self.drawing.clone();
+        let picture = self.pictures.add(data);
         let shape = Shape::Picture {
-            picture: self.pictures.add(data),
+            picture,
             a: at.min,
             b: at.max,
             turn: 0.0,
@@ -564,6 +567,12 @@ impl Board {
         };
         self.selection = vec![self.drawing.add(self.style, shape)];
         self.keep(before);
+        picture
+    }
+
+    /// Says that a picture stands for the video in this file.
+    pub fn add_video(&mut self, picture: PictureId, path: &str) {
+        self.pictures.add_video(picture, path);
     }
 
     /// Swaps left and right of the selection as a whole, or top and bottom if it's `vertical`.
@@ -873,6 +882,7 @@ impl Board {
         let held = Drag::Move {
             from,
             moved: false,
+            taps: false,
             turn: 0.0,
         };
         self.drag = Some((held, self.drawing.clone()));
@@ -937,6 +947,7 @@ impl Board {
         Drag::Move {
             from: p.at,
             moved: false,
+            taps: !p.add,
             turn: 0.0,
         }
     }
@@ -972,7 +983,9 @@ impl Board {
                 erase(&mut self.drawing, *last, p.at, p.mm(ERASER_PX));
                 *last = p.at;
             }
-            Drag::Move { from, moved, turn } => {
+            Drag::Move {
+                from, moved, turn, ..
+            } => {
                 *moved |= from.dist(p.at) > p.mm(CLICK_PX);
                 let turn = snapped_turn(*turn);
                 if *moved || turn != 0.0 {
@@ -1030,6 +1043,12 @@ impl Board {
             Drag::Place(symbol, at) => {
                 self.drawing.add(self.style, symbol_in(symbol, at));
             }
+            Drag::Move {
+                moved: false,
+                taps: true,
+                turn: 0.0,
+                ..
+            } => self.tap(p),
             Drag::Stamp(at) => self.put_stamp(at),
             Drag::Spot => self.ask = Some(Ask::Text(p.at)),
             Drag::Shape { from, to, .. }
@@ -1048,6 +1067,21 @@ impl Board {
         }
         self.leave_selection();
         self.keep(before);
+    }
+
+    /// Has the video at `p` pause, or go on.
+    fn tap(&mut self, p: Pointer) {
+        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+            return;
+        };
+        let video = self.drawing.get(id).and_then(|o| match o.shape {
+            Shape::Picture { picture, .. } => self.pictures.video(picture).map(|_| o.traits),
+            _ => None,
+        });
+        if let Some(mut traits) = video {
+            traits.paused = !traits.paused;
+            self.drawing.set_traits(id, traits);
+        }
     }
 
     /// Drops what the press started, as if it never happened.
@@ -1284,9 +1318,7 @@ impl Board {
                 self.drawing.add_with(style, shape, traits)
             })
             .collect();
-        for (_, data) in self.stamp.pictures.iter() {
-            self.pictures.add(Arc::clone(data));
-        }
+        self.pictures.join(&self.stamp.pictures);
         self.selection = ids;
         self.stamp.change();
     }

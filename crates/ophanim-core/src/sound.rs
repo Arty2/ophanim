@@ -1,0 +1,236 @@
+//! The sounds of what happens over the drawing, made here rather than played from files: noise
+//! and tones, as a WAV for Windows to play.
+
+use crate::events::{Event, Kind, LASTS};
+use crate::hand::hash;
+
+/// Samples a second: enough for rain and thunder.
+const RATE: u32 = 22_050;
+/// How loud all of it is, of the most: it accompanies.
+const LOUD: f64 = 0.5;
+/// How long after its flash thunder is heard, seconds.
+const THUNDERS: f64 = 0.25;
+
+const TURN: f64 = std::f64::consts::TAU;
+
+/// What's heard of `events` from now on, for as long as one lasts; `None` if they're silent. It
+/// can be played over and over.
+pub fn wav(events: &[Event]) -> Option<Vec<u8>> {
+    let heard: Vec<&Event> = events.iter().filter(|e| is_heard(e.kind)).collect();
+    if heard.is_empty() {
+        return None;
+    }
+    let long = (LASTS * f64::from(RATE)) as usize;
+    let mut sum = vec![0.0; long];
+    for e in heard {
+        let much = e.strength.sqrt().min(1.6);
+        for (i, v) in voice(e, long).into_iter().enumerate() {
+            let mut then = *e;
+            then.age += i as f64 / f64::from(RATE);
+            sum[i] += v * much * then.presence();
+        }
+    }
+    Some(file(&sum))
+}
+
+fn is_heard(kind: Kind) -> bool {
+    !matches!(kind, Kind::Snow | Kind::Fog)
+}
+
+fn file(samples: &[f64]) -> Vec<u8> {
+    let size = samples.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend(b"RIFF");
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16_u32.to_le_bytes());
+    // Whole numbers, one channel.
+    out.extend([1, 0, 1, 0]);
+    out.extend(RATE.to_le_bytes());
+    out.extend((RATE * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    for v in samples {
+        // Many at once are pressed together rather than cut off.
+        let v = (v * LOUD).tanh();
+        out.extend(((v * f64::from(i16::MAX)) as i16).to_le_bytes());
+    }
+    out
+}
+
+/// Noise that lets through what's below a pitch.
+#[derive(Debug)]
+struct Noise {
+    seed: u64,
+    low: f64,
+    lower: f64,
+}
+
+impl Noise {
+    fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            low: 0.0,
+            lower: 0.0,
+        }
+    }
+
+    fn below(&mut self, pitch: f64) -> f64 {
+        self.seed = self.seed.wrapping_add(1);
+        let by = 1.0 - (-TURN * pitch / f64::from(RATE)).exp();
+        self.low += (hash(self.seed) * 2.0 - 1.0 - self.low) * by;
+        self.lower += (self.low - self.lower) * by;
+        self.lower
+    }
+}
+
+/// From 1 on and quieter by the time, `seconds` after it began; nothing before.
+fn fading(seconds: f64, fast: f64) -> f64 {
+    if seconds < 0.0 {
+        0.0
+    } else {
+        (seconds * 200.0).min(1.0) * (-seconds * fast).exp()
+    }
+}
+
+/// Short sounds that come again and again: which one it is and how long ago it began, for the
+/// last few of `every` seconds each.
+fn again(age: f64, every: f64, seed: u64) -> impl Iterator<Item = (u64, f64)> {
+    let now = (age / every) as u64;
+    (now.saturating_sub(2)..=now).map(move |i| {
+        let late = hash(seed ^ i << 8) * 0.8;
+        (seed ^ i << 8, age - (i as f64 + late) * every)
+    })
+}
+
+/// What one of them sounds like, from its age on.
+fn voice(e: &Event, long: usize) -> Vec<f64> {
+    let mut noise = Noise::new(e.seed);
+    let mut deep = Noise::new(e.seed ^ 0xff);
+    let sample = |i: usize| {
+        let t = e.age + i as f64 / f64::from(RATE);
+        let tone = |pitch: f64, since: f64| (since * pitch * TURN).sin();
+        let slow = |fast: f64| 0.5 + 0.5 * (t * fast + (t * fast * 0.37).sin()).sin();
+        match e.kind {
+            Kind::Rain => {
+                let drops: f64 = again(t, 0.07, e.seed)
+                    .map(|(k, since)| {
+                        0.1 * fading(since, 90.0) * tone(1500.0 + 2500.0 * hash(k), since)
+                    })
+                    .sum();
+                0.9 * (noise.below(6000.0) - deep.below(500.0)) + drops
+            }
+            Kind::Thunderstorm => {
+                let rain = 0.7 * noise.below(5000.0);
+                let rolls = 0.5 + 0.5 * (t * 9.0).sin() * (t * 5.3).sin();
+                let thunder = fading(e.since_strike(t) - THUNDERS, 1.7) * rolls;
+                rain + 14.0 * thunder * deep.below(110.0)
+            }
+            Kind::Earthquake => 16.0 * deep.below(55.0) * (0.6 + 0.4 * slow(7.0)),
+            Kind::Wind => {
+                let gust = slow(1.1);
+                2.2 * noise.below(260.0 + 700.0 * gust) * (0.25 + 0.75 * gust)
+            }
+            Kind::Night => again(t, 0.9, e.seed)
+                .map(|(_, since)| {
+                    let chirps = ((since * 26.0 * TURN).sin() * 3.0).clamp(0.0, 1.0);
+                    let is_on = (0.0..0.32).contains(&since);
+                    0.09 * chirps * f64::from(u8::from(is_on)) * tone(4100.0, since)
+                })
+                .sum(),
+            Kind::Fireworks => {
+                let crackles = noise.below(2600.0);
+                let bangs = deep.below(300.0);
+                again(t, 0.8, e.seed)
+                    .map(|(k, since)| {
+                        let up = 0.05 * fading(since, 3.0) * tone(700.0 + 500.0 * hash(k), since);
+                        let up = if since < 0.45 { up } else { 0.0 };
+                        let after = since - 0.45;
+                        up + 5.0 * bangs * fading(after, 9.0) + 1.5 * crackles * fading(after, 3.5)
+                    })
+                    .sum()
+            }
+            Kind::Flood => 3.0 * noise.below(420.0 + 260.0 * slow(2.3)) + 2.0 * deep.below(130.0),
+            Kind::ZeroGravity => {
+                let hum = tone(110.0, t) + tone(165.4, t) * slow(0.9) + tone(220.7, t) * slow(0.6);
+                0.07 * hum
+            }
+            Kind::Confetti => {
+                let pop = 3.0 * fading(t, 14.0) * noise.below(1800.0);
+                let rustles = 0.25 * (noise.below(7000.0) - deep.below(2500.0)) * slow(4.0);
+                pop + rustles
+            }
+            Kind::Bubbles => again(t, 0.22, e.seed)
+                .map(|(k, since)| {
+                    let pitch = 380.0 + 700.0 * hash(k) + 2400.0 * since;
+                    0.16 * fading(since, 26.0) * tone(pitch, since)
+                })
+                .sum(),
+            Kind::Stars => again(t, 0.5, e.seed)
+                .map(|(k, since)| {
+                    // Of five tones that go together.
+                    let tones = [1046.5, 1174.7, 1318.5, 1568.0, 1760.0];
+                    let pitch = tones[(hash(k ^ 3) * 5.0) as usize % 5];
+                    0.08 * fading(since, 3.2)
+                        * (tone(pitch, since) + 0.4 * tone(2.0 * pitch, since))
+                })
+                .sum(),
+            Kind::Snow | Kind::Fog => 0.0,
+        }
+    };
+    (0..long).map(sample).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Kind; 13] = [
+        Kind::Earthquake,
+        Kind::Rain,
+        Kind::Thunderstorm,
+        Kind::Snow,
+        Kind::Wind,
+        Kind::Fog,
+        Kind::Night,
+        Kind::Fireworks,
+        Kind::Flood,
+        Kind::ZeroGravity,
+        Kind::Confetti,
+        Kind::Bubbles,
+        Kind::Stars,
+    ];
+
+    fn samples(wav: &[u8]) -> Vec<f64> {
+        let pair = |b: &[u8]| f64::from(i16::from_le_bytes([b[0], b[1]])) / f64::from(i16::MAX);
+        wav[44..].chunks_exact(2).map(pair).collect()
+    }
+
+    #[test]
+    fn everything_is_heard_but_never_too_loud() {
+        for kind in ALL {
+            let Some(wav) = wav(&[Event::new(kind, 5, 1.0, true)]) else {
+                assert!(matches!(kind, Kind::Snow | Kind::Fog));
+                continue;
+            };
+            assert_eq!(&wav[..4], b"RIFF");
+            let size = u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]) as usize;
+            assert_eq!(wav.len(), 44 + size);
+            let heard = samples(&wav);
+            assert_eq!(heard.len(), (LASTS * f64::from(RATE)) as usize);
+            let loud = (heard.iter().map(|v| v * v).sum::<f64>() / heard.len() as f64).sqrt();
+            assert!((0.004..0.35).contains(&loud), "{kind:?}: {loud}");
+            let most = heard.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            assert!((0.02..0.98).contains(&most), "{kind:?}: {most}");
+        }
+    }
+
+    #[test]
+    fn it_ends_in_silence_with_its_event() {
+        let wav = wav(&[Event::new(Kind::Rain, 5, 1.0, false)]).unwrap();
+        let heard = samples(&wav);
+        assert!(heard[heard.len() - 50..].iter().all(|v| v.abs() < 0.01));
+        assert!(super::wav(&[]).is_none());
+    }
+}

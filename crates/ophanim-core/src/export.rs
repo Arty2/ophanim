@@ -6,6 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 
 use crate::drawing::{Drawing, FADED, Object, Rgb, Shape};
+use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
 use crate::pen;
 use crate::picture::Pictures;
@@ -49,12 +50,21 @@ pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
     })
 }
 
-/// The drawing as an SVG's text, on black or on nothing.
+/// What's behind an exported drawing.
+#[derive(Debug, Clone, Copy)]
+pub enum Behind {
+    Nothing,
+    Black,
+    /// A picture on black, and the picture's width by its height.
+    Picture(Background, f64),
+}
+
+/// The drawing as an SVG's text, with something behind it.
 pub fn svg(
     drawing: &Drawing,
     pictures: &Pictures,
     area: Bounds,
-    black: bool,
+    behind: Behind,
     unit: Unit,
 ) -> String {
     let (w, h) = (area.width(), area.height());
@@ -68,19 +78,23 @@ pub fn svg(
     );
     let is_inverted =
         |o: &std::sync::Arc<Object>| matches!(o.shape, Shape::Picture { inverted: true, .. });
-    if drawing.objects().iter().any(is_inverted) {
+    let is_behind_inverted = matches!(behind, Behind::Picture(b, _) if b.inverted);
+    if is_behind_inverted || drawing.objects().iter().any(is_inverted) {
         out.push_str(
             "<filter id=\"inverted\" color-interpolation-filters=\"sRGB\" x=\"0\" y=\"0\" \
              width=\"1\" height=\"1\"><feColorMatrix values=\"-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 \
              0 0 0 1 0\"/></filter>\n",
         );
     }
-    if black {
+    if !matches!(behind, Behind::Nothing) {
         let _ = writeln!(
             out,
             "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"#000\"/>",
             area.min.x, area.min.y,
         );
+    }
+    if let Behind::Picture(b, aspect) = behind {
+        background(&mut out, b, aspect, pictures, area);
     }
     for o in drawing.objects() {
         if o.traits.faded {
@@ -93,6 +107,53 @@ pub fn svg(
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// The picture behind all of it, over the whole export as it's over the projection.
+fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures, area: Bounds) {
+    let Some(data) = pictures.get(b.picture) else {
+        return;
+    };
+    let is_sound = aspect.is_finite() && aspect > 0.0;
+    let aspect = if is_sound { aspect } else { 1.0 };
+    let filter = if b.inverted {
+        " filter=\"url(#inverted)\""
+    } else {
+        ""
+    };
+    let (w, h) = (area.width(), area.height());
+    let c = area.center();
+    let (wide, high) = match b.fit {
+        Fit::Stretch => (w, h),
+        Fit::Fit => (w.min(h * aspect), h.min(w / aspect)),
+        Fit::Cover => (w.max(h * aspect), h.max(w / aspect)),
+        Fit::Tile => (b.tile_mm, b.tile_mm / aspect),
+    };
+    let data = format!("data:{};base64,{}", kind(data), B64.encode(data));
+    let image = |x: f64, y: f64| {
+        format!(
+            "<image x=\"{x:.2}\" y=\"{y:.2}\" width=\"{wide:.2}\" height=\"{high:.2}\" \
+             preserveAspectRatio=\"none\" opacity=\"{:.3}\"{filter} xlink:href=\"{data}\"/>",
+            b.brightness,
+        )
+    };
+    // Writing to a String can't fail.
+    if b.fit == Fit::Tile {
+        // One tile's middle is in the middle, and the others are around it.
+        let _ = writeln!(
+            out,
+            "<pattern id=\"tile\" patternUnits=\"userSpaceOnUse\" x=\"{:.2}\" y=\"{:.2}\" \
+             width=\"{wide:.2}\" height=\"{high:.2}\">{}</pattern>\n\
+             <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"url(#tile)\"/>",
+            c.x - wide / 2.0,
+            c.y - high / 2.0,
+            image(0.0, 0.0),
+            area.min.x,
+            area.min.y,
+        );
+        return;
+    }
+    let _ = writeln!(out, "{}", image(c.x - wide / 2.0, c.y - high / 2.0));
 }
 
 fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
@@ -291,13 +352,28 @@ mod tests {
             },
         );
         let at = area(&d, Unit::Mm).unwrap();
-        let text = svg(&d, &pictures, at, true, Unit::Mm);
+        let text = svg(&d, &pictures, at, Behind::Black, Unit::Mm);
         assert!(text.contains(&format!("width=\"{:.2}mm\"", at.width())));
         assert!(text.contains("#0102ff"));
         assert!(text.contains("data:image/png;base64,"));
         assert!(text.contains("url(#inverted)"));
         assert!(text.contains("a &lt; b &amp; c"));
         assert_eq!(text.matches("<g").count(), text.matches("</g>").count());
-        assert!(!svg(&d, &pictures, at, false, Unit::Mm).contains("#000"));
+        assert!(!svg(&d, &pictures, at, Behind::Nothing, Unit::Mm).contains("#000"));
+        let on = |fit| {
+            let background = Background {
+                picture,
+                inverted: false,
+                fit,
+                brightness: 0.5,
+                tile_mm: 300.0,
+            };
+            let behind = Behind::Picture(background, 2.0);
+            svg(&d, &pictures, at, behind, Unit::Mm)
+        };
+        assert!(on(Fit::Stretch).contains(&format!("height=\"{:.2}\" pres", at.height())));
+        assert!(on(Fit::Fit).contains(&format!("height=\"{:.2}\" pres", at.width() / 2.0)));
+        assert!(on(Fit::Cover).contains(&format!("width=\"{:.2}\" h", at.height() * 2.0)));
+        assert!(on(Fit::Tile).contains("width=\"300.00\" height=\"150.00\"><image"));
     }
 }

@@ -1,13 +1,16 @@
 //! The tray: ready-made objects, Ophanim's and the user's own, to place with a click.
 //!
 //! The user's are files in two folders, `assets\objects` beside the app and `objects` in the
-//! data folder: drawings, SVGs and pictures. Their names are what they're called.
+//! data folder: drawings, SVGs and pictures. Their names are what they're called, and a
+//! `.toml` file of the same name can say more ([`About`]).
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Label, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
+use ophanim_core::about::{About, LARGEST};
 use ophanim_core::board::{Stamp, Tool};
 use ophanim_core::catalog::{Group, THINGS, Thing};
 use ophanim_core::drawing::Shape;
@@ -53,6 +56,8 @@ struct Own {
     /// From its name, millimetres.
     height: Option<f64>,
     path: PathBuf,
+    /// What the file beside it says.
+    about: About,
 }
 
 /// Where one of the user's objects should appear, once it's read.
@@ -104,6 +109,23 @@ fn split_name(name: &str) -> (String, Option<f64>) {
     }
 }
 
+/// What the file beside an object says, if there's one.
+fn about(path: &Path) -> About {
+    let path = path.with_extension("toml");
+    let Ok(file) = std::fs::File::open(&path) else {
+        return About::default();
+    };
+    let mut text = String::new();
+    let read = file.take(LARGEST).read_to_string(&mut text);
+    let about = read
+        .map_err(|e| e.to_string())
+        .and_then(|_| About::read(&text).map_err(|e| e.message().to_owned()));
+    about.unwrap_or_else(|why| {
+        tracing::warn!("a file beside an object: {why}");
+        About::default()
+    })
+}
+
 /// The objects in `folder` and the folders right in it.
 fn find(folder: &Path) -> Vec<Own> {
     let files = |folder: &Path| -> Vec<PathBuf> {
@@ -120,6 +142,7 @@ fn find(folder: &Path) -> Vec<Own> {
             name,
             group,
             height,
+            about: about(&path),
             path,
         })
     };
@@ -149,8 +172,16 @@ impl Tray {
         self.saving.is_some()
     }
 
+    /// Every word for the user's objects: their names, then their other words.
     pub fn names(&self) -> Vec<String> {
-        self.own.iter().map(|o| o.name.clone()).collect()
+        self.words().map(|(word, _)| word.to_owned()).collect()
+    }
+
+    fn words(&self) -> impl Iterator<Item = (&str, &Own)> {
+        let names = self.own.iter().map(|o| (o.name.as_str(), o));
+        let others = self.own.iter();
+        let others = others.flat_map(|o| o.about.words.iter().map(move |w| (w.as_str(), o)));
+        names.chain(others)
     }
 
     /// Looks into the folders, on a thread.
@@ -258,9 +289,14 @@ fn fetch(app: &mut App, ctx: &Context, own: Own, wanted: Option<Wanted>) {
     });
 }
 
-/// Has the user's object `i` appear.
+/// Has the user's object with the word `i` appear.
 pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
-    if let Some(own) = app.tray.own.get(i).cloned() {
+    let own = app.tray.words().nth(i).map(|(_, own)| own.clone());
+    if let Some(own) = own {
+        let mut wanted = wanted;
+        if own.about.floor && !app.board.plan {
+            wanted.at.y = 0.0;
+        }
         fetch(app, ctx, own, Some(wanted));
     }
 }
@@ -301,6 +337,7 @@ pub fn take_picture(app: &mut App, ctx: &Context, path: &Path, read: Read) -> Op
 
 /// It's ready: in the hand, or where it was wanted.
 fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
+    let stamp = fetch.own.about.applied(stamp);
     let Some(wanted) = fetch.wanted else {
         if fetch.is_late || fetch.tool != app.board.tool() {
             return;
@@ -605,10 +642,20 @@ mod tests {
         for name in ["door.svg", "readme.txt", "mine/poster 700mm.PNG"] {
             std::fs::write(folder.join(name), "x").unwrap();
         }
+        let about = "words = [\"picture\"]\nplay = \"falls\"";
+        std::fs::write(folder.join("mine/poster 700mm.toml"), about).unwrap();
+        // One that makes no sense is as if it weren't there.
+        std::fs::write(folder.join("door.toml"), "play = 3").unwrap();
         let found = find(&folder);
         let names: Vec<_> = found.iter().map(|o| (o.name.as_str(), o.height)).collect();
         assert_eq!(names, [("door", None), ("poster", Some(700.0))]);
         assert_eq!(found[1].group.as_deref(), Some("mine"));
+        assert_eq!(found[0].about, About::default());
+        let tray = Tray {
+            own: found,
+            ..Tray::default()
+        };
+        assert_eq!(tray.names(), ["door", "poster", "picture"]);
         let _ = std::fs::remove_dir_all(folder);
     }
 }

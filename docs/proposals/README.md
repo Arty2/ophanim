@@ -5,10 +5,10 @@ the drafts stay as the reasons behind them.
 
 | Proposal | In short | Size | Built |
 |---|---|---|---|
-| [Moving pictures](moving-pictures.md) | Animated GIFs and looping video on the canvas | Medium | 0.2.0, but for video |
-| [Background picture](background.md) | A picture behind the drawing: fit, cover, stretch, or tile from the middle | Small | 0.2.0, but not in exports |
+| [Moving pictures](moving-pictures.md) | Animated GIFs and looping video on the canvas | Medium | 0.2.0. Videos are silent and each starts by itself |
+| [Background picture](background.md) | A picture behind the drawing: fit, cover, stretch, or tile from the middle | Small | 0.2.0 |
 | [Hand-drawn lines](hand-drawn-lines.md) | Wobbly and jittery lines beside the dashes, alive while the drawing plays | Small | 0.2.0 |
 | [Monitors](monitors.md) | A rectangle becomes a screen that shows what Seraphim shows | Medium | 0.2.0, as one of Seraphim's devices |
-| [Objects folder](objects-folder.md) | Ready-made objects in a folder beside the app, where anyone can add their own | Medium | 0.2.0, but for the `.toml` beside an object |
-| [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large | 0.2.0: also with a Nunchuk. Two can play, with one remote and a gamepad or the keys. |
-| [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium | 0.2.0, in English and without sound |
+| [Objects folder](objects-folder.md) | Ready-made objects in a folder beside the app, where anyone can add their own | Medium | 0.2.0 |
+| [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large | 0.2.0: also with a Nunchuk. Two can play, with one remote and a gamepad or the keys; a second remote is left out |
+| [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium | 0.2.0. English and Greek; spoken words are English only |

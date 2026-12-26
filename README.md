@@ -112,6 +112,10 @@ at about half the height or width of the window. Transparent parts stay transpar
 a transparent background are shown in white, as a projector can't show black; the object's menu has
 **Invert** to change this. Animated GIF, WebP and PNG pictures move.
 
+MP4 and MOV videos can be dropped too. They repeat without sound, and a click with the Select tool pauses one or plays it
+again. Up to three play at once. The drawing keeps the first clear picture of a video and the place of its file, not the video itself: if
+the file is moved, the picture is shown. The file must be on the same computer.
+
 In a picture's menu, **Picture > Set real length** scales it: drag along something in it whose real length
 you know, and type that length. **Use as background**, beside it, makes it the background of the projection.
 
@@ -122,13 +126,24 @@ or from above. Every tree that is placed looks different, and trees sway in wind
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
+A text file of the same name, such as `shelf.toml` beside `shelf.svg`, can say more:
+
+```toml
+words = ["rack", "bookcase"]  # other words for the Command Palette
+floor = true                  # stands on the floor when it appears by a word
+play = "stand"                # falls, swings, turns, slides, flies, behind or stand
+```
+
+With `behind`, people pass in front of it; with `stand`, they can also jump onto it.
+
 ### Command Palette
 
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens it. Write what should appear, such as `chair`,
 `3 red balls` or `table 1.8m`, or what should happen, such as `rain`, `snow`, `night`, `earthquake`
 or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
 The keys on the screen write too, for use without a keyboard. The globe key switches between English
-and Greek. Ophanim's own words are in English; Greek is for the names of your own objects.
+and Greek. Words can be written in English or Greek, such as `3 κόκκινες μπάλες` or `βροχή`. Rain, thunder and other
+events have sounds, which the guide (<kbd>F1</kbd>) can turn off.
 
 The microphone at the end of the line listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
@@ -158,7 +173,11 @@ it. **Use** does what is nearest:
 - Climbs a tree and sits in it, and climbs down again. In the tree, <kbd>W</kbd> and <kbd>S</kbd> go up and
   down, and jumping leaps off.
 - Takes hold of a wall on castors, to push and pull it.
-- Opens or closes a door, strokes the cat or the dog, or slaps hands with the other player.
+- Opens or closes a door, or slaps hands with the other player.
+- Strokes the cat or the dog. The third time picks it up, and once more puts it down.
+
+Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. Two people
+who stand close and face each other start to talk. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
@@ -226,8 +245,8 @@ the one shown. Switching between them shows each in the same place on the wall.
 
 ### Export
 
-<kbd>Ctrl</kbd>+<kbd>E</kbd> exports the version shown to an SVG in millimetres, or to a PNG, on black
-or on a transparent background.
+<kbd>Ctrl</kbd>+<kbd>E</kbd> exports the version shown to an SVG in millimetres, or to a PNG, on black,
+on the background picture, or on a transparent background.
 
 ### Updates and Debug
 
@@ -270,8 +289,8 @@ off there.
   does not connect or points badly, **Record** in its panel saves a file that helps to
   find out why.
 - The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
-- Video does not play, and backgrounds are left out of exports.
-- Lightning, rain and shaking can be calmed in the guide (<kbd>F1</kbd>).
+- Lightning, rain and shaking can be calmed in the guide (<kbd>F1</kbd>), and the sounds turned off.
+- Exports show a video as a still picture. Which videos play depends on what Windows can decode; MP4 with H.264 does.
 - Windows only, 11 24H2 or later, x64.
 - Windows may say the program is unknown, as it isn't signed: choose <kbd>More info</kbd>, then
   <kbd>Run anyway</kbd>.

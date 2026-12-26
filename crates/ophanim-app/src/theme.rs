@@ -14,6 +14,8 @@ pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
 pub const PANEL: Color32 = Color32::BLACK;
 pub const HOVER: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 pub const LINE: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
+/// The sign on a video that waits, points.
+pub const PLAY_SIGN: f32 = 48.0;
 pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 /// The edges of boxes and buttons.

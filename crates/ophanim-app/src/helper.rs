@@ -17,6 +17,7 @@ use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
 
 use crate::icons::guard_transparent;
+use crate::video;
 
 /// The first argument that makes Ophanim the helper.
 pub const ARGUMENT: &str = "--picture-helper";
@@ -63,6 +64,11 @@ pub enum Task {
     Draw { level: u32, inverted: bool },
     /// Draw every frame of a moving one.
     Frames { level: u32, inverted: bool },
+    /// Make the still that stands for a video. It gets the file's path, not its bytes: they may
+    /// be gigabytes.
+    Still,
+    /// Give the frames of one, no longer than `level` pixels, until it's ended.
+    Video { level: u32 },
     /// Make a PNG this wide of an SVG that Ophanim exports.
     Png { width: u32 },
 }
@@ -75,6 +81,8 @@ pub enum Refused {
     Unknown,
     TooLarge,
     TooSlow,
+    /// A video on another computer.
+    Elsewhere,
 }
 
 /// What's known of a picture that was read.
@@ -103,6 +111,10 @@ pub enum Answer {
         size: [usize; 2],
         delays: Vec<u32>,
     },
+    /// Each frame's pixels, after when it's due.
+    Video {
+        size: [usize; 2],
+    },
     /// The PNG's bytes.
     Png,
 }
@@ -115,6 +127,10 @@ pub fn run(task: Option<&str>) -> anyhow::Result<()> {
     std::io::stdin().lock().read_to_end(&mut data)?;
     // A panic is only a picture that can't be read: the app hears of it by no answer.
     std::panic::set_hook(Box::new(|_| {}));
+    if let Task::Video { level } = task {
+        // It ends with an error once nobody reads it any more.
+        return video::stream(&data, level, &mut std::io::stdout().lock());
+    }
     let work = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || answer(task, data))?;
@@ -153,6 +169,11 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
                 None => refused(Refused::Unreadable),
             }
         }
+        Task::Still => match video::still(&data) {
+            Ok((about, still)) => (Answer::Read(about), still),
+            Err(why) => refused(why),
+        },
+        Task::Video { .. } => refused(Refused::Unreadable),
         Task::Png { width } => match export(&data, width) {
             Ok(png) => (Answer::Png, png),
             Err(why) => refused(why),
@@ -726,7 +747,13 @@ mod tests {
         drawing.add(ophanim_core::board::Board::default().style, shape);
         let area = ophanim_core::export::area(&drawing, ophanim_core::units::Unit::Mm).unwrap();
         let unit = ophanim_core::units::Unit::default();
-        let svg = ophanim_core::export::svg(&drawing, &pictures, area, true, unit);
+        let svg = ophanim_core::export::svg(
+            &drawing,
+            &pictures,
+            area,
+            ophanim_core::export::Behind::Black,
+            unit,
+        );
         let png = decode(&export(svg.as_bytes(), 300).unwrap()).unwrap();
         assert_eq!(png.width(), 300);
         let middle = png.to_rgba8().get_pixel(150, png.height() / 2).0;

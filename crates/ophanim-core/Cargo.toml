@@ -21,6 +21,7 @@ x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 base64 = "0.22"
 miniz_oxide = "0.8"
 crc32fast = "1"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 # What happens when a drawing plays: bodies, joints and the walking figure.
 rapier2d = { version = "0.36", default-features = false, features = ["dim2", "f32", "std", "block-solver"] }
 

@@ -7,8 +7,8 @@ Version {{VERSION}} · {{WHEN}} {{DATE}} · build {{BUILD}}
 Ophanim is a drawing app for projected walls and floors. You draw things at the size
 they will really be, to see and compare them in the room.
 
-This is an early version. Sizes are not real yet: until calibration is added, one pixel
-counts as 3 mm.
+This is an early version. Sizes are real once the display is calibrated (Ctrl+K). Until
+then, one pixel counts as 3 mm.
 
 HOW TO USE
 ----------
@@ -22,7 +22,11 @@ Windows may say that the program is unknown. If it does, choose "More info", the
   Middle, held still opens the dial with the tools and colors (or press Home);
                      on an object, brings it to the front, sends it back and so on
   Wheel              zooms; while dragging an object, turns it
-  Drop a picture     places it
+  Drop a picture     or a video places it
+  F5                 plays the drawing: things fall and people walk
+  O                  opens the objects
+  Ctrl+Shift+P       opens the Command Palette
+  F1                 shows the guide
   F11                full screen
   F12                Debug: what to put in a bug report
 

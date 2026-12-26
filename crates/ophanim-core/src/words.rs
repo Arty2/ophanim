@@ -3,6 +3,7 @@
 use crate::catalog::THINGS;
 use crate::drawing::Rgb;
 use crate::events::Kind;
+use crate::greek::{self, plain};
 use crate::units::Unit;
 use crate::view::parse_scale;
 
@@ -175,6 +176,12 @@ fn all(own: &[String]) -> Vec<(String, Meaning)> {
         add(words, Meaning::Deed(*deed));
     }
     add(&["stop"], Meaning::Stop);
+    for (english, words) in greek::WORDS {
+        let meaning = all.iter().find(|(word, _)| word == english);
+        if let Some((_, meaning)) = meaning.cloned() {
+            all.extend(words.iter().map(|w| ((*w).to_owned(), meaning)));
+        }
+    }
     // The user's own win over Ophanim's of the same name.
     let mine = own_words(own).enumerate();
     let mine = mine.map(|(i, n)| (n, Meaning::What(What::Own(i))));
@@ -209,19 +216,24 @@ fn read(text: &str) -> Read {
             && let Some(n) = part.parse::<usize>().ok().filter(|n| *n > 0)
         {
             read.count = Some(n.min(MOST));
-        } else if let Some((_, color)) = COLORS.iter().find(|(name, _)| name == part) {
-            read.color = Some(*color);
+        } else if let Some(color) = color(part) {
+            read.color = Some(color);
         } else if let Some(size) = (!is_first).then(|| size_of(part)).flatten() {
             read.size = Some(size);
         } else {
             let strength = match *part {
-                w if HEAVY.contains(&w) => Some(2.5),
-                w if LIGHT.contains(&w) => Some(0.4),
+                w if HEAVY.contains(&w) || greek::is_heavy(&plain(w)) => Some(2.5),
+                w if LIGHT.contains(&w) || greek::is_light(&plain(w)) => Some(0.4),
                 _ => None,
             };
             match strength {
-                Some(strength) if !is_first => read.strength = Some(strength),
-                _ if *part == "on" && !is_first => read.stays = true,
+                // In Greek it's said before: `δυνατή βροχή`.
+                Some(strength) if !is_first || greek::is_greek(part) && i + 1 < parts.len() => {
+                    read.strength = Some(strength);
+                }
+                _ if (*part == "on" || greek::is_on(&plain(part))) && !is_first => {
+                    read.stays = true
+                }
                 _ => {
                     read.core.push((*part).to_owned());
                     continue;
@@ -238,12 +250,19 @@ fn read(text: &str) -> Read {
     read
 }
 
+fn color(word: &str) -> Option<Rgb> {
+    let found = COLORS.iter().find(|(name, _)| *name == word);
+    let found = found.map(|(_, color)| *color);
+    found.or_else(|| greek::color(&plain(word)))
+}
+
 /// `80x210` in centimetres, `800x2100` in millimetres, or with a unit, which counts for a side
 /// that has none: `2x3m`.
 fn size_of(text: &str) -> Option<(f64, Option<f64>)> {
     if !text.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
+    let text = greek::size(text);
     let sides: Vec<&str> = text.split(['x', '×', '*']).collect();
     let bare: Vec<f64> = sides
         .iter()
@@ -284,7 +303,11 @@ pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
         return Some(Wish::Scale(scale));
     }
     let all = all(own);
-    let find = |word: &str| all.iter().find(|(w, _)| w == word).map(|(_, m)| *m);
+    let find = |word: &str| {
+        let as_is = all.iter().find(|(w, _)| w == word);
+        let found = as_is.or_else(|| all.iter().find(|(w, _)| plain(w) == plain(word)));
+        found.map(|(_, m)| *m)
+    };
     // As it stands first: an object may be called `red 5`.
     let whole = text.to_lowercase();
     let read = read(&whole);
@@ -316,23 +339,24 @@ pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
 /// The words that a text could become, best first, with the number, color and size typed with them.
 pub fn matches(text: &str, own: &[String]) -> Vec<String> {
     let read = read(text);
-    let core = read.core.join(" ");
+    let core = plain(&read.core.join(" "));
     if core.is_empty() {
         return Vec::new();
     }
     let all = all(own);
     let mut found: Vec<(usize, &str, Meaning)> = Vec::new();
     for (word, meaning) in &all {
-        let rank = if word.starts_with(&core) {
+        let said = plain(word);
+        let rank = if said.starts_with(&core) {
             0
-        } else if word.split(' ').any(|w| w.starts_with(&core)) {
+        } else if said.split(' ').any(|w| w.starts_with(&core)) {
             1
         } else {
             continue;
         };
         // One word for each meaning.
         if !found.iter().any(|(_, _, m)| m == meaning) {
-            found.push((rank * 100 + word.len(), word, *meaning));
+            found.push((rank * 100 + word.chars().count(), word, *meaning));
         }
     }
     found.sort_by_key(|(rank, _, _)| *rank);
@@ -346,11 +370,11 @@ pub fn matches(text: &str, own: &[String]) -> Vec<String> {
 /// The word nearest to one that isn't any.
 pub fn nearest(text: &str, own: &[String]) -> Option<String> {
     let read = read(text);
-    let core = read.core.join(" ");
+    let core = plain(&read.core.join(" "));
     let all = all(own);
     let (far, word) = all
         .iter()
-        .map(|(word, _)| (edits(&core, word), word))
+        .map(|(word, _)| (edits(&core, &plain(word)), word))
         .min_by_key(|(far, _)| *far)?;
     (far * 2 <= core.chars().count().max(2)).then(|| read.with(word))
 }
@@ -381,11 +405,13 @@ fn edits(a: &str, b: &str) -> usize {
 }
 
 /// Every word there is, one for each meaning, for `help`: things, then events, then the rest.
-pub fn list(own: &[String]) -> [Vec<String>; 3] {
+/// The user's own are as they are, and the others in Greek if that's asked for.
+pub fn list(own: &[String], in_greek: bool) -> [Vec<String>; 3] {
     let mut lists: [Vec<String>; 3] = Default::default();
     let mut seen = Vec::new();
     for (word, meaning) in all(own) {
-        if !seen.contains(&meaning) {
+        let is_own = matches!(meaning, Meaning::What(What::Own(_)));
+        if (is_own || greek::is_greek(&word) == in_greek) && !seen.contains(&meaning) {
             seen.push(meaning);
             let at = match meaning {
                 Meaning::What(_) => 0,
@@ -414,6 +440,30 @@ mod tests {
             }) => (THINGS[i].words[0].to_owned(), count, color, size),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn every_word_is_known_in_greek_too() {
+        let [english, greek] = [false, true].map(|in_greek| list(&[], in_greek));
+        for (a, b) in english.iter().zip(&greek) {
+            // Things seen from above have no word of their own.
+            let a = a.iter().filter(|w| !w.contains("from above"));
+            assert_eq!(a.count(), b.len(), "{b:?}");
+        }
+        let of = |text| thing(wish(text, &[]));
+        let red = Some(Rgb([0xfa, 0x4d, 0x56]));
+        assert_eq!(of("3 κόκκινες μπάλες"), ("ball".into(), 3, red, None));
+        assert_eq!(of("ΣΚΥΛΟΣ").0, "dog");
+        assert_eq!(of("πορτα 80χ210").3, Some((800.0, Some(2100.0))));
+        assert_eq!(of("τραπέζι 1,8μ").3, Some((1800.0, None)));
+        let rain = Wish::Happen {
+            kind: Kind::Rain,
+            strength: 2.5,
+            stays: true,
+        };
+        assert_eq!(wish("δυνατή βροχή συνέχεια", &[]), Some(rain));
+        assert_eq!(matches("2 γατ", &[])[0], "2 γάτα");
+        assert_eq!(nearest("σισμος", &[]).as_deref(), Some("σεισμός"));
     }
 
     #[test]
@@ -482,7 +532,7 @@ mod tests {
 
     #[test]
     fn help_names_every_word_that_works() {
-        for word in list(&[]).iter().flatten() {
+        for word in list(&[], false).iter().flatten() {
             assert!(wish(word, &[]).is_some(), "{word}");
         }
     }

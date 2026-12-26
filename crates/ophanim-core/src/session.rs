@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::drawing::Shape;
 use crate::file::{self, Document, OpenError, write_atomic};
-use crate::picture::{MAX_BYTES, PictureId, Pictures};
+use crate::picture::{MAX_BYTES, PictureId};
 
 /// The session file's name.
 pub const FILE: &str = "session.json";
@@ -63,6 +63,8 @@ impl Session {
                 document.pictures.add(data.into());
             }
         }
+        let shown: Vec<_> = document.shown().collect();
+        document.pictures = document.pictures.only(shown);
         // One that's gone takes only itself along.
         let mut lost = 0;
         let is_there = |b: &file::Background| document.pictures.get(b.picture).is_some();
@@ -113,7 +115,7 @@ impl Session {
             shown: self.shown,
             drawing: file::to_json(&Document {
                 versions: self.document.versions.clone(),
-                pictures: Pictures::default(),
+                pictures: self.document.pictures.without_data(),
                 plan: self.document.plan,
                 background: self.document.background,
             })?,
