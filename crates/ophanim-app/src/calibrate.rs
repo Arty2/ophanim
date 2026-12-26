@@ -37,6 +37,8 @@ pub struct Calibrating {
     /// Width, height, and both diagonals.
     texts: [String; 4],
     /// The window filled the display before.
+    /// What an earlier calibration said, and how that was written: its text is rounded.
+    known: Option<([String; 4], Measured)>,
     was_full: bool,
 }
 
@@ -56,21 +58,21 @@ pub fn start(app: &mut App, ctx: &Context) {
     // What was measured counts only for the canvas it was measured on, and that may only now
     // become full screen: better typed again than wrong.
     let measured = known.filter(|c| was_full && c.is_for(app.screen.canvas()));
-    let texts = measured.map_or_else(Default::default, |c| {
-        let Measured {
-            width,
-            height,
-            diagonals,
-        } = c.measured;
-        let [a, b] = diagonals.map_or_else(Default::default, |d| d.map(|v| unit.text(v)));
-        [unit.text(width), unit.text(height), a, b]
+    let known = measured.map(|c| {
+        let m = c.measured;
+        let [a, b] = m
+            .diagonals
+            .map_or_else(Default::default, |d| d.map(|v| unit.text(v)));
+        ([unit.text(m.width), unit.text(m.height), a, b], m)
     });
+    let texts = known.as_ref().map(|(texts, _)| texts.clone());
     app.screen.set_plain(true);
     app.calibrating = Some(Calibrating {
         corners,
         dragged: None,
         chosen: 0,
-        texts,
+        texts: texts.unwrap_or_default(),
+        known,
         was_full,
     });
 }
@@ -89,7 +91,15 @@ fn place(window: Rect, part: Pt) -> Pos2 {
 impl Calibrating {
     /// What was typed; `None` until it's a width and a height that make sense.
     fn result(&self, app: &App) -> Option<Calibration> {
-        let [width, height, a, b] = [0, 1, 2, 3].map(|i| app.board.unit.parse(&self.texts[i]));
+        let [width, height, a, b] = [0, 1, 2, 3].map(|i| {
+            let same = self.known.as_ref().filter(|(t, _)| t[i] == self.texts[i]);
+            let was = same.and_then(|(_, m)| match i {
+                0 => Some(m.width),
+                1 => Some(m.height),
+                _ => m.diagonals.map(|d| d[i - 2]),
+            });
+            was.or_else(|| app.board.unit.parse(&self.texts[i]))
+        });
         let made = Calibration {
             display: app.screen.key().to_owned(),
             resolution: app.screen.resolution(),

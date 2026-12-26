@@ -602,7 +602,7 @@ impl Board {
     /// The object whose size is offered for typing: the one selected, else the last drawn.
     pub fn sized(&self) -> Option<&Object> {
         let object = match self.selection.as_slice() {
-            [] => &**self.drawing.objects().last()?,
+            [] => &**self.drawing.objects().last().filter(|o| !o.traits.locked)?,
             [id] => self.drawing.get(*id)?,
             _ => return None,
         };
@@ -616,6 +616,7 @@ impl Board {
         let shape = self
             .drawing
             .get(id)
+            .filter(|o| !o.traits.locked)
             .and_then(|o| size::retyped(&o.shape, text, self.unit));
         if let Some(shape) = shape {
             self.drawing.reshape(id, shape);
@@ -1469,7 +1470,7 @@ impl Board {
         self.drawing.remove(&self.selection);
         self.selection.clear();
         self.restyling = false;
-        self.history.push_with(before, was);
+        self.history.push_with(before, was, self.background);
     }
 
     /// Takes the background away.
@@ -1477,7 +1478,8 @@ impl Board {
         self.cancel();
         if let Some(was) = self.background.take() {
             self.restyling = false;
-            self.history.push_with(self.drawing.clone(), Some(was));
+            self.history
+                .push_with(self.drawing.clone(), Some(was), None);
         }
     }
 
@@ -2045,6 +2047,9 @@ mod tests {
         b.drop_press();
         assert!(b.select_locked(at(0.0, -500.0)));
         assert_eq!(b.selection(), [id]);
+        let was = b.drawing().get(id).unwrap().shape.clone();
+        b.resize(id, "5 x 5");
+        assert_eq!(b.drawing().get(id).unwrap().shape, was);
         b.lock_selection();
         assert!(!b.drawing().get(id).unwrap().traits.locked);
         b.undo();
@@ -2110,6 +2115,14 @@ mod tests {
         b.remove_background();
         b.undo();
         assert!(b.background.is_some());
+        // Another version's stays when this one's is undone.
+        b.add_version();
+        b.add_picture(b"r".as_slice().into(), around, false);
+        b.use_as_background();
+        let theirs = b.background;
+        b.cycle_version(false);
+        b.undo();
+        assert_eq!(b.background, theirs);
     }
 
     #[test]

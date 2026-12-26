@@ -6,8 +6,9 @@
 
 use rapier2d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier2d::prelude::{
-    ColliderBuilder, PhysicsWorld, Pose, QueryFilter, RevoluteJointBuilder, RigidBodyBuilder,
-    RigidBodyHandle, RigidBodyType, RopeJointBuilder, SharedShape, SpringJointBuilder, Vector,
+    Collider, ColliderBuilder, ColliderHandle, PhysicsWorld, Pose, QueryFilter,
+    RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, RopeJointBuilder,
+    SharedShape, SpringJointBuilder, Vector,
 };
 
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Shape, Traits};
@@ -29,6 +30,8 @@ const THIN: f64 = 0.01;
 const STRAIGHTENED: f64 = 5.0;
 /// The most pieces of line in all of it: a drawing with more would only crawl.
 const MOST_PIECES: usize = 20_000;
+/// Marks what the figure stood in front of at the start: that doesn't stop them.
+const BEHIND: u128 = 1;
 /// Turns this near to a quarter count as one, degrees: a pixel over the longest thing.
 const NEARLY: f64 = 0.05;
 /// How near a pivot or a spring's end must be to what it holds, millimetres.
@@ -206,12 +209,17 @@ impl Play {
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
+        let mut walks = None;
         for o in drawing.objects() {
             if Some(o.id) == walker && can_walk(o) {
-                play.add_figure(o);
+                walks = Some(&**o);
             } else if let Some(body) = play.add_body(o, &mut room) {
                 bodies.push((&**o, body));
             }
+        }
+        if let Some(o) = walks {
+            play.world.detect_collisions(&(), &());
+            play.add_figure(o);
         }
         for (o, body) in &bodies {
             play.hang(o, *body, &bodies);
@@ -391,6 +399,20 @@ impl Play {
         let body = RigidBodyBuilder::kinematic_position_based().translation(middle);
         let collider = ColliderBuilder::new(person_shape(height, false)).friction(0.0);
         let (body, _) = self.world.insert(body, collider);
+        // Smaller, so that what they stand on or beside still counts.
+        let shape = person_shape(height * 0.9, false);
+        let at = Pose::from_translation(middle);
+        let filter = QueryFilter::only_fixed();
+        let pipeline = self.world.query_pipeline_with_filter(filter);
+        let met = pipeline.intersect_shape(at, &*shape);
+        // The floor and the walls around have no body.
+        let behind = met.filter(|(_, c)| c.parent().is_some());
+        let behind: Vec<_> = behind.map(|(handle, _)| handle).collect();
+        for handle in behind {
+            if let Some(c) = self.world.colliders.get_mut(handle) {
+                c.user_data = BEHIND;
+            }
+        }
         self.figure = Some(Figure {
             id: o.id,
             body,
@@ -551,7 +573,9 @@ impl Play {
                 .then(|| CharacterLength::Absolute(real(STEP * k))),
             ..KinematicCharacterController::default()
         };
-        let filter = QueryFilter::default().exclude_rigid_body(figure.body);
+        let filter = QueryFilter::default()
+            .exclude_rigid_body(figure.body)
+            .predicate(&is_met);
         let mut met = Vec::new();
         let moved = {
             let pipeline = self.world.query_pipeline_with_filter(filter);
@@ -590,7 +614,9 @@ impl Play {
 
     /// Whether someone crouching could stand up there.
     fn has_room(&self, figure: &Figure, middle: Vector) -> bool {
-        let filter = QueryFilter::default().exclude_rigid_body(figure.body);
+        let filter = QueryFilter::default()
+            .exclude_rigid_body(figure.body)
+            .predicate(&is_met);
         let pipeline = self.world.query_pipeline_with_filter(filter);
         // Slightly smaller, as they touch the ground.
         let shape = person_shape(figure.height * 0.95, false);
@@ -697,6 +723,11 @@ fn posed(o: &Object, home: Pt, pose: &Pose) -> Option<(Shape, Traits)> {
 pub fn can_walk(o: &Object) -> bool {
     let person = Symbol::Person;
     !o.traits.locked && matches!(o.shape, Shape::Symbol { symbol, .. } if symbol == person)
+}
+
+/// Whether the figure is stopped by it.
+fn is_met(_: ColliderHandle, c: &Collider) -> bool {
+    c.user_data != BEHIND
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -1069,6 +1100,37 @@ mod tests {
         };
         let id = d.add_with(STYLE, person, locked);
         assert!(!Play::new(&d, false, Some(id)).has_figure());
+    }
+
+    #[test]
+    fn someone_in_front_of_a_picture_walks_away_from_it() {
+        let b = Symbol::Person.standing_at(0.0);
+        let person = Shape::Symbol {
+            symbol: Symbol::Person,
+            a: b.min,
+            b: b.max,
+            turn: 0.0,
+            mirrored: false,
+        };
+        let photo = Shape::Picture {
+            picture: crate::picture::PictureId::of(b""),
+            a: pt(-1500.0, -2500.0),
+            b: pt(1500.0, 0.0),
+            turn: 0.0,
+            mirrored: false,
+            inverted: false,
+        };
+        let mut d = Drawing::default();
+        d.add(STYLE, photo);
+        let id = d.add(STYLE, person);
+        let mut play = Play::new(&d, false, Some(id));
+        let right = Controls {
+            across: 1.0,
+            ..Controls::default()
+        };
+        run(&mut play, 2.0, right);
+        let at = play.figure_at().unwrap();
+        assert!(at.x > 2500.0 && (at.y + 915.0).abs() < 60.0, "{at:?}");
     }
 
     #[test]

@@ -174,10 +174,11 @@ pub struct Pictures {
     reading: Option<(PathBuf, Job<Result<Read, Refused>>)>,
     drawing: HashMap<Key, (u32, Job<Option<Still>>)>,
     shown: HashMap<Key, Shown>,
-    /// The one moving picture being read, and those that move. One that couldn't be read is
-    /// there without frames.
+    /// The one moving picture being read, those that move, and those that couldn't be read:
+    /// at what level, and when they were last seen.
     filming: Option<(Key, u32, Job<Option<Frames>>)>,
-    films: HashMap<Key, Option<Film>>,
+    films: HashMap<Key, Film>,
+    failed: HashMap<Key, (u32, Instant)>,
 }
 
 impl Pictures {
@@ -289,21 +290,27 @@ impl Pictures {
             if film.is_none() {
                 tracing::warn!("a moving picture stays still: its frames can't be read");
             }
-            self.films.insert(key, film);
+            match film {
+                Some(film) => drop(self.films.insert(key, film)),
+                None => drop(self.failed.insert(key, (level, Instant::now()))),
+            }
         }
-        let had = self.films.get(&key);
-        let is_enough = match had {
-            // Read once and failed, which it would again.
-            Some(None) => return None,
-            Some(Some(film)) => film.level >= level,
-            None => self.films.len() >= MOVING,
-        };
+        // Read once and failed, which it would again as long as it shows.
+        let has_failed = self.failed.get_mut(&key).is_some_and(|(at, seen)| {
+            *seen = Instant::now();
+            *at <= level
+        });
+        let is_enough = has_failed
+            || match self.films.get(&key) {
+                Some(film) => film.level >= level,
+                None => self.films.len() >= MOVING,
+            };
         if !is_enough && self.filming.is_none() {
             let (data, inverted) = (Arc::clone(data), key.1);
             let job = Job::start(ctx, PATIENCE, move |h| film(&data, level, inverted, h));
             self.filming = job.ok().map(|job| (key, level, job));
         }
-        self.films.get_mut(&key)?.as_mut().map(|f| f.play(ctx))
+        self.films.get_mut(&key).map(|f| f.play(ctx))
     }
 
     /// Lets go of what's no longer seen.
@@ -311,8 +318,8 @@ impl Pictures {
         self.shown.retain(|_, s| s.seen.elapsed() < KEEP);
         self.drawing
             .retain(|_, (_, job)| job.since.elapsed() < PATIENCE + KEEP);
-        self.films
-            .retain(|_, f| f.as_ref().is_none_or(|f| f.seen.elapsed() < KEEP));
+        self.films.retain(|_, f| f.seen.elapsed() < KEEP);
+        self.failed.retain(|_, (_, seen)| seen.elapsed() < KEEP);
         self.filming
             .take_if(|(_, _, job)| job.since.elapsed() >= PATIENCE + KEEP);
     }

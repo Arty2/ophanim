@@ -12,8 +12,14 @@ use ophanim_core::view::UNCALIBRATED_MM_PER_PX;
 /// How often the displays are read again, while there's something to show anyway.
 const EVERY: Duration = Duration::from_secs(2);
 
-/// The window before it was spread over all displays: its position and size.
-type Before = Option<(Pos2, egui::Vec2)>;
+/// The window before it was spread over all displays.
+#[derive(Clone, Copy, Default)]
+struct Before {
+    /// Its position and size, if they're known.
+    place: Option<(Pos2, egui::Vec2)>,
+    was_full: bool,
+    was_maximized: bool,
+}
 
 #[derive(Default)]
 pub struct Screen {
@@ -188,8 +194,14 @@ pub fn toggle_spread(screen: &Screen, ctx: &Context) {
     };
     if let Some(before) = ctx.data(|d| d.get_temp::<Before>(before_id())) {
         ctx.data_mut(|d| d.remove::<Before>(before_id()));
-        if let Some((at, size)) = before {
+        if let Some((at, size)) = before.place {
             move_to(at, size);
+        }
+        if before.was_maximized {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+        }
+        if before.was_full {
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
         }
         return;
     }
@@ -198,7 +210,12 @@ pub fn toggle_spread(screen: &Screen, ctx: &Context) {
     };
     let before = ctx.input(|i| {
         let v = i.viewport();
-        Some((v.outer_rect?.min, v.inner_rect?.size()))
+        let place = v.outer_rect.zip(v.inner_rect);
+        Before {
+            place: place.map(|(outer, inner)| (outer.min, inner.size())),
+            was_full: v.fullscreen.unwrap_or(false),
+            was_maximized: v.maximized.unwrap_or(false),
+        }
     });
     ctx.data_mut(|d| d.insert_temp(before_id(), before));
     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));

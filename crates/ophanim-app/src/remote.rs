@@ -388,7 +388,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         // The rest is the figure's while it's played.
         let is_free =
             app.playing.is_none() || matches!(act, Act::Play | Act::Words | Act::Laser(false));
-        if is_free && !is_aiming {
+        if is_free && !is_aiming || act == Act::Laser(false) {
             remote.asked.push(Asked::Act(act));
         }
     }

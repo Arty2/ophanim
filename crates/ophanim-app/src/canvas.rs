@@ -40,6 +40,8 @@ const CAP_INSET: f32 = 0.35;
 const LARGEST_FONT: f32 = 128.0;
 /// A picture on a squared-up projection is bent in this many pieces each way.
 const BENT: usize = 12;
+/// The pieces are no smaller than this, pixels: so little can't be seen to bend.
+const BENT_PX: f64 = 64.0;
 /// The most tiles of a background each way.
 const MOST_TILES: f64 = 100.0;
 /// Around the point an object turns about, points.
@@ -377,7 +379,12 @@ fn paste(
 ) {
     // Two triangles can't show what's bent.
     let is_bent = map.warp.is_some_and(|w| !w.is_straight());
-    let n = if is_bent { BENT } else { 1 };
+    let long = at(0.0, 0.0).dist(at(1.0, 1.0));
+    let n = if is_bent {
+        ((long / BENT_PX).ceil() as usize).clamp(1, BENT)
+    } else {
+        1
+    };
     let first = mesh.vertices.len() as u32;
     for row in 0..=n {
         for column in 0..=n {

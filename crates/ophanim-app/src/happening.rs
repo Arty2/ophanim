@@ -4,7 +4,7 @@
 use egui::{Context, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::{Event, Kind, Mark, Scene};
-use ophanim_core::geom::pt;
+use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::play::Forces;
 
 use crate::app::App;
@@ -60,8 +60,8 @@ pub fn shake(app: &App, canvas: Rect) -> Vec2 {
     })
 }
 
-/// What it does to things that play. `canvas` is the height of the canvas, millimetres.
-pub fn forces(app: &App, canvas: f64) -> Forces {
+/// What it does to things that play. `sight` is what the canvas shows, millimetres.
+pub fn forces(app: &App, sight: Bounds) -> Forces {
     let mut forces = Forces::default();
     for e in &app.events {
         let strength = e.strength * e.presence();
@@ -71,7 +71,10 @@ pub fn forces(app: &App, canvas: f64) -> Forces {
             Kind::ZeroGravity => forces.gravity = 0.0,
             Kind::Rain | Kind::Thunderstorm => forces.is_slippery = true,
             Kind::Snow => forces.pace = 0.6,
-            Kind::Flood => forces.water = e.water() * canvas,
+            Kind::Flood => {
+                // It rises from the canvas's edge, wherever the floor is.
+                forces.water = e.water() * sight.height() - sight.max.y;
+            }
             _ => {}
         }
     }

@@ -110,8 +110,7 @@ pub fn keep(app: &mut App) {
 
 /// Lets time pass. Call it each frame.
 pub fn advance(app: &mut App, ctx: &Context) {
-    let height = f64::from(app.screen.canvas()[1]) * app.view.to_mm(1.0);
-    let forces = happening::forces(app, height);
+    let forces = happening::forces(app, canvas::sight(app, ctx));
     let is_walking = app.is_walking();
     let remote = app.remote.controls();
     let typing = ctx.egui_wants_keyboard_input();

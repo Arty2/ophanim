@@ -290,9 +290,9 @@ fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
     wordbox::put(app, ctx, stamp, wanted.at, wanted.count);
 }
 
-/// Keeps the selection as an object with this name; `false` if there's nowhere to.
-pub fn save_selection(app: &mut App, ctx: &Context, name: &str) -> bool {
-    let (Some(document), Some(data)) = (app.board.selection_document(), app.folder()) else {
+/// Keeps a drawing as an object with this name; `false` if there's nowhere to.
+pub fn keep(app: &mut App, ctx: &Context, document: file::Document, name: &str) -> bool {
+    let Some(data) = app.folder() else {
         return false;
     };
     let Some(name) = file_name(name) else {

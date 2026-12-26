@@ -2,6 +2,7 @@
 
 use egui::{Align2, Area, Context, FontId, Frame, Id, Key, Order, TextEdit};
 use ophanim_core::drawing::{ObjectId, Shape};
+use ophanim_core::file::Document;
 use ophanim_core::geom::Pt;
 use ophanim_core::view::{grid_step, parse_scale};
 
@@ -34,6 +35,8 @@ pub enum What {
 pub struct Typing {
     what: What,
     text: String,
+    /// What's to be named: only the Select tool keeps its selection.
+    kept: Option<Document>,
     /// The last try made no sense.
     is_wrong: bool,
 }
@@ -46,7 +49,15 @@ pub fn start(app: &mut App, what: What) {
         },
         _ => String::new(),
     };
+    let kept = match what {
+        What::ObjectName => match app.board.selection_document() {
+            None => return,
+            some => some,
+        },
+        _ => None,
+    };
     app.typing = Some(Typing {
+        kept,
         what,
         text,
         is_wrong: false,
@@ -130,6 +141,9 @@ fn take(app: &mut App, ctx: &Context, typing: &Typing) -> bool {
             }
             None => false,
         },
-        What::ObjectName => !text.is_empty() && tray::save_selection(app, ctx, text),
+        What::ObjectName => {
+            let kept = typing.kept.clone().filter(|_| !text.is_empty());
+            kept.is_some_and(|document| tray::keep(app, ctx, document, text))
+        }
     }
 }

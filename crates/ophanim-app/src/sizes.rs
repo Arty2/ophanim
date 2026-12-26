@@ -70,6 +70,8 @@ impl Editing {
 /// A size and where it's written.
 struct Label {
     id: ObjectId,
+    /// It can't be typed over then.
+    locked: bool,
     text: String,
     rect: Rect,
 }
@@ -92,6 +94,7 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
             let rect = place(painter, map, &o.shape, &text)?;
             Some(Label {
                 id: o.id,
+                locked: o.traits.locked,
                 text,
                 rect,
             })
@@ -156,7 +159,7 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     let hit = labels(app, ui.painter(), map)
         .into_iter()
         .rev()
-        .find(|l| l.rect.contains(at));
+        .find(|l| !l.locked && l.rect.contains(at));
     let Some(l) = hit else {
         return false;
     };
@@ -177,7 +180,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
         if typed {
             continue;
         }
-        let hot = editable && pointer.is_some_and(|p| l.rect.contains(p));
+        let hot = editable && !l.locked && pointer.is_some_and(|p| l.rect.contains(p));
         if hot {
             painter.ctx().set_cursor_icon(CursorIcon::Text);
         }

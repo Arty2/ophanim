@@ -11,9 +11,32 @@ const MAX_STEPS: usize = 500;
 #[derive(Debug, Clone)]
 struct Kept {
     drawing: Drawing,
-    /// The background too, if the step changed it: it's behind every version, each of which
-    /// has steps of its own.
-    background: Option<Option<Background>>,
+    background: Option<Behind>,
+}
+
+/// The background, if a step changed it. It's behind every version, each of which has steps
+/// of its own: only where nobody changed it since does a step go back on it.
+#[derive(Debug, Clone)]
+struct Behind {
+    before: Option<Background>,
+    after: Option<Background>,
+}
+
+impl Behind {
+    /// Puts back what was there before, and gives the way back from that.
+    fn step(self, now: &mut Option<Background>) -> Self {
+        let picture = |b: &Option<Background>| b.as_ref().map(|b| b.picture);
+        // Its brightness and such aren't steps.
+        let after = if picture(now) == picture(&self.after) {
+            std::mem::replace(now, self.before)
+        } else {
+            self.after
+        };
+        Self {
+            before: after,
+            after: self.before,
+        }
+    }
 }
 
 /// The drawings before and after the one shown.
@@ -33,10 +56,15 @@ impl History {
     }
 
     /// As [`Self::push`], for a change of the background as well.
-    pub fn push_with(&mut self, before: Drawing, background: Option<Background>) {
+    pub fn push_with(
+        &mut self,
+        drawing: Drawing,
+        before: Option<Background>,
+        after: Option<Background>,
+    ) {
         self.add(Kept {
-            drawing: before,
-            background: Some(background),
+            drawing,
+            background: Some(Behind { before, after }),
         });
     }
 
@@ -78,7 +106,7 @@ fn step(
     };
     to.push(Kept {
         drawing: std::mem::replace(now, kept.drawing),
-        background: kept.background.map(|b| std::mem::replace(background, b)),
+        background: kept.background.map(|b| b.step(background)),
     });
     true
 }
