@@ -73,5 +73,6 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 ## Next action
 
-1. Build [the map, and petting plants](proposals/map-and-petting.md), then [three shaders](proposals/shaders.md).
+1. Build [the map, and petting plants](proposals/map-and-petting.md), then [the first scene, animals, an easel and steps](proposals/scene-and-steps.md),
+   then [three shaders and perspective](proposals/shaders.md), then [3D models from files](proposals/models-from-files.md).
 2. M0b's checks above, on a Windows 11 PC.
