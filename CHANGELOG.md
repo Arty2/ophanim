@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.2.0 · unreleased
+## v0.2.1 · unreleased
 
 ### New
 - Calibration: drag the corners of a rectangle until it's square on the wall, measure it, and type what the tape says. From then on sizes are real on that display. A check card (K) shows a ruler, a square and an A4 sheet to measure
