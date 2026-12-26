@@ -9,7 +9,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 |---|---|
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, tape, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, bars to measure, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
@@ -17,6 +17,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Fire: how the flames flow, what burns and what puts it out | `core/fire.rs`, `app/burning.rs` |
+| Tsunami and tornado: how the water flows, and where things are swept | `core/water.rs`, `core/sweep.rs`, `app/sweeping.rs` |
 | The controls, with the remote and the gamepad drawn | `app/controls.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |

@@ -2,10 +2,9 @@
 //! the controls.
 
 use egui::{Context, Slider, Ui, vec2};
-use ophanim_core::board::GRID_MIN_PX;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::units::Unit;
-use ophanim_core::view::{SCALES, grid_step};
+use ophanim_core::view::SCALES;
 use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
@@ -299,21 +298,33 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         let most = (high - edges[1 - i]).max(0.0);
         dialog::choice(ui, app.i18n.t(id), |ui| {
             is_done |= length(ui, &mut edges[i], unit, most, &app.i18n);
-            ui.add_space(4.0);
-            ui.colored_label(theme::TEXT2, app.i18n.t(["floor-from", "ceiling-from"][i]));
         });
     }
     [app.settings.floor, app.settings.ceiling] = edges;
+    dialog::choice(ui, app.i18n.t("grid"), |ui| {
+        // How far apart its dots are, or that there are none.
+        let picked = app.board.grid.then_some(app.settings.grid > 0.0);
+        let mut now = picked;
+        dialog::pick(ui, &mut now, None, app.i18n.t("grid-none"));
+        if dialog::pick(ui, &mut now, Some(false), app.i18n.t("grid-auto")) {
+            app.settings.grid = 0.0;
+        }
+        let mut step = app.board.grid_step(app.view.px_per_mm());
+        let typed = length(ui, &mut step, unit, GRID_MOST, &app.i18n);
+        if typed || step != app.board.grid_step(app.view.px_per_mm()) {
+            now = Some(true);
+            app.settings.grid = step.max(GRID_LEAST);
+        }
+        app.board.grid = now.is_some();
+        app.board.grid_mm = app.settings.grid;
+        is_done |= typed || now != picked;
+    });
     if is_done {
         app.save_settings();
     }
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    let step = grid_step(app.view.px_per_mm(), GRID_MIN_PX);
-    let step = app.board.unit.text(step) + &unit_name(app.board.unit, &app.i18n);
-    let step = [("step", step.into())];
-    dialog::check(ui, &mut app.board.grid, app.i18n.t_args("grid-step", &step));
     let mut now = (app.settings.sounds, app.settings.calm);
     let sounds = dialog::check(ui, &mut now.0, app.i18n.t("sounds"));
     let calm = dialog::check(ui, &mut now.1, app.i18n.t("calm"));
@@ -331,7 +342,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 }
 
 /// What goes after a length: feet are written with their marks.
-fn unit_name(unit: Unit, i18n: &I18n) -> String {
+pub fn unit_name(unit: Unit, i18n: &I18n) -> String {
     let name = match unit {
         Unit::Mm => Some("unit-mm"),
         Unit::Cm => Some("unit-cm"),
@@ -356,6 +367,9 @@ fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) -> bool
     field.drag_stopped() || field.changed() && !field.dragged()
 }
 
+/// The finest and widest grid, millimetres.
+const GRID_LEAST: f64 = 10.0;
+const GRID_MOST: f64 = 10_000.0;
 /// How much a length changes with each point it's dragged, millimetres.
 const DRAGGED: f64 = 5.0;
 /// The width of the buttons beside each other's rows, points.

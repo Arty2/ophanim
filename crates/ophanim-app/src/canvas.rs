@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
+use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style, Use};
 use ophanim_core::export;
@@ -24,7 +24,7 @@ use ophanim_core::view::{View, grid_step};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::pictures::{Pictures, Read};
-use crate::{burning, happening, link, sizes, theme};
+use crate::{burning, happening, link, sizes, sweeping, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
@@ -94,7 +94,7 @@ impl Map {
         self.warp.map_or(at, |w| w.undo(at))
     }
 
-    fn world(&self, p: Pos2) -> Pt {
+    pub fn world(&self, p: Pos2) -> Pt {
         self.view.to_world(self.screen(p))
     }
 
@@ -155,7 +155,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let map = map.shaken(happening::shake(app, rect));
     background(app, &painter, still.view_of(rect), &map);
     if app.board.grid {
-        grid(&painter, rect, &map);
+        let step = app.board.grid_step(map.view.px_per_mm());
+        grid(&painter, rect, &map, step);
     }
     if app.board.squares {
         squares(&painter, rect, &map);
@@ -199,13 +200,20 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         dt: ui.input(|i| i.stable_dt).into(),
     };
     burning::advance(&mut app.burning, &mut app.events, &now);
-    if app.burning.is_some() {
+    let dt = ui.input(|i| i.stable_dt).into();
+    let place = (&map, rect);
+    sweeping::advance(&mut app.sweeping, &mut app.events, drawing, place, dt);
+    if app.burning.is_some() || app.sweeping.is_some() {
         ui.ctx().request_repaint();
     }
+    let swept = app.sweeping.as_ref();
+    let swept = swept.map(|s| sweeping::moved(s, drawing, place));
+    let drawing = swept.as_ref().unwrap_or(drawing);
     let (wind, quake) = happening::sways(app);
     for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
-            let seen = burning::seen(app.burning.as_ref(), o.id);
+            let swept = sweeping::seen(app.sweeping.as_ref(), o.id) as f32;
+            let seen = burning::seen(app.burning.as_ref(), o.id) * swept;
             picture(&mut app.pictures, &app.board, &painter, &map, o, seen);
             app.sprays.show(&painter, &map, o, seen);
         } else {
@@ -214,6 +222,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
                 seen = (time - since) / RETURNS;
             }
+            seen *= sweeping::seen(app.sweeping.as_ref(), o.id);
             if seen <= 0.0 {
                 continue;
             }
@@ -258,6 +267,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if let Some(burning) = &mut app.burning {
         burning.show(&painter, rect);
     }
+    if let Some(sweeping) = &mut app.sweeping {
+        sweeping.show(&painter, rect);
+    }
     app.sprays.tidy();
     app.pictures.tidy();
     app.links.tidy();
@@ -268,7 +280,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for (shape, style) in app.board.stamped() {
         object(&painter, &map, &shape, style, theme::color(style.color), 0);
     }
-    if playing.is_none() {
+    if playing.is_none() && app.sweeping.is_none() {
         selection(app, &painter, &map);
     }
     let thin = Stroke::new(1.0, theme::ACCENT);
@@ -277,7 +289,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     let map = still;
     let free = resp.hover_pos().filter(|_| !taken);
-    if app.playing.is_none() {
+    if app.playing.is_none() && app.sweeping.is_none() {
         sizes::show(app, &painter, &map, free);
     }
     if is_aiming && !is_covered {
@@ -950,8 +962,7 @@ fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
     }
 }
 
-fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
-    let step = grid_step(map.view.px_per_mm(), GRID_MIN_PX);
+fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
     let Bounds { min, max } = map.sight(rect);
     let along = |a: f64, b: f64| (a / step).ceil() as i64..=(b / step).floor() as i64;
     let side = (1.0 / map.ppp) as f32;

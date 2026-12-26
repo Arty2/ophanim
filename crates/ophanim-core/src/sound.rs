@@ -219,6 +219,17 @@ fn voice(e: &Event, long: usize) -> Vec<f64> {
                     .sum();
                 roars + 0.5 * hiss + 2.0 * crackles
             }
+            Kind::Tsunami => {
+                // It's heard before it's there.
+                let near = (t / 2.5).min(1.0) * (1.0 - ((t - 5.0) / 6.0).clamp(0.0, 0.75));
+                let rumbles = 9.0 * deep.below(80.0) * (0.7 + 0.3 * slow(3.0));
+                near * (rumbles + 2.6 * noise.below(900.0 + 900.0 * slow(1.7)))
+            }
+            Kind::Tornado => {
+                let turns = 0.5 + 0.5 * (t * 5.5).sin();
+                let howls = 3.4 * noise.below(230.0 + 330.0 * slow(0.8) + 90.0 * turns);
+                (t / 2.0).min(1.0) * (0.75 + 0.25 * turns) * (howls + 6.0 * deep.below(70.0))
+            }
             Kind::Snow | Kind::Fog => 0.0,
         }
     };
@@ -229,7 +240,7 @@ fn voice(e: &Event, long: usize) -> Vec<f64> {
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 14] = [
+    const ALL: [Kind; 16] = [
         Kind::Earthquake,
         Kind::Rain,
         Kind::Thunderstorm,
@@ -244,6 +255,8 @@ mod tests {
         Kind::Bubbles,
         Kind::Stars,
         Kind::Fire,
+        Kind::Tsunami,
+        Kind::Tornado,
     ];
 
     fn samples(wav: &[u8]) -> Vec<f64> {

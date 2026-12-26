@@ -209,6 +209,7 @@ pub struct App {
     pub events: Vec<Event>,
     pub heard: crate::happening::Heard,
     pub burning: Option<crate::burning::Burning>,
+    pub sweeping: Option<crate::sweeping::Sweeping>,
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
@@ -304,6 +305,7 @@ impl App {
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
             burning: None,
+            sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
             returning: None,
@@ -333,6 +335,7 @@ impl App {
         };
         app.restore();
         app.board.unit = app.settings.unit;
+        app.board.grid_mm = app.settings.grid;
         if let Some(style) = app.settings.style {
             app.board.style = style;
         }
@@ -857,6 +860,7 @@ impl App {
         self.view = self.fresh_view();
         self.events.clear();
         self.burning = None;
+        self.sweeping = None;
         self.path = path;
         self.message = None;
     }

@@ -96,6 +96,8 @@ pub(crate) const EVENTS: &[(Kind, &[&str])] = &[
     (Kind::Bubbles, &["bubbles"]),
     (Kind::Stars, &["stars"]),
     (Kind::Fire, &["fire", "burn", "flames"]),
+    (Kind::Tsunami, &["tsunami", "tidal wave", "wave"]),
+    (Kind::Tornado, &["tornado", "twister", "whirlwind"]),
 ];
 
 pub(crate) const COLORS: &[(&str, Rgb)] = &[

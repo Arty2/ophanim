@@ -40,6 +40,9 @@ pub enum Kind {
     Stars,
     /// Worked out in [`crate::fire`], as it depends on what's there.
     Fire,
+    /// Worked out in [`crate::sweep`], as they take things along.
+    Tsunami,
+    Tornado,
 }
 
 /// Something that's happening.
@@ -174,7 +177,7 @@ impl Event {
         let wide = scene.size.x / scene.size.y;
         let many = |n: f64| (n * wide * self.strength).clamp(1.0, 3000.0) as u64;
         match self.kind {
-            Kind::Earthquake | Kind::ZeroGravity | Kind::Fire => {}
+            Kind::Earthquake | Kind::ZeroGravity | Kind::Fire | Kind::Tsunami | Kind::Tornado => {}
             Kind::Rain => self.rain(scene, unit, many(160.0), here, &mut marks),
             Kind::Thunderstorm => {
                 self.rain(scene, unit, many(260.0), here, &mut marks);
@@ -544,7 +547,7 @@ fn landing(scene: &Scene, x: f64) -> f64 {
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 14] = [
+    const ALL: [Kind; 16] = [
         Kind::Earthquake,
         Kind::Rain,
         Kind::Thunderstorm,
@@ -559,6 +562,8 @@ mod tests {
         Kind::Bubbles,
         Kind::Stars,
         Kind::Fire,
+        Kind::Tsunami,
+        Kind::Tornado,
     ];
 
     fn scene() -> Scene {

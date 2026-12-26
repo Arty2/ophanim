@@ -5,15 +5,15 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.2.0 · unreleased
 
 ### New
-- Calibration: drag the corners of a rectangle until it's square on the wall, measure it, and type what the tape says. From then on sizes are real on that display. A check card (K) shows a ruler and a square to measure
+- Calibration: drag the corners of a grid until it's square on the wall, and make a bar 1 m long by a tape. From then on sizes are real on that display. A check card (K) shows a ruler and a square to measure
 - Wii Remote: pair it inside Ophanim, align the pointer once, and draw from anywhere in the room. A draws, B erases, both together drag, Home opens the dial. With a Nunchuk, its stick moves a laser pointer while the remote doesn't see the sensor bar. An Xbox gamepad works too: its left stick points, X drags and Y opens the dial
 - Play (F5, or 1 on the remote): loose things fall and roll, doors swing, wheels turn, and a person walks, jumps, sits, lies down, drives, cycles, climbs trees, carries and throws with the remote, a gamepad or the keys. − and + choose who they are, and a second player can join, each with a gamepad if there are two. Two who face each other talk, and jumping honks in the car and rings on the bicycle. Cats and dogs walk about, meet, and can be stroked and picked up. Stopping puts everything back, or keep it as it is
-- Command Palette (Ctrl+Shift+P, or Home twice on the remote): write or, with the microphone, say `chair`, `3 red balls`, `rain` or `night`, and it appears or happens, with sound. `fire` sets something alight and spreads to what touches it, people and animals aside: the pointer is then an extinguisher, and rain puts it out too. Typed words can be Greek too. Keys on the screen, in English and Greek, can be clicked from afar
+- Command Palette (Ctrl+Shift+P, or Home twice on the remote): write or, with the microphone, say `chair`, `3 red balls`, `rain` or `night`, and it appears or happens, with sound. Typed words can be Greek too. Keys on the screen, in English and Greek, can be clicked from afar
 - Objects (O): 25 ready-made ones to place, each seen from the front or the top, in a row from small to large, and a folder for your own drawings, SVGs and pictures. A `.toml` file beside one says what else it's called and what it does
 - Export to SVG in millimetres, or PNG, with the background picture, on black or see-through
-- Scales from 1:1 to 1:50, or typed, a floor above the bottom of the window and a ceiling below its top (all in Settings); metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
+- Scales from 1:1 to 1:50, or typed, a grid of any size, a floor above the bottom of the window and a ceiling below its top (all in Settings); metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
 - Text, and measuring lines that keep their size beside them
-- The pen draws freehand, makes shapes of what nearly is one, or sprays paint that stays on the object under it (X, or the dial). Lines can look drawn by hand, wobbly or jittery, and move while the drawing plays
+- The pen draws freehand, makes shapes of what nearly is one (a slanting line becomes a stair to walk on), or sprays paint that stays on the object under it (X, or the dial). Lines can look drawn by hand, wobbly or jittery, and move while the drawing plays
 - Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move, and MP4 videos play
 - Rectangles become screens with their diagonal in inches, and step through the usual proportions
 - Screens join Seraphim as devices and show what it shows: timers, messages, pictures, masks and patterns

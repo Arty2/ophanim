@@ -29,13 +29,18 @@ pub fn toggle(app: &mut App, kind: Kind, strength: f64, stays: bool) {
         e.stop();
         return;
     }
+    let sweeps = |kind| matches!(kind, Kind::Tsunami | Kind::Tornado);
+    if sweeps(kind) {
+        // Only one of them sweeps at a time.
+        app.events.retain(|e| !sweeps(e.kind));
+    }
     if app.events.len() == MOST {
         app.events.remove(0);
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let seed = now.unwrap_or_default().subsec_nanos().into();
-    // A fire goes on until nothing burns.
-    let stays = stays || kind == Kind::Fire;
+    // A fire goes on until nothing burns, and those two until all is swept off.
+    let stays = stays || matches!(kind, Kind::Fire | Kind::Tsunami | Kind::Tornado);
     app.events.push(Event::new(kind, seed, strength, stays));
 }
 
@@ -43,11 +48,14 @@ pub fn stop(app: &mut App) {
     app.events.iter_mut().for_each(Event::stop);
 }
 
-/// Ends a fire. Whether there was one.
+/// Ends a fire, a tsunami or a tornado. Whether there was one.
 pub fn put_out(app: &mut App) -> bool {
-    let mut events = app.events.iter_mut();
-    let fire = events.find(|e| e.kind == Kind::Fire && !e.is_fading());
-    fire.map(Event::stop).is_some()
+    let ends = |e: &&mut Event| {
+        let is_large = matches!(e.kind, Kind::Fire | Kind::Tsunami | Kind::Tornado);
+        is_large && !e.is_fading()
+    };
+    let found = app.events.iter_mut().find(ends);
+    found.map(Event::stop).is_some()
 }
 
 /// What's heard of the events now: anything else is played instead.
@@ -181,6 +189,7 @@ pub fn sways(app: &App) -> (f64, f64) {
         let strength = e.strength * e.presence();
         match e.kind {
             Kind::Wind => wind += 1.6 * strength,
+            Kind::Tornado => wind += 2.2 * strength,
             Kind::Thunderstorm => wind += 1.2 * strength,
             Kind::Rain => wind += 0.4 * strength,
             Kind::Snow | Kind::Flood => wind += 0.25 * strength,

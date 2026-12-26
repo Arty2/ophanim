@@ -16,7 +16,7 @@ use crate::hand::Hand;
 use crate::history::History;
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
-use crate::recognize::recognize;
+use crate::recognize::{recognize, stair};
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
 use crate::symbol::Symbol;
@@ -28,7 +28,9 @@ const PICK_PX: f64 = 8.0;
 /// How near a point must come to snap, pixels.
 const SNAP_PX: f64 = 10.0;
 /// Least distance between grid dots, pixels.
-pub const GRID_MIN_PX: f64 = 24.0;
+const GRID_MIN_PX: f64 = 24.0;
+/// One of a chosen size may be this dense.
+const GRID_LEAST_PX: f64 = 8.0;
 /// The eraser's radius, pixels: the same on screen at any zoom.
 pub const ERASER_PX: f64 = 14.0;
 /// How far a finished stroke may differ from the hand's, pixels.
@@ -399,6 +401,8 @@ pub struct Board {
     last_tool: Tool,
     pub style: Style,
     pub grid: bool,
+    /// How far apart its dots are, millimetres; 0 has it follow the view.
+    pub grid_mm: f64,
     pub snap: bool,
     /// Whether sizes are written beside lines and rectangles.
     pub sizes: bool,
@@ -464,6 +468,7 @@ impl Board {
                 hand: Hand::Clean,
             },
             grid: true,
+            grid_mm: 0.0,
             snap: true,
             sizes: true,
             squares: false,
@@ -1127,6 +1132,11 @@ impl Board {
             Drag::Stroke(points) => {
                 let shape =
                     recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.mode == PenMode::Shapes);
+                let shape = shape.map(|shape| match shape {
+                    // Seen from the front, a slanting line is a stair.
+                    Shape::Line { a, b } if !self.plan => stair(a, b).unwrap_or(shape),
+                    shape => shape,
+                });
                 let points = simplify(&points, p.mm(SIMPLIFY_PX));
                 let id = self.drawing.add(self.style, Shape::Stroke { points });
                 if let Some(shape) = shape {
@@ -1351,10 +1361,25 @@ impl Board {
         self.selection.retain(|id| drawing.get(*id).is_some());
     }
 
+    /// How far apart the grid's dots are now, millimetres.
+    pub fn grid_step(&self, px_per_mm: f64) -> f64 {
+        if self.grid_mm <= 0.0 {
+            return grid_step(px_per_mm, GRID_MIN_PX);
+        }
+        // From afar only every second, fifth or tenth is shown, and so on.
+        let least = GRID_LEAST_PX / px_per_mm / self.grid_mm;
+        self.grid_mm
+            * if least <= 1.0 {
+                1.0
+            } else {
+                grid_step(1.0, least)
+            }
+    }
+
     fn snapping(&self, p: Pointer) -> Option<Snapping> {
         self.snap.then(|| Snapping {
             reach: p.mm(SNAP_PX),
-            grid: self.grid.then(|| grid_step(p.px_per_mm, GRID_MIN_PX)),
+            grid: self.grid.then(|| self.grid_step(p.px_per_mm)),
             ceiling: self.ceiling,
         })
     }
@@ -2086,6 +2111,35 @@ mod tests {
         assert!(matches!(shape(&b), Shape::Stroke { .. }));
         b.undo();
         assert!(b.drawing().objects().is_empty());
+    }
+
+    #[test]
+    fn a_slanting_stroke_becomes_a_stair_and_a_level_one_a_line() {
+        let drawn = |to: Pointer, plan: bool| {
+            let mut b = board();
+            (b.mode, b.plan) = (PenMode::Shapes, plan);
+            drag(&mut b, at(0.0, 0.0), to);
+            b.drawing().objects()[0].shape.clone()
+        };
+        let Shape::Stroke { points } = drawn(at(2800.0, -1720.0), false) else {
+            panic!("a stair is a stroke");
+        };
+        // Ten steps, each a riser and a tread.
+        assert_eq!(points.len(), 21);
+        assert!(points[20].dist(pt(2800.0, -1720.0)) < 1.0);
+        assert!(
+            points
+                .windows(2)
+                .all(|w| w[0].x == w[1].x || w[0].y == w[1].y)
+        );
+        for (to, plan) in [
+            (at(2800.0, 0.0), false),
+            (at(2800.0, -300.0), false),
+            (at(300.0, -2800.0), false),
+            (at(2800.0, -1720.0), true),
+        ] {
+            assert!(matches!(drawn(to, plan), Shape::Line { .. }));
+        }
     }
 
     #[test]

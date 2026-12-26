@@ -660,6 +660,14 @@ impl Play {
     pub fn posed(&self) -> Drawing {
         let mut drawing = self.moved();
         // Only while it plays: a door is drawn closed again.
+        let stunts = self.figures.iter().flatten();
+        let stunts: Vec<_> = stunts.filter_map(|f| self.stunt(f)).collect();
+        if !stunts.is_empty() {
+            drawing.repose(|o| {
+                let (_, stunt) = stunts.iter().find(|(id, _)| *id == o.id)?;
+                Some((stunt.shape(&o.shape), o.traits, o.painted(|p| stunt.at(p))))
+            });
+        }
         let mut figures = self.figures.iter().flatten();
         let is_climbed = figures.any(|f| f.climbs().is_some());
         if !self.doors.is_empty() || !self.animals.is_empty() || is_climbed {

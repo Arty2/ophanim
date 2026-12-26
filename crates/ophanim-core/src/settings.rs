@@ -41,6 +41,8 @@ pub struct Settings {
     /// edge, millimetres on the wall.
     pub floor: f64,
     pub ceiling: f64,
+    /// How far apart the grid's dots are, millimetres; 0 has it follow the view.
+    pub grid: f64,
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
@@ -66,6 +68,7 @@ impl Default for Settings {
             unit: Unit::default(),
             floor: 0.0,
             ceiling: 0.0,
+            grid: 0.0,
             style: None,
             palette: Palette::default(),
             // Two who are easily told apart.
@@ -96,7 +99,11 @@ impl Settings {
         settings.schema_version = SCHEMA_VERSION;
         // Whatever makes no sense is as if it was never set.
         settings.style = settings.style.filter(Style::is_valid);
-        for edge in [&mut settings.floor, &mut settings.ceiling] {
+        for edge in [
+            &mut settings.floor,
+            &mut settings.ceiling,
+            &mut settings.grid,
+        ] {
             if !(0.0..=LONGEST).contains(edge) {
                 *edge = 0.0;
             }
@@ -169,7 +176,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds greek_keys guide_seen unit floor ceiling style palette players puck);
+        take!(check_updates calm sounds greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -243,7 +250,6 @@ mod tests {
             measured: crate::calibrate::Measured {
                 width,
                 height: width * 9.0 / 16.0,
-                diagonals: None,
             },
         };
         calibrated.set_calibration(calibration(4000.0));

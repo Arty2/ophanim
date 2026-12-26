@@ -1,8 +1,8 @@
 //! The size calibration: how large a display's pixels are in the real world, and where its
 //! corners must go for the projection to be square.
 //!
-//! A large rectangle is projected. Its corners are dragged until it looks square, and then its
-//! width, height and both diagonals are measured with a tape.
+//! A large grid is projected. Its corners are dragged until it's square, and then a bar is made
+//! longer or shorter until a tape says it's as long as is written beside it.
 
 use serde::{Deserialize, Serialize};
 
@@ -139,8 +139,17 @@ fn solve(from: [Pt; 4], to: [Pt; 4]) -> Option<[f64; 9]> {
 pub struct Measured {
     pub width: f64,
     pub height: f64,
-    /// From the top left to the bottom right, and from the bottom left to the top right.
-    pub diagonals: Option<[f64; 2]>,
+}
+
+impl Measured {
+    /// What it'd be on a canvas with pixels of this size, millimetres.
+    pub fn of(canvas: [u32; 2], mm: Pt) -> Self {
+        let [w, h] = canvas.map(f64::from);
+        Self {
+            width: mm.x * w * COVERS,
+            height: mm.y * h * COVERS,
+        }
+    }
 }
 
 /// One display's calibration.
@@ -219,16 +228,6 @@ impl Calibration {
     }
 }
 
-impl Measured {
-    /// How far the diagonals are from those of a true rectangle with these sides, millimetres:
-    /// what's left of a skewed projection.
-    pub fn skew(&self) -> Option<f64> {
-        let true_one = self.width.hypot(self.height);
-        let [a, b] = self.diagonals?.map(|d| (d - true_one).abs());
-        Some(a.max(b))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,7 +263,6 @@ mod tests {
             measured: Measured {
                 width: 11_130.0 * COVERS,
                 height: 3500.0 * COVERS,
-                diagonals: None,
             },
         }
     }
@@ -304,11 +302,5 @@ mod tests {
         for bad in [crossed, short, odd] {
             assert!(!bad.is_valid(), "{bad:?}");
         }
-        let skewed = Measured {
-            width: 3000.0,
-            height: 4000.0,
-            diagonals: Some([5010.0, 4970.0]),
-        };
-        assert_eq!(skewed.skew(), Some(30.0));
     }
 }

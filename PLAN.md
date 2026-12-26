@@ -76,12 +76,12 @@ They answer different questions and are stored separately, per display and resol
 corners; aim (or touch) and press at each. Samples are averaged and give a homography. A fifth target in the middle shows
 the error in mm. Redone when the remote, projector or standing place changes.
 
-**Size: how big is a pixel?** Ophanim projects a large rectangle. You measure its width, height and
-both diagonals, and type them in.
+**Size: how big is a pixel?** Ophanim projects a grid with two bars, one level and one upright.
+Each is made longer or shorter until a tape says it is 1 m.
 
-- Width and height give pixels per mm across and down.
-- The corners can be dragged until the rectangle is square on the wall. Everything is then shown
-  through that same correction. Unequal diagonals show how far off it still is.
+- The bars give pixels per mm across and down.
+- The grid's corners can be dragged until it is square on the wall. Everything is then shown
+  through that same correction.
 - A check step projects a 1 m line to hold a tape against.
 
 **Scale is a multiplier on top.** Objects are always stored in real mm; the view uses

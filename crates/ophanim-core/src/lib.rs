@@ -44,10 +44,12 @@ pub mod size;
 pub mod snap;
 pub mod sound;
 pub mod speech;
+pub mod sweep;
 pub mod symbol;
 pub mod units;
 pub mod update;
 pub mod view;
+mod water;
 pub mod words;
 
 /// The version, "0.2.0".

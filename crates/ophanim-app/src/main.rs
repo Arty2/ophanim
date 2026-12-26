@@ -32,6 +32,7 @@ mod puck;
 mod remote;
 mod screen;
 mod sizes;
+mod sweeping;
 mod theme;
 mod tray;
 mod typing;

@@ -41,12 +41,14 @@ What is on the canvas is still there the next time Ophanim starts, saved to a fi
 ## Calibrate the size
 
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click the orange note at the top, in the middle, or choose **Calibrate** on
-the second page of the dial. The window fills the display and shows a rectangle.
+the second page of the dial. The window fills the display and shows a grid and two bars.
 
-1. Drag its corners until it is square on the wall. The arrow keys move a corner by one pixel. This
-   also corrects a projector that stands at an angle.
-2. Measure its width and height with a tape and type them in. The two diagonals are optional, and
-   show how far from square it still is.
+1. Drag the grid's corners until it is square on the wall. The arrow keys move the chosen corner by
+   one pixel. This also corrects a projector that stands at an angle.
+2. Hold a tape against the level bar, and press <kbd>−</kbd> or <kbd>+</kbd> until it is as long as it
+   says: 1 m where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
+   the bar's ends can be dragged. The size of a pixel is shown as it changes. If the upright bar is
+   not right then, click its end and correct it in the same way.
 3. After saving, a check card shows a ruler and a square. Hold the tape against them.
    <kbd>K</kbd> shows the card again.
 
@@ -112,6 +114,8 @@ The pen has three modes. <kbd>X</kbd>, or the pen's button at the top of the dia
 - **Freehand** keeps the stroke as it was drawn.
 - **Auto shapes** turns a stroke that is nearly a regular shape into that shape. Ophanim
   recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
+  In a drawing seen from the front, a slanting line becomes a stair with steps of a usual size, which
+  players can walk up and down.
   Undo once to get the stroke back as it was drawn.
 - **Spray paint** sprays dots of the pen's color on the frontmost object under the pointer. The paint
   shows only inside the object's outline, and moves, turns and scales with it, also while the drawing
@@ -170,10 +174,6 @@ or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help
 The keys on the screen write too, for use without a keyboard. The globe key switches between English
 and Greek. Words can be written in English or Greek, such as `3 κόκκινες μπάλες` or `βροχή`. Rain, thunder and other
 events have sounds, which can be turned off in Settings.
-
-`fire` sets one object in sight alight, at random. What touches it catches fire too. People and animals don't burn, trees do. While
-something burns, the pointer is an extinguisher: hold the left button to throw dust on the fire. Rain puts it out too. A few seconds
-after the fire is out, everything that burned comes back.
 
 The microphone at the end of the line listens for one phrase in English, such as "three red balls" or
 "heavy rain", and writes it. <kbd>Enter</kbd> then does it. Windows' own speech recognition is used. It
@@ -290,6 +290,9 @@ The gear at the top left opens the settings: calibration, the Wii Remote, units,
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
 are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
 does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
+
+**Grid** is how far apart the grid's dots are. **Automatic** follows the view. When a grid of your own size
+would be too dense to see, only some of its dots are shown.
 
 What is drawn snaps to a ceiling that is lowered. While the drawing plays, what flies or jumps stops there, except what is
 higher than the room, starts above the ceiling or hangs on something.

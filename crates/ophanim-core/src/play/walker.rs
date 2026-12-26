@@ -4,7 +4,8 @@
 use rapier2d::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
-use rapier2d::prelude::{Collider, QueryFilter};
+use rapier2d::parry::query::ShapeCastOptions;
+use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline};
 
 use super::deeds::{Carried, Spot};
 use super::*;
@@ -234,8 +235,49 @@ struct Using {
     speed: f64,
     /// How far they've sat down in a tree, from 0 to 1.
     sits: f64,
+    /// How often they honked or rang, and how long they've been showing off, seconds.
+    horns: u32,
+    stunt: Option<f64>,
     /// What kind of body it was, to be that again.
     was: RigidBodyType,
+}
+
+/// How many times they honk or ring before they show off.
+const HORNS: u32 = 3;
+/// How long a car spins, seconds, and how often it goes round.
+const SPINS: (f64, f64) = (2.8, 3.0);
+/// How long a wheelie takes, seconds, how many they do, and how far up the front goes, degrees.
+const WHEELIE: (f64, f64, f64) = (1.8, 3.0, 38.0);
+/// How large a bicycle's wheel is to its axle, of the bicycle's length.
+const WHEEL: f64 = 0.19;
+
+/// Where showing off takes a vehicle and who's on it, millimetres.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Stunt {
+    /// About an upright axis there: how wide it's seen, less than 0 from its other side.
+    Spin(f64, f64),
+    /// Up on its rear wheel, about its axle, degrees.
+    Wheelie(Pt, f64),
+}
+
+impl Stunt {
+    pub(super) fn at(self, p: Pt) -> Pt {
+        match self {
+            Self::Spin(x, wide) => pt(x + (p.x - x) * wide, p.y),
+            Self::Wheelie(axle, turn) => p.turned(turn, axle),
+        }
+    }
+
+    pub(super) fn shape(self, shape: &Shape) -> Shape {
+        match self {
+            Self::Spin(x, wide) => {
+                let flipped = (wide < 0.0).then(|| shape.flipped(false, pt(x, 0.0)));
+                let shape = flipped.as_ref().unwrap_or(shape);
+                shape.map(|p| Self::Spin(x, wide.abs()).at(p))
+            }
+            Self::Wheelie(axle, turn) => shape.turned(turn, axle),
+        }
+    }
 }
 
 impl Using {
@@ -792,6 +834,8 @@ impl Play {
                     // Up the tree at once.
                     speed: 1.0,
                     sits: 0.0,
+                    horns: 0,
+                    stunt: None,
                     was,
                 };
                 best = Some((far, using));
@@ -1083,9 +1127,19 @@ impl Play {
                 Use::Drive => Horn::Car,
                 _ => Horn::Bicycle,
             };
-            figure.looks.honk(horn);
-            self.horns = (self.horns.0 + 1, horn);
+            if using.stunt.is_none() && using.horns >= HORNS {
+                (using.horns, using.stunt) = (0, Some(0.0));
+            } else {
+                using.horns += u32::from(using.stunt.is_none());
+                figure.looks.honk(horn);
+                self.horns = (self.horns.0 + 1, horn);
+            }
         }
+        let long = match using.role.what {
+            Use::Drive => SPINS.0,
+            _ => WHEELIE.0 * WHEELIE.1,
+        };
+        using.stunt = using.stunt.map(|t| t + dt).filter(|t| *t < long);
         figure.honked = controls.jump;
         if using.is_driven() {
             let speed = match using.role.what {
@@ -1152,6 +1206,34 @@ impl Play {
         if let Some(mover) = self.movers.iter_mut().find(|m| m.id == using.id) {
             mover.is_mirrored = is_drawn_left != to_the_left;
         }
+    }
+
+    /// How a figure shows off now, and with what.
+    pub(super) fn stunt(&self, figure: &Figure) -> Option<(ObjectId, Stunt)> {
+        let using = figure.using?;
+        let t = using.stunt?;
+        let (role, b) = (using.role, using.bounds);
+        let at = |p: Pt| to_mm(self.now(using.id, using.body, b, p));
+        let stunt = if role.what == Use::Drive {
+            let turn = eased(t / SPINS.0) * SPINS.1 * std::f64::consts::TAU;
+            // Never as thin as nothing.
+            let wide = turn.cos();
+            Stunt::Spin(at(b.center()).x, wide.abs().max(0.08).copysign(wide))
+        } else {
+            let high = (t / WHEELIE.0 * std::f64::consts::PI).sin().abs();
+            // Held up there for a while.
+            let up = eased((high * 1.7).min(1.0)) * WHEELIE.2;
+            let wheel = b.width() * WHEEL;
+            let axle = if role.to.x > role.from.x {
+                b.min.x + wheel
+            } else {
+                b.max.x - wheel
+            };
+            let is_left = at(role.to).x < at(role.from).x;
+            let turn = if is_left { up } else { -up };
+            Stunt::Wheelie(at(pt(axle, b.max.y - wheel)), turn)
+        };
+        Some((using.id, stunt))
     }
 
     /// The feet of someone on a thing, and their hips, metres.
@@ -1246,8 +1328,10 @@ impl Play {
         if t > SWELLS {
             lines = burst(&lines, t - SWELLS, figure.above.is_some());
         }
+        let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
         for p in lines.iter_mut().flatten() {
-            *p = pt(foot.x + p.x * size, foot.y - p.y * size);
+            let to = pt(foot.x + p.x * size, foot.y - p.y * size);
+            *p = stunt.map_or(to, |s| s.at(to));
         }
         Some(Shape::Figure { lines })
     }
@@ -1308,14 +1392,16 @@ impl Play {
         }
         let dt = real(1.0 / STEPS);
         let k = figure.height / TALL;
+        let steps = (STEP * k).max(STEP.min(figure.height * 0.3));
         let walker = KinematicCharacterController {
             autostep: (!self.is_plan).then(|| CharacterAutostep {
-                max_height: CharacterLength::Absolute(real(STEP * k)),
-                min_width: CharacterLength::Absolute(real(0.1 * k)),
+                // Children climb stairs too.
+                max_height: CharacterLength::Absolute(real(steps)),
+                min_width: CharacterLength::Absolute(real(0.1)),
                 include_dynamic_bodies: true,
             }),
             snap_to_ground: (!self.is_plan && figure.rising <= 0.0)
-                .then(|| CharacterLength::Absolute(real(STEP * k))),
+                .then(|| CharacterLength::Absolute(real(steps))),
             ..KinematicCharacterController::default()
         };
         let passed = self.passed(figure, on);
@@ -1329,7 +1415,17 @@ impl Play {
         let mut met = Vec::new();
         let moved = {
             let pipeline = self.world.query_pipeline_with_filter(filter);
-            walker.move_shape(dt, &pipeline, &**shape, &at, by, |c| met.push(c))
+            let mut moved = walker.move_shape(dt, &pipeline, &**shape, &at, by, |c| met.push(c));
+            let is_stopped = moved.translation.x.abs() < by.x.abs() * 0.3;
+            if is_stopped
+                && moved.grounded
+                && !self.is_plan
+                && on.is_none()
+                && let Some(up) = step_up(&pipeline, &**shape, &at, by.x, real(steps))
+            {
+                moved.translation = up;
+            }
+            moved
         };
         // Something that reaches up to their hands is pushed with them.
         figure.is_pushing = met.iter().any(|m| {
@@ -1541,6 +1637,39 @@ pub fn can_walk(o: &Object, is_plan: bool) -> bool {
         _ => is_plan && o.traits.role.is_some_and(|r| r.what == Use::Walk),
     };
     !o.traits.locked && is_person
+}
+
+/// Up onto what stopped them, if it's no higher than a step and there's room on it: the
+/// controller's own way up has small people stand at a stair's foot.
+fn step_up(
+    around: &QueryPipeline<'_>,
+    shape: &dyn rapier2d::parry::shape::Shape,
+    at: &Pose,
+    across: f32,
+    high: f32,
+) -> Option<Vector> {
+    let gap = 0.01;
+    let half = shape.compute_local_aabb().half_extents().x;
+    let to = |by: Vector| Pose::from_translation(by) * *at;
+    // So far onto it that they don't slide off its edge again.
+    let on = across.signum() * half * 0.6;
+    let lifted = [Vector::new(0.0, high), Vector::new(on, high)];
+    if lifted
+        .iter()
+        .any(|by| around.intersect_shape(to(*by), shape).next().is_some())
+    {
+        return None;
+    }
+    let down = ShapeCastOptions {
+        target_distance: gap,
+        stop_at_penetration: false,
+        max_time_of_impact: high,
+        compute_impact_geometry_on_penetration: true,
+    };
+    let (_, hit) = around.cast_shape(&to(lifted[1]), Vector::new(0.0, -1.0), shape, down)?;
+    let up = high - hit.time_of_impact;
+    // Not up a slope that's too steep to stand on.
+    (up > gap && hit.normal1.y > 0.7).then(|| Vector::new(on, up))
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -2006,6 +2135,77 @@ mod tests {
             run(&mut play, 1.0, NONE);
             let now = top(&play);
             assert!((now - head).abs() < 30.0, "{name}: {now} {head}");
+        }
+    }
+
+    #[test]
+    fn after_three_horns_they_show_off() {
+        for name in ["car", "bicycle"] {
+            let (mut play, id) = beside(name, 300.0);
+            run(&mut play, 1.5, ACT);
+            run(&mut play, 3.0, NONE);
+            let of = |play: &Play| play.posed().get(id).unwrap().shape.bounds();
+            let still = of(&play);
+            let press = Controls { jump: true, ..NONE };
+            for _ in 0..3 {
+                run(&mut play, 0.1, press);
+                run(&mut play, 0.5, NONE);
+                assert!((of(&play).height() - still.height()).abs() < 5.0, "{name}");
+            }
+            run(&mut play, 0.1, press);
+            assert_eq!(play.horn().0, 3, "{name}");
+            let (mut thinnest, mut highest) = (still.width(), still.height());
+            for _ in 0..60 {
+                run(&mut play, 0.05, NONE);
+                let now = of(&play);
+                thinnest = thinnest.min(now.width());
+                highest = highest.max(now.height());
+                assert!(now.max.y < still.max.y + 20.0, "{name}: {}", now.max.y);
+            }
+            if name == "car" {
+                assert!(thinnest < still.width() * 0.3, "{thinnest}");
+            } else {
+                assert!(highest > still.height() * 1.3, "{highest}");
+            }
+            run(&mut play, 4.0, NONE);
+            assert!((of(&play).width() - still.width()).abs() < 5.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stair_is_walked_up_and_down() {
+        for (tall, to) in [(1.0, 2400.0), (0.65, 2400.0), (1.0, -2400.0)] {
+            let stair = crate::recognize::stair(pt(0.0, 0.0), pt(to, -1700.0)).unwrap();
+            let Shape::Stroke { points } = &stair else {
+                panic!("a stair is a stroke");
+            };
+            let top = *points.last().unwrap();
+            let mut d = Drawing::default();
+            d.add(STYLE, stair);
+            let ends = top + pt(to.signum() * 3000.0, 0.0);
+            d.add(STYLE, Shape::Line { a: top, b: ends });
+            let thing = THINGS.iter().find(|t| t.words.contains(&"person")).unwrap();
+            let at = pt(-to.signum() * 600.0, 0.0);
+            let (shape, traits) = thing.placed(at, None).remove(0);
+            let shape = shape.map(|p| at + (p - at) * tall);
+            let id = d.add_with(STYLE, shape, traits);
+            let mut play = Play::new(&d, false, Some(id));
+            let across = Controls {
+                across: to.signum(),
+                ..NONE
+            };
+            run(&mut play, 4.0, across);
+            assert!(
+                (foot(&play).y - top.y).abs() < 60.0,
+                "{tall}: {:?}",
+                foot(&play)
+            );
+            let back = Controls {
+                across: -to.signum(),
+                ..NONE
+            };
+            run(&mut play, 7.0, back);
+            assert!(foot(&play).y > -60.0, "{tall}: {:?}", foot(&play));
         }
     }
 
