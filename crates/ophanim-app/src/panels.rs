@@ -202,6 +202,7 @@ fn guide(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
     let high = ctx.content_rect().height() * 0.45;
     egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
         .max_height(high)
         .show(ui, |ui| {
             egui::Grid::new("keys").num_columns(2).show(ui, |ui| {

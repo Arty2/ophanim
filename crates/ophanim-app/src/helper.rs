@@ -236,6 +236,14 @@ fn decode(data: &[u8]) -> Result<DynamicImage, Refused> {
     Ok(image)
 }
 
+/// Whether a picture's pixels are the way up it's shown.
+fn is_upright(data: &[u8]) -> bool {
+    let reader = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format();
+    let decoder = reader.ok().and_then(|r| r.into_decoder().ok());
+    let turn = decoder.and_then(|mut d| d.orientation().ok());
+    turn.is_none_or(|turn| turn == image::metadata::Orientation::NoTransforms)
+}
+
 /// No longer than `most` on its longest side.
 fn shrunk(image: DynamicImage, most: u32) -> DynamicImage {
     if image.width().max(image.height()) <= most {
@@ -398,18 +406,23 @@ fn svg_options(text: &str, is_export: bool) -> usvg::Options<'static> {
                 if u64::from(size.0) * u64::from(size.1) * 4 > MAX_MEMORY {
                     return None;
                 }
+                let as_png = || {
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    let read = decode(&data).ok()?;
+                    read.write_to(&mut png, ImageFormat::Png).ok()?;
+                    Some(ImageKind::PNG(Arc::new(png.into_inner())))
+                };
+                // resvg doesn't read which way up a photo is.
+                if !is_upright(&data) {
+                    return as_png();
+                }
                 match format {
                     image::ImageFormat::Png => Some(ImageKind::PNG(data)),
                     image::ImageFormat::Jpeg => Some(ImageKind::JPEG(data)),
                     image::ImageFormat::Gif => Some(ImageKind::GIF(data)),
                     image::ImageFormat::WebP => Some(ImageKind::WEBP(data)),
                     // resvg doesn't read these.
-                    image::ImageFormat::Bmp => {
-                        let mut png = std::io::Cursor::new(Vec::new());
-                        let read = decode(&data).ok()?;
-                        read.write_to(&mut png, ImageFormat::Png).ok()?;
-                        Some(ImageKind::PNG(Arc::new(png.into_inner())))
-                    }
+                    image::ImageFormat::Bmp => as_png(),
                     _ => None,
                 }
             }),

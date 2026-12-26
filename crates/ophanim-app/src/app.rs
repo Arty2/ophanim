@@ -410,7 +410,10 @@ impl App {
 
     /// Something has all of the window, or waits for an answer: no other command counts.
     pub fn is_busy(&self) -> bool {
-        self.asking.is_some() || self.calibrating.is_some() || self.aiming.is_some()
+        self.asking.is_some()
+            || self.calibrating.is_some()
+            || self.aiming.is_some()
+            || self.typing.is_some()
     }
 
     /// Whether what's on the canvas is there again after a restart.
@@ -905,7 +908,9 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &Context) {
-        if self.asking.is_some() || ctx.egui_wants_keyboard_input() {
+        // A field gives its focus back on Esc, before that gets to the box it's in.
+        let has_box = self.asking.is_some() || self.typing.is_some() || self.words.is_some();
+        if has_box || ctx.egui_wants_keyboard_input() {
             return;
         }
         if self.board.typed().is_some() {
@@ -1097,7 +1102,7 @@ impl eframe::App for App {
         if !self.is_writing()
             && let Some(to) = self.leaving_later.take()
         {
-            self.leave(ctx, to);
+            self.go(ctx, to);
         }
         if let Some(at) = self.steady_at {
             let left = at.saturating_duration_since(Instant::now());

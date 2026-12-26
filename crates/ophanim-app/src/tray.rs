@@ -57,8 +57,10 @@ pub struct Wanted {
 pub struct Fetch {
     own: Own,
     wanted: Option<Wanted>,
-    /// Another was chosen in the meantime.
+    /// Another object was chosen in the meantime.
     is_late: bool,
+    /// The tool in hand when it was chosen.
+    tool: Tool,
     /// The drawing, for the ones that are. Pictures come from `pictures.rs`.
     drawing: Option<Receiver<Result<file::Document, file::OpenError>>>,
 }
@@ -124,6 +126,12 @@ fn find(folder: &Path) -> Vec<Own> {
 }
 
 impl Tray {
+    /// What's still being read for the hand isn't wanted there any more.
+    fn choose_another(&mut self) {
+        let held = self.fetches.iter_mut().filter(|f| f.wanted.is_none());
+        held.for_each(|f| f.is_late = true);
+    }
+
     pub fn is_saving(&self) -> bool {
         self.saving.is_some()
     }
@@ -183,6 +191,10 @@ pub fn poll(app: &mut App, ctx: &Context) {
             }
         }
     }
+    // Not in the middle of a stroke.
+    if app.board.is_dragging() {
+        return;
+    }
     let ready = |(i, f): (usize, &Fetch)| Some((i, f.drawing.as_ref()?.try_recv().ok()?));
     let Some((i, result)) = app.tray.fetches.iter().enumerate().find_map(ready) else {
         return;
@@ -222,13 +234,13 @@ fn fetch(app: &mut App, ctx: &Context, own: Own, wanted: Option<Wanted>) {
     };
     if wanted.is_none() {
         // The hand holds one.
-        let held = app.tray.fetches.iter_mut().filter(|f| f.wanted.is_none());
-        held.for_each(|f| f.is_late = true);
+        app.tray.choose_another();
     }
     app.tray.fetches.push(Fetch {
         own,
         wanted,
         is_late: false,
+        tool: app.board.tool(),
         drawing,
     });
 }
@@ -279,10 +291,10 @@ pub fn take_picture(app: &mut App, ctx: &Context, path: &Path, read: Read) -> Op
 
 /// It's ready: in the hand, or where it was wanted.
 fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
-    if fetch.is_late {
-        return;
-    }
     let Some(wanted) = fetch.wanted else {
+        if fetch.is_late || fetch.tool != app.board.tool() {
+            return;
+        }
         app.board.stamp = stamp;
         app.board.set_tool(Tool::Stamp);
         return;
@@ -417,6 +429,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     }
     if let Some(thing) = thing {
         let objects = thing.placed(Pt::default(), None);
+        app.tray.choose_another();
         app.board.stamp = Stamp {
             objects: objects.into_iter().map(|(s, t)| (s, t, None)).collect(),
             ..Stamp::default()

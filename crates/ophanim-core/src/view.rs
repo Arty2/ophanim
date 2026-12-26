@@ -97,6 +97,11 @@ impl View {
         self.origin = self.origin + (fixed - self.to_world(screen));
     }
 
+    /// The way in the drawing that looks like `way` on the screen, without its scale.
+    pub fn way(&self, way: Pt) -> Pt {
+        quarter_turned(way, 4 - self.quarters)
+    }
+
     /// Turns the picture a quarter clockwise about `screen`.
     pub fn turn_at(&mut self, screen: Pt) {
         let fixed = self.to_world(screen);

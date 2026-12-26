@@ -326,9 +326,9 @@ pub fn put(app: &mut App, ctx: &Context, stamp: ophanim_core::board::Stamp, at: 
     let places: Vec<Pt> = (0..count)
         .map(|i| pt(first + wide * i as f64, at.y))
         .collect();
-    let was_playing = app.playing.take().is_some();
+    let was = app.playing.take();
     app.board.insert(stamp, &places);
-    if was_playing {
-        playing::toggle(app, ctx);
+    if let Some(was) = was {
+        playing::start(app, ctx, was.walker());
     }
 }

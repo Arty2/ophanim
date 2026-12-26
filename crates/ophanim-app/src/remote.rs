@@ -255,6 +255,12 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
     if raw.events.iter().any(is_mouse) && app.remote.held == [false; 2] {
         app.remote.yielded = app.remote.at.or(Some(app.window.center()));
     }
+    let is_hidden = raw.viewport().minimized == Some(true);
+    if is_hidden {
+        // What's drawn now would only show once the window is back.
+        release(&mut app.remote, raw);
+        app.laser.is_held = false;
+    }
     let is_input = |h: &Heard| matches!(h, Heard::Report(_, Report::Input(_)));
     let newest = heard.iter().rposition(is_input);
     for (i, h) in heard.into_iter().enumerate() {
@@ -279,6 +285,10 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
             Heard::NotRecorded => app.remote.is_recording = false,
             Heard::Report(_, Report::Status { battery, .. }) => {
                 app.remote.battery = Some(battery);
+            }
+            Heard::Report(at, Report::Input(input)) if is_hidden => {
+                app.remote.input = input;
+                let _ = app.remote.gestures.next(input.buttons, at);
             }
             Heard::Report(at, Report::Input(input)) => take(app, raw, input, at),
         }

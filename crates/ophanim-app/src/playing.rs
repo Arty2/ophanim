@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use egui::{Context, Key};
 use ophanim_core::devices::Pad;
-use ophanim_core::drawing::Drawing;
-use ophanim_core::geom::Pt;
+use ophanim_core::drawing::{Drawing, ObjectId};
+use ophanim_core::geom::{Pt, pt};
 use ophanim_core::play::{Controls, Play, can_walk};
 
 use crate::app::App;
@@ -20,11 +20,17 @@ const PAD_LOOK: Duration = Duration::from_secs(3);
 
 pub struct Playing {
     play: Play,
+    walker: Option<ObjectId>,
     drawing: Drawing,
     pads: Pads,
 }
 
 impl Playing {
+    /// Who was chosen to walk.
+    pub fn walker(&self) -> Option<ObjectId> {
+        self.walker
+    }
+
     /// The drawing as it is now.
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
@@ -82,11 +88,16 @@ pub fn toggle(app: &mut App, ctx: &Context) {
     if app.playing.take().is_some() {
         return;
     }
+    start(app, ctx, None);
+}
+
+/// Starts with `walker`, or whoever is selected if that's none.
+pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
     app.board.cancel();
     let drawing = app.board.drawing().clone();
     let selected = app.board.only_selected().filter(|o| can_walk(o));
-    let walker = selected.map(|o| o.id).or_else(|| {
+    let walker = walker.or(selected.map(|o| o.id)).or_else(|| {
         let mut people = drawing.objects().iter().filter(|o| can_walk(o));
         let first = people.next()?;
         people.next().is_none().then_some(first.id)
@@ -96,6 +107,7 @@ pub fn toggle(app: &mut App, ctx: &Context) {
     play.keep_within(canvas::sight(app, ctx));
     app.playing = Some(Playing {
         play,
+        walker,
         drawing,
         pads: Pads::start(),
     });
@@ -126,6 +138,11 @@ pub fn advance(app: &mut App, ctx: &Context) {
     }
     controls.across = controls.across.clamp(-1.0, 1.0);
     controls.along = controls.along.clamp(-1.0, 1.0);
+    if app.board.plan {
+        // As it looks, however the view is turned.
+        let way = app.view.way(pt(controls.across, controls.along));
+        (controls.across, controls.along) = (way.x, way.y);
+    }
     let dt = f64::from(ctx.input(|i| i.stable_dt));
     playing.play.advance(dt, controls, &forces);
     playing.drawing = playing.play.posed();
