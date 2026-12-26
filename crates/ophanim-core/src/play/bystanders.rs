@@ -18,6 +18,8 @@ const BEGINS: f64 = 1.0;
 /// How often two begin to talk who aren't both players, and for how long they do, seconds.
 const EVERY: f64 = 26.0;
 const FOR: f64 = 12.0;
+/// Who's shorter than this is a child, metres: the shortest of the others is 1.57.
+const CHILD: f64 = 1.4;
 /// How often someone seen from above looks about, seconds, and how far, degrees.
 const GLANCES: f64 = 8.0;
 const FAR: f64 = 24.0;
@@ -238,17 +240,26 @@ impl Play {
                 }
             }
         }
+        let tall: Vec<_> = self
+            .figures
+            .iter()
+            .map(|f| f.as_ref().map(Figure::height))
+            .collect();
         for (i, figure) in self.figures.iter_mut().enumerate() {
             let Some(f) = figure else { continue };
             let talk = talks.iter().find(|t| t.who.contains(&i));
             let since = talk.map(|t| (t.since - BEGINS, t.who[0] == i));
             // Two players have as much to say as they like.
             let is_told = talk.is_some_and(|t| t.who[1] >= PLAYERS);
-            f.looks.chat(
-                since.filter(|(since, _)| {
-                    *since > 0.0 && (!is_told || since.rem_euclid(EVERY) < FOR)
-                }),
-            );
+            let since = since
+                .filter(|(since, _)| *since > 0.0 && (!is_told || since.rem_euclid(EVERY) < FOR));
+            f.looks.chat(since);
+            // To a child one gets down, unless one sits.
+            let other = talk.map(|t| t.who[usize::from(t.who[0] == i)]);
+            let child = other.and_then(|i| tall[i]).filter(|tall| *tall < CHILD);
+            let is_down = since.is_some() && f.using.is_none() && f.height() >= CHILD;
+            let level = child.filter(|_| is_down).map(|child| child / f.height());
+            f.looks.stoop(level);
         }
         self.talks = talks;
     }
@@ -380,6 +391,45 @@ mod tests {
         dash: crate::dash::Dash::Solid,
         hand: crate::hand::Hand::Clean,
     };
+
+    #[test]
+    fn who_talks_with_a_child_gets_down_to_them_until_they_walk_on() {
+        let things = [("person", 0.0), ("child", 1100.0)];
+        let (mut play, ids) = scene(&things, None);
+        // Without the words over them.
+        let high = |play: &Play| {
+            let pieces = play.pieces(ids[0]).unwrap();
+            let all = Bounds::around(pieces.into_iter().flatten()).unwrap();
+            all.height()
+        };
+        // Turned to the child, by a step.
+        let right = Controls {
+            across: 1.0,
+            ..NONE
+        };
+        run(&mut play, 4.0, NONE);
+        run(&mut play, 0.1, right);
+        let stands = high(&play);
+        let mut lowest = stands;
+        for _ in 0..20 {
+            run(&mut play, 0.2, NONE);
+            lowest = lowest.min(high(&play));
+        }
+        let child = bounds(&play, ids[1]).height();
+        assert!(
+            lowest < 0.9 * stands && lowest < 1.35 * child,
+            "{lowest} {stands} {child}"
+        );
+        run(
+            &mut play,
+            0.6,
+            Controls {
+                across: -1.0,
+                ..NONE
+            },
+        );
+        assert!(high(&play) > 0.93 * stands);
+    }
 
     #[test]
     fn who_is_seen_from_above_looks_about() {

@@ -65,12 +65,13 @@ pixels, so that they can overlap when they're moved on.
 - **Easel**: whoever uses it takes out a brush and paints, line by line. Walking away leaves the picture until the end.
 - **Fan**: it turns from side to side with its blades going, and pushes plants, balloons and small loose things.
 - **Everyone else** in the drawing, standing or sitting, waits, waves at a player who comes near, and talks and slaps hands.
+  Whoever stands and talks with a child kneels on one knee, and the next time leans down to them.
 - Who sits is drawn right in front of what they sit on, and behind what's in front of that.
 
 ## The map, groups and the breeze
 
-- A small round map at the top right: the outlines of everything in the room from above, and a frame around what's in
-  sight. While it plays, the players are dots.
+- A small round map at the top right: the outer outlines of everything in the room from above, all lines as wide as its
+  edge, and what's in sight on a lighter ground. While it plays, the players are dots.
 - The lasso selects what it's drawn around or across. A group is picked, moved, turned and scaled as one; in play its
   things are still apart.
 - Every few seconds a breeze stirs a few leaves of trees and plants. *Reduce motion* turns that off.

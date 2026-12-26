@@ -6,16 +6,19 @@ use std::collections::HashMap;
 use crate::drawing::{Drawing, Object, ObjectId, Shape};
 use crate::geom::{Bounds, Pt, pt};
 use crate::model::{Kind, Model};
+use crate::outline::is_in;
 
 /// How much farther the map goes than what's in sight, and how far it goes at least,
 /// millimetres: zoomed in, it still shows what's around.
-const FARTHER: f64 = 1.25;
+const FARTHER: f64 = 1.4;
 const LEAST: f64 = 2500.0;
 /// Where the wall is when that's what is looked at: so far up from the middle, of the way to
 /// the edge.
 const WALL: f64 = 0.6;
 /// The shortest stroke that's worth drawing, of the way from the middle to the edge.
 const FINEST: f64 = 0.01;
+/// The most parts one stroke of a thing is looked at in, however large it is.
+const MOST_PARTS: f64 = 60.0;
 
 /// The lines of what stands on the wall as they are from above, kept from one frame to the
 /// next, as working them out takes a while.
@@ -42,9 +45,11 @@ pub struct Map {
     /// How far it goes from there.
     pub reach: f64,
     /// The lines of all that's there, cut off where the map ends.
-    pub lines: Vec<[Pt; 2]>,
-    /// The edges of what's in sight; the wall, when that's what is looked at.
-    pub sight: Vec<[Pt; 2]>,
+    pub lines: Vec<Vec<Pt>>,
+    /// The part that's in sight: from the wall on, when that's what is looked at.
+    pub sight: Bounds,
+    /// The wall, when that's what is looked at.
+    pub wall: Option<[Pt; 2]>,
 }
 
 impl Minimap {
@@ -61,28 +66,38 @@ impl Minimap {
             middle: pt(at.x, if is_plan { at.y } else { reach * WALL }),
             reach,
             lines: Vec::new(),
-            sight: Vec::new(),
+            sight,
+            wall: None,
         };
+        if !is_plan {
+            let far = map.middle.y + reach;
+            map.sight = Bounds::of(pt(sight.min.x, 0.0), pt(sight.max.x, far));
+            map.wall = map.cut([pt(at.x - reach, 0.0), pt(at.x + reach, 0.0)]);
+        }
         let mut known = HashMap::new();
         for o in now.objects().iter().filter(|o| is_there(o)) {
-            if is_plan {
-                for line in o.shape.lines() {
-                    map.draw(&line, Pt::default());
-                }
-                continue;
-            }
-            let was = match played.room {
-                // Whoever came later is no part of the room.
-                Some(room) => match room.get(o.id) {
-                    Some(was) if played.walker != Some(o.id) => was,
-                    _ => continue,
-                },
-                None => o,
+            let model = if is_plan {
+                o.shape.model().cloned()
+            } else {
+                let was = match played.room {
+                    // Whoever came later is no part of the room.
+                    Some(room) => match room.get(o.id) {
+                        Some(was) if played.walker != Some(o.id) => was,
+                        _ => continue,
+                    },
+                    None => o,
+                };
+                standing(o, was, &played.sitters)
             };
-            let Some(model) = standing(o, was, &played.sitters) else {
-                // Flat on the wall, it's a line along it.
-                let b = o.shape.bounds();
-                map.draw(&[pt(b.min.x, 0.0), pt(b.max.x, 0.0)], Pt::default());
+            let Some(model) = model else {
+                if is_plan {
+                    let lines = o.shape.lines();
+                    lines.iter().for_each(|l| map.draw(l, Pt::default()));
+                } else {
+                    // Flat on the wall, it's a line along it.
+                    let b = o.shape.bounds();
+                    map.draw(&[pt(b.min.x, 0.0), pt(b.max.x, 0.0)], Pt::default());
+                }
                 continue;
             };
             let foot = pt(model.foot().x, model.from_wall());
@@ -90,7 +105,7 @@ impl Minimap {
             let model = model.at_rest();
             let lines = match self.known.remove(&o.id) {
                 Some((same, lines)) if same == model => lines,
-                _ => Shape::Model(model.clone()).lines(),
+                _ => around(&model),
             };
             for line in &lines {
                 map.draw(line, foot);
@@ -98,9 +113,61 @@ impl Minimap {
             known.insert(o.id, (model, lines));
         }
         self.known = known;
-        map.look_at(is_plan, sight);
         map
     }
+}
+
+/// A thing's outline without the lines inside it, which are too fine for a map: of those
+/// that are seen, what has the floor on one side.
+fn around(model: &Model) -> Vec<Vec<Pt>> {
+    /// How finely a line is looked along, and how far to its sides, millimetres.
+    const PART: f64 = 60.0;
+    const ASIDE: f64 = 12.0;
+    let shape = Shape::Model(model.clone());
+    let pieces: Vec<_> = shape
+        .pieces()
+        .into_iter()
+        .filter_map(|piece| Some((Bounds::around(piece.iter().copied())?, piece)))
+        .collect();
+    let is_on = |p: Pt| {
+        let mut near = pieces.iter().filter(|(b, _)| b.contains(&Bounds::of(p, p)));
+        near.any(|(_, piece)| is_in(piece, p))
+    };
+    let mut kept: Vec<Vec<Pt>> = Vec::new();
+    for line in shape.lines() {
+        // Whether the last part was kept, so that the next goes on from it.
+        let mut goes_on = false;
+        for (a, b) in line.iter().zip(line.iter().skip(1)) {
+            let long = a.dist(*b);
+            if long <= 0.0 {
+                continue;
+            }
+            let along = (*b - *a) * (1.0 / long);
+            let aside = pt(-along.y, along.x) * ASIDE;
+            let parts = (long / PART).ceil().clamp(1.0, MOST_PARTS);
+            for i in 0..parts as u32 {
+                let at = |i: f64| a.lerp(*b, i / parts);
+                let (from, to) = (at(f64::from(i)), at(f64::from(i + 1)));
+                let middle = from.lerp(to, 0.5);
+                if is_on(middle + aside) && is_on(middle - aside) {
+                    goes_on = false;
+                    continue;
+                }
+                match kept.last_mut() {
+                    Some(last) if goes_on => {
+                        if i > 0 {
+                            // Straight on.
+                            last.pop();
+                        }
+                        last.push(to);
+                    }
+                    _ => kept.push(vec![from, to]),
+                }
+                goes_on = true;
+            }
+        }
+    }
+    kept
 }
 
 /// Whether it's something in the room, and not laid under the drawing or written on it.
@@ -137,9 +204,19 @@ impl Map {
             return;
         };
         let last = line.len().saturating_sub(2);
+        // Whether the last stroke ended on the map, so that the next goes on from it.
+        let mut goes_on = false;
         for (i, b) in points.enumerate() {
             if i == last || a.dist(b) >= least {
-                self.lines.extend(self.cut([a, b]));
+                if let Some([from, to]) = self.cut([a, b]) {
+                    match self.lines.last_mut() {
+                        Some(line) if goes_on => line.push(to),
+                        _ => self.lines.push(vec![from, to]),
+                    }
+                    goes_on = to == b;
+                } else {
+                    goes_on = false;
+                }
                 a = b;
             }
         }
@@ -156,17 +233,8 @@ impl Map {
         }
         let root = (much * much - long * off).max(0.0).sqrt();
         let [first, last] = [-much - root, -much + root].map(|t| (t / long).clamp(0.0, 1.0));
-        (first < last).then(|| [a.lerp(b, first), a.lerp(b, last)])
-    }
-
-    fn look_at(&mut self, is_plan: bool, sight: Bounds) {
-        let sides = if is_plan {
-            let [a, b, c, d] = sight.corners();
-            vec![[a, b], [b, c], [c, d], [d, a]]
-        } else {
-            vec![[pt(sight.min.x, 0.0), pt(sight.max.x, 0.0)]]
-        };
-        self.sight = sides.into_iter().filter_map(|s| self.cut(s)).collect();
+        let to = if last < 1.0 { a.lerp(b, last) } else { b };
+        (first < last).then(|| [a.lerp(b, first), to])
     }
 }
 
@@ -181,7 +249,7 @@ mod tests {
         Bounds::of(pt(0.0, -2400.0), pt(3840.0, 0.0))
     }
 
-    fn around(map: &Map) -> Bounds {
+    fn bounds(map: &Map) -> Bounds {
         Bounds::around(map.lines.iter().flatten().copied()).unwrap()
     }
 
@@ -191,8 +259,11 @@ mod tests {
         let mut minimap = Minimap::default();
         let map = minimap.look(&drawing, &Played::default(), false, sight());
         // From the wall on, and all of what's in sight.
-        assert!(around(&map).min.y > -100.0 && around(&map).max.y > 1500.0);
-        assert_eq!(map.sight, [[pt(0.0, 0.0), pt(3840.0, 0.0)]]);
+        assert!(bounds(&map).min.y > -100.0 && bounds(&map).max.y > 1500.0);
+        assert_eq!((map.sight.min, map.sight.max.x), (pt(0.0, 0.0), 3840.0));
+        // The wall goes on to the map's edges.
+        let [left, right] = map.wall.unwrap();
+        assert!(left.x < -100.0 && right.x > 3940.0 && left.y == 0.0);
         assert_eq!(minimap.known.len(), drawing.objects().len());
         // The same again, from what's kept.
         assert_eq!(
@@ -209,9 +280,9 @@ mod tests {
         drawing.aim(View::Above);
         let above = Bounds::of(pt(0.0, -500.0), pt(3840.0, 2500.0));
         let floor = minimap.look(&drawing, &Played::default(), true, above);
-        let (a, b) = (around(&wall), around(&floor));
+        let (a, b) = (bounds(&wall), bounds(&floor));
         assert!(a.min.dist(b.min) < 1.0 && a.max.dist(b.max) < 1.0);
-        assert_eq!(floor.sight.len(), 4);
+        assert_eq!((floor.sight, floor.wall), (above, None));
     }
 
     #[test]
@@ -286,6 +357,7 @@ mod tests {
         };
         let before = look(&room, vec![]);
         assert_eq!(look(&now, vec![sitter.id]), before);
-        assert!(look(&now, vec![]).lines.len() < before.lines.len());
+        // Without them there's only their chair.
+        assert_ne!(look(&now, vec![]), before);
     }
 }

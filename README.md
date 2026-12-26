@@ -237,7 +237,7 @@ words of people who talk do.
 
 Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. People who
 are not played wait, look about, and wave at a player who comes near. Two people
-who are close and face each other start to talk. Lightning throws loose things about.
+who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. If someone sits in the drawing, that is the second player: they get up and wave, and their chair is free. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
@@ -306,8 +306,8 @@ The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typ
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows the room from above, with the outlines of everything in it and which part is in sight.
-Click on it to go there.
+The round map at the top right shows the room from above, with the outlines of everything in it. The lighter part is what
+is in sight. Click on the map to go there.
 <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing

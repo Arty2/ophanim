@@ -323,6 +323,38 @@ impl Pose {
         reaches.mixed(down, low)
     }
 
+    /// Down to someone so much of their height: on one knee, or leaning on their thighs.
+    fn stooping(level: f64, how: Stoop) -> Self {
+        match how {
+            Stoop::Kneels => {
+                /// Where their head is on one knee, with a straight back, and how much lower
+                /// each degree of leaning brings it.
+                const UPRIGHT: f64 = 0.74;
+                const LOWERS: f64 = 0.0035;
+                let [hip, knee] = reach(pt(0.24, -0.245));
+                Self {
+                    lean: ((UPRIGHT - level) / LOWERS).clamp(6.0, 22.0),
+                    nod: -10.0,
+                    // The far foot stands before them, and the near knee is on the floor.
+                    legs: [[-6.0, 100.0, -70.0], [hip, knee, 0.0]],
+                    arms: [[24.0, 38.0], [30.0, 32.0]],
+                    ..STANDING
+                }
+            }
+            Stoop::Leans => {
+                let leans = Self {
+                    lean: 48.0,
+                    nod: -36.0,
+                    legs: [[28.0, 24.0, 0.0], [34.0, 32.0, 0.0]],
+                    arms: [[-8.0, 26.0], [-2.0, 22.0]],
+                    ..STANDING
+                };
+                // Less for someone who's nearly as tall.
+                STANDING.mixed(leans, ((1.0 - level) / 0.3).clamp(0.4, 1.0))
+            }
+        }
+    }
+
     /// Up or down a trunk before them, at a part of a stride, or sitting in the tree if
     /// `sits` is 1.
     fn climbing(at: f64, sits: f64) -> Self {
@@ -593,6 +625,13 @@ impl Pose {
             How::Climbs => Self::climbing(turn, rest.sits),
         }
     }
+}
+
+/// How someone tall gets down to the level of who they talk with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stoop {
+    Kneels,
+    Leans,
 }
 
 /// How someone is on what they use.
@@ -878,6 +917,11 @@ pub struct Body {
     chats: f64,
     chat: Option<(f64, bool)>,
     is_chatting: bool,
+    /// How far down to someone short they are, from 0 to 1, and how tall that one is, in parts
+    /// of their height.
+    stoops: f64,
+    stoop: (f64, Stoop),
+    is_stooping: bool,
     /// Seconds since they began to slap hands with someone, and to stroke a cat.
     greeted: f64,
     stroked: f64,
@@ -927,6 +971,9 @@ impl Default for Body {
             chats: 0.0,
             chat: None,
             is_chatting: false,
+            stoops: 0.0,
+            stoop: (1.0, Stoop::Leans),
+            is_stooping: false,
             greeted: GREETS,
             stroked: STROKES,
             bent: BENDS,
@@ -978,6 +1025,20 @@ impl Body {
     pub fn chat(&mut self, chat: Option<(f64, bool)>) {
         self.chat = chat.or(self.chat.filter(|_| self.chats > 0.01));
         self.is_chatting = chat.is_some();
+    }
+
+    /// They get down to someone so tall, in parts of their height, or up again: on one knee,
+    /// the next time leaning, and so on.
+    pub(crate) fn stoop(&mut self, to: Option<f64>) {
+        if let Some(level) = to {
+            let how = match self.stoop.1 {
+                now if self.is_stooping || self.stoops > 0.01 => now,
+                Stoop::Leans => Stoop::Kneels,
+                Stoop::Kneels => Stoop::Leans,
+            };
+            self.stoop = (level, how);
+        }
+        self.is_stooping = to.is_some();
     }
 
     /// How long they've been talking now, if it's their turn.
@@ -1103,6 +1164,13 @@ impl Body {
         to(&mut self.carries, doing.is_carrying, 12.0);
         to(&mut self.pushes, doing.is_pushing, 9.0);
         to(&mut self.chats, self.is_chatting, 6.0);
+        // Nobody walks on their knees.
+        let is_down = self.is_stooping && !doing.is_moving && doing.is_grounded;
+        to(
+            &mut self.stoops,
+            is_down,
+            if doing.is_moving { 14.0 } else { 4.5 },
+        );
         to(&mut self.paints, self.is_painting, 9.0);
         if self.is_painting {
             self.painted += dt;
@@ -1229,6 +1297,10 @@ impl Body {
         let mut pose = Pose::standing(self.still).mixed(walking, self.moves);
         let low = Pose::crouching(self.stride, self.moves);
         pose = pose.mixed(low, self.crouches);
+        if self.stoops > 0.001 {
+            let (level, how) = self.stoop;
+            pose = pose.mixed(Pose::stooping(level, how), self.stoops);
+        }
         let strokes = during(self.stroked, 0.0, 0.35, STROKES - 0.35, STROKES);
         if strokes > 0.0 {
             let mut bends = Pose::crouching(0.0, 0.0);
@@ -1429,6 +1501,44 @@ mod tests {
                 (heel..toe).contains(&weight),
                 "{at}: {weight} on {heel} to {toe}"
             );
+        }
+    }
+
+    #[test]
+    fn someone_tall_gets_down_to_a_child_and_up_again() {
+        let stands = Doing {
+            is_grounded: true,
+            ..Doing::default()
+        };
+        for looks_left in [false, true] {
+            let mut body = Body::default();
+            for how in [Stoop::Kneels, Stoop::Leans, Stoop::Kneels] {
+                let mut run = |to, seconds: f64| {
+                    let mut high = 0.0;
+                    for _ in 0..(seconds * 60.0) as u32 {
+                        body.chat(Some((1.0, true)));
+                        body.stoop(to);
+                        body.advance(
+                            1.0 / 60.0,
+                            Doing {
+                                looks_left,
+                                ..stands
+                            },
+                        );
+                        let parts = body.pieces();
+                        let ys = parts.iter().flatten().map(|p| p.y);
+                        let low = ys.clone().fold(f64::MAX, f64::min);
+                        assert!(low.abs() < 0.01, "{how:?} {low}");
+                        high = ys.fold(f64::MIN, f64::max);
+                    }
+                    high
+                };
+                let up = run(None, 2.0);
+                let down = run(Some(0.66), 2.0);
+                assert!((0.6..0.86).contains(&down), "{how:?} {down}");
+                assert!((run(None, 3.0) - up).abs() < 0.02);
+                assert_eq!(body.stoop.1, how);
+            }
         }
     }
 

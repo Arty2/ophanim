@@ -1,5 +1,5 @@
 //! The round map at the top right: the room from above, what's in sight of it, and where the
-//! players are. A click goes there.
+//! players are. What's in sight is lighter. A click goes there.
 
 use std::time::Duration;
 
@@ -14,6 +14,8 @@ use crate::{canvas, labels, playing, theme};
 
 /// From its middle to its edge, points.
 const RADIUS: f32 = 76.0;
+/// Every line of it, its edge too, points.
+const WIDTH: f32 = 1.25;
 /// A player, points.
 const DOT: f32 = 3.5;
 /// How long a player's dot is there, and isn't, seconds.
@@ -95,16 +97,18 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         let v = (p - map.middle) * (1.0 / map.reach);
         center + Vec2::new(v.x as f32, v.y as f32) * RADIUS
     };
+    let sight = Rect::from_min_max(pos(map.sight.min), pos(map.sight.max));
+    let in_sight = painter.with_clip_rect(painter.clip_rect().intersect(sight));
     painter.circle_filled(center, RADIUS, theme::PANEL);
-    let draw = |lines: &[[Pt; 2]], stroke: Stroke| {
-        for line in lines {
-            painter.line_segment(line.map(pos), stroke);
-        }
-    };
-    draw(&map.sight, Stroke::new(1.0, theme::ACCENT));
-    draw(&map.lines, Stroke::new(1.0, theme::TEXT2));
+    in_sight.circle_filled(center, RADIUS, theme::HOVER);
+    let wall = map.wall.iter().map(<[Pt; 2]>::as_slice);
+    for line in map.lines.iter().map(Vec::as_slice).chain(wall) {
+        let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
+        painter.line(line.clone(), Stroke::new(WIDTH, theme::OFF));
+        in_sight.line(line, Stroke::new(WIDTH, theme::TEXT));
+    }
     players(app, painter, &map, pos);
-    painter.circle_stroke(center, RADIUS, Stroke::new(1.0, theme::LINE));
+    painter.circle_stroke(center, RADIUS, Stroke::new(WIDTH, theme::TEXT));
 }
 
 /// The players, blinking.

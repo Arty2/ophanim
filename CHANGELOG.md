@@ -13,7 +13,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Trees, the car, the sofa and the child are redrawn, doors have a frame, and the fan stands on the floor. Box, ramp and domino are no longer in the tray: draw them
 - Play: if someone sits in the drawing, the second player is them. They get up and wave, and their chair is free
 - Play: every third time, a loose box is kicked instead of picked up, and a ball is blown up into a balloon that rises, pops and comes back
-- Play: people who aren't played wait, wave, talk and slap hands too. Use the easel to paint at it, and the fan to have it blow at plants, balloons and balls
+- Play: people who aren't played wait, wave, talk and slap hands too, and grown-ups get down to a child they talk with. Use the easel to paint at it, and the fan to have it blow at plants, balloons and balls
 - Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
 - A round map at the top right shows the room from above (Shift+Q). Click on it to go there
 - A Monitor can show Seraphim, as rectangles can
