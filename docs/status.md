@@ -26,7 +26,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
-  recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser and walking.
+  recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.

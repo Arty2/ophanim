@@ -818,8 +818,14 @@ impl Drawing {
             match f(&o) {
                 None => self.objects.push(o),
                 Some(shapes) => {
+                    // Only the largest piece is still what it was: one can't sit on a chair's
+                    // leg, and leaves don't sway on their own.
+                    let size = |s: &Shape| s.frame().width() + s.frame().height();
+                    let largest = shapes.iter().map(size).fold(0.0, f64::max);
                     for shape in shapes {
-                        self.add_with(o.style, shape, o.traits);
+                        let role = o.traits.role.filter(|_| size(&shape) >= largest);
+                        let traits = Traits { role, ..o.traits };
+                        self.add_with(o.style, shape, traits);
                     }
                 }
             }
@@ -957,5 +963,33 @@ mod tests {
         ] {
             assert_eq!(ordered(&[ids], order), [0, 1, 2, 3], "nothing to pass");
         }
+    }
+
+    #[test]
+    fn only_the_largest_piece_keeps_what_it_is_for() {
+        let role = Role {
+            what: Use::Tree,
+            from: Pt::default(),
+            to: Pt::default(),
+        };
+        let traits = Traits {
+            role: Some(role),
+            ..Traits::default()
+        };
+        let line = |long: f64| Shape::Line {
+            a: Pt::default(),
+            b: pt(long, 0.0),
+        };
+        let mut d = Drawing::default();
+        let style = Style {
+            color: Rgb::WHITE,
+            width: 5.0,
+            dash: crate::dash::Dash::Solid,
+            hand: crate::hand::Hand::Clean,
+        };
+        d.add_with(style, line(100.0), traits);
+        d.replace_with(|_| Some(vec![line(20.0), line(70.0)]));
+        let roles: Vec<_> = d.objects().iter().map(|o| o.traits.role).collect();
+        assert_eq!(roles, [None, Some(role)]);
     }
 }

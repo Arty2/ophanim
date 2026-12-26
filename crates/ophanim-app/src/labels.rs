@@ -96,6 +96,8 @@ pub fn playing(app: &mut App, ctx: &Context) {
         "play-two"
     } else if playing.has_figure() && app.board.plan {
         "play-walk-plan"
+    } else if playing.has_figure() && app.remote.is_connected() {
+        "play-walk-remote"
     } else if playing.has_figure() {
         "play-walk"
     } else {

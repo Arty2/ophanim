@@ -34,13 +34,13 @@ title bar: drag it by the logo at the top left, and resize it from any edge or c
 
 In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
 
-Until the projection is calibrated, one pixel counts as 3 mm, and a yellow note says so.
+Until the projection is calibrated, one pixel counts as 3 mm, and an orange note says so.
 
 What is on the canvas is still there the next time Ophanim starts, saved to a file or not.
 
 ## Calibrate the size
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click the yellow note at the top left, or choose **Calibrate** on
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click the orange note at the top, in the middle, or choose **Calibrate** on
 the second page of the dial. The window fills the display and shows a rectangle.
 
 1. Drag its corners until it is square on the wall. The arrow keys move a corner by one pixel. This
