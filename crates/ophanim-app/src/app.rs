@@ -970,6 +970,8 @@ impl App {
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(document);
+                    // As the board's were.
+                    self.has_new_texts = true;
                 }
                 if let Some(to) = after_save {
                     self.leave(ctx, to);

@@ -693,6 +693,8 @@ impl Board {
     /// Makes every text as wide for its height as `ratio` says: a drawing may be from when
     /// they were written in other letters. That's no change of the drawing.
     pub fn fit_texts(&mut self, ratio: impl Fn(&str) -> f64) {
+        /// Nearer than this it fits already: doing it again changes nothing at all.
+        const SAME: f64 = 1e-6;
         let versions = self.versions.iter_mut().map(|(drawing, _)| drawing);
         let versions = versions.chain(&mut self.saved.versions);
         for drawing in versions.chain([&mut self.drawing]) {
@@ -700,7 +702,11 @@ impl Board {
                 let Shape::Text { text, .. } = &o.shape else {
                     return None;
                 };
-                let shape = o.shape.with_text(text.clone(), ratio(text))?;
+                let (frame, ratio) = (o.shape.frame(), ratio(text));
+                if (frame.width() - frame.height() * ratio).abs() <= SAME * frame.width() {
+                    return None;
+                }
+                let shape = o.shape.with_text(text.clone(), ratio)?;
                 Some((shape, o.traits, o.paint.clone()))
             });
         }
@@ -3198,14 +3204,20 @@ mod tests {
         };
         let id = drawing.add(style, text);
         let mut b = Board::default();
-        b.replace(Document {
+        let file = Document {
             versions: vec![drawing],
             ..Document::default()
-        });
+        };
+        b.replace(file.clone());
         b.fit_texts(|_| 3.0);
         let frame = b.drawing().get(id).unwrap().shape.frame();
         assert!(frame.min.dist(pt(100.0, 0.0)) < 1e-6);
         assert!(frame.max.dist(pt(400.0, 100.0)) < 1e-6);
+        assert!(!b.is_unsaved());
+        // Its file is compared once it's read, which may be later.
+        b.fit_texts(|_| 1.0 / 0.7);
+        b.mark_saved(file);
+        b.fit_texts(|_| 1.0 / 0.7);
         assert!(!b.is_unsaved());
     }
 
