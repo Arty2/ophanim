@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, s
 use std::time::{Duration, Instant};
 
 use egui::{Context, CursorIcon, Event, Id, LayerId, Modifiers, PointerButton, Pos2, RawInput};
-use egui::{Rect, Stroke, vec2};
+use egui::{Stroke, vec2};
 use ophanim_core::aim::{self, Bar, Smooth, Steadiness};
 use ophanim_core::geom::Pt;
 use ophanim_core::play::Controls;
@@ -49,6 +49,8 @@ const RECORDINGS: &str = "recordings";
 /// The stick this far out runs.
 const RUNS: f64 = 0.95;
 const POINTER: f32 = 9.0;
+/// The camera's height for its width.
+const CAMERA_SHAPE: f32 = (wire::CAMERA[1] / wire::CAMERA[0]) as f32;
 /// After the mouse was used, the remote takes the pointer back once it has moved this far,
 /// points: one that lies on the table in sight of the bar only trembles.
 const TAKES_OVER: f32 = 30.0;
@@ -496,8 +498,13 @@ pub fn pointer(app: &App, ctx: &Context) {
     ctx.request_repaint_after(left);
 }
 
-/// What its camera sees, drawn in `rect`.
-pub fn view(remote: &Remote, painter: &egui::Painter, rect: Rect) {
+/// What its camera sees, all across the box and at most `high`.
+pub fn view(remote: &Remote, ui: &mut egui::Ui, high: f32) {
+    let wide = ui.available_width();
+    let size = vec2(wide, (wide * CAMERA_SHAPE).min(high));
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, theme::CANVAS);
     painter.rect_stroke(
         rect,
         0.0,

@@ -12,7 +12,7 @@ Figures marked † are from memory or community notes and are checked in M0b.
 
 | Area | In the MVP |
 |---|---|
-| Draw | Freehand pen, line, rectangle; a person, standing and at a desk, at real size. White on black by default; three colors and a picker, line width in mm |
+| Draw | Freehand pen, line, rectangle; a person, standing and sitting, at real size. White on black by default; three colors and a picker, line width in mm |
 | Erase | Rubs out parts of pen strokes and lines; removes other objects whole |
 | Edit | Select, move, scale, rotate, flip, type an exact size, duplicate, delete, undo and redo |
 | Pictures | PNG, JPEG, WebP, BMP and SVG: drop or choose, then scale by corner, by typed size, or by naming a known length in the picture |
@@ -135,7 +135,7 @@ but this lets development sessions run the app and take screenshots.
 
 ## 6. How it works
 
-**Drawing.** A list of objects (stroke, line, rectangle, person or desk, picture, measurement), each with an id,
+**Drawing.** A list of objects (stroke, line, rectangle, person, picture, measurement), each with an id,
 style and position, in `f64` mm. Undo keeps
 whole drawings, which share their unchanged objects, so each step costs little.
 

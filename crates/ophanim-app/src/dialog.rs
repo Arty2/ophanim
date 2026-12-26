@@ -157,6 +157,34 @@ pub fn inside<T>(
     answer
 }
 
+/// Two columns, as wide as each other, all across.
+pub fn halves(ui: &mut Ui, add: impl FnOnce(&mut Ui, &mut Ui)) {
+    ui.spacing_mut().item_spacing.x = GAP;
+    ui.columns_const(|[left, right]| add(left, right));
+}
+
+/// A reading: its name, and what it says in the middle of the column.
+pub fn reading(ui: &mut Ui, name: String, value: impl Into<RichText>) {
+    let half = ui.available_width() / 2.0;
+    let start = ui.cursor().min.x;
+    ui.horizontal(|ui| {
+        ui.colored_label(theme::TEXT2, name);
+        ui.add_space((start + half - ui.cursor().min.x).max(0.0));
+        ui.add(egui::Label::new(value.into()).truncate());
+    });
+}
+
+/// A tip under what it's about, with room for `lines`, so that nothing moves when another
+/// one takes its place.
+pub fn tip(ui: &mut Ui, lines: u8, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(GAP);
+    let line = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
+    ui.vertical(|ui| {
+        ui.set_min_height(line * f32::from(lines));
+        add(ui);
+    });
+}
+
 /// A row as high as a button from its start: text before one would stand too high otherwise.
 pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let high = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&TextStyle::Button);

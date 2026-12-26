@@ -104,7 +104,11 @@ pub const THINGS: &[Thing] = &[
         &["person", "human", "man", "woman"],
         Symbol::Person,
     ),
-    person("thing-desk", &["desk", "office", "workplace"], Symbol::Desk),
+    person(
+        "thing-sitting",
+        &["sitting person", "sitter", "sitting"],
+        Symbol::Sitting,
+    ),
     still(
         "thing-child",
         &["child", "kid"],
@@ -146,7 +150,7 @@ pub const THINGS: &[Thing] = &[
     ),
     still(
         "thing-table",
-        &["table"],
+        &["table", "desk"],
         Group::Wall,
         // Of plain planks, in the manner of Enzo Mari's Autoprogettazione (1974): the braces
         // carry the beam under its middle.
@@ -755,6 +759,12 @@ impl Thing {
             ..Traits::default()
         };
         vec![(shape, traits)]
+    }
+
+    /// The longer of its sides, millimetres: how large it is among the others.
+    pub fn longest(&self) -> f64 {
+        let around = Bounds::around(self.lines().into_iter().flatten());
+        around.map_or(0.0, |b| b.width().max(b.height()))
     }
 
     /// Its lines, for a small picture of it.

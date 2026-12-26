@@ -1034,7 +1034,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
-        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Desk))),
+        key(Key::T, Command::Tool(Tool::Symbol(Symbol::Sitting))),
         // As on the remote: - and + undo and redo, left and right swap the last two tools, up
         // and down change the line's width.
         key(Key::Minus, Command::Undo),

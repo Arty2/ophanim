@@ -157,7 +157,7 @@ pub enum Shape {
     },
     /// Straight sides between corners, closed.
     Polygon { points: Vec<Pt> },
-    /// A person, standing or at a desk, filling the rectangle between two opposite corners,
+    /// A person, standing or sitting, filling the rectangle between two opposite corners,
     /// turned as one.
     Symbol {
         symbol: Symbol,

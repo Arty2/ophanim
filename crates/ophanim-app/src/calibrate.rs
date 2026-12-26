@@ -1,7 +1,7 @@
 //! Calibrating the size of a projection: drag the corners of a rectangle until it's one,
 //! measure it with a tape, and type what it says. And the check card, to see if it worked.
 
-use egui::{Align2, Context, Event, FontId, Key, Order, PointerButton, Pos2};
+use egui::{Align2, Button, Context, Event, FontId, Key, Order, PointerButton, Pos2};
 use egui::{Rect, Stroke, TextEdit, Ui, vec2};
 use ophanim_core::calibrate::{Calibration, Measured, square_corners, squaring};
 use ophanim_core::geom::{Pt, pt};
@@ -19,8 +19,6 @@ const REACH: f32 = 40.0;
 const HANDLE: f32 = 12.0;
 /// The rectangle's own lines, to see where it bends: as many each way.
 const CELLS: usize = 8;
-/// Room for what's said of the lengths, so that nothing moves while they're typed.
-const SAID: f32 = 36.0;
 const TEXT: f32 = 16.0;
 
 /// The rulers tried for the check card, millimetres: the longest that fits.
@@ -266,40 +264,41 @@ enum Done {
 fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
     let t = |id| app.i18n.t(id);
     let mut done = None;
-    let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::SMALL, |ui| {
-        step(ui, "1", &t("calibrate-corners"), |ui| {
-            ui.horizontal(|ui| {
-                if ui.button(t("calibrate-reset")).clicked() {
-                    c.corners = square_corners();
-                }
-                if app.screen.is_calibrated() && ui.button(t("remove")).clicked() {
-                    done = Some(Done::Forget);
+    let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::MEDIUM, |ui| {
+        let optional = t("calibrate-optional");
+        for (names, i, hint) in [
+            (["calibrate-width", "calibrate-height"], 0, ""),
+            (["calibrate-falling", "calibrate-rising"], 2, &*optional),
+        ] {
+            dialog::halves(ui, |left, right| {
+                for (side, (ui, name)) in [left, right].into_iter().zip(names).enumerate() {
+                    ui.colored_label(theme::TEXT2, t(name));
+                    let field = TextEdit::singleline(&mut c.texts[i + side])
+                        .desired_width(f32::INFINITY)
+                        .hint_text(hint)
+                        .font(FontId::proportional(TEXT));
+                    ui.add(field);
                 }
             });
-        });
-        ui.add_space(12.0);
-        step(ui, "2", &t("calibrate-measure"), |ui| {
-            let optional = t("calibrate-optional");
-            for (i, [left, right], hint) in [
-                (0, ["calibrate-width", "calibrate-height"], ""),
-                (2, ["calibrate-falling", "calibrate-rising"], &*optional),
-            ] {
-                ui.columns(2, |sides| {
-                    for (side, (ui, id)) in sides.iter_mut().zip([left, right]).enumerate() {
-                        ui.colored_label(theme::TEXT2, t(id));
-                        let field = TextEdit::singleline(&mut c.texts[i + side])
-                            .desired_width(f32::INFINITY)
-                            .hint_text(hint)
-                            .font(FontId::proportional(TEXT));
-                        ui.add(field);
-                    }
-                });
+            ui.add_space(4.0);
+        }
+        dialog::halves(ui, |left, right| {
+            let press = |ui: &mut Ui, id, is_on| {
+                let button = Button::new(t(id)).min_size(vec2(ui.available_width(), 0.0));
+                let press = |ui: &mut Ui| ui.add_enabled(is_on, button).clicked();
+                ui.vertical_centered(press).inner
+            };
+            if press(left, "calibrate-reset", true) {
+                c.corners = square_corners();
+            }
+            if press(right, "calibrate-remove", app.screen.is_calibrated()) {
+                done = Some(Done::Forget);
             }
         });
-        ui.add_space(8.0);
         let made = c.result(app);
-        ui.vertical(|ui| {
-            ui.set_min_height(SAID);
+        dialog::tip(ui, 4, |ui| {
+            ui.label(t("calibrate-corners"));
+            ui.label(t("calibrate-measure"));
             said(app, ui, c, made.as_ref());
         });
         let is_made = made.is_some();
@@ -309,18 +308,6 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
             .then(t("cancel"), Some(Done::Cancel))
     });
     done.or(answer.flatten())
-}
-
-/// A numbered step: what to do, and under it what that takes.
-fn step(ui: &mut Ui, number: &str, text: &str, controls: impl FnOnce(&mut Ui)) {
-    ui.horizontal_top(|ui| {
-        ui.colored_label(theme::ACCENT, number);
-        ui.vertical(|ui| {
-            ui.label(text);
-            ui.add_space(4.0);
-            controls(ui);
-        });
-    });
 }
 
 /// How lengths are written, or what the ones typed come to.

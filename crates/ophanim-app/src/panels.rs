@@ -18,6 +18,10 @@ pub enum Panel {
     Guide,
 }
 
+/// As much of the window's height as the camera's picture may take: a low window still
+/// shows all of the box.
+const CAMERA_PART: f32 = 0.25;
+
 /// What a panel's button asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
@@ -77,77 +81,83 @@ pub fn close(app: &mut App) {
 }
 
 fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
-    let (id, color) = match app.remote.state {
-        State::Looking => ("remote-looking", theme::TEXT2),
-        State::Pairing => ("remote-pairing", theme::ACCENT),
-        State::Connected => ("remote-connected", theme::ACCENT),
-        State::Failed(Failed::NoBluetooth) => ("remote-no-bluetooth", theme::WARNING),
-        State::Failed(Failed::NoneFound) => ("remote-none-found", theme::WARNING),
-        State::Failed(Failed::Refused) => ("remote-refused", theme::WARNING),
-        State::Failed(Failed::NotKept) => ("remote-not-kept", theme::WARNING),
-    };
-    ui.colored_label(color, app.i18n.t(id));
+    let t = |id| app.i18n.t(id);
+    let high = ui.ctx().content_rect().height() * CAMERA_PART;
+    remote::view(&app.remote, ui, high);
     if !app.remote.is_connected() {
-        ui.add_space(6.0);
-        ui.label(app.i18n.t("remote-how"));
+        let (id, color) = match app.remote.state {
+            State::Looking | State::Connected => ("remote-looking", theme::TEXT),
+            State::Pairing => ("remote-pairing", theme::ACCENT),
+            State::Failed(Failed::NoBluetooth) => ("remote-no-bluetooth", theme::WARNING),
+            State::Failed(Failed::NoneFound) => ("remote-none-found", theme::WARNING),
+            State::Failed(Failed::Refused) => ("remote-refused", theme::WARNING),
+            State::Failed(Failed::NotKept) => ("remote-not-kept", theme::WARNING),
+        };
+        dialog::tip(ui, 4, |ui| {
+            ui.colored_label(color, t(id));
+            ui.colored_label(theme::TEXT2, t("remote-how"));
+        });
         let is_free = app.remote.state != State::Pairing;
         return Buttons::new()
-            .main(app.i18n.t("remote-pair"), Press::Pair, is_free)
-            .then(app.i18n.t("close"), Press::Close);
+            .main(t("remote-pair"), Press::Pair, is_free)
+            .then(t("close"), Press::Close);
     }
-    if let Some(battery) = app.remote.battery {
-        let percent = format!("{:.0}", battery * 100.0);
-        let args = [("percent", percent.into())];
-        ui.colored_label(theme::TEXT2, app.i18n.t_args("remote-battery", &args));
-    }
-    let input = app.remote.input;
-    ui.horizontal(|ui| {
-        let size = vec2(200.0, 150.0);
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        remote::view(&app.remote, ui.painter(), rect);
-        ui.vertical(|ui| {
-            let held = input.buttons.names();
-            let args = [("names", if held.is_empty() { "–" } else { &held }.into())];
-            ui.label(app.i18n.t_args("remote-buttons", &args));
-            let dots = input.dots.iter().flatten().count();
-            let args = [("n", dots.to_string().into())];
-            ui.label(app.i18n.t_args("remote-dots", &args));
-            if let Some(spread) = app.remote.steadiness.spread() {
-                // As far as it moves on the projection, once it's calibrated.
-                let args = [("steps", format!("{spread:.1}").into())];
-                ui.label(app.i18n.t_args("remote-steady", &args));
-            }
-            match input.nunchuk {
-                Some(n) => {
-                    let stick = format!("{:+.1} {:+.1}", n.stick.x, n.stick.y);
-                    let held = [(n.c, " C"), (n.z, " Z")];
-                    let held: String = held.iter().filter(|h| h.0).map(|h| h.1).collect();
-                    let args = [("state", format!("{stick}{held}").into())];
-                    ui.label(app.i18n.t_args("remote-nunchuk", &args));
-                }
-                None => {
-                    ui.colored_label(theme::TEXT2, app.i18n.t("remote-no-nunchuk"));
-                }
-            }
-        });
-    });
-    if dots_missing(app) {
-        ui.colored_label(theme::WARNING, app.i18n.t("remote-no-bar"));
-    }
-    ui.add_space(6.0);
     let is_aimed = app.settings.aim(app.screen.key()).is_some();
-    if !is_aimed {
-        ui.colored_label(theme::WARNING, app.i18n.t("remote-not-aimed"));
-    }
+    readings(app, ui, is_aimed);
+    let (tip, color) = if dots_missing(app) {
+        ("remote-no-bar", theme::WARNING)
+    } else if is_aimed {
+        ("remote-connected", theme::TEXT2)
+    } else {
+        ("remote-not-aimed", theme::WARNING)
+    };
+    dialog::tip(ui, 1, |ui| {
+        ui.colored_label(color, t(tip));
+    });
     let record = if app.remote.is_recording {
         "remote-record-stop"
     } else {
         "remote-record"
     };
     Buttons::new()
-        .apart(app.i18n.t(record), Press::Record)
-        .main(app.i18n.t("remote-aim"), Press::Align, true)
-        .then(app.i18n.t("close"), Press::Close)
+        .apart(t(record), Press::Record)
+        .main(t("remote-aim"), Press::Align, true)
+        .then(t("close"), Press::Close)
+}
+
+/// What the remote reports, in two columns.
+fn readings(app: &App, ui: &mut Ui, is_aimed: bool) {
+    let t = |id| app.i18n.t(id);
+    let none = || "–".to_owned();
+    let input = app.remote.input;
+    let held = match input.buttons.names() {
+        names if names.is_empty() => none(),
+        names => names,
+    };
+    let nunchuk = input.nunchuk.map_or_else(none, |n| {
+        let held = [(n.c, " C"), (n.z, " Z")];
+        let held: String = held.iter().filter(|h| h.0).map(|h| h.1).collect();
+        format!("{:+.1} {:+.1}{held}", n.stick.x, n.stick.y)
+    });
+    let battery = app.remote.battery;
+    let battery = battery.map_or_else(none, |b| format!("{:.0} %", b * 100.0));
+    let dots = input.dots.iter().flatten().count().to_string();
+    let shake = app.remote.steadiness.spread();
+    let shake = shake.map_or_else(none, |s| format!("{s:.1}"));
+    let aligned = if is_aimed {
+        "remote-aligned"
+    } else {
+        "remote-not-aligned"
+    };
+    ui.add_space(8.0);
+    dialog::halves(ui, |left, right| {
+        dialog::reading(left, t("remote-buttons"), held);
+        dialog::reading(left, t("remote-nunchuk"), nunchuk);
+        dialog::reading(left, t("remote-battery"), battery);
+        dialog::reading(right, t("remote-pointer"), t(aligned));
+        dialog::reading(right, t("remote-dots"), dots);
+        dialog::reading(right, t("remote-steady"), shake);
+    });
 }
 
 fn dots_missing(app: &App) -> bool {

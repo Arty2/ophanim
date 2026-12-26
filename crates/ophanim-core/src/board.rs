@@ -92,7 +92,7 @@ pub enum Tool {
     Pen,
     Line,
     Rect,
-    /// Stands a person, or one at a desk, on the floor, at its real size.
+    /// Puts a person, standing or sitting, on the floor, at its real size.
     Symbol(Symbol),
     Eraser,
     /// Asks for a text where it's pressed: see [`Board::take_ask`].

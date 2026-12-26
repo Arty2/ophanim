@@ -48,7 +48,13 @@ fn generate_icons(assets: &Path) {
         &format!("<g transform=\"translate(16 16) scale(0.65) translate(-16 -16)\">{dots}")
             .replace("</svg>", "</g></svg>"),
     );
+    // Someone in a seat, without the plus beside them.
+    let passenger = carbon("passenger--plus");
+    let plus = passenger.find("<path d=\"M30 6").expect("the plus");
+    let after = plus + passenger[plus..].find("/>").expect("its end") + 2;
+    let sitting = [&passenger[..plus], &passenger[after..]].concat();
     let made = [
+        ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
         ("diagonal-line--dashed", diagonal("horizontal-line--dashed")),
         ("more", more),

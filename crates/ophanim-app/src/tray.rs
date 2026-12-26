@@ -393,8 +393,10 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         ("group-play", Group::Play),
     ]
     .map(|(id, group)| {
-        let things = THINGS.iter().filter(|t| t.group == group);
-        (id, things.collect())
+        let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
+        // From the smallest to the largest.
+        things.sort_by_cached_key(|t| t.longest().round() as u64);
+        (id, things)
     })
     .to_vec();
     if app.board.plan {

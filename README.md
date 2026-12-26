@@ -17,7 +17,7 @@ shows black as nothing.
 > Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
 > nor the Wii Remote has been tried with a real projector and a real remote.
 
-<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall, at 1:2: a door of 900 by 2100 mm, a standing person with a raised hand, a person writing at a desk, a car, a red ball, a table and a chair, with their sizes beside them"></a></p>
+<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall, at 1:2: a door of 900 by 2100 mm, a standing person with a raised hand, a sitting person, a car, a red ball, a table and a chair, with their sizes beside them"></a></p>
 
 | The dial | A stroke as drawn, and as a shape |
 | --- | --- |
@@ -85,8 +85,8 @@ shows as a red laser dot. The mouse keeps working: the pointer follows whichever
 
 The left mouse button draws, the right one erases, and the middle one drags. Pressing left and
 right together also drags. The tools are a pen, a rectangle, text, a measuring line, an eraser, a
-pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and a person at a
-desk.
+pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and a
+sitting one.
 
 With **Shapes** on, a pen stroke that is nearly a regular shape becomes that shape. Ophanim
 recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
@@ -206,7 +206,7 @@ off there.
 
 | | |
 | --- | --- |
-| Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> person at a desk, <kbd>E</kbd> eraser |
+| Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
 | Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>1</kbd> to <kbd>6</kbd> scale 1:1 to 1:50, <kbd>0</kbd> type a scale, <kbd>U</kbd> units |
 | Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> Shapes on or off |

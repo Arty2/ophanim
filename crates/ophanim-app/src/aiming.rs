@@ -8,12 +8,16 @@ use ophanim_core::geom::Pt;
 use crate::app::App;
 use crate::dialog::{self, Buttons};
 use crate::screen::{fill, unfill};
-use crate::theme;
+use crate::{remote, theme};
 
 const TARGET: f32 = 28.0;
 /// The hand shook too much to tell where it aimed: the spread of about a second, in the
 /// camera's steps.
 const SHAKY: f64 = 12.0;
+
+/// As much of the window's height as the camera's picture may take: the box stays clear of
+/// the target in the middle.
+const CAMERA_PART: f32 = 0.16;
 
 /// How far it got.
 #[derive(Debug)]
@@ -132,11 +136,11 @@ pub fn guide(app: &mut App, ctx: &Context) {
     let step = aiming.seen.len();
     let is_check = step == TARGETS.len();
     let t = |id| app.i18n.t(id);
-    let answer = dialog::show_low(ctx, "aiming", &t("aim"), dialog::SMALL, |ui| {
+    let answer = dialog::show_low(ctx, "aiming", &t("aim"), dialog::MEDIUM, |ui| {
+        remote::view(&app.remote, ui, window.height() * CAMERA_PART);
         let text = if is_check { "aim-check" } else { "aim-target" };
         let args = [("n", (step + 1).to_string().into())];
-        ui.label(app.i18n.t_args(text, &args));
-        // One line, whatever it says, so that the box keeps its size.
+        let to_do = app.i18n.t_args(text, &args);
         let said = if !app.remote.is_connected() {
             Some((t("remote-looking"), theme::WARNING))
         } else if let Some(trouble) = aiming.trouble {
@@ -151,8 +155,12 @@ pub fn guide(app: &mut App, ctx: &Context) {
         } else {
             None
         };
-        let (text, color) = said.unwrap_or((" ".to_owned(), theme::TEXT2));
-        ui.colored_label(color, text);
+        dialog::tip(ui, 2, |ui| {
+            ui.label(to_do);
+            if let Some((text, color)) = said {
+                ui.colored_label(color, text);
+            }
+        });
         if is_check {
             Buttons::new().main(t("close"), (), true)
         } else {

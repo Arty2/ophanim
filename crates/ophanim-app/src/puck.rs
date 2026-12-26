@@ -421,7 +421,7 @@ fn tool_icon(tool: Tool) -> Option<Icon> {
     // Only on a key: the pen draws lines too, with shapes on.
     match tool {
         Tool::Line => return Some(Icon::DiagonalLineSolid),
-        Tool::Symbol(Symbol::Desk) => return Some(Icon::PicnicArea),
+        Tool::Symbol(Symbol::Sitting) => return Some(Icon::Sitting),
         Tool::Measure => return Some(Icon::RulerAlt),
         Tool::Known(_) => return Some(Icon::Target),
         Tool::Stamp => return Some(Icon::Catalog),
