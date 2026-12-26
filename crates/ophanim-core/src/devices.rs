@@ -83,6 +83,8 @@ pub struct Pad {
     pub act: bool,
     /// Join, or wave; held, leave.
     pub join: bool,
+    /// Become the one before or after.
+    pub change: [bool; 2],
 }
 
 /// Nintendo's Wii Remote, and the later Remote Plus.

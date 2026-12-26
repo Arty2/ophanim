@@ -210,6 +210,11 @@ impl Remote {
         }
     }
 
+    /// Whether − and + are held, which change who a player is.
+    pub fn changes(&self) -> [bool; 2] {
+        [Button::Minus, Button::Plus].map(|b| self.is_connected() && self.input.buttons.has(b))
+    }
+
     /// Whether 1 and 2 are held, which call the players.
     pub fn calls(&self) -> [bool; 2] {
         [Button::One, Button::Two].map(|b| self.is_connected() && self.input.buttons.has(b))

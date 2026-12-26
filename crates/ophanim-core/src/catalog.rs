@@ -1097,8 +1097,11 @@ impl Thing {
             "thing-tree-plan" => (Use::Tree, (0.0, 0.0), (10.0, 0.0)),
             // Of 72 by 27, looking down.
             "thing-person-plan" => (Use::Walk, (36.0, 20.0), (36.0, 0.0)),
-            "thing-sitting" | "thing-child" | "thing-cat" | "thing-dog" | "thing-shelf"
-            | "thing-door" | "thing-wall" => (Use::Behind, (0.0, 0.0), (0.0, 0.0)),
+            "thing-sitting" | "thing-child" | "thing-shelf" | "thing-wall" => {
+                (Use::Behind, (0.0, 0.0), (0.0, 0.0))
+            }
+            "thing-door" => (Use::Open, (0.0, 0.0), (90.0, 0.0)),
+            "thing-cat" | "thing-dog" => (Use::Stroke, (0.0, 0.0), (0.0, 0.0)),
             "thing-table" => (Use::Stand, (0.0, 74.5), (200.0, 74.5)),
             "thing-chair" => (Use::Sit, (5.0, 44.5), (52.0, 46.5)),
             "thing-stool" => (Use::Perch, (5.0, 45.0), (35.0, 45.0)),

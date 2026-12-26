@@ -4,6 +4,7 @@
 //! Lengths are parts of its height. The body has a depth as well as a width, so it turns
 //! around as people do. Angles are in degrees.
 
+use crate::build::{Build, DRAWN};
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
 use crate::outline::{hull, limb, outline};
@@ -51,6 +52,15 @@ const HEAD: [[f64; 4]; 4] = [
     [0.092, -0.05, 0.045, 0.047],
     [0.124, -0.022, 0.018, 0.022],
 ];
+
+/// Hair down to the neck, as the head's slices, and how large a bun is.
+const LONG_HAIR: [[f64; 4]; 4] = [
+    [-0.004, -0.064, 0.012, 0.06],
+    [0.05, -0.066, 0.03, 0.062],
+    [0.1, -0.06, 0.044, 0.056],
+    [0.138, -0.028, 0.018, 0.028],
+];
+const BUN: f64 = 0.036;
 
 /// How someone holds themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +118,16 @@ const LANDED: Pose = Pose {
     arms: [[-26.0, 34.0], [22.0, 44.0]],
     ..STANDING
 };
+
+/// Carrying something before them, with both arms.
+const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
+/// Pushing something that's in the way.
+const PUSHING: [[f64; 2]; 2] = [[78.0, 12.0], [88.0, 8.0]];
+/// How long two take to slap hands, and to stroke a cat, seconds.
+const GREETS: f64 = 1.1;
+const STROKES: f64 = 1.5;
+/// Who lies this long sleeps, seconds.
+const SLEEPS: f64 = 3.0;
 
 /// A leg in one stride, from when its heel comes down: at which part, the hip, the knee, the
 /// toes. As people's are measured to be.
@@ -263,7 +283,13 @@ impl Pose {
 
     /// Its outline, with its feet on the floor, or in the air by a part from 0 to 1. It
     /// looks to the right at 90 degrees, to the front at 0 and to the left at -90.
-    fn outline(&self, angle: f64, in_air: f64, rest: Option<(Rest, f64)>) -> Vec<Vec<Pt>> {
+    fn outline(
+        &self,
+        angle: f64,
+        in_air: f64,
+        rest: Option<(Rest, f64)>,
+        build: &Build,
+    ) -> Vec<Vec<Pt>> {
         let (side, front) = angle.to_radians().sin_cos();
         // What's so far forward, up and to their left, as it's seen.
         let seen = |ahead: f64, up: f64, left: f64| pt(ahead * side + left * front, up);
@@ -288,11 +314,25 @@ impl Pose {
             let points: Vec<Pt> = slices.iter().flat_map(|s| around(at, tilt, *s)).collect();
             hull(&points)
         };
+        // Rounder in the middle than above and below it.
+        let round = |[up, back, ahead, wide]: [f64; 4]| {
+            let (sides, ahead_by, back_by) = if up < 0.06 {
+                (build.hips, mix(1.0, build.waist, 0.9), build.hips)
+            } else if up < 0.2 {
+                let by = mix(1.0, build.waist, 1.5);
+                (build.waist, by, mix(1.0, build.waist, 0.3))
+            } else {
+                let by = mix(1.0, build.waist, 0.5);
+                (build.shoulders, by, mix(1.0, build.waist, 0.15))
+            };
+            [up, back * back_by, ahead * ahead_by, wide * sides]
+        };
+        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
         let hip = pt(0.0, 0.0);
         let ways = [-1.0, 1.0];
         let legs = [0, 1].map(|i| {
             let ([forward, bent, toes], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
-            let hip = seen(0.0, 0.0, HIPS * ways[i]);
+            let hip = seen(0.0, 0.0, HIPS * build.hips * ways[i]);
             let knee = hip + toward(forward, thigh, ways[i]) * THIGH;
             let ankle = knee + toward(forward - bent, calf, ways[i]) * CALF;
             let (sin, cos) = toes.to_radians().sin_cos();
@@ -311,15 +351,15 @@ impl Pose {
                 .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
                 .collect();
             vec![
-                limb(hip, knee, [0.1, 0.06]),
-                limb(knee, ankle, [0.064, 0.036]),
+                limb(hip, knee, thick([0.1, 0.06])),
+                limb(knee, ankle, thick([0.064, 0.036])),
                 hull(&foot),
             ]
         });
         let grown = |slices: [[f64; 4]; 4]| {
             slices.map(|[up, back, ahead, wide]| {
                 let by = if up > 0.2 { self.breath } else { 0.0 };
-                [up + by, back, ahead + by, wide]
+                round([up + by, back, ahead + by, wide])
             })
         };
         let spine = toward(180.0 - self.lean, 0.0, 1.0);
@@ -331,14 +371,16 @@ impl Pose {
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * 0.4;
-            let shoulder = hip + spine * (0.27 + self.breath) + seen(0.0, 0.0, SHOULDERS * ways[i]);
+            let shoulder = hip
+                + spine * (0.27 + self.breath)
+                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i]);
             let elbow = shoulder + toward(forward, upper, ways[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, ways[i]);
             let wrist = elbow + along * FOREARM;
             let hand = mix(0.04, 0.075, front.abs());
             vec![
-                limb(shoulder, elbow, [0.056, 0.042]),
-                limb(elbow, wrist, [0.044, 0.028]),
+                limb(shoulder, elbow, thick([0.056, 0.042])),
+                limb(elbow, wrist, thick([0.044, 0.028])),
                 limb(
                     wrist,
                     wrist + along * hand,
@@ -363,11 +405,29 @@ impl Pose {
         let [right_leg, left_leg] = legs;
         let [right_arm, left_arm] = arms;
         let mut body = vec![
-            piece(hip, self.lean, &PELVIS),
+            piece(hip, self.lean, &PELVIS.map(round)),
             piece(hip, self.lean, &grown(CHEST)),
             throat,
-            piece(base, tilt, &HEAD),
+            piece(base, tilt, &HEAD.map(|s| s.map(|v| v * build.head()))),
         ];
+        if build.long_hair > 0.02 {
+            // Out of the head, as far as it's grown.
+            let hair: [[f64; 4]; 4] = std::array::from_fn(|i| {
+                std::array::from_fn(|k| {
+                    mix(HEAD[i][k], LONG_HAIR[i][k], build.long_hair) * build.head()
+                })
+            });
+            body.push(piece(base, tilt, &hair));
+        }
+        if build.bun > 0.02 {
+            let r = BUN * build.bun;
+            let up = 0.118 * build.head();
+            let slices = [-1.0, -0.4, 0.4, 1.0].map(|at: f64| {
+                let wide = r * (1.0 - at * at * 0.8).sqrt();
+                [up + r * at, -0.034 - wide, -0.034 + wide, wide]
+            });
+            body.push(piece(base, tilt, &slices));
+        }
         // Looking to the right, their right side is the nearer one.
         let (near, far) = if side >= 0.0 {
             ((right_leg, right_arm), (left_leg, left_arm))
@@ -476,6 +536,26 @@ fn reach(ankle: Pt) -> [f64; 2] {
     ]
 }
 
+/// The letters that rise from someone who's slept so many seconds, with their head there. They
+/// can be read in a mirror too.
+fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+    const EVERY: f64 = 1.1;
+    const RISES: f64 = 3.3;
+    let letters = (0..3).filter_map(|i| {
+        let since = seconds - f64::from(i) * EVERY;
+        if since < 0.0 {
+            return None;
+        }
+        let part = since.rem_euclid(RISES) / RISES;
+        let size = 0.075 * during(part, 0.0, 0.45, 0.8, 1.0);
+        let sways = 0.03 * (part * 9.0).sin();
+        let at = head + pt(sways + 0.05 * part, 0.06 + 0.32 * part);
+        let corners = [(-0.5, 0.5), (0.5, 0.5), (-0.5, -0.5), (0.5, -0.5)];
+        Some(corners.map(|(x, y)| at + pt(x * mirror, y) * size).to_vec())
+    });
+    letters.collect()
+}
+
 /// What the figure does at one moment.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Doing {
@@ -490,6 +570,9 @@ pub struct Doing {
     pub rising: f64,
     /// What they're on.
     pub rest: Option<Rest>,
+    /// They carry something before them, or push what's in the way.
+    pub is_carrying: bool,
+    pub is_pushing: bool,
 }
 
 /// The figure over time: from one pose into the next, never at once.
@@ -518,6 +601,15 @@ pub struct Body {
     rests: f64,
     /// They're drawn the other way round, as in a mirror.
     is_mirrored: bool,
+    carries: f64,
+    pushes: f64,
+    /// Seconds since they began to slap hands with someone, and to stroke a cat.
+    greeted: f64,
+    stroked: f64,
+    /// Seconds they've been on what they use.
+    settled: f64,
+    /// How they're built.
+    pub build: Build,
 }
 
 impl Default for Body {
@@ -539,6 +631,12 @@ impl Default for Body {
             rest: None,
             rests: 0.0,
             is_mirrored: false,
+            carries: 0.0,
+            pushes: 0.0,
+            greeted: GREETS,
+            stroked: STROKES,
+            settled: 0.0,
+            build: DRAWN,
         }
     }
 }
@@ -555,6 +653,23 @@ impl Body {
     pub fn wave(&mut self) {
         self.waved = 0.0;
         self.face_us();
+    }
+
+    /// Slaps hands with someone before them.
+    pub fn greet(&mut self) {
+        self.greeted = 0.0;
+        self.still = 0.0;
+    }
+
+    /// Bends down to stroke an animal before them.
+    pub fn stroke(&mut self) {
+        self.stroked = 0.0;
+        self.still = 0.0;
+    }
+
+    /// Whether they're busy with that, and don't walk.
+    pub fn is_busy(&self) -> bool {
+        self.greeted < GREETS || self.stroked < STROKES
     }
 
     /// Turns to the front, without waiting first.
@@ -593,6 +708,19 @@ impl Body {
             self.still + dt
         };
         self.waved += dt;
+        self.greeted += dt;
+        self.stroked += dt;
+        to(&mut self.carries, doing.is_carrying, 12.0);
+        to(&mut self.pushes, doing.is_pushing, 9.0);
+        if self.is_busy() || doing.is_carrying {
+            // Turned to what they do.
+            self.still = 0.0;
+        }
+        self.settled = if doing.rest.is_some() {
+            self.settled + dt
+        } else {
+            0.0
+        };
         if doing.rest.is_some() {
             self.rest = doing.rest;
             self.rests = (self.rests + dt / 0.5).min(1.0);
@@ -624,7 +752,7 @@ impl Body {
             Gesture::waiting(self.rested)
         };
         if self.front >= 1.0 {
-            let mut lines = front::lines(gesture);
+            let mut lines = front::lines(gesture, &self.build);
             for p in lines.iter_mut().flatten() {
                 *p = pt(p.x * mirror, p.y) * (1.0 / front::TALL);
             }
@@ -634,20 +762,70 @@ impl Body {
         let mut pose = Pose::standing(self.still).mixed(walking, self.moves);
         let low = Pose::crouching(self.stride, self.moves);
         pose = pose.mixed(low, self.crouches);
+        let strokes = during(self.stroked, 0.0, 0.35, STROKES - 0.35, STROKES);
+        if strokes > 0.0 {
+            let mut bends = Pose::crouching(0.0, 0.0);
+            // To and fro along its back.
+            let along = 14.0 * (self.stroked * std::f64::consts::TAU * 1.8).sin();
+            bends.arms[1] = [66.0 + along, 10.0];
+            pose = pose.mixed(bends, strokes);
+        }
         pose = pose.mixed(LANDED, during(1.0 - self.landed, 0.0, 0.25, 0.3, 1.0));
         let flying = RISING.mixed(FALLING, self.falls);
         pose = pose.mixed(flying, self.in_air);
+        for i in 0..2 {
+            for k in 0..2 {
+                let arm = &mut pose.arms[i][k];
+                *arm = mix(*arm, PUSHING[i][k], self.pushes);
+                *arm = mix(*arm, CARRYING[i][k], self.carries);
+            }
+        }
+        // With their hands full, or on something, one arm says hello.
+        let hello = during(self.waved, 0.0, 0.3, front::WAVE - 0.4, front::WAVE);
+        let hello = |pose: &mut Pose, much: f64| {
+            let sways = 16.0 * (self.waved * std::f64::consts::TAU * 1.6).sin();
+            let much = hello * much;
+            pose.arms[1] = [
+                mix(pose.arms[1][0], 142.0, much),
+                mix(pose.arms[1][1], 24.0 + sways, much),
+            ];
+        };
+        hello(&mut pose, self.carries);
+        pose.lean += 9.0 * self.pushes - 4.0 * self.carries;
+        let greets = during(self.greeted, 0.0, 0.3, 0.45, GREETS);
+        // The arm that's away from us, up and forward.
+        pose.arms[1] = [
+            mix(pose.arms[1][0], 128.0, greets),
+            mix(pose.arms[1][1], 8.0, greets),
+        ];
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
         let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front * 1.5));
         let part = self.rests();
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
-            pose = pose.mixed(Pose::resting(rest, self.stride), part);
+            let mut rests = Pose::resting(rest, self.stride);
+            // They breathe there too, and look about.
+            let breath = (self.settled * std::f64::consts::TAU / 4.2).sin();
+            rests.breath += 0.005 * breath;
+            if rest.how != How::Lies {
+                let at = self.settled.rem_euclid(9.0);
+                rests.nod += 0.8 * breath - 9.0 * during(at, 4.0, 4.6, 5.6, 6.4);
+            }
+            hello(&mut rests, 1.0);
+            pose = pose.mixed(rests, part);
             if rest.how == How::SitsFront {
                 angle *= 1.0 - part;
             }
         }
-        let mut lines = pose.outline(angle, self.in_air, rest);
+        let mut lines = pose.outline(angle, self.in_air, rest, &self.build);
+        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
+            let side = angle.to_radians().sin().signum();
+            lines.extend(sleeping(
+                self.settled - SLEEPS,
+                pt(-0.4 * side, rest.up + 0.1),
+                mirror,
+            ));
+        }
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;
         }
@@ -658,6 +836,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::BUILDS;
 
     fn width(lines: &[Vec<Pt>], from: f64) -> f64 {
         let x = lines.iter().flatten().filter(|p| p.y > from).map(|p| p.x);
@@ -694,8 +873,38 @@ mod tests {
     #[test]
     fn the_head_is_never_flat_while_they_turn() {
         for angle in (-90..=90).step_by(5) {
-            let lines = STANDING.outline(f64::from(angle), 0.0, None);
+            let lines = STANDING.outline(f64::from(angle), 0.0, None, &DRAWN);
             assert!(width(&lines, 0.9) > 0.085, "{angle}");
+        }
+    }
+
+    #[test]
+    fn everyone_stands_on_the_floor_as_tall_as_they_are() {
+        for (i, build) in BUILDS.iter().enumerate() {
+            let mut body = Body {
+                build: *build,
+                ..Body::default()
+            };
+            let stands = Doing {
+                is_grounded: true,
+                ..Doing::default()
+            };
+            // Past a wave, and turning to the front and side.
+            for step in 0..600 {
+                let doing = Doing {
+                    is_moving: step < 90,
+                    gone: if step < 90 { 0.01 } else { 0.0 },
+                    ..stands
+                };
+                body.advance(1.0 / 60.0, doing);
+                let lines = body.lines();
+                let ys = lines.iter().flatten().map(|p| p.y);
+                let low = ys.clone().fold(f64::MAX, f64::min);
+                assert!(low.abs() < 0.03, "{i} at {step}: {low}");
+                let high = ys.fold(f64::MIN, f64::max);
+                assert!((0.93..1.35).contains(&high), "{i} at {step}: {high}");
+                assert!(width(&lines, 0.9) > 0.08, "{i} at {step}");
+            }
         }
     }
 

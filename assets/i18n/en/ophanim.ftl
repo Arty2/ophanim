@@ -106,10 +106,10 @@ voice-no-english = Add English speech in Windows' language settings.
 voice-failed = Speech recognition failed.
 
 # Playing
-play-walk = Walk: A D. Jump: Space. Sit, ride: E. Second player: 2.
-play-walk-remote = Jump: A. Sit, ride: B. Second player: 2.
-play-walk-plan = Walk: W A S D. Run: Shift. Second player: 2.
-play-two = Press 1 or 2 to see who you are. Hold it to leave.
+play-walk = Walk: A D. Jump: Space. Use, throw: E. Change: − +. Second player: 2.
+play-walk-remote = Jump: A. Use, throw: B. Change: − +. Second player: 2.
+play-walk-plan = Walk: W A S D. Run: Shift. Change: − +. Second player: 2.
+play-two = Who you are: 1 or 2. Change: − +. Leave: hold 1 or 2.
 play-watch = Add a person to walk, or press 2.
 play-stop = Stop
 play-keep = Keep

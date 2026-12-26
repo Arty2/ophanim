@@ -16,8 +16,10 @@ use crate::hand::hash;
 use crate::outline::hull;
 use crate::symbol::Symbol;
 
+mod deeds;
 mod walker;
 
+use deeds::{Door, Pet};
 use walker::Figure;
 pub use walker::can_walk;
 
@@ -154,6 +156,9 @@ pub struct Play {
     walker: Option<ObjectId>,
     /// What there is to use, with its role as it's drawn.
     uses: Vec<(ObjectId, RigidBodyHandle, Role, Bounds)>,
+    /// The doors that were opened, and the animals that are stroked.
+    doors: Vec<Door>,
+    pets: Vec<Pet>,
     /// Where a guest comes, if nobody else is there.
     middle: Pt,
     /// Time that wasn't enough for a step yet, seconds.
@@ -183,7 +188,10 @@ fn real(v: f64) -> f32 {
 
 /// Whether something is of no use to who walks past it.
 fn is_only_seen(what: Use) -> bool {
-    matches!(what, Use::Behind | Use::Tree | Use::Walk)
+    matches!(
+        what,
+        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke
+    )
 }
 
 fn to_metres(p: Pt) -> Vector {
@@ -215,6 +223,8 @@ impl Play {
             figures: [None, None],
             uses: Vec::new(),
             walker: None,
+            doors: Vec::new(),
+            pets: Vec::new(),
             middle: Pt::default(),
             left: 0.0,
             steps: 0,
@@ -310,9 +320,10 @@ impl Play {
                 InteractionGroups::all()
             });
         let (body, _) = self.world.insert(body, collider);
-        if let Some(role) = role.filter(|r| !is_only_seen(r.what)) {
+        if let Some(role) = role.filter(|r| !matches!(r.what, Use::Behind | Use::Tree | Use::Walk))
+        {
             self.uses.push((o.id, body, role, o.shape.bounds()));
-            if is_still {
+            if is_still && !is_only_seen(role.what) {
                 self.add_top(o, body, role, home);
             }
         }
@@ -495,6 +506,7 @@ impl Play {
                 self.figures[i] = (!figure.is_gone()).then_some(figure);
             }
         }
+        self.pass_time();
         self.world.step();
     }
 
@@ -555,6 +567,15 @@ impl Play {
 
     /// The drawing as it is now.
     pub fn posed(&self) -> Drawing {
+        let mut drawing = self.moved();
+        // Only while it plays: a door is drawn closed again.
+        if !self.doors.is_empty() || !self.pets.is_empty() {
+            drawing.repose(|o| Some((self.changed(o)?, o.traits)));
+        }
+        drawing
+    }
+
+    fn moved(&self) -> Drawing {
         let mut drawing = self.before.clone();
         let mut moved = std::collections::HashMap::with_capacity(self.movers.len());
         for mover in &self.movers {
@@ -586,7 +607,7 @@ impl Play {
     /// The drawing with everything where it is now, but for the figure's pose: they stand
     /// there as they were drawn.
     pub fn kept(&self) -> Drawing {
-        let mut drawing = self.posed();
+        let mut drawing = self.moved();
         drawing.remove(&[GUEST]);
         for figure in self.figures.iter().flatten() {
             let Some((id, foot)) = figure.id.zip(self.foot(figure)) else {

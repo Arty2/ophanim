@@ -7,6 +7,7 @@ pub mod aim;
 pub mod area;
 pub mod board;
 pub mod body;
+pub mod build;
 pub mod calibrate;
 pub mod catalog;
 pub mod crash;

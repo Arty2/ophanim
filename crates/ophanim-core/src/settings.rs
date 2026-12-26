@@ -10,6 +10,7 @@ use crate::calibrate::Calibration;
 use crate::dial::Palette;
 use crate::drawing::Style;
 use crate::file::write_atomic;
+use crate::play::PLAYERS;
 use crate::units::Unit;
 
 /// The settings file's name.
@@ -37,6 +38,8 @@ pub struct Settings {
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
+    /// Whom each player walks about, by their number.
+    pub players: [u8; PLAYERS],
     /// Where the puck rests, as parts of the window.
     pub puck: Option<[f32; 2]>,
     /// The size calibrations, one for each display and size of canvas.
@@ -56,6 +59,8 @@ impl Default for Settings {
             unit: Unit::default(),
             style: None,
             palette: Palette::default(),
+            // Two who are easily told apart.
+            players: [0, 1],
             puck: None,
             calibrations: Vec::new(),
             aims: Vec::new(),
@@ -150,7 +155,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm greek_keys guide_seen unit style palette puck);
+        take!(check_updates calm greek_keys guide_seen unit style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

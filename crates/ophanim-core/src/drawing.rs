@@ -99,6 +99,10 @@ pub enum Use {
     Ride,
     /// It's someone seen from above, who looks towards the second end.
     Walk,
+    /// A door to open, that hangs at the first end.
+    Open,
+    /// An animal to stroke.
+    Stroke,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.

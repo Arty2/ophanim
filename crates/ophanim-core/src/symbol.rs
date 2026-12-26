@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::build::DRAWN;
 pub use crate::front::YAWN;
 use crate::front::{self, Gesture};
 use crate::geom::{Bounds, Pt, pt};
@@ -252,7 +253,7 @@ impl Symbol {
         if self != Self::Person || !(0.0..front::YAWN).contains(&seconds) {
             return None;
         }
-        let mut lines = front::lines(Gesture::yawning(seconds));
+        let mut lines = front::lines(Gesture::yawning(seconds), &DRAWN);
         for p in lines.iter_mut().flatten() {
             *p = pt(p.x * 10.0, p.y * -10.0);
         }

@@ -68,7 +68,7 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | --- | --- |
 | <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
 | <kbd>A</kbd> and <kbd>B</kbd> together | Drag. Turning the hand turns the object. Held still, opens the object's menu or the dial |
-| <kbd>−</kbd>, <kbd>+</kbd> | Undo, redo |
+| <kbd>−</kbd>, <kbd>+</kbd> | Undo, redo. While playing, who the player is |
 | <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
 | <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
@@ -140,21 +140,30 @@ runs on the computer, and nothing that is said is sent or stored.
 turns, slides or flies, and lines can be springs or ropes. The selected person walks, or else
 the one nearest to the middle:
 
-| | Walk | Run | Jump | Crouch | Sit, ride |
+| | Walk | Run | Jump | Crouch | Use |
 | --- | --- | --- | --- | --- | --- |
 | Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> | <kbd>E</kbd> |
 | Remote with a Nunchuk | Stick | Stick pushed fully, <kbd>Z</kbd> | <kbd>A</kbd> | <kbd>C</kbd> | <kbd>B</kbd> |
 | Remote held sideways | Arrows | | <kbd>A</kbd> | Down | <kbd>B</kbd> |
-| Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | Stick down, <kbd>LB</kbd> | <kbd>B</kbd> |
+| Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | Stick down, <kbd>LT</kbd> | <kbd>B</kbd> |
 
-People pass in front of trees, doors, walls and furniture, and can jump onto furniture. The last
-column sits on a chair, a stool or a sofa, lies on a bed, drives the car or rides the bicycle, and
-gets up or out again. Lines, ramps and rooms that you draw stay in the way.
+People pass in front of trees, doors, walls and furniture, and can jump onto furniture. Lines, ramps
+and rooms that you draw stay in the way. **Use** does what is nearest:
+
+- Sits on a chair, a stool or a sofa, lies on a bed, drives the car or rides the bicycle, and gets up
+  or out again.
+- Picks up a loose thing no larger than 70 cm, such as the ball or the box. Again, it throws it;
+  while crouching, it puts it down.
+- Opens or closes a door, strokes the cat or the dog, or slaps hands with the other player.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
 else the arrow keys and <kbd>Enter</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
 player wave. Held, it fills the player with air until they burst and are gone.
+
+<kbd>−</kbd> and <kbd>+</kbd> change who the player is: six people, taller and shorter, heavier and
+thinner, men and women. They change whoever <kbd>1</kbd> or <kbd>2</kbd> called last. On the gamepad,
+<kbd>LB</kbd> and <kbd>RB</kbd> change its own player. The choice is remembered.
 
 Stopping puts everything back where it was. **Keep** keeps the new places, as one step
 that can be undone.
