@@ -12,8 +12,10 @@ use crate::theme;
 pub const SMALL: f32 = 320.0;
 /// For most.
 pub const MEDIUM: f32 = 400.0;
-/// For what's long: the objects, the report.
+/// For what's long: the report.
 pub const LARGE: f32 = 480.0;
+/// For what goes from left to right: the objects.
+pub const WIDE: f32 = 640.0;
 
 const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.

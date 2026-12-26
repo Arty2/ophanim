@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use egui::{Context, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
+use egui::{Context, Label, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
 use ophanim_core::board::{Stamp, Tool};
 use ophanim_core::catalog::{Group, THINGS, Thing};
 use ophanim_core::drawing::{Shape, Traits};
@@ -38,6 +38,10 @@ const SCALE: f32 = 0.034;
 const AROUND: f32 = 8.0;
 const UNDER: f32 = 20.0;
 const NAME: f32 = 13.0;
+/// Between the groups.
+const BETWEEN: f32 = 24.0;
+/// As many names of the user's own objects in a column: about as high as the pictures.
+const NAMES_HIGH: usize = 5;
 
 /// One of the user's objects.
 #[derive(Debug, Clone, PartialEq)]
@@ -387,7 +391,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ctx.request_repaint_after(EVERY);
     let mut thing = None;
     let mut own = None;
-    let mut all: Vec<(&str, Vec<&Thing>)> = [
+    let mut all = [
         ("group-wall", Group::Wall),
         ("group-plan", Group::Plan),
         ("group-play", Group::Play),
@@ -397,34 +401,35 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         // From the smallest to the largest.
         things.sort_by_cached_key(|t| t.longest().round() as u64);
         (id, things)
-    })
-    .to_vec();
+    });
     if app.board.plan {
         // First what's seen from the same side.
         all.swap(0, 1);
     }
-    let high = ctx.content_rect().height() * 0.6;
-    ScrollArea::vertical().max_height(high).show(ui, |ui| {
-        if !app.tray.own.is_empty() {
-            ui.label(app.i18n.t("group-own"));
-            ui.horizontal_wrapped(|ui| {
-                for o in &app.tray.own {
-                    let name = match &o.group {
-                        Some(group) => format!("{group} / {}", o.name),
-                        None => o.name.clone(),
-                    };
-                    if ui.button(name).clicked() {
-                        own = Some(o.clone());
-                    }
-                }
-            });
-            ui.add_space(8.0);
-        }
-        for (id, things) in all {
-            ui.label(app.i18n.t(id));
-            thing = shelf(app, ui, &things).or(thing);
-            ui.add_space(8.0);
-        }
+    let shelves = all.map(|(id, things)| (id, cells(app, ui, &things)));
+    let highest = shelves.iter().flat_map(|(_, cells)| cells);
+    let highest = highest.map(|c| c.high).fold(0.0, f32::max);
+    // The wheel goes along it, without Shift too.
+    ui.style_mut().always_scroll_the_only_direction = true;
+    ScrollArea::horizontal().show(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = BETWEEN;
+            if !app.tray.own.is_empty() {
+                ui.vertical(|ui| {
+                    ui.add(Label::new(app.i18n.t("group-own")).extend());
+                    own = names(ui, &app.tray.own);
+                });
+            }
+            for (id, cells) in &shelves {
+                ui.vertical(|ui| {
+                    // On one line, also where it starts beyond the edge.
+                    ui.add(Label::new(app.i18n.t(id)).extend());
+                    thing = shelf(ui, cells, highest).or(thing);
+                });
+            }
+        });
+        // Room for the bar.
+        ui.add_space(12.0);
     });
     if let Some(thing) = thing {
         let objects = thing.placed(Pt::default(), None);
@@ -445,52 +450,66 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         .then(app.i18n.t("close"), Press::Close)
 }
 
-/// The things in rows, on the floor and at one scale, so that they show how large they are
-/// beside each other. Gives the one clicked.
-fn shelf(app: &App, ui: &mut Ui, things: &[&'static Thing]) -> Option<&'static Thing> {
-    let font = egui::FontId::proportional(NAME);
-    let cells: Vec<Cell> = things
-        .iter()
-        .filter_map(|thing| {
-            let lines = thing.lines();
-            let bounds = Bounds::around(lines.iter().flatten().copied())?;
-            let name = app.i18n.t(thing.id);
-            let name = ui
-                .painter()
-                .layout_no_wrap(name, font.clone(), theme::TEXT2);
-            let size = vec2(bounds.width() as f32, bounds.height() as f32) * SCALE;
-            let wide = size.x.max(name.size().x) + 2.0 * AROUND;
-            Some(Cell {
-                thing,
-                lines,
-                bounds,
-                name,
-                high: size.y,
-                wide,
-            })
-        })
-        .collect();
+/// The names of the user's own objects, in columns. Gives the one clicked.
+fn names(ui: &mut Ui, own: &[Own]) -> Option<Own> {
     let mut clicked = None;
-    let mut rest = cells.as_slice();
-    while !rest.is_empty() {
-        let mut wide = 0.0;
-        let fits = rest.iter().take_while(|c| {
-            wide += c.wide;
-            wide <= ui.available_width()
-        });
-        // One that's wider than all there is still gets a row.
-        let (row, after) = rest.split_at(fits.count().max(1));
-        rest = after;
-        let high = row.iter().map(|c| c.high).fold(0.0, f32::max) + 2.0 * AROUND + UNDER;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for c in row {
-                if cell(ui, c, high) {
-                    clicked = Some(c.thing);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for column in own.chunks(NAMES_HIGH) {
+            ui.vertical(|ui| {
+                for o in column {
+                    let name = match &o.group {
+                        Some(group) => format!("{group} / {}", o.name),
+                        None => o.name.clone(),
+                    };
+                    let name = egui::Button::new(name).wrap_mode(egui::TextWrapMode::Extend);
+                    if ui.add(name).clicked() {
+                        clicked = Some(o.clone());
+                    }
                 }
+            });
+        }
+    });
+    clicked
+}
+
+/// The things with their pictures' sizes, all at one scale, so that they show how large they
+/// are beside each other.
+fn cells(app: &App, ui: &Ui, things: &[&'static Thing]) -> Vec<Cell> {
+    let font = egui::FontId::proportional(NAME);
+    let cell = |thing: &&'static Thing| {
+        let lines = thing.lines();
+        let bounds = Bounds::around(lines.iter().flatten().copied())?;
+        let name = app.i18n.t(thing.id);
+        let name = ui
+            .painter()
+            .layout_no_wrap(name, font.clone(), theme::TEXT2);
+        let size = vec2(bounds.width() as f32, bounds.height() as f32) * SCALE;
+        let wide = size.x.max(name.size().x) + 2.0 * AROUND;
+        Some(Cell {
+            thing,
+            lines,
+            bounds,
+            name,
+            high: size.y,
+            wide,
+        })
+    };
+    things.iter().filter_map(cell).collect()
+}
+
+/// A row of things on the floor, as high as the `highest` of all. Gives the one clicked.
+fn shelf(ui: &mut Ui, cells: &[Cell], highest: f32) -> Option<&'static Thing> {
+    let high = highest + 2.0 * AROUND + UNDER;
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for c in cells {
+            if cell(ui, c, high) {
+                clicked = Some(c.thing);
             }
-        });
-    }
+        }
+    });
     clicked
 }
 

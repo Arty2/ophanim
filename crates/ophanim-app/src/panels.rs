@@ -47,7 +47,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Guide => "guide",
     };
     let width = match panel {
-        Panel::Tray => dialog::LARGE,
+        Panel::Tray => dialog::WIDE,
         _ => dialog::MEDIUM,
     };
     let title = app.i18n.t(title);
