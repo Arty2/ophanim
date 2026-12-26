@@ -450,14 +450,22 @@ fn wide_enough(line: &str) -> Option<String> {
     };
     let limit = line.find(STROKED)?;
     let width = value(WIDTH, '"');
-    let mut scale = 1.0;
-    if let Some(matrix) = value(" transform=\"matrix(", ')') {
-        let m: Vec<f64> = matrix.split(' ').filter_map(|n| n.parse().ok()).collect();
-        let [a, b, c, d, ..] = m[..] else {
+    let numbers = |s: &str| -> Vec<f64> { s.split(' ').filter_map(|n| n.parse().ok()).collect() };
+    let area = if let Some(matrix) = value(" transform=\"matrix(", ')') {
+        let [a, b, c, d, ..] = numbers(matrix)[..] else {
             return None;
         };
-        scale = (a * d - b * c).abs().sqrt();
-    }
+        a * d - b * c
+    } else if let Some(scale) = value(" transform=\"scale(", ')') {
+        match numbers(scale)[..] {
+            [x, y] => x * y,
+            [both] => both * both,
+            _ => return None,
+        }
+    } else {
+        1.0
+    };
+    let scale = area.abs().sqrt();
     let wide = width.map_or(Some(1.0), |w| w.parse::<f64>().ok())?;
     let least = HAIRLINE / scale;
     if wide >= least || !least.is_finite() {
@@ -999,6 +1007,14 @@ mod tests {
         }
         let line = "        <path d=\"M0,0\" stroke-width=\"2\" stroke=\"#000000\"/>\n";
         assert_eq!(wide_enough(line), None);
+        // A page that's upside down, as many programs write them.
+        let flipped = "2 0 0 -2 0 841.89 cm .13 w 0 0 m 200 0 l S .1 w 0 0 m 200 0 l S";
+        let (_, svg) = read_page(pdf(&[flipped], ""), 0).unwrap();
+        let text = String::from_utf8(svg).unwrap();
+        assert!(
+            text.contains("\"0.13\"") && text.contains("\"0.125\""),
+            "{text}"
+        );
     }
 
     #[test]

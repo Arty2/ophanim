@@ -1,6 +1,7 @@
 //! Plans: a PDF dropped on the window. A box shows its pages one at a time and asks for the
 //! scale; the page is then laid behind the drawing, as large as what it shows is.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ const SCALE_WIDE: f32 = 72.0;
 #[derive(Default)]
 pub struct Plans {
     open: Option<Open>,
+    waiting: VecDeque<PathBuf>,
     /// The scale, as typed or picked last: many plans of a house have the same.
     scale: String,
 }
@@ -47,12 +49,19 @@ impl Plans {
     }
 }
 
-/// Opens the box for a PDF.
-pub fn start(app: &mut App, ctx: &Context, path: PathBuf) {
-    // One box at a time, but another file may take this one's place.
-    if (app.is_busy() && !app.plans.is_open()) || app.words.is_some() {
+/// Opens the box for a PDF, once nothing else is open.
+pub fn start(app: &mut App, path: PathBuf) {
+    app.plans.waiting.push_back(path);
+}
+
+/// Opens the box for the next one that waits.
+fn next(app: &mut App, ctx: &Context) {
+    if app.plans.is_open() || app.is_busy() || app.words.is_some() {
         return;
     }
+    let Some(path) = app.plans.waiting.pop_front() else {
+        return;
+    };
     if app.plans.scale.is_empty() {
         app.plans.scale = written(plan::SCALES[1]);
     }
@@ -107,6 +116,7 @@ fn written(scale: f64) -> String {
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
+    next(app, ctx);
     // These can't wait, and this can.
     if app.is_asked() {
         return;
@@ -253,6 +263,8 @@ fn look(app: &mut App, ui: &mut Ui, page: Option<&Result<Page, Refused>>) {
     let at = Rect::from_center_size(room.center(), vec2(size.x as f32, size.y as f32));
     let px = size.x.max(size.y) * f64::from(ui.ctx().pixels_per_point());
     let key = (page.id, page.inverted);
+    // It may be on the canvas already, larger: that's fine here too.
+    let px = px.max(app.pictures.level(key));
     if let Some(texture) = app.pictures.texture(ui.ctx(), key, &page.svg, px, false) {
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(texture.id(), at, all, Color32::WHITE);

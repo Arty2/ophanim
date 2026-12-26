@@ -41,11 +41,43 @@ fn node(node: &Node, by: Transform, canvas: &mut PixmapMut<'_>) {
         }
         Node::Path(path) if is_plain(path) => plain(path, by, canvas),
         Node::Image(image) => match image.kind() {
-            ImageKind::SVG(tree) if image.is_visible() => render(tree, by, canvas),
+            ImageKind::SVG(tree) if image.is_visible() => {
+                // The same.
+                let _ = picture(tree, by, canvas);
+            }
             _ => others(node, by, canvas),
         },
         _ => others(node, by, canvas),
     }
+}
+
+/// An SVG in another: what's beyond its sides doesn't show, and it mixes with nothing else.
+fn picture(tree: &usvg::Tree, by: Transform, canvas: &mut PixmapMut<'_>) -> Option<()> {
+    let sides = Rect::from_xywh(0.0, 0.0, tree.size().width(), tree.size().height())?;
+    let sight = in_sight(sides.transform(by)?, canvas)?;
+    let mut pixels = Pixmap::new(sight.width(), sight.height())?;
+    let inside = by.post_translate(-sight.x() as f32, -sight.y() as f32);
+    render(tree, inside, &mut pixels.as_mut());
+    let mut mask = Mask::new(sight.width(), sight.height())?;
+    let sides = PathBuilder::from_rect(sides);
+    mask.fill_path(&sides, FillRule::Winding, true, inside);
+    pixels.apply_mask(&mask);
+    let (at, paint) = ((sight.x(), sight.y()), PixmapPaint::default());
+    canvas.draw_pixmap(
+        at.0,
+        at.1,
+        pixels.as_ref(),
+        &paint,
+        Transform::identity(),
+        None,
+    );
+    Some(())
+}
+
+/// The pixels that something takes of those there are.
+fn in_sight(all: Rect, canvas: &PixmapMut<'_>) -> Option<IntRect> {
+    let sight = Rect::from_xywh(0.0, 0.0, canvas.width() as f32, canvas.height() as f32)?;
+    all.outset(SOFT, SOFT)?.intersect(&sight)?.round_out()
 }
 
 /// What only resvg can draw.
@@ -64,9 +96,7 @@ fn layer(g: &Group, by: Transform, canvas: &mut PixmapMut<'_>) -> Option<()> {
         return Some(());
     }
     let all = g.layer_bounding_box().transform(by)?;
-    let sight = Rect::from_xywh(0.0, 0.0, canvas.width() as f32, canvas.height() as f32)?;
-    let sight = all.to_rect().outset(SOFT, SOFT)?.intersect(&sight)?;
-    let sight: IntRect = sight.round_out()?;
+    let sight = in_sight(all.to_rect(), canvas)?;
     let is_only_clipped = g.opacity() == usvg::Opacity::ONE
         && g.blend_mode() == usvg::BlendMode::Normal
         && !g.isolate()
@@ -376,5 +406,33 @@ mod tests {
                 assert!(other <= 130, "{other} {scale} {inside}");
             }
         }
+    }
+
+    #[test]
+    fn an_svg_in_another_stays_in_its_sides_and_mixes_with_nothing() {
+        let inner = r#"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50">
+            <rect x="-50" y="10" width="200" height="30" fill="red" style="mix-blend-mode:multiply"/>
+            </svg>"#;
+        let options = usvg::Options {
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_string: Box::new(move |_, _| {
+                    let tree = usvg::Tree::from_str(inner, &usvg::Options::default()).ok()?;
+                    Some(ImageKind::SVG(tree))
+                }),
+                ..usvg::ImageHrefResolver::default()
+            },
+            ..usvg::Options::default()
+        };
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <rect width="100" height="100"/>
+            <image x="25" y="25" width="50" height="50" href="inner"/></svg>"#;
+        let tree = usvg::Tree::from_str(svg, &options).unwrap();
+        let mut pixels = Pixmap::new(100, 100).unwrap();
+        render(&tree, Transform::identity(), &mut pixels.as_mut());
+        let red = |x, y| pixels.pixel(x, y).map(|p| p.red());
+        assert_eq!(
+            [red(50, 50), red(10, 50), red(90, 50)],
+            [Some(255), Some(0), Some(0)]
+        );
     }
 }

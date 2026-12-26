@@ -336,7 +336,7 @@ impl App {
             app.panel = Some(Panel::Settings);
         }
         if let Some(plan) = start.open.take_if(|f| pictures::is_plan(f)) {
-            plans::start(&mut app, ctx, plan);
+            plans::start(&mut app, plan);
         } else if start
             .open
             .as_deref()
@@ -773,9 +773,8 @@ impl App {
         let (plans, pictures): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|f| pictures::is_plan(f));
         self.pictures.read(pictures);
-        // One at a time: it's asked about.
-        if let Some(plan) = plans.into_iter().next() {
-            plans::start(self, ctx, plan);
+        for plan in plans {
+            plans::start(self, plan);
         }
     }
 
@@ -865,7 +864,7 @@ impl App {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
             // It goes behind what's drawn.
-            Done::Plan(path) => plans::start(self, ctx, path),
+            Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(document);

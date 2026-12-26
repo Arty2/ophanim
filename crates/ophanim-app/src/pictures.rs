@@ -296,6 +296,11 @@ impl Pictures {
         self.shown.get(&key)?.texture.clone()
     }
 
+    /// How large a picture is there now, along its longest side.
+    pub fn level(&self, key: Key) -> f64 {
+        self.shown.get(&key).map_or(0.0, |s| f64::from(s.level))
+    }
+
     /// The part of an object's picture that's in `sight`, sharper than [`Self::texture`] can be,
     /// and its place in the picture. For one that's `whole` pixels large in all, which is more
     /// than that; `None` until it's ready, and for one that isn't drawn of lines.
