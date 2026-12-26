@@ -15,7 +15,8 @@ rust-version = "1.97"
 [workspace.dependencies]
 ophanim-core = { path = "crates/ophanim-core", version = "0.2.1" }
 ophanim-win = { path = "crates/ophanim-win", version = "0.2.1" }
-serde = { version = "1", features = ["derive"] }
+# `rc`: the paint on an object is shared between copies of it.
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
@@ -53,6 +54,10 @@ unneeded_field_pattern = "warn"
 unused_result_ok = "warn"
 too_long_first_doc_paragraph = "warn"
 literal_string_with_formatting_args = "allow"
+
+# A fire is too slow to look at without.
+[profile.dev.package.ophanim-core]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

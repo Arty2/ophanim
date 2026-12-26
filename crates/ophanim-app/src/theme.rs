@@ -20,13 +20,16 @@ pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 /// The edges of boxes and buttons.
 pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
-/// Selection, guides, what's switched on, and the button that Enter presses.
-pub const ACCENT: Color32 = Color32::from_rgb(0xea, 0xe0, 0x64);
+/// Selection, guides, what's switched on, and the button that Enter presses (Carbon Teal 30).
+pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xdb, 0xd9);
 /// Not calibrated, or something's wrong (Carbon Orange 40): apart from the accent.
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 
 /// The laser pointer.
 pub const LASER: Color32 = Color32::from_rgb(0xff, 0x2d, 0x2d);
+
+/// What glows in a fire.
+pub const EMBER: Color32 = Color32::from_rgb(0xff, 0x8a, 0x2e);
 
 /// The puck's and dial's icons and text.
 pub const DIAL: Color32 = Color32::WHITE;

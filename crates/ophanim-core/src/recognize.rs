@@ -41,6 +41,36 @@ pub fn recognize(points: &[Pt], least: f64) -> Option<Shape> {
     line(points).or_else(|| closed(points, size))
 }
 
+/// A comfortable step: how high, and how deep it is at least and at most, millimetres.
+const RISER: f64 = 172.0;
+const HIGHEST: f64 = 185.0;
+const TREAD: std::ops::RangeInclusive<f64> = 220.0..=360.0;
+/// Fewer steps than these are no stair, and more are only a very long line.
+const STEPS: std::ops::RangeInclusive<f64> = 2.0..=200.0;
+/// How steep a line is that's a stair, as a slope: from 20° to 55°.
+const STEEP: std::ops::RangeInclusive<f64> = 0.36..=1.43;
+
+/// The stair that a slanting line stands for, from its foot up, with steps as they're built.
+/// `None` for a line that's too level, too steep or too low for one.
+pub fn stair(a: Pt, b: Pt) -> Option<Shape> {
+    let (foot, top) = if a.y > b.y { (a, b) } else { (b, a) };
+    let (high, far) = (foot.y - top.y, (top.x - foot.x).abs());
+    let steps = (high / RISER).round().max((high / HIGHEST).ceil());
+    if !STEPS.contains(&steps) || !STEEP.contains(&(high / far)) {
+        return None;
+    }
+    // It goes as high as it was drawn, and as far as it can.
+    let deep = (far / steps).clamp(*TREAD.start(), *TREAD.end());
+    let way = (top.x - foot.x).signum();
+    let mut points = vec![foot];
+    for i in 0..steps as u32 {
+        let x = foot.x + way * deep * f64::from(i);
+        let y = foot.y - high * f64::from(i + 1) / steps;
+        points.extend([pt(x, y), pt(x + way * deep, y)]);
+    }
+    Some(Shape::Stroke { points })
+}
+
 fn diagonal(b: &Bounds) -> f64 {
     b.min.dist(b.max)
 }

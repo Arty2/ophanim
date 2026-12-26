@@ -89,9 +89,9 @@ pub enum State {
     Failed(Failed),
 }
 
-/// Something it asks for that isn't a pointer event.
+/// Something it or a gamepad asks for that isn't a pointer event.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Asked {
+pub enum Asked {
     Act(Act),
     /// Turns what's held, degrees.
     Turn(f64),
@@ -127,7 +127,6 @@ pub struct Remote {
     held: [bool; 2],
     /// The hand's roll at the last step of turning.
     roll: Option<f64>,
-    asked: Vec<Asked>,
     /// A was pressed, for the screen that aims it.
     pub pressed: bool,
 }
@@ -173,7 +172,6 @@ impl Remote {
             gestures: Gestures::default(),
             held: [false; 2],
             roll: None,
-            asked: Vec::new(),
             pressed: false,
         }
     }
@@ -502,7 +500,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing:
         let is_free = !(is_typing && act.is_of_b_or_arrows())
             && (app.playing.is_none() || matches!(act, Act::Play | Act::Words | Act::Laser(false)));
         if is_free && !is_aiming || act == Act::Laser(false) {
-            remote.asked.push(Asked::Act(act));
+            app.asked.push(Asked::Act(act));
         }
     }
     // Turning the hand turns what A and B hold.
@@ -514,7 +512,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing:
             let steps = (turned / TURN).trunc();
             if steps != 0.0 {
                 remote.roll = Some(from + steps * TURN);
-                remote.asked.push(Asked::Turn(steps * TURN));
+                app.asked.push(Asked::Turn(steps * TURN));
             }
         }
     } else {
@@ -525,7 +523,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing:
 /// Does what the buttons asked for. Call it after the canvas had this frame's events, which
 /// some of them are about.
 pub fn act(app: &mut App, ctx: &Context) {
-    for asked in std::mem::take(&mut app.remote.asked) {
+    for asked in std::mem::take(&mut app.asked) {
         let act = match asked {
             Asked::Act(act) => act,
             Asked::Turn(by) => {
@@ -564,7 +562,9 @@ pub fn act(app: &mut App, ctx: &Context) {
             Act::Play if app.playing.as_ref().is_some_and(Playing::has_figure) => continue,
             Act::Play => Command::Play,
         };
-        if !app.is_busy() {
+        // Behind the box of words nothing happens; the same button closes it.
+        let is_behind = app.words.is_some() && command != Command::Words;
+        if !app.is_busy() && !is_behind {
             app.run(ctx, command);
         }
     }
@@ -572,16 +572,15 @@ pub fn act(app: &mut App, ctx: &Context) {
 
 /// Its pointer, in place of the mouse's.
 pub fn pointer(app: &App, ctx: &Context) {
-    let remote = &app.remote;
-    let left = remote
-        .moved
-        .map(|t| SHOWS.saturating_sub(t.elapsed()))
-        .filter(|left| !left.is_zero());
-    let (Some(left), Some(at), false) = (left, remote.at, app.aiming.is_some()) else {
-        return;
-    };
-    // Unless the mouse was moved since.
-    if ctx.pointer_latest_pos() != Some(at) {
+    if let (Some(at), Some(moved), None) = (app.remote.at, app.remote.moved, &app.aiming) {
+        mark(ctx, at, moved);
+    }
+}
+
+/// Ophanim's own pointer, for a while after it moved and unless the mouse did since.
+pub fn mark(ctx: &Context, at: Pos2, moved: Instant) {
+    let left = SHOWS.saturating_sub(moved.elapsed());
+    if left.is_zero() || ctx.pointer_latest_pos() != Some(at) {
         return;
     }
     let painter = ctx.layer_painter(LayerId::new(egui::Order::Tooltip, Id::unique("remote")));

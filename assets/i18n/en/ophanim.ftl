@@ -1,10 +1,14 @@
 # Tools
 tool-select = Select
 tool-pen = Pen
-shapes = Shapes
+pen-mode = Pen draws
+mode-freehand = Freehand
+mode-shapes = Auto shapes
+mode-spray = Spray paint
 tool-line = Line
 tool-rect = Rectangle
 tool-person = Person
+tool-sitting = Sitting person
 tool-text = Text
 tool-measure = Measure
 tool-eraser = Eraser
@@ -77,11 +81,13 @@ motion-rope = In play: rope
 
 # Around the canvas
 not-calibrated = Not calibrated. Click to calibrate.
-scale-now = Scale { $scale }
+usage = CPU { $cpu } % · RAM { $ram } MB
 around = Around { $around }
 area-crossed = The line crosses itself
-grid-step = Grid { $step }
+grid-none = Off
+grid-auto = Automatic
 
+fire-nothing = There is nothing here that can burn.
 reading-pictures = Reading pictures…
 
 # The window
@@ -146,27 +152,18 @@ voice-no-english = Add English speech in Windows' language settings.
 voice-failed = Speech recognition failed.
 
 # Playing
-play-walk = Walk: A D. Jump: Space. Use, throw: Enter. Change: − +. Second player: 2.
-play-walk-remote = Jump: A. Use, throw: B. Change: − +. Second player: 2.
-play-walk-plan = Walk: W A S D. Run: Shift. Change: − +. Second player: 2.
-play-two = Who you are: 1 or 2. Change: − +. Leave: hold 1 or 2.
-play-watch = Add a person to walk, or press 2.
+player = Player { $n }
+player-start = START
 play-stop = Stop
 play-keep = Keep
 
 # Calibrating
 calibrate = Calibrate
-calibrate-corners = Drag the corners until the shape is a rectangle on the wall.
-calibrate-measure = Measure its sides and enter them.
-calibrate-width = Width
-calibrate-height = Height
-calibrate-falling = Diagonal \
-calibrate-rising = Diagonal /
-calibrate-optional = optional
-calibrate-units = 1 metre is { $metre }. Units also work: 1 m, 39.4".
-calibrate-pixel = 1 pixel is { $across } × { $down } mm.
-calibrate-skew = The diagonals differ by { $off }.
-calibrate-no-sense = These lengths do not form a rectangle.
+calibrate-corners = Drag the corners until the grid is square on the wall.
+calibrate-bar = Measure the bar. Press − or + until it is { $long } long.
+calibrate-upright = Click the end of the upright bar to correct it too.
+calibrate-pixel = 1 pixel is { $size } mm
+calibrate-all = The picture is { $width } × { $height }.
 calibrate-reset = Reset corners
 calibrate-remove = Remove calibration
 card = Measure these to check the calibration, or hold a sheet of paper against the A4. Click to close.
@@ -179,7 +176,6 @@ remote-connected = Connected
 remote-no-bluetooth = Bluetooth is off or missing.
 remote-none-found = No remote found. Press its red button and pair again.
 remote-refused = Pairing failed. Remove the remote in Windows' Bluetooth settings and pair again.
-leaving-later = Ophanim closes when the file is saved.
 remote-not-kept = Connected, but Windows did not save the pairing.
 remote-how = Pair the remote once. After that, any button connects it. Place the sensor bar above or below the projection.
 remote-pair = Pair
@@ -295,6 +291,8 @@ settings-connect = Connect
 settings-calibrated = Calibrated
 settings-not-calibrated = Not calibrated
 settings-no-remote = Not connected
+floor = Floor
+ceiling = Ceiling
 unit-mm = mm
 unit-cm = cm
 unit-m = m
@@ -303,18 +301,39 @@ sounds = Action sounds
 calm = Reduce motion
 
 # The keyboard shortcuts
-shortcuts = Keyboard shortcuts
+shortcuts = Controls
 keys-tools = Tools
 keys-edit = Edit
 keys-size = Real size
 keys-view = View
 keys-open = Open
 key-puck = Dial of tools
-key-laser = Laser pointer (hold)
 key-card = Check card
-key-scales = Scale 1:1 to 1:50
-key-scale = Type a scale
 key-hide = Hide the controls
+controls-draw = Draw
+controls-play = Play
+controls-gamepad = Gamepad
+controls-nunchuk = Nunchuk
+does-swap-width = Swap tools, line width
+does-draw = Draw
+does-erase = Erase
+does-drag = Drag, menu
+does-both = A and B together: drag, menu
+does-dial = Dial
+does-laser = Laser (hold)
+does-slow = Slower pointer
+does-pointer = Pointer
+does-turn = Turn
+does-walk = Walk
+does-walk-sideways = Walk, held sideways
+does-run = Run
+does-jump = Jump, honk
+does-crouch = Crouch
+does-use = Use
+does-who = Who they are
+does-first = First player
+does-second = Second player
+does-players = Players
 
 # Debug and updates
 debug = Debug
@@ -347,6 +366,7 @@ plan-kind = PDF plan
 unsaved-question = Save changes to “{ $name }”?
 save = Save
 dont-save = Don't save
+leaving-later = Ophanim closes when the file is saved.
 cancel = Cancel
 remove = Remove
 close = Close

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Context, CursorIcon, Event, FontId, Id, LayerId, Order, Painter};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
-use ophanim_core::board::Tool;
+use ophanim_core::board::{PenMode, Tool};
 use ophanim_core::dash::Dash;
 use ophanim_core::dial::{self, COLORS, COLORS_TO, EDGE, HUB, Page, SECTORS, Spot};
 use ophanim_core::drawing::Rgb;
@@ -270,8 +270,13 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
         return;
     };
     match spot {
-        Spot::Sector(i) => match &sectors(page, false)[i].does {
+        Spot::Sector(i) => match &sectors(page, false, app.board.mode)[i].does {
             Does::Turn(page) => app.puck.open = Some(*page),
+            // Taken in hand, it's to draw with; another mode is often not the last one.
+            Does::Run(Command::NextMode) if app.board.tool() != Tool::Pen => {
+                close(app);
+                app.run(ctx, Command::NextMode);
+            }
             Does::Run(command) => {
                 // These are often wanted several times over.
                 if !matches!(
@@ -280,7 +285,7 @@ fn take(app: &mut App, ctx: &Context, window: Rect, pointer: Pos2) {
                         | Command::Redo
                         | Command::Sizes
                         | Command::Squares
-                        | Command::Shapes
+                        | Command::NextMode
                         | Command::NextDash
                         | Command::NextHand
                         | Command::Units
@@ -357,7 +362,7 @@ struct Sector {
 
 /// What's around the dial, clockwise from the top. Undo and redo are straight left and
 /// right.
-fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
+fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
     let run = |icon, text, command| Sector {
         icon,
         text,
@@ -372,12 +377,12 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     let full_icon = if full { Icon::Minimize } else { Icon::Maximize };
     match page {
         Page::Tools | Page::Hues => [
-            tool(Icon::Draw, "tool-pen", Tool::Pen),
+            run(mode_icon(mode), "tool-pen", Command::NextMode),
             tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
-            run(Icon::Shapes, "shapes", Command::Shapes),
+            tool(Icon::TextCreation, "tool-text", Tool::Text),
             run(Icon::Redo, "redo", Command::Redo),
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
-            tool(Icon::TextCreation, "tool-text", Tool::Text),
+            tool(Icon::Sitting, "tool-sitting", Tool::Symbol(Symbol::Sitting)),
             turn(Icon::More, "more", Page::More),
             run(Icon::Layers, "add-version", Command::AddVersion),
             run(Icon::DiagonalLineDashed, "line-style", Command::NextDash),
@@ -393,7 +398,7 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             run(Icon::Catalog, "tray", Command::Panel(Panel::Tray)),
             tool(Icon::RulerAlt, "tool-measure", Tool::Measure),
             turn(Icon::ArrowLeft, "back", Page::Tools),
-            run(Icon::Play, "play", Command::Play),
+            run(Icon::Resourceful, "play", Command::Play),
             run(Icon::Export, "export", Command::Panel(Panel::Export)),
             turn(Icon::Settings, "show", Page::Show),
             run(Icon::Terminal, "words", Command::Words),
@@ -407,7 +412,7 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
             run(Icon::CenterCircle, "snap", Command::Snap),
             run(Icon::Target, "squares", Command::Squares),
             turn(Icon::ArrowLeft, "back", Page::More),
-            run(Icon::ZoomReset, "scale", Command::TypeScale),
+            run(Icon::Settings, "settings", Command::Panel(Panel::Settings)),
             run(Icon::Floorplan, "plan", Command::Plan),
             run(Icon::RotateClockwise, "turn-view", Command::TurnView),
             run(Icon::Activity, "hand-drawn", Command::NextHand),
@@ -416,18 +421,34 @@ fn sectors(page: Page, full: bool) -> [Sector; SECTORS] {
     }
 }
 
+fn mode_icon(mode: PenMode) -> Icon {
+    match mode {
+        PenMode::Freehand => Icon::Draw,
+        PenMode::Shapes => Icon::Shapes,
+        PenMode::Spray => Icon::SprayPaint,
+    }
+}
+
+fn mode_name(mode: PenMode) -> &'static str {
+    match mode {
+        PenMode::Freehand => "mode-freehand",
+        PenMode::Shapes => "mode-shapes",
+        PenMode::Spray => "mode-spray",
+    }
+}
+
 /// The icon of the tool in hand.
-fn tool_icon(tool: Tool) -> Option<Icon> {
-    // Only on a key: the pen draws lines too, with shapes on.
+fn tool_icon(tool: Tool, mode: PenMode) -> Option<Icon> {
+    // The line is only on a key: the pen draws them too, with shapes on.
     match tool {
+        Tool::Pen => return Some(mode_icon(mode)),
         Tool::Line => return Some(Icon::DiagonalLineSolid),
-        Tool::Symbol(Symbol::Sitting) => return Some(Icon::Sitting),
         Tool::Measure => return Some(Icon::RulerAlt),
         Tool::Known(_) => return Some(Icon::Target),
         Tool::Stamp => return Some(Icon::Catalog),
         _ => {}
     }
-    sectors(Page::Tools, false)
+    sectors(Page::Tools, false, mode)
         .into_iter()
         .find(|s| matches!(s.does, Does::Run(Command::Tool(t)) if t == tool))
         .map(|s| s.icon)
@@ -473,7 +494,7 @@ fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
     let line = Stroke::new(2.0 * on.scale, theme::color(app.board.style.color));
     on.painter
         .circle(on.center, PUCK * on.scale, theme::VEIL, line);
-    if let Some(icon) = tool_icon(app.board.tool()) {
+    if let Some(icon) = tool_icon(app.board.tool(), app.board.mode) {
         let at = Rect::from_center_size(on.center, Vec2::splat(ICON * on.scale));
         icon.paint(&on.painter, at, theme::DIAL);
     }
@@ -536,7 +557,10 @@ impl Drawn {
 }
 
 fn icons(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>) {
-    for (i, s) in sectors(page, is_full_screen(ui.ctx())).iter().enumerate() {
+    for (i, s) in sectors(page, is_full_screen(ui.ctx()), app.board.mode)
+        .iter()
+        .enumerate()
+    {
         let turn = |part: f64| (i as f64 - 0.5 + part) / SECTORS as f64;
         let is_hot = hot == Some(Spot::Sector(i));
         let (is_on, enabled) = match &s.does {
@@ -632,7 +656,7 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
     };
     match hot {
         Some(Spot::Sector(i)) => {
-            let sector = &sectors(page, is_full_screen(ui.ctx()))[i];
+            let sector = &sectors(page, is_full_screen(ui.ctx()), app.board.mode)[i];
             let text = sector.text;
             if matches!(sector.does, Does::Run(Command::NextDash)) {
                 write(
@@ -646,9 +670,9 @@ fn hub(app: &App, ui: &Ui, on: &Drawn, page: Page, hot: Option<Spot>, pointer: O
             }
             // What it is now, where that isn't on or off.
             let now = match sector.does {
+                Does::Run(Command::NextMode) => Some(app.i18n.t(mode_name(app.board.mode))),
                 Does::Run(Command::NextHand) => Some(app.i18n.t(hand_name(app.board.hand()))),
                 Does::Run(Command::Units) => Some(app.board.unit.text(1000.0)),
-                Does::Run(Command::TypeScale) => Some(app.view.scale_text()),
                 _ => None,
             };
             if let Some(now) = now {

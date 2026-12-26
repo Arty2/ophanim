@@ -20,6 +20,8 @@ pub const MEDIUM: f32 = 400.0;
 pub const LARGE: f32 = 480.0;
 /// For what goes from left to right: the objects.
 pub const WIDE: f32 = 640.0;
+/// For the controls: keys beside pictures.
+pub const WIDEST: f32 = 1212.0;
 
 const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
@@ -343,16 +345,19 @@ pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
 }
 
 /// One of several to pick from: the picked one is outlined, as keys on the keyboard are.
-pub fn pick<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, text: impl Into<String>) {
+/// Whether it was clicked, also if it's the picked one.
+pub fn pick<T: PartialEq>(ui: &mut Ui, value: &mut T, this: T, text: impl Into<String>) -> bool {
     let text = RichText::new(text);
     let button = if *value == this {
         egui::Button::new(text.color(theme::ACCENT)).stroke(Stroke::new(1.0, theme::ACCENT))
     } else {
         egui::Button::new(text)
     };
-    if ui.add(button).clicked() {
+    let is_clicked = ui.add(button).clicked();
+    if is_clicked {
         *value = this;
     }
+    is_clicked
 }
 
 /// On or off. Whether it was changed.

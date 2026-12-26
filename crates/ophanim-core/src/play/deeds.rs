@@ -411,7 +411,9 @@ impl Play {
             return;
         };
         // Not into something it reached through, but where they are themselves.
-        let is_met = |_: ColliderHandle, c: &Collider| c.user_data != BEHIND;
+        let ceiling = self.ceiling.map(|(ceiling, _)| ceiling);
+        let is_met =
+            |handle: ColliderHandle, c: &Collider| c.user_data != BEHIND && Some(handle) != ceiling;
         let filter = QueryFilter::only_fixed().predicate(&is_met);
         let shape = SharedShape::cuboid(carried.half.x * 0.8, carried.half.y * 0.8);
         let x = self.x_of(figure).unwrap_or(f64::from(at.x));

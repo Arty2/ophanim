@@ -1,6 +1,7 @@
 //! The sounds of what happens over the drawing, made here rather than played from files: noise
 //! and tones, as a WAV for Windows to play.
 
+use crate::body::Horn;
 use crate::events::{Event, Kind, LASTS};
 use crate::hand::hash;
 
@@ -31,6 +32,39 @@ pub fn wav(events: &[Event]) -> Option<Vec<u8>> {
         }
     }
     Some(file(&sum))
+}
+
+/// A car's horn, or a bicycle's bell: once.
+pub fn horn(horn: Horn) -> Vec<u8> {
+    let long = match horn {
+        Horn::Car => 0.65,
+        Horn::Bicycle => 1.0,
+    };
+    let sample = |i: usize| {
+        let t = i as f64 / f64::from(RATE);
+        let tone = |pitch: f64| (t * pitch * TURN).sin();
+        match horn {
+            Horn::Car => {
+                // Two reeds a third apart, twice.
+                let is_on = |from: f64, to: f64| {
+                    ((t - from) * 90.0).clamp(0.0, 1.0) * ((to - t) * 60.0).clamp(0.0, 1.0)
+                };
+                let reed = |pitch: f64| {
+                    let tones = (1..=6).map(|k| tone(pitch * f64::from(k)) / f64::from(k).sqrt());
+                    tones.sum::<f64>()
+                };
+                0.16 * (reed(415.0) + reed(523.0)) * (is_on(0.0, 0.2) + is_on(0.28, 0.62))
+            }
+            Horn::Bicycle => {
+                // The hammer hits a few times, and it rings on.
+                let hits = (0..8).map(|k| fading(t - 0.045 * f64::from(k), 6.0));
+                let ring = tone(2240.0) + 0.6 * tone(2275.0) + 0.35 * tone(4630.0);
+                0.13 * hits.sum::<f64>() * ring * ((long - t) * 8.0).min(1.0)
+            }
+        }
+    };
+    let many = (long * f64::from(RATE)) as usize;
+    file(&(0..many).map(sample).collect::<Vec<_>>())
 }
 
 fn is_heard(kind: Kind) -> bool {
@@ -176,6 +210,26 @@ fn voice(e: &Event, long: usize) -> Vec<f64> {
                         * (tone(pitch, since) + 0.4 * tone(2.0 * pitch, since))
                 })
                 .sum(),
+            Kind::Fire => {
+                let roars = 2.6 * deep.below(170.0 + 120.0 * slow(3.1)) * (0.6 + 0.4 * slow(5.3));
+                let hiss = 0.12 * noise.below(3800.0);
+                let crackles: f64 = again(t, 0.11, e.seed)
+                    .filter(|(k, _)| hash(k ^ 9) < 0.45)
+                    .map(|(k, since)| 5.0 * hash(k ^ 5) * fading(since, 160.0) * hiss)
+                    .sum();
+                roars + 0.5 * hiss + 2.0 * crackles
+            }
+            Kind::Tsunami => {
+                // It's heard before it's there.
+                let near = (t / 2.5).min(1.0) * (1.0 - ((t - 5.0) / 6.0).clamp(0.0, 0.75));
+                let rumbles = 9.0 * deep.below(80.0) * (0.7 + 0.3 * slow(3.0));
+                near * (rumbles + 2.6 * noise.below(900.0 + 900.0 * slow(1.7)))
+            }
+            Kind::Tornado => {
+                let turns = 0.5 + 0.5 * (t * 5.5).sin();
+                let howls = 3.4 * noise.below(230.0 + 330.0 * slow(0.8) + 90.0 * turns);
+                (t / 2.0).min(1.0) * (0.75 + 0.25 * turns) * (howls + 6.0 * deep.below(70.0))
+            }
             Kind::Snow | Kind::Fog => 0.0,
         }
     };
@@ -186,7 +240,7 @@ fn voice(e: &Event, long: usize) -> Vec<f64> {
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 13] = [
+    const ALL: [Kind; 16] = [
         Kind::Earthquake,
         Kind::Rain,
         Kind::Thunderstorm,
@@ -200,6 +254,9 @@ mod tests {
         Kind::Confetti,
         Kind::Bubbles,
         Kind::Stars,
+        Kind::Fire,
+        Kind::Tsunami,
+        Kind::Tornado,
     ];
 
     fn samples(wav: &[u8]) -> Vec<f64> {
@@ -223,6 +280,16 @@ mod tests {
             assert!((0.004..0.35).contains(&loud), "{kind:?}: {loud}");
             let most = heard.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             assert!((0.02..0.98).contains(&most), "{kind:?}: {most}");
+        }
+    }
+
+    #[test]
+    fn a_horn_and_a_bell_are_heard_and_end() {
+        for kind in [Horn::Car, Horn::Bicycle] {
+            let heard = samples(&horn(kind));
+            let most = heard.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            assert!((0.1..0.98).contains(&most), "{kind:?}: {most}");
+            assert!(heard[heard.len() - 20..].iter().all(|v| v.abs() < 0.03));
         }
     }
 

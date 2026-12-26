@@ -12,7 +12,7 @@ Ophanim runs on your own computer with your own rights. A security problem is an
 breaks one of these:
 
 - **Network.** Ophanim asks GitHub for the list of releases once at each start (this can be turned
-  off under Debug), and downloads one when you ask for it. Screens that you connect to Seraphim talk to the
+  off in Settings), and downloads one when you ask for it. Screens that you connect to Seraphim talk to the
   address you typed, which has to be this PC or in a private network. Ophanim makes no other request, sends
   nothing about you, and listens for nothing.
 - **Seraphim.** Windows encrypts the connection (TLS 1.2). Seraphim makes its own certificate, so Ophanim shows its
@@ -27,7 +27,7 @@ breaks one of these:
   reports, which stay on your computer. Objects of your own are read from `objects` there, and from `assets\objects`
   beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures and videos are read by a separate process with limited memory, pictures also with limited time. A drawing names the files of its videos, and Ophanim opens them if they are videos on this computer (`.mp4`, `.m4v`, `.mov`), never on another one. Apart from that, a drawing or picture that runs code, reads another file, reaches the
   network, or makes Ophanim write anywhere else is a security problem.
-- **Microphone.** Ophanim listens only after you click the microphone in the box of words, until a phrase is heard or
+- **Microphone.** Ophanim listens only after you click the microphone in the Command Palette, until a phrase is heard or
   8 seconds have passed. The sound goes to Windows' own recognizer on your computer, and Ophanim neither keeps nor
   sends it.
 - **Wii Remote.** Ophanim talks to a remote that Windows lists by its maker's numbers, and pairs one only

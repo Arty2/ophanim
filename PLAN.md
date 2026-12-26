@@ -76,17 +76,17 @@ They answer different questions and are stored separately, per display and resol
 corners; aim (or touch) and press at each. Samples are averaged and give a homography. A fifth target in the middle shows
 the error in mm. Redone when the remote, projector or standing place changes.
 
-**Size: how big is a pixel?** Ophanim projects a large rectangle. You measure its width, height and
-both diagonals, and type them in.
+**Size: how big is a pixel?** Ophanim projects a grid with two bars, one level and one upright.
+Each is made longer or shorter until a tape says it is 1 m.
 
-- Width and height give pixels per mm across and down.
-- The corners can be dragged until the rectangle is square on the wall. Everything is then shown
-  through that same correction. Unequal diagonals show how far off it still is.
+- The bars give pixels per mm across and down.
+- The grid's corners can be dragged until it is square on the wall. Everything is then shown
+  through that same correction.
 - A check step projects a 1 m line to hold a tape against.
 
 **Scale is a multiplier on top.** Objects are always stored in real mm; the view uses
 `pixels per mm × scale`. At 1:1 a 900 mm door is 900 mm on the wall; at 1:10 it's 90 mm. Measurements
-always read 900 mm. The current scale stays visible, with a clear "Not calibrated" until it is.
+always read 900 mm. The scale is chosen in Settings. "Not calibrated" shows until it is.
 
 One pixel is about 3 mm on the largest projection, which limits how exact anything can look.
 
@@ -170,9 +170,12 @@ mouse ────────────────────────�
 | Laser pointer, while it's held | 2, or the Nunchuk's stick when the bar isn't seen | Z |
 | Play, or stop | 1; while playing, 1 and 2 are the players', − and + change them | F5 |
 | The Command Palette | Home twice | Ctrl with Shift and P |
-| Walk, run, jump, crouch while playing | The Nunchuk's stick, Z and C; or the remote held sideways: arrows, B, 2 | A and D, Shift, Space, Ctrl |
+| Walk, run, jump, crouch while playing | The Nunchuk's stick, Z, A and C; or the remote held sideways: arrows, A and down | A and D, Shift, Space, Ctrl |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
+
+An Xbox gamepad has the same (the owner's choice, 2026-12-26): its left stick points, slower with LT; A and B as on the remote; X
+drags and the right stick turns; Y is Home; LB and RB undo and redo; the cross is the arrows; RT is the laser; Menu plays.
 
 B held with an arrow doesn't erase. The hand's roll comes from the
 remote's accelerometer.

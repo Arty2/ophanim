@@ -11,7 +11,7 @@ use crate::dial::Palette;
 use crate::drawing::Style;
 use crate::file::write_atomic;
 use crate::play::PLAYERS;
-use crate::units::Unit;
+use crate::units::{LONGEST, Unit};
 
 /// The settings file's name.
 pub const FILE: &str = "settings.json";
@@ -37,6 +37,12 @@ pub struct Settings {
     /// The settings were shown once, at the first start.
     pub guide_seen: bool,
     pub unit: Unit,
+    /// How far the floor is above the window's bottom edge, and the ceiling below its top
+    /// edge, millimetres on the wall.
+    pub floor: f64,
+    pub ceiling: f64,
+    /// How far apart the grid's dots are, millimetres; 0 has it follow the view.
+    pub grid: f64,
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
@@ -60,6 +66,9 @@ impl Default for Settings {
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
+            floor: 0.0,
+            ceiling: 0.0,
+            grid: 0.0,
             style: None,
             palette: Palette::default(),
             // Two who are easily told apart.
@@ -90,6 +99,15 @@ impl Settings {
         settings.schema_version = SCHEMA_VERSION;
         // Whatever makes no sense is as if it was never set.
         settings.style = settings.style.filter(Style::is_valid);
+        for edge in [
+            &mut settings.floor,
+            &mut settings.ceiling,
+            &mut settings.grid,
+        ] {
+            if !(0.0..=LONGEST).contains(edge) {
+                *edge = 0.0;
+            }
+        }
         let is_part = |v: &f32| (0.0..=1.0).contains(v);
         settings.puck = settings.puck.filter(|p| p.iter().all(is_part));
         settings.calibrations.retain(Calibration::is_valid);
@@ -158,7 +176,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds greek_keys guide_seen unit style palette players puck);
+        take!(check_updates calm sounds greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -232,7 +250,6 @@ mod tests {
             measured: crate::calibrate::Measured {
                 width,
                 height: width * 9.0 / 16.0,
-                diagonals: None,
             },
         };
         calibrated.set_calibration(calibration(4000.0));

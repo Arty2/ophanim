@@ -1,15 +1,18 @@
 //! The panels, one at a time: the tray, the remote, exporting, the background, the settings and
-//! the keyboard shortcuts.
+//! the controls.
 
-use egui::{Context, Frame, RichText, Slider, Stroke, Ui, vec2};
+use egui::{Context, Slider, Ui, vec2};
+use ophanim_core::board::Board;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::units::Unit;
+use ophanim_core::view::SCALES;
 use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
+use crate::i18n::I18n;
 use crate::remote::{self, State};
-use crate::{aiming, exporting, theme, tray};
+use crate::{aiming, controls, exporting, theme, tray};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -18,7 +21,7 @@ pub enum Panel {
     Export,
     Background,
     Settings,
-    /// The keyboard shortcuts.
+    /// The controls.
     Keys,
 }
 
@@ -62,7 +65,8 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Keys => "shortcuts",
     };
     let width = match panel {
-        Panel::Tray | Panel::Keys => dialog::WIDE,
+        Panel::Tray => dialog::WIDE,
+        Panel::Keys => dialog::WIDEST,
         _ => dialog::MEDIUM,
     };
     let title = app.i18n.t(title);
@@ -72,7 +76,10 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Export => exporting::panel(app, ui),
         Panel::Background => background(app, ui),
         Panel::Settings => settings(app, ui),
-        Panel::Keys => keys(app, ui),
+        Panel::Keys => {
+            controls::panel(&app.i18n, ui);
+            Buttons::new(app.i18n.t("close"), Press::Close)
+        }
     });
     match answer {
         None => {}
@@ -217,6 +224,11 @@ pub struct Changes {
     sounds: Option<bool>,
     calm: Option<bool>,
     check_updates: Option<bool>,
+    scale: Option<f64>,
+    /// The floor's and the ceiling's heights.
+    edges: Option<[f64; 2]>,
+    /// Whether the grid shows, and how far apart its dots are.
+    grid: Option<(bool, f64)>,
 }
 
 fn save(app: &mut App, ctx: &Context) {
@@ -226,6 +238,17 @@ fn save(app: &mut App, ctx: &Context) {
     app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
     if let Some(on) = changes.check_updates {
         app.run(ctx, Command::CheckAtStart(on));
+    }
+    if let Some(scale) = changes.scale {
+        app.set_scale(ctx, scale);
+    }
+    if let Some(edges) = changes.edges {
+        [app.settings.floor, app.settings.ceiling] = edges;
+    }
+    if let Some((is_shown, step)) = changes.grid {
+        app.board.grid = is_shown;
+        app.settings.grid = step;
+        app.board.grid_mm = step;
     }
     app.save_settings();
 }
@@ -295,6 +318,22 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     if unit != app.changes.unit.unwrap_or(app.board.unit) {
         app.changes.unit = Some(unit);
     }
+    scale_row(app, ui);
+    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
+    let was = [app.settings.floor, app.settings.ceiling];
+    let was = app.changes.edges.unwrap_or(was);
+    let mut edges = was;
+    for (i, id) in ["floor", "ceiling"].into_iter().enumerate() {
+        // The two never pass each other.
+        let most = (high - edges[1 - i]).max(0.0);
+        dialog::choice(ui, app.i18n.t(id), |ui| {
+            length(ui, &mut edges[i], unit, most, &app.i18n);
+        });
+    }
+    if edges != was {
+        app.changes.edges = Some(edges);
+    }
+    grid_row(app, ui, unit);
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
@@ -325,121 +364,91 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         .then(i18n.t("cancel"), Press::Close)
 }
 
-/// The width of the buttons beside each other's rows, points.
-const SET_UP: f32 = 96.0;
-/// Room for the keys, before what they do.
-const KEYS_WIDE: f32 = 116.0;
-/// The most of the window's height that the shortcuts take.
-const KEYS_PART: f32 = 0.7;
-
-/// The keyboard shortcuts, in two columns of groups.
-fn keys(app: &App, ui: &mut Ui) -> Buttons<Press> {
-    let high = ui.ctx().content_rect().height() * KEYS_PART;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .max_height(high)
-        .show(ui, |ui| {
-            dialog::halves(ui, |left, right| {
-                for (ui, groups) in [(left, LEFT), (right, RIGHT)] {
-                    for (title, rows) in groups {
-                        let title = RichText::new(app.i18n.t(title)).color(theme::ACCENT);
-                        ui.label(title);
-                        for (keys, id) in *rows {
-                            shortcut(ui, keys, app.i18n.t(id));
-                        }
-                        ui.add_space(8.0);
-                    }
-                }
-            });
-        });
-    Buttons::new(app.i18n.t("close"), Press::Close)
-}
-
-/// A row: each key in an outline of its own, then what they do.
-fn shortcut(ui: &mut Ui, keys: &str, does: String) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let start = ui.cursor().min.x;
-        for key in keys.split(' ') {
-            if key == "–" {
-                ui.colored_label(theme::TEXT2, key);
-                continue;
+fn scale_row(app: &mut App, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let picked = app.changes.scale.map(|s| format!("1:{s}"));
+    let scale_now = picked.unwrap_or_else(|| app.view.scale_text());
+    let scales = SCALES.map(|s| (s, format!("1:{s}")));
+    dialog::choice(ui, app.i18n.t("scale"), |ui| {
+        // All of them beside each other.
+        ui.spacing_mut().button_padding.x = 5.0;
+        ui.spacing_mut().item_spacing.x = 5.0;
+        for (scale, text) in &scales {
+            let mut picked = scale_now.clone();
+            if dialog::pick(ui, &mut picked, text.clone(), text.clone()) {
+                app.changes.scale = Some(*scale);
             }
-            Frame::new()
-                .stroke(Stroke::new(1.0, theme::LINE))
-                .corner_radius(3)
-                .inner_margin(egui::Margin::symmetric(5, 0))
-                .show(ui, |ui| ui.label(RichText::new(key).size(12.0)));
         }
-        ui.add_space((start + KEYS_WIDE - ui.cursor().min.x).max(0.0));
-        ui.colored_label(theme::TEXT2, does);
+        // Another one, typed or zoomed to.
+        let is_other = !scales.iter().any(|(_, text)| *text == scale_now);
+        let other = if is_other { &*scale_now } else { "…" };
+        let mut shown = is_other;
+        if dialog::pick(ui, &mut shown, true, other) {
+            // It's on to the box where it's typed.
+            save(app, &ctx);
+            close(app);
+            app.run(&ctx, Command::TypeScale);
+        }
     });
 }
 
-/// Groups of shortcuts: the keys of each, and what they do.
-type Groups = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+/// How far apart the grid's dots are, or that there are none.
+fn grid_row(app: &mut App, ui: &mut Ui, unit: Unit) {
+    let was = app.changes.grid;
+    let was = was.unwrap_or((app.board.grid, app.settings.grid));
+    let (is_shown, mm) = was;
+    dialog::choice(ui, app.i18n.t("grid"), |ui| {
+        let mut now = is_shown.then_some(mm > 0.0);
+        dialog::pick(ui, &mut now, None, app.i18n.t("grid-none"));
+        dialog::pick(ui, &mut now, Some(false), app.i18n.t("grid-auto"));
+        let own = if now == Some(false) { 0.0 } else { mm };
+        let shown = if own > 0.0 {
+            own
+        } else {
+            Board::automatic_step(app.view.px_per_mm())
+        };
+        let mut step = shown;
+        length(ui, &mut step, unit, GRID_MOST, &app.i18n);
+        let now = if step == shown {
+            (now.is_some(), own)
+        } else {
+            (true, step.max(GRID_LEAST))
+        };
+        if now != was {
+            app.changes.grid = Some(now);
+        }
+    });
+}
 
-const LEFT: Groups = &[
-    (
-        "keys-tools",
-        &[
-            ("V", "tool-select"),
-            ("P", "tool-pen"),
-            ("L", "tool-line"),
-            ("R", "tool-rect"),
-            ("I", "tool-text"),
-            ("Y", "tool-measure"),
-            ("E", "tool-eraser"),
-            ("F", "tool-person"),
-            ("Z", "key-laser"),
-            ("Home", "key-puck"),
-        ],
-    ),
-    (
-        "keys-edit",
-        &[
-            ("Ctrl Z", "undo"),
-            ("Ctrl Y", "redo"),
-            ("Ctrl D", "duplicate"),
-            ("Del", "delete"),
-            ("Shift L", "lock"),
-            ("Shift F", "fade"),
-            ("C", "add-version"),
-        ],
-    ),
-];
+/// What goes after a length: feet are written with their marks.
+pub fn unit_name(unit: Unit, i18n: &I18n) -> String {
+    let name = match unit {
+        Unit::Mm => Some("unit-mm"),
+        Unit::Cm => Some("unit-cm"),
+        Unit::M => Some("unit-m"),
+        Unit::Feet => None,
+    };
+    name.map_or(String::new(), |id| format!(" {}", i18n.t(id)))
+}
 
-const RIGHT: Groups = &[
-    (
-        "keys-size",
-        &[
-            ("Ctrl K", "calibrate"),
-            ("K", "key-card"),
-            ("1 – 6", "key-scales"),
-            ("0", "key-scale"),
-            ("U", "units"),
-        ],
-    ),
-    (
-        "keys-view",
-        &[
-            ("G", "grid"),
-            ("N", "snap"),
-            ("M", "sizes"),
-            ("Shift G", "plan"),
-            ("Shift T", "turn-view"),
-            ("F11", "full-screen"),
-            ("H", "key-hide"),
-        ],
-    ),
-    (
-        "keys-open",
-        &[
-            ("Ctrl Shift P", "words"),
-            ("O", "tray"),
-            ("F5", "play"),
-            ("Ctrl E", "export"),
-            ("Ctrl ,", "settings"),
-        ],
-    ),
-];
+/// A length to drag, or to click and type.
+fn length(ui: &mut Ui, mm: &mut f64, unit: Unit, most: f64, i18n: &I18n) {
+    let name = unit_name(unit, i18n);
+    let field = egui::DragValue::new(mm)
+        .range(0.0..=most)
+        // One set on a larger wall is kept.
+        .clamp_existing_to_range(false)
+        .speed(DRAGGED)
+        .update_while_editing(false)
+        .custom_formatter(|mm, _| unit.text(mm) + &name)
+        .custom_parser(|text| unit.parse_from_none(text));
+    ui.add_sized(vec2(SET_UP, ui.spacing().interact_size.y), field);
+}
+
+/// The finest and widest grid, millimetres.
+const GRID_LEAST: f64 = 10.0;
+const GRID_MOST: f64 = 10_000.0;
+/// How much a length changes with each point it's dragged, millimetres.
+const DRAGGED: f64 = 5.0;
+/// The width of the buttons beside each other's rows, points.
+const SET_UP: f32 = 96.0;

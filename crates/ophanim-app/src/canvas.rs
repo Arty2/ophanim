@@ -2,15 +2,19 @@
 //!
 //! The view works in display pixels, egui in points; [`Map`] goes between them.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
+use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
 use ophanim_core::calibrate::Warp;
-use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Style, Use};
+use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style, Use};
 use ophanim_core::export;
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::swaying;
 use ophanim_core::hand;
+use ophanim_core::paint::Dot;
 use ophanim_core::part;
 use ophanim_core::pen;
 use ophanim_core::show::{self, Set};
@@ -21,12 +25,12 @@ use ophanim_core::view::{View, grid_step};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
-use crate::{happening, link, sizes, theme};
+use crate::{burning, happening, link, sizes, sweeping, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
 /// Lines thinner than this look broken on a projector, points.
-const THINNEST: f32 = 1.0;
+pub const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
 /// How far a notch of the wheel turns what's held, degrees.
 const TURN: f64 = 15.0;
@@ -93,7 +97,7 @@ impl Map {
         self.warp.map_or(at, |w| w.undo(at))
     }
 
-    fn world(&self, p: Pos2) -> Pt {
+    pub fn world(&self, p: Pos2) -> Pt {
         self.view.to_world(self.screen(p))
     }
 
@@ -139,12 +143,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map::new(app, rect, ui.pixels_per_point());
+    let is_covered = taken;
+    let is_aiming = burning::is_on(app);
     let taken = taken || app.playing.is_some() || sizes::input(app, ui, &map);
     let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
         navigate(app, ui, &resp, &mut map);
     }
-    draw(app, ui, &resp, &mut map, taken || pan_key);
+    draw(app, ui, &resp, &mut map, taken || pan_key || is_aiming);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -152,13 +158,17 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let map = map.shaken(happening::shake(app, rect));
     background(app, &painter, still.view_of(rect), &map);
     if app.board.grid {
-        grid(&painter, rect, &map);
+        let step = app.board.grid_step(map.view.px_per_mm());
+        grid(&painter, rect, &map, step);
     }
     if app.board.squares {
         squares(&painter, rect, &map);
     }
     if !app.board.plan {
         floor(&painter, rect, &map);
+        if app.settings.ceiling > 0.0 {
+            ceiling(app, &painter, rect, &map);
+        }
     }
     let playing = app.playing.as_ref().map(|p| p.drawing().clone());
     let frame = if playing.is_some() && !app.settings.calm {
@@ -179,16 +189,43 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if !sleepy.is_empty() || returns.is_some() {
         ui.ctx().request_repaint();
     }
+    let sprayed = resp
+        .hover_pos()
+        .filter(|_| is_aiming && !is_covered && resp.is_pointer_button_down_on());
+    let around = happening::around_fire(app, rect, &map, sprayed);
+    let now = burning::Now {
+        drawing,
+        before: app.board.drawing(),
+        is_plan: app.board.plan,
+        canvas: rect,
+        map: &map,
+        around,
+        dt: ui.input(|i| i.stable_dt).into(),
+    };
+    burning::advance(&mut app.burning, &mut app.events, &now);
+    let dt = ui.input(|i| i.stable_dt).into();
+    let place = (&map, rect);
+    sweeping::advance(&mut app.sweeping, &mut app.events, drawing, place, dt);
+    if app.burning.is_some() || app.sweeping.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let swept = app.sweeping.as_ref();
+    let swept = swept.map(|s| sweeping::moved(s, drawing, place));
+    let drawing = swept.as_ref().unwrap_or(drawing);
     let (wind, quake) = happening::sways(app);
     for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
-            picture(&mut app.pictures, &app.board, &painter, &map, o);
+            let swept = sweeping::seen(app.sweeping.as_ref(), o.id) as f32;
+            let seen = burning::seen(app.burning.as_ref(), o.id) * swept;
+            picture(&mut app.pictures, &app.board, &painter, &map, o, seen);
+            app.sprays.show(&painter, &map, o, seen);
         } else {
             let mut color = shade(o);
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
             if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
                 seen = (time - since) / RETURNS;
             }
+            seen *= sweeping::seen(app.sweeping.as_ref(), o.id);
             if seen <= 0.0 {
                 continue;
             }
@@ -211,16 +248,32 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             } else {
                 None
             };
-            object(
-                &painter,
-                &map,
-                moved.as_ref().unwrap_or(&o.shape),
-                o.style,
-                color,
-                pen::seed(o, frame),
-            );
+            let shape = moved.as_ref().unwrap_or(&o.shape);
+            let seed = pen::seed(o, frame);
+            let burned = app.burning.as_ref().and_then(|b| b.burned(o.id));
+            if let Some(burned) = burned {
+                let part = burned.whole().part as f32;
+                if let drawing::Shape::Text { .. } = shape {
+                    color = color.gamma_multiply(part);
+                    object(&painter, &map, shape, o.style, color, seed);
+                } else {
+                    let place = (&map, rect);
+                    burning::object(&painter, place, (shape, o.style), color, seed, burned);
+                }
+                app.sprays.show(&painter, &map, o, seen as f32 * part);
+                continue;
+            }
+            object(&painter, &map, shape, o.style, color, seed);
+            app.sprays.show(&painter, &map, o, seen as f32);
         }
     }
+    if let Some(burning) = &mut app.burning {
+        burning.show(&painter, rect);
+    }
+    if let Some(sweeping) = &mut app.sweeping {
+        sweeping.show(&painter, rect);
+    }
+    app.sprays.tidy();
     app.pictures.tidy();
     app.links.tidy();
     let color = theme::color(app.board.style.color);
@@ -230,7 +283,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for (shape, style) in app.board.stamped() {
         object(&painter, &map, &shape, style, theme::color(style.color), 0);
     }
-    if playing.is_none() {
+    if playing.is_none() && app.sweeping.is_none() {
         selection(app, &painter, &map);
     }
     let thin = Stroke::new(1.0, theme::ACCENT);
@@ -239,8 +292,15 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     let map = still;
     let free = resp.hover_pos().filter(|_| !taken);
-    if app.playing.is_none() {
+    if app.playing.is_none() && app.sweeping.is_none() {
         sizes::show(app, &painter, &map, free);
+    }
+    if is_aiming && !is_covered {
+        if let Some(at) = resp.hover_pos() {
+            let wide = map.length(app.board.style.width).max(THINNEST);
+            burning::extinguisher(&painter, at, rect, wide);
+        }
+        return map;
     }
     if taken {
         return map;
@@ -260,6 +320,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         tool if tool == Tool::Eraser || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
+            CursorIcon::None
+        }
+        _ if app.board.is_spraying() => {
+            let around = map.length(app.board.spread(map.view.px_per_mm()));
+            let color = theme::color(app.board.style.color);
+            painter.circle_stroke(pointer, around, Stroke::new(1.0, color));
             CursorIcon::None
         }
         // Over a size it was set already.
@@ -425,7 +491,11 @@ pub fn is_tree(o: &Object) -> bool {
 /// An object's color, dimmed if it's faded: on black that looks the same as seeing through
 /// it, and lines that cross themselves stay even.
 fn shade(o: &Object) -> egui::Color32 {
-    let color = theme::color(o.style.color);
+    dimmed(o, o.style.color)
+}
+
+fn dimmed(o: &Object, color: Rgb) -> egui::Color32 {
+    let color = theme::color(color);
     if o.traits.faded {
         egui::Color32::BLACK.lerp_to_gamma(color, FADED as f32)
     } else {
@@ -433,8 +503,96 @@ fn shade(o: &Object) -> egui::Color32 {
     }
 }
 
+/// The dots of the paint on objects, kept while those stay as they are.
+#[derive(Debug, Default)]
+pub struct Sprays {
+    made: HashMap<ObjectId, Sprayed>,
+}
+
+#[derive(Debug)]
+struct Sprayed {
+    /// Holding on to it, no other can be in its place in memory.
+    of: Arc<Object>,
+    dots: Vec<Dot>,
+    is_shown: bool,
+}
+
+impl Sprays {
+    /// Paints what was sprayed on an object, which is there by the part `seen`.
+    fn show(&mut self, painter: &egui::Painter, map: &Map, o: &Arc<Object>, seen: f32) {
+        let Some(paint) = &o.paint else {
+            return;
+        };
+        let clip = painter.clip_rect();
+        if !clip.intersects(map.rect(o.shape.bounds())) {
+            return;
+        }
+        let make = || Sprayed {
+            of: Arc::clone(o),
+            dots: paint.dots(&o.shape),
+            is_shown: true,
+        };
+        let sprayed = self.made.entry(o.id).or_insert_with(make);
+        if !Arc::ptr_eq(&sprayed.of, o) {
+            *sprayed = make();
+        }
+        sprayed.is_shown = true;
+        // One mesh: there are thousands.
+        let mut mesh = egui::Mesh::default();
+        let mut last = None;
+        for dot in &sprayed.dots {
+            let at = map.pos(dot.at);
+            if !clip.contains(at) {
+                continue;
+            }
+            let color = match last {
+                Some((of, color)) if of == dot.color => color,
+                _ => dimmed(o, dot.color).gamma_multiply(seen),
+            };
+            last = Some((dot.color, color));
+            add_dot(&mut mesh, at, map.length(dot.radius).max(FINEST), color);
+        }
+        painter.add(mesh);
+    }
+
+    /// Forgets those that weren't shown since the last time.
+    fn tidy(&mut self) {
+        self.made
+            .retain(|_, s| std::mem::replace(&mut s.is_shown, false));
+    }
+}
+
+/// A round dot, or a square where nobody can tell.
+fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
+    if radius < ROUND {
+        let square = Rect::from_center_size(at, egui::Vec2::splat(radius * 2.0));
+        mesh.add_colored_rect(square, color);
+        return;
+    }
+    let sides = if radius < ROUND * 4.0 { 8 } else { 20 };
+    let first = mesh.vertices.len() as u32;
+    for i in 0..sides {
+        let turn = i as f32 / sides as f32 * std::f32::consts::TAU;
+        mesh.colored_vertex(at + egui::Vec2::angled(turn) * radius, color);
+    }
+    for i in 2..sides {
+        mesh.add_triangle(first, first + i - 1, first + i);
+    }
+}
+
+/// The smallest dot of paint, and the smallest that's round, points.
+const FINEST: f32 = 0.5;
+const ROUND: f32 = 1.5;
+
 /// A picture, or its outline until it can be shown.
-fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map: &Map, o: &Object) {
+fn picture(
+    pictures: &mut Pictures,
+    board: &Board,
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    seen: f32,
+) {
     let drawing::Shape::Picture {
         picture,
         mirrored,
@@ -469,7 +627,7 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
         return;
     };
     let light = if o.traits.faded { FADED as f32 } else { 1.0 };
-    let tint = egui::Color32::WHITE.gamma_multiply(light);
+    let tint = egui::Color32::WHITE.gamma_multiply(light * seen);
     let uv = |u: f64, v: f64| (if mirrored { 1.0 - u } else { u }, v);
     let px = pt(frame.width(), frame.height()) * map.view.px_per_mm();
     let window = map.sight(painter.clip_rect());
@@ -852,7 +1010,30 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
     app.pointer = last;
 }
 
-/// The floor's line, where the view was moved so that it isn't the bottom edge.
+/// Where the ceiling is, in the view's pixels. It stays there however the view is moved.
+fn ceiling_px(app: &App, rect: Rect, map: &Map) -> f64 {
+    let [_, lowered] = app.edges();
+    map.screen(rect.center_top()).y + lowered / app.screen.mm_per_px()
+}
+
+/// The ceiling's height in the drawing, if it's lowered.
+pub fn ceiling_at(app: &App, ctx: &egui::Context) -> Option<f64> {
+    let is_low = app.settings.ceiling > 0.0 && !app.board.plan;
+    is_low.then(|| {
+        let map = Map::new(app, app.window, ctx.pixels_per_point());
+        let y = ceiling_px(app, app.window, &map);
+        map.view.to_world(pt(0.0, y)).y
+    })
+}
+
+fn ceiling(app: &App, painter: &egui::Painter, rect: Rect, map: &Map) {
+    let y = ceiling_px(app, rect, map);
+    let sight = map.view_of(rect);
+    let ends = [sight.min.x, sight.max.x].map(|x| map.bend(pt(x, y)));
+    painter.line_segment(ends, Stroke::new(1.0, theme::LINE));
+}
+
+/// The floor's line, where it isn't the bottom edge.
 fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
     let sight = map.sight(rect);
     let ends = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)));
@@ -861,8 +1042,7 @@ fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
     }
 }
 
-fn grid(painter: &egui::Painter, rect: Rect, map: &Map) {
-    let step = grid_step(map.view.px_per_mm(), GRID_MIN_PX);
+fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
     let Bounds { min, max } = map.sight(rect);
     let along = |a: f64, b: f64| (a / step).ceil() as i64..=(b / step).floor() as i64;
     let side = (1.0 / map.ppp) as f32;

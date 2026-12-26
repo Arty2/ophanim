@@ -38,6 +38,11 @@ pub enum Kind {
     Confetti,
     Bubbles,
     Stars,
+    /// Worked out in [`crate::fire`], as it depends on what's there.
+    Fire,
+    /// Worked out in [`crate::sweep`], as they take things along.
+    Tsunami,
+    Tornado,
 }
 
 /// Something that's happening.
@@ -120,9 +125,14 @@ impl Event {
         self.age >= self.ends
     }
 
-    /// Whether it ends by itself, or fades now.
-    pub fn is_ending(&self) -> bool {
-        self.ends.is_finite()
+    /// The age at which it's gone: endless until it's stopped, for one that stays.
+    pub fn ends(&self) -> f64 {
+        self.ends
+    }
+
+    /// Whether it's on its way out: asked for again, it comes anew.
+    pub fn is_fading(&self) -> bool {
+        self.ends - self.age <= FADES
     }
 
     /// Lets it fade from now.
@@ -167,7 +177,7 @@ impl Event {
         let wide = scene.size.x / scene.size.y;
         let many = |n: f64| (n * wide * self.strength).clamp(1.0, 3000.0) as u64;
         match self.kind {
-            Kind::Earthquake | Kind::ZeroGravity => {}
+            Kind::Earthquake | Kind::ZeroGravity | Kind::Fire | Kind::Tsunami | Kind::Tornado => {}
             Kind::Rain => self.rain(scene, unit, many(160.0), here, &mut marks),
             Kind::Thunderstorm => {
                 self.rain(scene, unit, many(260.0), here, &mut marks);
@@ -252,7 +262,8 @@ impl Event {
             let at = |y: f64| pt(x - slant * y, y);
             let color = RAIN;
             if y < lands {
-                let long = 26.0 * unit * speed;
+                // Drops are longer and shorter.
+                let long = (5.0 + 17.0 * r(2)) * unit * speed;
                 marks.push(Mark::Line {
                     a: at((y - long).max(0.0)),
                     b: at(y),
@@ -468,7 +479,10 @@ impl Event {
             // It sinks again once it's stopped.
             (self.age / 3.0).min(1.0) * self.presence()
         } else {
-            (self.age / LASTS * std::f64::consts::PI).sin().max(0.0)
+            // By itself it's gone when it ends; sooner only if it's stopped.
+            let sinks = ((self.ends - self.age) / FADES).clamp(0.0, 1.0);
+            let sinks = if self.ends < LASTS { sinks } else { 1.0 };
+            (self.age / LASTS * std::f64::consts::PI).sin().max(0.0) * sinks
         };
         (0.3 * self.strength).min(0.8) * part
     }
@@ -533,7 +547,7 @@ fn landing(scene: &Scene, x: f64) -> f64 {
 mod tests {
     use super::*;
 
-    const ALL: [Kind; 13] = [
+    const ALL: [Kind; 16] = [
         Kind::Earthquake,
         Kind::Rain,
         Kind::Thunderstorm,
@@ -547,6 +561,9 @@ mod tests {
         Kind::Confetti,
         Kind::Bubbles,
         Kind::Stars,
+        Kind::Fire,
+        Kind::Tsunami,
+        Kind::Tornado,
     ];
 
     fn scene() -> Scene {
@@ -583,6 +600,19 @@ mod tests {
         assert!((flood.presence() - 0.5).abs() < 1e-9 && flood.water() < high);
         flood.age += FADES;
         assert!(flood.is_over());
+    }
+
+    #[test]
+    fn one_that_is_stopped_early_fades_too() {
+        let mut flood = Event::new(Kind::Flood, 1, 1.0, false);
+        flood.age = 3.0;
+        assert!(!flood.is_fading());
+        let high = flood.water();
+        flood.stop();
+        assert!(flood.is_fading() && flood.ends() < LASTS);
+        assert!((flood.water() - high).abs() < 1e-9);
+        flood.age += FADES * 0.99;
+        assert!(flood.water() < high * 0.05);
     }
 
     #[test]

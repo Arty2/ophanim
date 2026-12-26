@@ -5,15 +5,17 @@
 //! is [Rapier](https://rapier.rs)'s.
 
 use rapier2d::prelude::{
-    ColliderBuilder, ColliderHandle, InteractionGroups, PhysicsWorld, Pose, RevoluteJointBuilder,
-    RigidBodyBuilder, RigidBodyHandle, RigidBodyType, RopeJointBuilder, SharedShape,
-    SpringJointBuilder, Vector,
+    ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, PhysicsWorld,
+    Pose, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, RopeJointBuilder,
+    SharedShape, SpringJointBuilder, Vector,
 };
 
+use crate::body::Horn;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
 use crate::outline::hull;
+use crate::paint::Paint;
 use crate::symbol::Symbol;
 
 mod animals;
@@ -49,6 +51,8 @@ const MOST_CORNERS: usize = 500;
 const FLAT: f64 = 1.0;
 /// How near a pivot or a spring's end must be to what it holds, millimetres.
 const HOLDS: f64 = 30.0;
+/// The group of the ceiling alone.
+const CEILING: Group = Group::GROUP_2;
 /// The second player's figure, which isn't in the drawing. Others are numbered from 1.
 pub const GUEST: ObjectId = ObjectId(u64::MAX);
 
@@ -173,12 +177,16 @@ pub struct Play {
     together: f64,
     /// Where a guest comes, if nobody else is there.
     middle: Pt,
+    /// The ceiling and its height, millimetres.
+    ceiling: Option<(ColliderHandle, f64)>,
     /// Time that wasn't enough for a step yet, seconds.
     left: f64,
     steps: u64,
     was_slippery: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
+    /// How many times a horn or bell sounded, and the last of them.
+    horns: (u32, Horn),
 }
 
 impl std::fmt::Debug for Play {
@@ -241,10 +249,12 @@ impl Play {
             animals: Vec::new(),
             together: 0.0,
             middle: Pt::default(),
+            ceiling: None,
             left: 0.0,
             steps: 0,
             was_slippery: false,
             struck: None,
+            horns: (0, Horn::Car),
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -270,14 +280,41 @@ impl Play {
         play
     }
 
+    /// How many times a horn or bell sounded so far, and which the last one was.
+    pub fn horn(&self) -> (u32, Horn) {
+        self.horns
+    }
+
     /// Puts walls around what's in `sight`, and around everything drawn, so that nobody walks
-    /// off the picture. Upwards it stays open, unless it's seen from above.
-    pub fn keep_within(&mut self, sight: Bounds) {
+    /// off the picture. Upwards it stays open, unless it's seen from above or there's a
+    /// `ceiling`. That holds all but what starts above it, hangs on something or is higher
+    /// than the room.
+    pub fn keep_within(&mut self, sight: Bounds, ceiling: Option<f64>) {
         let drawn = self.before.objects().iter().map(|o| o.shape.bounds());
         let all = drawn.fold(sight, Bounds::union);
         let mut sides = vec![(all.min, Vector::X), (all.max, -Vector::X)];
         if self.is_plan {
             sides.extend([(all.min, -Vector::Y), (all.max, Vector::Y)]);
+        }
+        if let Some(y) = ceiling.filter(|_| !self.is_plan) {
+            let is_free = |m: &&Mover| {
+                let hangs = matches!(m.motion, Motion::Hinge(_) | Motion::Motor(_));
+                hangs || m.home.y < y || f64::from(m.size.y) * -1000.0 < y
+            };
+            let but = InteractionGroups::new(Group::ALL, !CEILING, InteractionTestMode::And);
+            for m in self.movers.iter().filter(is_free) {
+                let body = self.world.bodies.get(m.body);
+                for handle in body.map_or(&[][..], |b| b.colliders()) {
+                    if let Some(c) = self.world.colliders.get_mut(*handle) {
+                        c.set_solver_groups(but);
+                    }
+                }
+            }
+            let only = InteractionGroups::new(CEILING, Group::ALL, InteractionTestMode::And);
+            let ceiling = ColliderBuilder::new(SharedShape::halfspace(-Vector::Y))
+                .solver_groups(only)
+                .translation(to_metres(pt(0.0, y)));
+            self.ceiling = Some((self.world.insert_collider(ceiling, None), y));
         }
         self.middle = sight.center();
         if !self.is_plan {
@@ -623,10 +660,21 @@ impl Play {
     pub fn posed(&self) -> Drawing {
         let mut drawing = self.moved();
         // Only while it plays: a door is drawn closed again.
+        let stunts = self.figures.iter().flatten();
+        let stunts: Vec<_> = stunts.filter_map(|f| self.stunt(f)).collect();
+        if !stunts.is_empty() {
+            drawing.repose(|o| {
+                let (_, stunt) = stunts.iter().find(|(id, _)| *id == o.id)?;
+                Some((stunt.shape(&o.shape), o.traits, o.painted(|p| stunt.at(p))))
+            });
+        }
         let mut figures = self.figures.iter().flatten();
         let is_climbed = figures.any(|f| f.climbs().is_some());
         if !self.doors.is_empty() || !self.animals.is_empty() || is_climbed {
-            drawing.repose(|o| Some((self.changed(o).or_else(|| self.rustled(o))?, o.traits)));
+            drawing.repose(|o| {
+                let shape = self.changed(o).or_else(|| self.rustled(o))?;
+                Some((shape, o.traits, o.paint.clone()))
+            });
         }
         drawing
     }
@@ -646,11 +694,21 @@ impl Play {
                 return posed(o, *home, pose, *is_mirrored);
             }
             if let Some(link) = links.get(&o.id) {
-                return Some((self.linked(link, &o.shape), o.traits));
+                return Some((self.linked(link, &o.shape), o.traits, o.paint.clone()));
             }
             let mut figures = self.figures.iter().flatten();
             let figure = figures.find(|f| f.id == Some(o.id))?;
-            Some((self.drawn(figure)?, o.traits))
+            // Paint goes with their feet, whatever they do.
+            let foot = self.foot(figure)?;
+            let paint = if let Some(above) = &figure.above {
+                let to = foot - pt(0.0, figure.below());
+                o.painted(|p| p.turned(above.turned(), above.home) + to - above.home)
+            } else {
+                let b = o.shape.frame();
+                let from = pt(b.center().x, b.max.y);
+                o.painted(|p| foot + (p - from) * figure.grown())
+            };
+            Some((self.drawn(figure)?, o.traits, paint))
         });
         for figure in self.figures.iter().flatten().filter(|f| f.id.is_none()) {
             if let Some(shape) = self.drawn(figure) {
@@ -676,7 +734,7 @@ impl Play {
                 drawing.repose(|o| {
                     let o = self.before.get(o.id).filter(|o| o.id == id)?;
                     let shape = o.shape.turned(turn, from).map(|p| p + to - from);
-                    Some((shape, o.traits.map(f)))
+                    Some((shape, o.traits.map(f), o.painted(f)))
                 });
                 continue;
             }
@@ -684,7 +742,7 @@ impl Play {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
                 let by = foot - pt(b.center().x, b.max.y);
-                Some((o.shape.map(|p| p + by), o.traits))
+                Some((o.shape.map(|p| p + by), o.traits, o.painted(|p| p + by)))
             });
         }
         drawing
@@ -729,7 +787,12 @@ fn upright(turn: f64) -> f64 {
     }
 }
 
-fn posed(o: &Object, home: Pt, pose: &Pose, is_mirrored: bool) -> Option<(Shape, Traits)> {
+fn posed(
+    o: &Object,
+    home: Pt,
+    pose: &Pose,
+    is_mirrored: bool,
+) -> Option<(Shape, Traits, Option<Paint>)> {
     let at = to_mm(pose.translation);
     let turn = upright(-f64::from(pose.rotation.angle()).to_degrees());
     // What went out of the world stays at its edge.
@@ -752,6 +815,7 @@ fn posed(o: &Object, home: Pt, pose: &Pose, is_mirrored: bool) -> Option<(Shape,
     Some((
         shape.turned(turn, home).map(|p| p + at - home),
         o.traits.map(f),
+        o.painted(f),
     ))
 }
 
@@ -938,6 +1002,76 @@ mod tests {
 
     fn middle(drawing: &Drawing, id: ObjectId) -> Pt {
         drawing.get(id).unwrap().shape.bounds().center()
+    }
+
+    #[test]
+    fn a_ceiling_holds_what_flies_and_who_jumps() {
+        let mut d = Drawing::default();
+        let thing = |word: &str, x: f64| {
+            let mut things = crate::catalog::THINGS.iter();
+            let thing = things.find(|t| t.words.contains(&word)).unwrap();
+            thing.placed(pt(x, 0.0), None).remove(0)
+        };
+        let mut add = |(shape, traits)| d.add_with(STYLE, shape, traits);
+        let balloon = add(thing("balloon", 1500.0));
+        let person = add(thing("person", 0.0));
+        let sight = Bounds::of(pt(-3000.0, -2500.0), pt(3000.0, 0.0));
+        for (ceiling, stops) in [(Some(-2000.0), true), (None, false)] {
+            let mut play = Play::new(&d, false, Some(person));
+            play.keep_within(sight, ceiling);
+            let jump = Controls {
+                jump: true,
+                ..Controls::default()
+            };
+            let mut top = 0.0_f64;
+            for _ in 0..600 {
+                play.advance(1.0 / 60.0, [jump, Controls::default()], &Forces::default());
+                top = top.min(play.figure_at(0).unwrap().y);
+            }
+            let y = play.posed().get(balloon).unwrap().shape.bounds().min.y;
+            assert_eq!(y > -2050.0, stops, "{y}");
+            // The middle of someone 1.83 m tall, with their head there.
+            assert_eq!(top > -1100.0, stops, "{top}");
+        }
+    }
+
+    #[test]
+    fn who_is_higher_than_the_room_leaves_the_rest_under_the_ceiling() {
+        let mut d = Drawing::default();
+        let mut add = |word: &str, x: f64| {
+            let mut things = crate::catalog::THINGS.iter();
+            let thing = things.find(|t| t.words.contains(&word)).unwrap();
+            let (shape, traits) = thing.placed(pt(x, 0.0), None).remove(0);
+            d.add_with(STYLE, shape, traits)
+        };
+        let [balloon, person] = [add("balloon", 1500.0), add("person", 0.0)];
+        let mut play = Play::new(&d, false, Some(person));
+        let sight = Bounds::of(pt(-3000.0, -2500.0), pt(3000.0, 0.0));
+        play.keep_within(sight, Some(-1500.0));
+        let start = play.figure_at(0).unwrap();
+        let run = |play: &mut Play, controls| {
+            for _ in 0..240 {
+                let all = [controls, Controls::default()];
+                play.advance(1.0 / 60.0, all, &Forces::default());
+            }
+        };
+        // Someone who ducks can get up again, and walk.
+        let duck = Controls {
+            crouch: true,
+            ..Controls::default()
+        };
+        run(&mut play, duck);
+        run(&mut play, Controls::default());
+        let at = play.figure_at(0).unwrap();
+        assert!(at.dist(start) < 30.0, "{at:?} {start:?}");
+        let walk = Controls {
+            across: -1.0,
+            ..Controls::default()
+        };
+        run(&mut play, walk);
+        assert!(play.figure_at(0).unwrap().x < at.x - 1000.0);
+        let top = play.posed().get(balloon).unwrap().shape.bounds().min.y;
+        assert!((top + 1500.0).abs() < 50.0, "{top}");
     }
 
     #[test]
@@ -1245,7 +1379,7 @@ mod tests {
             );
             let mut play = Play::new(&d, is_plan, Some(id));
             let sight = Bounds::of(pt(-2000.0, -3000.0), pt(2000.0, 1000.0));
-            play.keep_within(sight);
+            play.keep_within(sight, None);
             for _ in 0..600 {
                 play.advance(
                     1.0 / 60.0,

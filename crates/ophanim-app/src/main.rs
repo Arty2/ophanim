@@ -3,9 +3,11 @@
 
 mod aiming;
 mod app;
+mod burning;
 mod calibrate;
 mod canvas;
 mod chrome;
+mod controls;
 mod data;
 mod debug;
 mod dialog;
@@ -22,6 +24,8 @@ mod labels;
 mod laser;
 mod link;
 mod menu;
+mod outlines;
+mod pad;
 mod panels;
 mod pictures;
 mod plans;
@@ -31,6 +35,7 @@ mod remote;
 mod render;
 mod screen;
 mod sizes;
+mod sweeping;
 mod theme;
 mod tray;
 mod typing;

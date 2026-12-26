@@ -8,6 +8,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use crate::drawing::{Drawing, FADED, Object, Rgb, Shape};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
+use crate::paint::Dot;
 use crate::pen;
 use crate::picture::Pictures;
 use crate::size;
@@ -101,6 +102,7 @@ pub fn svg(
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
         object(&mut out, o, pictures, unit);
+        paint(&mut out, o);
         if o.traits.faded {
             out.push_str("</g>\n");
         }
@@ -222,6 +224,33 @@ fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
     out.push_str("</g>\n");
     if let Some((text, at)) = number(&o.shape, unit) {
         write_text(out, &text, at, 0.0, &color);
+    }
+}
+
+/// The paint on an object: all dots of a color and size that follow each other are one path.
+fn paint(out: &mut String, o: &Object) {
+    let Some(paint) = &o.paint else {
+        return;
+    };
+    let mut dots = paint.dots(&o.shape);
+    // Those of one color lie side by side, in whatever order.
+    for same in dots.chunk_by_mut(|a, b| a.color == b.color) {
+        same.sort_by(|a, b| a.radius.total_cmp(&b.radius));
+        for same in same.chunk_by(|a, b| a.radius == b.radius) {
+            let Some(Dot { radius, color, .. }) = same.first() else {
+                continue;
+            };
+            out.push_str("<path d=\"");
+            for Dot { at, .. } in same {
+                let _ = write!(out, "M{:.2} {:.2}h0", at.x, at.y);
+            }
+            let _ = writeln!(
+                out,
+                "\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>",
+                hex(*color),
+                radius * 2.0,
+            );
+        }
     }
 }
 

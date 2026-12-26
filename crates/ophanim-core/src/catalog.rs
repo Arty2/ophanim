@@ -1256,6 +1256,7 @@ mod tests {
                 },
                 shape: shape.clone(),
                 traits: *traits,
+                paint: None,
             });
             assert!(Drawing::from_objects(objects.collect()).is_some());
             let all = shapes.iter().map(|(s, _)| s.frame());

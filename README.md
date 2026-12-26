@@ -29,10 +29,10 @@ Download the zip, unpack it into an empty folder, and run `ophanim.exe`. There i
 installer. If no release is listed yet, [CONTRIBUTING.md](CONTRIBUTING.md) says how to get a
 test build. Ophanim needs Windows 11 24H2 or later.
 
-The bottom of the window is the floor. Press <kbd>F11</kbd> for full screen. The window has no
+The bottom of the window is the floor, unless it is raised in Settings. Press <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> for full screen. The window has no
 title bar: drag it by the logo at the top left, and resize it from any edge or corner.
 
-In full screen only the drawing and the puck are shown. <kbd>F11</kbd> leaves it.
+In full screen only the drawing and the puck are shown. The same key leaves it.
 
 Until the projection is calibrated, one pixel counts as 3 mm, and an orange note says so.
 
@@ -41,12 +41,14 @@ What is on the canvas is still there the next time Ophanim starts, saved to a fi
 ## Calibrate the size
 
 Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click the orange note at the top, in the middle, or choose **Calibrate** on
-the second page of the dial. The window fills the display and shows a rectangle.
+the second page of the dial. The window fills the display and shows a grid and two bars.
 
-1. Drag its corners until it is square on the wall. The arrow keys move a corner by one pixel. This
-   also corrects a projector that stands at an angle.
-2. Measure its width and height with a tape and type them in. The two diagonals are optional, and
-   show how far from square it still is.
+1. Drag the grid's corners until it is square on the wall. The arrow keys move the chosen corner by
+   one pixel. This also corrects a projector that stands at an angle.
+2. Hold a tape against the level bar, and press <kbd>−</kbd> or <kbd>+</kbd> until it is as long as it
+   says: 1 m where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
+   the bar's ends can be dragged. The size of a pixel is shown as it changes. If the upright bar is
+   not right then, click its upper end and correct it in the same way.
 3. After saving, a check card shows a ruler, a square and the outline of an A4 sheet. Hold the tape against
    them. A sheet of paper held against its outline is a rough check without a tape. <kbd>K</kbd> shows the card again.
 
@@ -82,6 +84,25 @@ arrows move from key to key and <kbd>A</kbd> presses the one they are on. Pointi
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
 shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
 
+## Use a gamepad
+
+An Xbox gamepad moves the pointer too. It needs no sensor bar and no aligning, but freehand lines are
+rougher than with the mouse. It is only read while Ophanim is the window in front, or plays.
+
+| Gamepad | |
+| --- | --- |
+| Left stick | Moves the pointer. With <kbd>LT</kbd> held, slowly |
+| <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
+| <kbd>X</kbd> held | Drag. The right stick turns the object. Held still, opens the object's menu or the dial |
+| <kbd>Y</kbd> | The dial. Twice, the Command Palette |
+| <kbd>LB</kbd>, <kbd>RB</kbd> | Undo, redo |
+| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
+| <kbd>RT</kbd> held | Laser pointer |
+| <kbd>Menu</kbd> | Play |
+
+While the drawing plays, the gamepads move the players instead.
+
 ## What it does
 
 ### Draw
@@ -91,9 +112,18 @@ right together also drags. The tools are a pen, a rectangle, text, a measuring l
 pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and one
 sitting on a chair.
 
-With **Shapes** on, a pen stroke that is nearly a regular shape becomes that shape. Ophanim
-recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
-Undo once to get the stroke back as it was drawn.
+The pen has three modes. <kbd>X</kbd>, or the pen's button at the top of the dial, takes the pen and then goes through them:
+
+- **Freehand** keeps the stroke as it was drawn.
+- **Auto shapes** turns a stroke that is nearly a regular shape into that shape. Ophanim
+  recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
+  In a drawing seen from the front, a slanting line becomes a stair with steps of a usual size, which
+  players can walk up and down.
+  Undo once to get the stroke back as it was drawn.
+- **Spray paint** sprays dots of the pen's color on the frontmost object under the pointer. The paint
+  shows only inside the object's outline, and moves, turns and scales with it, also while the drawing
+  plays. Beside objects, and on lines, open strokes and locked objects, it does nothing. An eraser
+  stroke that starts on paint rubs out only paint.
 
 Lines can be solid, dashed, dotted or dot dash, in any width and color. They can also look drawn by
 hand, wobbly or jittery.
@@ -192,11 +222,15 @@ it. **Use** does what is nearest:
 - Opens or closes a door, or slaps hands with the other player.
 - Strokes the cat or the dog. The third time picks it up, and once more puts it down.
 
+In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
+words of people who talk do.
+
 Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. Two people
 who stand close and face each other start to talk. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
-player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
+player. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
+the second player's. Without one, they have the keyboard if the first has the remote, or
 else the arrow keys and <kbd>Enter</kbd>, and the first then uses things with <kbd>E</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
 player wave. Held, it fills the player with air until they burst and are gone.
 
@@ -247,7 +281,8 @@ tool and type. Sizes can also be typed while drawing:
 
 <kbd>Shift</kbd>+<kbd>M</kbd> writes the area and the way around in closed shapes.
 
-The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Sizes always read
+The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Choose it under
+**Scale** in Settings. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
@@ -266,10 +301,27 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, and the check for updates. Changes count once they're
-saved. **Action sounds**
+The gear at the top left opens the settings: calibration, the Wii Remote, units, the scale, the floor and the ceiling, the grid, and the check for updates.
+Changes count once they're saved.
+
+**Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
+are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
+does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
+
+**Grid** is how far apart the grid's dots are. **Automatic** follows the view. When a grid of your own size
+would be too dense to see, only some of its dots are shown.
+
+What is drawn snaps to a ceiling that is lowered. While the drawing plays, what flies or jumps stops there, except what is
+higher than the room, starts above the ceiling or hangs on something.
+
+**Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops earthquakes from shaking, lightning from
-flashing, and hand-drawn lines from moving while the drawing plays. The keyboard icon beside it lists the shortcuts.
+flashing, and hand-drawn lines from moving while the drawing plays. 
+
+The keyboard icon beside the gear opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
+Nunchuk and a gamepad does: white while drawing, and in the accent color while the drawing plays.
+
+Under the drawing's name is how much of the processor and memory Ophanim uses.
 
 A box can be moved by its title, or from anywhere on it with the middle button, or with <kbd>A</kbd> and <kbd>B</kbd> held on the
 remote. While text is being written, press <kbd>A</kbd> first.
@@ -291,8 +343,8 @@ report. It contains no names of people, computers or drawings.
 | --- | --- |
 | Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
-| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>1</kbd> to <kbd>6</kbd> scale 1:1 to 1:50, <kbd>0</kbd> type a scale, <kbd>U</kbd> units |
-| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> Shapes on or off |
+| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>U</kbd> units |
+| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> next pen mode |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |
@@ -303,10 +355,10 @@ report. It contains no names of people, computers or drawings.
 | Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
 | Command Palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>H</kbd> puck and labels |
-| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
+| View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
 | Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |
-| Help | <kbd>F1</kbd> keyboard shortcuts, <kbd>Ctrl</kbd>+<kbd>,</kbd> settings, <kbd>F12</kbd> Debug |
+| Help | <kbd>F1</kbd> controls, <kbd>Ctrl</kbd>+<kbd>,</kbd> settings, <kbd>F12</kbd> Debug |
 
 ## Limitations
 

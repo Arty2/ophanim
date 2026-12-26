@@ -217,8 +217,8 @@ pub fn ask_status() -> [u8; MESSAGE] {
     message(ASK_STATUS, &[0])
 }
 
-/// Asks for buttons, motion, dots and the Nunchuk. A remote stops sending them after each status it sends
-/// by itself, until it's asked again.
+/// Asks for buttons, motion, dots and the Nunchuk. A remote stops sending them after each
+/// status it sends by itself, until it's asked again.
 pub fn ask_input() -> [u8; MESSAGE] {
     message(MODE, &[ON, EVERYTHING])
 }

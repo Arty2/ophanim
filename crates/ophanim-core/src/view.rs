@@ -15,11 +15,15 @@ pub const SCALES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
 /// The view: positions on screen are display pixels from the canvas's bottom-left corner,
 /// y down, so what's on the canvas has a negative y.
 ///
-/// The bottom edge is the floor until the view is moved, whatever the window's height.
+/// The bottom edge is the floor until the view is moved, whatever the window's height, or
+/// what's [raised](Self::raise) above it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
-    /// The drawing's point at the canvas's bottom-left corner.
+    /// The drawing's point at the canvas's bottom-left corner, or as far above it as the
+    /// floor's raised.
     pub origin: Pt,
+    /// How far the floor's above the bottom edge, pixels: the same at every scale.
+    raised: f64,
     /// 1 shows the calibrated size.
     zoom: f64,
     /// Millimetres of the real world in a pixel.
@@ -39,6 +43,7 @@ impl View {
     pub fn new(mm_per_px: f64) -> Self {
         Self {
             origin: Pt::default(),
+            raised: 0.0,
             zoom: 1.0,
             mm_per_px,
             quarters: 0,
@@ -58,6 +63,11 @@ impl View {
         self.mm_per_px = mm_per_px;
     }
 
+    /// Has the floor be so many millimetres of the real world above the bottom edge.
+    pub fn raise(&mut self, mm: f64) {
+        self.raised = mm / self.mm_per_px;
+    }
+
     pub fn px_per_mm(&self) -> f64 {
         self.zoom / self.mm_per_px
     }
@@ -68,11 +78,13 @@ impl View {
     }
 
     pub fn to_world(&self, screen: Pt) -> Pt {
-        self.origin + quarter_turned(screen, 4 - self.quarters) * (1.0 / self.px_per_mm())
+        let from = screen + pt(0.0, self.raised);
+        self.origin + quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm())
     }
 
     pub fn to_screen(&self, world: Pt) -> Pt {
-        quarter_turned(world - self.origin, self.quarters) * self.px_per_mm()
+        let from = quarter_turned(world - self.origin, self.quarters) * self.px_per_mm();
+        from - pt(0.0, self.raised)
     }
 
     /// Moves the picture by so many pixels.
@@ -217,5 +229,24 @@ mod tests {
         let mut v = View::new(1.0);
         v.turn_at(pt(0.0, 0.0));
         assert_eq!(v.to_screen(pt(0.0, -10.0)), pt(10.0, 0.0));
+    }
+
+    #[test]
+    fn a_raised_floor_stays_there_at_every_scale() {
+        let mut view = View::new(2.0);
+        view.raise(300.0);
+        assert_eq!(view.to_screen(Pt::default()), pt(0.0, -150.0));
+        view.set_scale_at(pt(0.0, -150.0), 10.0);
+        assert_eq!(view.to_screen(Pt::default()), pt(0.0, -150.0));
+        // Real millimetres on the wall, whatever a pixel is.
+        view.set_mm_per_px(3.0);
+        view.raise(300.0);
+        assert_eq!(view.to_screen(Pt::default()), pt(0.0, -100.0));
+        let p = pt(320.0, -80.0);
+        assert!(view.to_screen(view.to_world(p)).dist(p) < 1e-9);
+        view.zoom_at(p, 3.0);
+        let there = view.to_world(p);
+        view.turn_at(p);
+        assert!(view.to_world(p).dist(there) < 1e-9);
     }
 }

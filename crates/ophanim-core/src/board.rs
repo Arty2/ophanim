@@ -9,13 +9,14 @@ use crate::dash::Dash;
 use crate::drawing::{
     Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits,
 };
-use crate::erase::erase;
+use crate::erase::{erase, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
+use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
-use crate::recognize::recognize;
+use crate::recognize::{recognize, stair};
 use crate::size;
 use crate::snap::{Guide, Snapping, snap, snap_any, targets};
 use crate::symbol::Symbol;
@@ -27,13 +28,19 @@ const PICK_PX: f64 = 8.0;
 /// How near a point must come to snap, pixels.
 const SNAP_PX: f64 = 10.0;
 /// Least distance between grid dots, pixels.
-pub const GRID_MIN_PX: f64 = 24.0;
+const GRID_MIN_PX: f64 = 24.0;
+/// One of a chosen size may be this dense.
+const GRID_LEAST_PX: f64 = 8.0;
 /// The eraser's radius, pixels: the same on screen at any zoom.
 pub const ERASER_PX: f64 = 14.0;
 /// How far a finished stroke may differ from the hand's, pixels.
 const SIMPLIFY_PX: f64 = 0.4;
 /// Movement under this is a click, pixels: hands shake.
 const CLICK_PX: f64 = 3.0;
+/// Paint spreads at least this far, pixels: hairlines' would be nothing.
+const SPRAY_PX: f64 = 8.0;
+/// The most puffs for one move of the pointer.
+const MOST_PUFFS: f64 = 1000.0;
 /// Smaller pen strokes aren't made into shapes, pixels.
 const SHAPE_PX: f64 = 40.0;
 /// Directions a constrained line can take, per full turn (every 15°).
@@ -86,6 +93,29 @@ struct Press {
     pans: bool,
 }
 
+/// What the pen makes of a stroke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PenMode {
+    /// The line as it was drawn.
+    Freehand,
+    /// One that's nearly a regular shape becomes that.
+    #[default]
+    Shapes,
+    /// Paint on the objects under it.
+    Spray,
+}
+
+impl PenMode {
+    /// The next one round.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Freehand => Self::Shapes,
+            Self::Shapes => Self::Spray,
+            Self::Spray => Self::Freehand,
+        }
+    }
+}
+
 /// The tool in hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -113,11 +143,14 @@ impl Tool {
     }
 }
 
+/// A ready-made object, with its style if it has one of its own, and its paint.
+pub type Stamped = (Shape, Traits, Option<Style>, Option<Paint>);
+
 /// Ready-made objects to place.
 #[derive(Debug, Clone, Default)]
 pub struct Stamp {
     /// About the point they're placed by, their foot. Without a style they take the pen's.
-    pub objects: Vec<(Shape, Traits, Option<Style>)>,
+    pub objects: Vec<Stamped>,
     /// The pictures they show.
     pub pictures: Pictures,
     /// For things of which no two are the same: which this is.
@@ -142,7 +175,10 @@ impl Stamp {
             number,
         };
         Self {
-            objects: objects.into_iter().map(|(s, t)| (s, t, style)).collect(),
+            objects: objects
+                .into_iter()
+                .map(|(s, t)| (s, t, style, None))
+                .collect(),
             pictures: Pictures::default(),
             another: thing.varies().then_some(another),
         }
@@ -165,7 +201,7 @@ impl Stamp {
     /// A picture.
     pub fn of_picture(shape: Shape, pictures: Pictures) -> Self {
         Self {
-            objects: vec![(shape, Traits::default(), None)],
+            objects: vec![(shape, Traits::default(), None, None)],
             pictures,
             another: None,
         }
@@ -183,7 +219,7 @@ impl Stamp {
                 .iter()
                 .map(|o| {
                     let f = |p: Pt| p - foot;
-                    (o.shape.map(f), o.traits.map(f), Some(o.style))
+                    (o.shape.map(f), o.traits.map(f), Some(o.style), o.painted(f))
                 })
                 .collect(),
             pictures: document.pictures,
@@ -191,10 +227,13 @@ impl Stamp {
         }
     }
 
-    fn at(&self, at: Pt) -> impl Iterator<Item = (Shape, Traits, Option<Style>)> {
+    fn at(&self, at: Pt) -> impl Iterator<Item = Stamped> {
         let f = move |p: Pt| p + at;
         let objects = self.objects.iter();
-        objects.map(move |(shape, traits, style)| (shape.map(f), traits.map(f), *style))
+        objects.map(move |(shape, traits, style, paint)| {
+            let paint = paint.as_ref().map(|p| p.map(f));
+            (shape.map(f), traits.map(f), *style, paint)
+        })
     }
 
     pub fn width(&self) -> f64 {
@@ -216,7 +255,7 @@ impl Stamp {
         };
         let (across, up) = (across.unwrap_or(k), up.unwrap_or(k));
         let f = |p: Pt| pt(p.x * across, p.y * up);
-        for (shape, traits, _) in &mut self.objects {
+        for (shape, traits, _, paint) in &mut self.objects {
             // One that's turned has sides of its own: those nearest to across and up count.
             let turn = shape.turn();
             let (wide, high) = if (45.0..135.0).contains(&turn.rem_euclid(180.0)) {
@@ -225,10 +264,15 @@ impl Stamp {
                 (across, up)
             };
             let c = shape.frame().center();
+            let own = |p: Pt| f(c) + pt((p.x - c.x) * wide, (p.y - c.y) * high);
+            if let Some(paint) = paint {
+                // Along its own sides, and turned again.
+                *paint = paint.map(|p| own(p.turned(-turn, c)).turned(turn, f(c)));
+            }
             *shape = if turn == 0.0 {
                 shape.map(f)
             } else {
-                shape.map(|p| f(c) + pt((p.x - c.x) * wide, (p.y - c.y) * high))
+                shape.map(own)
             };
             *traits = traits.map(f);
         }
@@ -247,7 +291,7 @@ impl Stamp {
     }
 
     fn bounds(&self) -> Option<Bounds> {
-        let all = self.objects.iter().map(|(shape, _, _)| shape.bounds());
+        let all = self.objects.iter().map(|(shape, ..)| shape.bounds());
         all.reduce(Bounds::union)
     }
 }
@@ -296,8 +340,17 @@ enum Drag {
         toward: Pt,
         typed: String,
     },
+    /// Paints on what's under the pointer.
+    Spray {
+        /// Where the last puff went.
+        last: Pt,
+        /// What it went on.
+        on: Option<ObjectId>,
+    },
     Erase {
         last: Pt,
+        /// It began on paint, so nothing else goes.
+        only_paint: bool,
     },
     Move {
         from: Pt,
@@ -348,19 +401,23 @@ pub struct Board {
     last_tool: Tool,
     pub style: Style,
     pub grid: bool,
+    /// How far apart its dots are, millimetres; 0 has it follow the view.
+    pub grid_mm: f64,
     pub snap: bool,
     /// Whether sizes are written beside lines and rectangles.
     pub sizes: bool,
     /// Whether the squares are drawn and numbered.
     pub squares: bool,
-    /// Whether a pen stroke that's nearly a regular shape becomes one.
-    pub shapes: bool,
+    /// What the pen makes of a stroke.
+    pub mode: PenMode,
     /// The unit sizes are written and typed in.
     pub unit: Unit,
     /// Whether areas are written in closed shapes.
     pub areas: bool,
     /// Seen from above, as on a floor: nothing stands on the bottom edge.
     pub plan: bool,
+    /// The height of the ceiling to snap to, if there is one.
+    pub ceiling: Option<f64>,
     pub background: Option<Background>,
     /// What [`Tool::Stamp`] places.
     pub stamp: Stamp,
@@ -411,13 +468,15 @@ impl Board {
                 hand: Hand::Clean,
             },
             grid: true,
+            grid_mm: 0.0,
             snap: true,
             sizes: true,
             squares: false,
-            shapes: true,
+            mode: PenMode::default(),
             unit: Unit::default(),
             areas: false,
             plan: false,
+            ceiling: None,
             background: None,
             stamp: Stamp::default(),
             ask: None,
@@ -456,7 +515,7 @@ impl Board {
             snap: self.snap,
             sizes: self.sizes,
             squares: self.squares,
-            shapes: self.shapes,
+            mode: self.mode,
             unit: self.unit,
             areas: self.areas,
             plan: document.plan,
@@ -601,8 +660,9 @@ impl Board {
             if let Some(o) = before.get(*id) {
                 let flipped = o.shape.flipped(vertical, bounds.center());
                 self.drawing.set_shape(*id, flipped);
-                let traits = o.traits.map(|p| mirrored(p, vertical, bounds.center()));
-                self.drawing.set_traits(*id, traits);
+                let f = |p| mirrored(p, vertical, bounds.center());
+                self.drawing.set_traits(*id, o.traits.map(f));
+                self.drawing.set_paint(*id, o.painted(f));
             }
         }
         self.keep(before);
@@ -879,8 +939,33 @@ impl Board {
     fn press_erase(&mut self, p: Pointer) {
         self.cancel();
         let before = self.drawing.clone();
-        erase(&mut self.drawing, p.at, p.at, p.mm(ERASER_PX));
-        self.drag = Some((Drag::Erase { last: p.at }, before));
+        let only_paint = is_on_paint(&self.drawing, p.at, p.mm(ERASER_PX));
+        self.rub(p.at, p, only_paint);
+        let last = p.at;
+        self.drag = Some((Drag::Erase { last, only_paint }, before));
+    }
+
+    fn rub(&mut self, from: Pt, p: Pointer, only_paint: bool) {
+        let rub = if only_paint { erase_paint } else { erase };
+        rub(&mut self.drawing, from, p.at, p.mm(ERASER_PX));
+    }
+
+    /// Whether the pen sprays paint.
+    pub fn is_spraying(&self) -> bool {
+        self.tool == Tool::Pen && self.mode == PenMode::Spray
+    }
+
+    /// How far paint spreads around the pointer, millimetres.
+    pub fn spread(&self, px_per_mm: f64) -> f64 {
+        (self.style.width * SPREAD).max(SPRAY_PX / px_per_mm)
+    }
+
+    /// Sprays at `at`, on the object there; gives which that is.
+    fn puff(&mut self, at: Pt, radius: f64, on: Option<ObjectId>) -> Option<ObjectId> {
+        let id = self.drawing.paintable(at)?;
+        let color = self.style.color;
+        self.drawing.puff(id, at, radius, color, on != Some(id));
+        Some(id)
     }
 
     /// Takes hold of the object at `p`, with the rest of the selection if it's part of it;
@@ -908,6 +993,10 @@ impl Board {
         self.cancel();
         let before = self.drawing.clone();
         let drag = match self.tool {
+            Tool::Pen if self.mode == PenMode::Spray => Drag::Spray {
+                last: p.at,
+                on: self.puff(p.at, self.spread(p.px_per_mm), None),
+            },
             Tool::Pen => Drag::Stroke(vec![p.at]),
             Tool::Text => Drag::Spot,
             Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
@@ -994,9 +1083,18 @@ impl Board {
             Drag::Place(symbol, at) => *at = self.placed(*symbol, p),
             Drag::Stamp(at) => *at = self.stamped_at(p),
             Drag::Spot => {}
-            Drag::Erase { last } => {
-                erase(&mut self.drawing, *last, p.at, p.mm(ERASER_PX));
+            Drag::Erase { last, only_paint } => {
+                self.rub(*last, p, *only_paint);
                 *last = p.at;
+            }
+            Drag::Spray { last, on } => {
+                let radius = self.spread(p.px_per_mm);
+                let (from, far) = (*last, last.dist(p.at));
+                let step = (radius * APART).max(far / MOST_PUFFS);
+                for i in 1..=(far / step) as u32 {
+                    *last = from.lerp(p.at, f64::from(i) * step / far);
+                    *on = self.puff(*last, radius, *on);
+                }
             }
             Drag::Move {
                 from, moved, turn, ..
@@ -1008,7 +1106,9 @@ impl Board {
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
                             turned.set_shape(*id, o.shape.turned(turn, *from));
-                            turned.set_traits(*id, o.traits.map(|q| q.turned(turn, *from)));
+                            let f = |q: Pt| q.turned(turn, *from);
+                            turned.set_traits(*id, o.traits.map(f));
+                            turned.set_paint(*id, o.painted(f));
                         }
                     }
                     let from = if *moved { *from } else { p.at };
@@ -1045,7 +1145,13 @@ impl Board {
         };
         match drag {
             Drag::Stroke(points) => {
-                let shape = recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.shapes);
+                let shape =
+                    recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.mode == PenMode::Shapes);
+                let shape = shape.map(|shape| match shape {
+                    // Seen from the front, a slanting line is a stair.
+                    Shape::Line { a, b } if !self.plan => stair(a, b).unwrap_or(shape),
+                    shape => shape,
+                });
                 let points = simplify(&points, p.mm(SIMPLIFY_PX));
                 let id = self.drawing.add(self.style, Shape::Stroke { points });
                 if let Some(shape) = shape {
@@ -1178,11 +1284,18 @@ impl Board {
             .objects()
             .iter()
             .filter(|o| self.selection.contains(&o.id))
-            .map(|o| (o.style, o.shape.map(|p| p + by), o.traits.map(|p| p + by)))
+            .map(|o| {
+                let f = |p| p + by;
+                (o.style, o.shape.map(f), o.traits.map(f), o.painted(f))
+            })
             .collect();
         self.selection = copies
             .into_iter()
-            .map(|(style, shape, traits)| self.drawing.add_with(style, shape, traits))
+            .map(|(style, shape, traits, paint)| {
+                let id = self.drawing.add_with(style, shape, traits);
+                self.drawing.set_paint(id, paint);
+                id
+            })
             .collect();
         self.keep(before);
     }
@@ -1263,10 +1376,31 @@ impl Board {
         self.selection.retain(|id| drawing.get(*id).is_some());
     }
 
+    /// How far apart the grid's dots are now, millimetres.
+    pub fn grid_step(&self, px_per_mm: f64) -> f64 {
+        if self.grid_mm <= 0.0 {
+            return Self::automatic_step(px_per_mm);
+        }
+        // From afar only every second, fifth or tenth is shown, and so on.
+        let least = GRID_LEAST_PX / px_per_mm / self.grid_mm;
+        self.grid_mm
+            * if least <= 1.0 {
+                1.0
+            } else {
+                grid_step(1.0, least)
+            }
+    }
+
+    /// The same for a grid that has no size of its own.
+    pub fn automatic_step(px_per_mm: f64) -> f64 {
+        grid_step(px_per_mm, GRID_MIN_PX)
+    }
+
     fn snapping(&self, p: Pointer) -> Option<Snapping> {
         self.snap.then(|| Snapping {
             reach: p.mm(SNAP_PX),
-            grid: self.grid.then(|| grid_step(p.px_per_mm, GRID_MIN_PX)),
+            grid: self.grid.then(|| self.grid_step(p.px_per_mm)),
+            ceiling: self.ceiling,
         })
     }
 
@@ -1306,7 +1440,11 @@ impl Board {
             return bounds;
         };
         let feet = [bounds.min.x, bounds.max.x, bounds.center().x].map(|x| pt(x, 0.0));
-        let how = Snapping { grid: None, ..how };
+        let how = Snapping {
+            grid: None,
+            ceiling: None,
+            ..how
+        };
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
         symbol.standing_at(p.at.x + by.x)
@@ -1318,6 +1456,11 @@ impl Board {
         let Some((how, b)) = self.snapping(p).zip(self.stamp.bounds()) else {
             return p.at;
         };
+        // Nothing stands on the ceiling.
+        let how = Snapping {
+            ceiling: None,
+            ..how
+        };
         let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + pt(x, b.max.y));
         let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
@@ -1328,9 +1471,11 @@ impl Board {
         let ids: Vec<_> = self
             .stamp
             .at(at)
-            .map(|(shape, traits, style)| {
+            .map(|(shape, traits, style, paint)| {
                 let style = style.unwrap_or(self.style);
-                self.drawing.add_with(style, shape, traits)
+                let id = self.drawing.add_with(style, shape, traits);
+                self.drawing.set_paint(id, paint);
+                id
             })
             .collect();
         self.pictures.join(&self.stamp.pictures);
@@ -1359,7 +1504,7 @@ impl Board {
         };
         let objects = self.stamp.at(*at);
         objects
-            .map(|(shape, _, style)| (shape, style.unwrap_or(self.style)))
+            .map(|(shape, _, style, _)| (shape, style.unwrap_or(self.style)))
             .collect()
     }
 
@@ -1722,6 +1867,7 @@ impl Board {
             if let Some(o) = before.get(*id).filter(|o| !o.traits.locked) {
                 self.drawing.set_shape(*id, o.shape.map(&f));
                 self.drawing.set_traits(*id, o.traits.map(&f));
+                self.drawing.set_paint(*id, o.painted(&f));
             }
         }
     }
@@ -1811,7 +1957,7 @@ mod tests {
     fn board() -> Board {
         Board {
             snap: false,
-            shapes: false,
+            mode: PenMode::Freehand,
             ..Board::default()
         }
     }
@@ -1987,7 +2133,7 @@ mod tests {
     #[test]
     fn a_nearly_straight_stroke_becomes_a_line_and_undo_brings_it_back() {
         let mut b = board();
-        b.shapes = true;
+        b.mode = PenMode::Shapes;
         b.press(at(0.0, 0.0));
         b.moved(at(50.0, 2.0));
         b.release(at(100.0, 0.0));
@@ -1997,6 +2143,35 @@ mod tests {
         assert!(matches!(shape(&b), Shape::Stroke { .. }));
         b.undo();
         assert!(b.drawing().objects().is_empty());
+    }
+
+    #[test]
+    fn a_slanting_stroke_becomes_a_stair_and_a_level_one_a_line() {
+        let drawn = |to: Pointer, plan: bool| {
+            let mut b = board();
+            (b.mode, b.plan) = (PenMode::Shapes, plan);
+            drag(&mut b, at(0.0, 0.0), to);
+            b.drawing().objects()[0].shape.clone()
+        };
+        let Shape::Stroke { points } = drawn(at(2800.0, -1720.0), false) else {
+            panic!("a stair is a stroke");
+        };
+        // Ten steps, each a riser and a tread.
+        assert_eq!(points.len(), 21);
+        assert!(points[20].dist(pt(2800.0, -1720.0)) < 1.0);
+        assert!(
+            points
+                .windows(2)
+                .all(|w| w[0].x == w[1].x || w[0].y == w[1].y)
+        );
+        for (to, plan) in [
+            (at(2800.0, 0.0), false),
+            (at(2800.0, -300.0), false),
+            (at(300.0, -2800.0), false),
+            (at(2800.0, -1720.0), true),
+        ] {
+            assert!(matches!(drawn(to, plan), Shape::Line { .. }));
+        }
     }
 
     #[test]
@@ -2340,7 +2515,7 @@ mod tests {
             inverted: false,
         };
         let stamp = Stamp {
-            objects: vec![(rect, Traits::default(), None)],
+            objects: vec![(rect, Traits::default(), None, None)],
             ..Stamp::default()
         };
         let b = stamp.sized(400.0, Some(100.0)).bounds().unwrap();
@@ -2354,7 +2529,7 @@ mod tests {
             b: pt(0.0, 0.0),
         };
         let stamp = Stamp {
-            objects: vec![(line, Traits::default(), None)],
+            objects: vec![(line, Traits::default(), None, None)],
             ..Stamp::default()
         };
         let long = |s: Stamp| s.bounds().unwrap().height();
@@ -2389,5 +2564,48 @@ mod tests {
         b.screen_selection();
         assert!((size(&b).width() / size(&b).height() - 16.0 / 9.0).abs() < 1e-9);
         assert!((diagonal(size(&b)) - before).abs() < 1e-6);
+    }
+
+    #[test]
+    fn spraying_paints_only_objects_and_the_paint_goes_along() {
+        let (mut b, id) = rect_board();
+        b.mode = PenMode::Spray;
+        b.set_tool(Tool::Pen);
+        let paint = |b: &Board, id| b.drawing().get(id).unwrap().paint.clone();
+        // Beside everything it does nothing, not even a step to undo.
+        let before = b.drawing().clone();
+        drag(&mut b, at(9000.0, -100.0), at(9900.0, -100.0));
+        assert_eq!(*b.drawing(), before);
+        let bounds = b.drawing().get(id).unwrap().shape.bounds();
+        let c = bounds.center();
+        drag(&mut b, at(c.x, c.y), at(bounds.max.x + 500.0, c.y));
+        assert_eq!(b.drawing().objects().len(), 1);
+        let dots = |b: &Board, id| {
+            let o = b.drawing().get(id).unwrap();
+            o.paint.as_ref().unwrap().dots(&o.shape)
+        };
+        let was = dots(&b, id);
+        assert!(!was.is_empty());
+        // A copy has it too, and it's saved.
+        b.selection = vec![id];
+        b.duplicate_selection(pt(3000.0, 0.0));
+        let copy = b.selection()[0];
+        let first = dots(&b, copy)[0].at - was[0].at;
+        assert!((first - pt(3000.0, 0.0)).len() < 1e-6);
+        b.flip_selection(false);
+        assert!(!dots(&b, copy).is_empty());
+        let document = b.document();
+        let text = crate::file::to_json(&document).unwrap();
+        assert_eq!(crate::file::from_json(&text).unwrap(), document);
+        b.undo();
+        b.undo();
+        // The eraser takes the paint and leaves the object, even over its outline.
+        b.set_tool(Tool::Eraser);
+        drag(&mut b, at(c.x, c.y), at(bounds.max.x + 500.0, c.y));
+        assert_eq!(paint(&b, id), None);
+        b.undo();
+        assert!(paint(&b, id).is_some());
+        b.undo();
+        assert_eq!(*b.drawing(), before);
     }
 }

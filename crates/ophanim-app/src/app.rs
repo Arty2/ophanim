@@ -13,7 +13,7 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::symbol::Symbol;
-use ophanim_core::view::{SCALES, UNCALIBRATED_MM_PER_PX, View};
+use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
 use crate::calibrate::Calibrating;
@@ -27,10 +27,11 @@ use crate::i18n::I18n;
 use crate::keeper::Keeper;
 use crate::laser::Laser;
 use crate::link::Links;
+use crate::pad::Pads;
 use crate::panels::Panel;
 use crate::pictures::Pictures;
 use crate::playing::Playing;
-use crate::remote::Remote;
+use crate::remote::{Asked, Remote};
 use crate::screen::{Screen, is_full_screen, is_spread};
 use crate::sizes::{Editing, What};
 use crate::tray::Tray;
@@ -38,7 +39,9 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
-use crate::{menu, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray};
+use crate::{
+    menu, pad, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray,
+};
 use crate::{typing, wordbox};
 
 /// How far a duplicate lands from its original, pixels.
@@ -70,8 +73,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
-    /// Whether pen strokes become the regular shapes they nearly are.
-    Shapes,
+    /// The next of what the pen makes of a stroke.
+    NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
     /// Moves the selection to the front or back of the others.
@@ -125,8 +128,6 @@ pub enum Command {
     TurnView,
     /// The next way lines look drawn by hand.
     NextHand,
-    /// Show the drawing at one to this.
-    Scale(f64),
     TypeScale,
     /// Show or hide the puck and labels.
     Controls,
@@ -188,10 +189,9 @@ pub struct App {
     files: Files,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
-    /// What to do once the save under way is done.
-    /// Once what's being written is there.
     /// What to do once nothing is being written, and what was drawn when it was asked for.
     leaving_later: Option<(Leaving, Document)>,
+    /// What to do once the save under way is done.
     after_save: Option<Leaving>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
@@ -204,16 +204,23 @@ pub struct App {
     pub updates: Updates,
     pub screen: Screen,
     pub remote: Remote,
+    pub pads: Pads,
+    /// What the remote and the gamepads asked for since the last frame.
+    pub asked: Vec<Asked>,
     pub laser: Laser,
     /// What words made happen, while it does.
     pub events: Vec<Event>,
     pub heard: crate::happening::Heard,
+    pub burning: Option<crate::burning::Burning>,
+    pub sweeping: Option<crate::sweeping::Sweeping>,
+    pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
     /// Who fades in again after playing, and since when.
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    pub sprays: canvas::Sprays,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -297,12 +304,18 @@ impl App {
             updates: Updates::new(settings.check_updates),
             screen: Screen::default(),
             remote: Remote::new(ctx),
+            pads: Pads::new(ctx),
+            asked: Vec::new(),
             laser: Laser::default(),
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
+            burning: None,
+            sweeping: None,
+            usage: crate::labels::Usage::default(),
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            sprays: canvas::Sprays::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
@@ -328,6 +341,7 @@ impl App {
         };
         app.restore();
         app.board.unit = app.settings.unit;
+        app.board.grid_mm = app.settings.grid;
         if let Some(style) = app.settings.style {
             app.board.style = style;
         }
@@ -409,7 +423,21 @@ impl App {
 
     /// The drawing at its real size, from the floor's left end.
     pub fn fresh_view(&self) -> View {
-        View::new(self.screen.mm_per_px())
+        let mut view = View::new(self.screen.mm_per_px());
+        view.raise(self.edges()[0]);
+        view
+    }
+
+    /// How far the floor is above the window's bottom edge, and the ceiling below its top
+    /// edge, millimetres on the wall. Seen from above there's neither.
+    pub fn edges(&self) -> [f64; 2] {
+        if self.board.plan {
+            return [0.0; 2];
+        }
+        // In a window that's too low for them, as far as it goes.
+        let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
+        let floor = self.settings.floor.min(high);
+        [floor, self.settings.ceiling.min(high - floor)]
     }
 
     /// Shows the drawing at one to `scale`, about the middle.
@@ -482,7 +510,7 @@ impl App {
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
-            Command::Shapes => (self.board.shapes, true),
+            Command::NextMode => (self.board.tool() == Tool::Pen, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -526,7 +554,14 @@ impl App {
             Command::Snap => self.board.snap = !self.board.snap,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
-            Command::Shapes => self.board.shapes = !self.board.shapes,
+            Command::NextMode => {
+                self.board.cancel();
+                // With another tool in hand it only takes the pen.
+                if self.board.tool() == Tool::Pen {
+                    self.board.mode = self.board.mode.next();
+                }
+                self.board.set_tool(Tool::Pen);
+            }
             Command::NextDash => self.board.next_dash(),
             Command::Order(order) => self.board.order(order),
             Command::Lock => self.board.lock_selection(),
@@ -584,7 +619,6 @@ impl App {
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.next_hand(),
-            Command::Scale(scale) => self.set_scale(ctx, scale),
             Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -622,6 +656,8 @@ impl App {
                     self.card = false;
                 } else if self.playing.is_some() {
                     self.playing = None;
+                } else if happening::put_out(self) {
+                    // The pointer is an extinguisher no more.
                 } else if self.menu.is_some() {
                     menu::close(self);
                 } else if self.puck.is_open() {
@@ -851,6 +887,8 @@ impl App {
         self.board.replace(document);
         self.view = self.fresh_view();
         self.events.clear();
+        self.burning = None;
+        self.sweeping = None;
         self.path = path;
         self.message = None;
     }
@@ -944,7 +982,7 @@ impl App {
         }
     }
 
-    /// What shows over everything, and what the remote asked for.
+    /// What shows over everything, and what the remote and the gamepads asked for.
     fn after(&mut self, ctx: &Context) {
         labels::message(self, ctx);
         debug::show(self, ctx);
@@ -952,6 +990,7 @@ impl App {
         remote::act(self, ctx);
         laser::show(self, ctx);
         remote::pointer(self, ctx);
+        pad::pointer(self, ctx);
         if !std::mem::replace(&mut self.is_up, true) {
             self.updates.confirm();
         }
@@ -1080,6 +1119,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::N, Command::New),
         ctrl(Key::O, Command::Open(None)),
         ctrl(Key::A, Command::SelectAll),
+        ctrl(Key::Enter, Command::FullScreen),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::Num0, Command::ResetView),
         ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
@@ -1110,7 +1150,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::G, Command::Grid),
         key(Key::M, Command::Sizes),
         key(Key::Q, Command::Squares),
-        key(Key::X, Command::Shapes),
+        key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),
@@ -1120,13 +1160,6 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::O, Command::Panel(Panel::Tray)),
         key(Key::K, Command::Card),
         key(Key::U, Command::Units),
-        key(Key::Num1, Command::Scale(SCALES[0])),
-        key(Key::Num2, Command::Scale(SCALES[1])),
-        key(Key::Num3, Command::Scale(SCALES[2])),
-        key(Key::Num4, Command::Scale(SCALES[3])),
-        key(Key::Num5, Command::Scale(SCALES[4])),
-        key(Key::Num6, Command::Scale(SCALES[5])),
-        key(Key::Num0, Command::TypeScale),
         key(Key::F1, Command::Panel(Panel::Keys)),
         key(Key::F5, Command::Play),
         key(Key::F11, Command::FullScreen),
@@ -1139,6 +1172,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        pad::feed(self, ctx, raw);
         remote::feed(self, ctx, raw);
     }
 
@@ -1204,6 +1238,8 @@ impl eframe::App for App {
         self.window = window;
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
+        self.view.raise(self.edges()[0]);
+        self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
             calibrate::show(self, ui, window);
@@ -1218,16 +1254,15 @@ impl eframe::App for App {
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         let had_card = self.card;
-        let taken = self.asking.is_none()
-            && (self.card
-                || self.words.is_some()
-                || self.typing.is_some()
-                || self.links.is_asking()
-                || self.plans.is_open()
-                || chrome::input(self, ui, window)
-                || self.puck.is_idle() && self.is_under_panel(&ctx)
-                || has_controls
-                    && (menu::input(self, ui, window) || puck::input(self, ui, window)));
+        let taken = self.asking.is_some()
+            || self.card
+            || self.words.is_some()
+            || self.typing.is_some()
+            || self.links.is_asking()
+            || self.plans.is_open()
+            || chrome::input(self, ui, window)
+            || self.puck.is_idle() && self.is_under_panel(&ctx)
+            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window));
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),

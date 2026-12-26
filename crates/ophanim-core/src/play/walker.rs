@@ -4,7 +4,8 @@
 use rapier2d::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
-use rapier2d::prelude::{Collider, QueryFilter};
+use rapier2d::parry::query::ShapeCastOptions;
+use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline};
 
 use super::deeds::{Carried, Spot};
 use super::*;
@@ -12,6 +13,8 @@ use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, DRAWN};
 use crate::drawing::Style;
 
+/// A head is above the ceiling, and not only at it, from here on, metres.
+const PAST: f64 = 0.02;
 /// How fast someone walks, metres a second, and how much faster they run.
 const WALKS: f64 = 1.4;
 const RUNS: f64 = 2.5;
@@ -191,6 +194,8 @@ pub(super) struct Figure {
     using: Option<Using>,
     /// Whether the button for that is still held from before.
     acted: bool,
+    /// The horn's button was held already.
+    honked: bool,
     /// Where they went from or to while they get on or off something: the feet, metres.
     apart: Vector,
     /// Seconds since they came, and since they began to leave.
@@ -230,8 +235,49 @@ struct Using {
     speed: f64,
     /// How far they've sat down in a tree, from 0 to 1.
     sits: f64,
+    /// How often they honked or rang, and how long they've been showing off, seconds.
+    horns: u32,
+    stunt: Option<f64>,
     /// What kind of body it was, to be that again.
     was: RigidBodyType,
+}
+
+/// How many times they honk or ring before they show off.
+const HORNS: u32 = 3;
+/// How long a car spins, seconds, and how often it goes round.
+const SPINS: (f64, f64) = (2.8, 3.0);
+/// How long a wheelie takes, seconds, how many they do, and how far up the front goes, degrees.
+const WHEELIE: (f64, f64, f64) = (1.8, 3.0, 38.0);
+/// How large a bicycle's wheel is to its axle, of the bicycle's length.
+const WHEEL: f64 = 0.19;
+
+/// Where showing off takes a vehicle and who's on it, millimetres.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Stunt {
+    /// About an upright axis there: how wide it's seen, less than 0 from its other side.
+    Spin(f64, f64),
+    /// Up on its rear wheel, about its axle, degrees.
+    Wheelie(Pt, f64),
+}
+
+impl Stunt {
+    pub(super) fn at(self, p: Pt) -> Pt {
+        match self {
+            Self::Spin(x, wide) => pt(x + (p.x - x) * wide, p.y),
+            Self::Wheelie(axle, turn) => p.turned(turn, axle),
+        }
+    }
+
+    pub(super) fn shape(self, shape: &Shape) -> Shape {
+        match self {
+            Self::Spin(x, wide) => {
+                let flipped = (wide < 0.0).then(|| shape.flipped(false, pt(x, 0.0)));
+                let shape = flipped.as_ref().unwrap_or(shape);
+                shape.map(|p| Self::Spin(x, wide.abs()).at(p))
+            }
+            Self::Wheelie(axle, turn) => shape.turned(turn, axle),
+        }
+    }
 }
 
 impl Using {
@@ -261,6 +307,11 @@ impl Figure {
 
     pub(super) fn height(&self) -> f64 {
         self.height
+    }
+
+    /// How much taller they are than they're drawn.
+    pub(super) fn grown(&self) -> f64 {
+        self.height / self.drawn
     }
 
     /// Whether they don't walk where they're told, for what they do.
@@ -588,6 +639,7 @@ impl Play {
             above,
             using: None,
             acted: true,
+            honked: true,
             apart: Vector::ZERO,
             here: 0.0,
             is_new: id.is_none(),
@@ -634,6 +686,7 @@ impl Play {
         if figure.air >= 1.0 {
             // As full as it gets: only the bursting is left.
             figure.leaving = Some(SWELLS);
+            self.be_airy(figure, true);
             return;
         }
         if figure.air > 0.05 {
@@ -718,6 +771,9 @@ impl Play {
             .filter(|u| u.role.what != Use::SitFront)
             .map(|u| u.id)
             .collect();
+        // Only one of them pushes a wall.
+        let others = self.figures.iter().flatten();
+        let hauled: Vec<_> = others.filter_map(|f| f.hauls).map(|h| h.body).collect();
         let mut best: Option<(f64, Using)> = None;
         for (id, body, role, bounds) in &self.uses {
             let mover = self.movers.iter().find(|m| m.id == *id);
@@ -726,6 +782,7 @@ impl Play {
             let is_still = matches!(role.what, Use::Open | Use::Stroke | Use::Tree | Use::Push);
             if role.what == Use::Stand
                 || taken.contains(id)
+                || hauled.contains(body)
                 || is_still && is_loose
                 || self.is_held(*body)
             {
@@ -777,6 +834,8 @@ impl Play {
                     // Up the tree at once.
                     speed: 1.0,
                     sits: 0.0,
+                    horns: 0,
+                    stunt: None,
                     was,
                 };
                 best = Some((far, using));
@@ -816,8 +875,14 @@ impl Play {
         if using.role.what == Use::Tree {
             figure.looks_left = to_metres(using.role.from).x < foot.x;
         }
+        if std::mem::take(&mut figure.is_crouched)
+            && let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation())
+        {
+            let up = figure.height * (1.0 - CROUCHED) / 2.0;
+            let shape = figure.shape(1.0);
+            self.take_shape(figure, shape, at + Vector::new(0.0, real(up)));
+        }
         figure.using = Some(using);
-        figure.is_crouched = false;
         figure.rising = 0.0;
         if using.is_driven() {
             // From now on it's all of it that moves about.
@@ -1056,6 +1121,26 @@ impl Play {
     ) {
         let dt = 1.0 / STEPS;
         let mut gone = 0.0;
+        // There's no jumping in a car: that button sounds the horn.
+        if using.is_driven() && controls.jump && !figure.honked && figure.looks.rests() > 0.9 {
+            let horn = match using.role.what {
+                Use::Drive => Horn::Car,
+                _ => Horn::Bicycle,
+            };
+            if using.stunt.is_none() && using.horns >= HORNS {
+                (using.horns, using.stunt) = (0, Some(0.0));
+            } else {
+                using.horns += u32::from(using.stunt.is_none());
+                figure.looks.honk(horn);
+                self.horns = (self.horns.0 + 1, horn);
+            }
+        }
+        let long = match using.role.what {
+            Use::Drive => SPINS.0,
+            _ => WHEELIE.0 * WHEELIE.1,
+        };
+        using.stunt = using.stunt.map(|t| t + dt).filter(|t| *t < long);
+        figure.honked = controls.jump;
         if using.is_driven() {
             let speed = match using.role.what {
                 Use::Drive => DRIVES,
@@ -1074,8 +1159,7 @@ impl Play {
                 self.face(&using, wanted < 0.0);
             }
             if figure.is_grounded {
-                let hops = controls.jump && using.role.what == Use::Ride;
-                figure.rising = if hops { (GRAVITY * JUMP).sqrt() } else { 0.0 };
+                figure.rising = 0.0;
             }
             figure.rising -= gravity.max(GRAVITY * 0.05) * dt;
             let by = Vector::new(real(using.speed * dt), real(figure.rising * dt));
@@ -1124,6 +1208,34 @@ impl Play {
         }
     }
 
+    /// How a figure shows off now, and with what.
+    pub(super) fn stunt(&self, figure: &Figure) -> Option<(ObjectId, Stunt)> {
+        let using = figure.using?;
+        let t = using.stunt?;
+        let (role, b) = (using.role, using.bounds);
+        let at = |p: Pt| to_mm(self.now(using.id, using.body, b, p));
+        let stunt = if role.what == Use::Drive {
+            let turn = eased(t / SPINS.0) * SPINS.1 * std::f64::consts::TAU;
+            // Never as thin as nothing.
+            let wide = turn.cos();
+            Stunt::Spin(at(b.center()).x, wide.abs().max(0.08).copysign(wide))
+        } else {
+            let high = (t / WHEELIE.0 * std::f64::consts::PI).sin().abs();
+            // Held up there for a while.
+            let up = eased((high * 1.7).min(1.0)) * WHEELIE.2;
+            let wheel = b.width() * WHEEL;
+            let axle = if role.to.x > role.from.x {
+                b.min.x + wheel
+            } else {
+                b.max.x - wheel
+            };
+            let is_left = at(role.to).x < at(role.from).x;
+            let turn = if is_left { up } else { -up };
+            Stunt::Wheelie(at(pt(axle, b.max.y - wheel)), turn)
+        };
+        Some((using.id, stunt))
+    }
+
     /// The feet of someone on a thing, and their hips, metres.
     fn place(&self, figure: &Figure, using: Using) -> (Vector, Vector) {
         if using.role.what == Use::Tree {
@@ -1154,6 +1266,7 @@ impl Play {
     fn rest(&self, figure: &Figure, using: Using) -> Rest {
         let (foot, hip) = self.place(figure, using);
         let role = using.role;
+        let bar = self.now(using.id, using.body, using.bounds, role.to);
         // As large as this bicycle is, of the catalog's.
         let k = role.from.dist(role.to) / 10.0 / TO_BAR.len();
         let height = figure.height * 100.0;
@@ -1168,6 +1281,11 @@ impl Play {
             },
             up: f64::from(hip.y - foot.y) / figure.height,
             pedals: TO_PEDALS * (k / height) - pt(0.0, 0.045),
+            // Where it is now, up a slope too.
+            bar: pt(
+                f64::from((bar.x - hip.x).abs()) / figure.height,
+                f64::from(bar.y - hip.y) / figure.height,
+            ),
             sits: eased(using.sits),
         }
     }
@@ -1210,8 +1328,10 @@ impl Play {
         if t > SWELLS {
             lines = burst(&lines, t - SWELLS, figure.above.is_some());
         }
+        let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
         for p in lines.iter_mut().flatten() {
-            *p = pt(foot.x + p.x * size, foot.y - p.y * size);
+            let to = pt(foot.x + p.x * size, foot.y - p.y * size);
+            *p = stunt.map_or(to, |s| s.at(to));
         }
         Some(Shape::Figure { lines })
     }
@@ -1227,6 +1347,12 @@ impl Play {
         let Some(foot) = self.foot(figure).map(to_metres) else {
             return passed;
         };
+        // Who's higher than the room, or above the ceiling already, isn't held by it.
+        let top = foot.y + real(2.0 * figure.below() / 1000.0);
+        passed.extend(self.ceiling.and_then(|(ceiling, y)| {
+            let y = real(-y / 1000.0 + PAST);
+            (real(figure.height) > y || top > y).then_some(ceiling)
+        }));
         // Nor is what anyone holds in the way.
         let others = self.figures.iter().flatten();
         for held in others.chain([figure]).filter_map(|f| f.carries) {
@@ -1266,14 +1392,16 @@ impl Play {
         }
         let dt = real(1.0 / STEPS);
         let k = figure.height / TALL;
+        let steps = (STEP * k).max(STEP.min(figure.height * 0.3));
         let walker = KinematicCharacterController {
             autostep: (!self.is_plan).then(|| CharacterAutostep {
-                max_height: CharacterLength::Absolute(real(STEP * k)),
-                min_width: CharacterLength::Absolute(real(0.1 * k)),
+                // Children climb stairs too.
+                max_height: CharacterLength::Absolute(real(steps)),
+                min_width: CharacterLength::Absolute(real(0.1)),
                 include_dynamic_bodies: true,
             }),
             snap_to_ground: (!self.is_plan && figure.rising <= 0.0)
-                .then(|| CharacterLength::Absolute(real(STEP * k))),
+                .then(|| CharacterLength::Absolute(real(steps))),
             ..KinematicCharacterController::default()
         };
         let passed = self.passed(figure, on);
@@ -1287,7 +1415,17 @@ impl Play {
         let mut met = Vec::new();
         let moved = {
             let pipeline = self.world.query_pipeline_with_filter(filter);
-            walker.move_shape(dt, &pipeline, &**shape, &at, by, |c| met.push(c))
+            let mut moved = walker.move_shape(dt, &pipeline, &**shape, &at, by, |c| met.push(c));
+            let is_stopped = moved.translation.x.abs() < by.x.abs() * 0.3;
+            if is_stopped
+                && moved.grounded
+                && !self.is_plan
+                && on.is_none()
+                && let Some(up) = step_up(&pipeline, &**shape, &at, by.x, real(steps))
+            {
+                moved.translation = up;
+            }
+            moved
         };
         // Something that reaches up to their hands is pushed with them.
         figure.is_pushing = met.iter().any(|m| {
@@ -1499,6 +1637,39 @@ pub fn can_walk(o: &Object, is_plan: bool) -> bool {
         _ => is_plan && o.traits.role.is_some_and(|r| r.what == Use::Walk),
     };
     !o.traits.locked && is_person
+}
+
+/// Up onto what stopped them, if it's no higher than a step and there's room on it: the
+/// controller's own way up has small people stand at a stair's foot.
+fn step_up(
+    around: &QueryPipeline<'_>,
+    shape: &dyn rapier2d::parry::shape::Shape,
+    at: &Pose,
+    across: f32,
+    high: f32,
+) -> Option<Vector> {
+    let gap = 0.01;
+    let half = shape.compute_local_aabb().half_extents().x;
+    let to = |by: Vector| Pose::from_translation(by) * *at;
+    // So far onto it that they don't slide off its edge again.
+    let on = across.signum() * half * 0.6;
+    let lifted = [Vector::new(0.0, high), Vector::new(on, high)];
+    if lifted
+        .iter()
+        .any(|by| around.intersect_shape(to(*by), shape).next().is_some())
+    {
+        return None;
+    }
+    let down = ShapeCastOptions {
+        target_distance: gap,
+        stop_at_penetration: false,
+        max_time_of_impact: high,
+        compute_impact_geometry_on_penetration: true,
+    };
+    let (_, hit) = around.cast_shape(&to(lifted[1]), Vector::new(0.0, -1.0), shape, down)?;
+    let up = high - hit.time_of_impact;
+    // Not up a slope that's too steep to stand on.
+    (up > gap && hit.normal1.y > 0.7).then(|| Vector::new(on, up))
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -1723,6 +1894,49 @@ mod tests {
     }
 
     #[test]
+    fn only_one_player_pushes_a_wall() {
+        let (mut play, _) = beside("wall", 450.0);
+        play.join(STYLE);
+        run(&mut play, 0.5, NONE);
+        for _ in 0..6 {
+            play.step([ACT; 2], &Forces::default());
+        }
+        let hauls = |f: &Option<Figure>| f.as_ref().is_some_and(|f| f.hauls.is_some());
+        assert_eq!(play.figures.iter().filter(|f| hauls(f)).count(), 1);
+    }
+
+    #[test]
+    fn who_sat_down_crouching_stands_up_again() {
+        for word in ["chair", "bed"] {
+            let (mut play, _) = beside(word, 0.0);
+            let crouch = Controls {
+                crouch: true,
+                ..NONE
+            };
+            run(&mut play, 0.5, crouch);
+            run(
+                &mut play,
+                0.1,
+                Controls {
+                    act: true,
+                    ..crouch
+                },
+            );
+            assert!(play.figures[0].as_ref().unwrap().using.is_some(), "{word}");
+            run(&mut play, 4.0, NONE);
+            run(&mut play, 0.1, ACT);
+            run(&mut play, 4.0, NONE);
+            let f = play.figures[0].as_ref().unwrap();
+            assert!(f.using.is_none(), "{word}");
+            assert!(foot(&play).y.abs() < 40.0, "{word}: {:?}", foot(&play));
+            let body = play.world.bodies.get(f.body).unwrap();
+            let collider = play.world.colliders.get(body.colliders()[0]).unwrap();
+            let high = f64::from(collider.compute_aabb().half_extents().y) * 2.0;
+            assert!((high - f.height).abs() < 0.01, "{word}: {high}");
+        }
+    }
+
+    #[test]
     fn who_runs_into_a_ball_kicks_it() {
         let (mut play, ball) = beside("ball", 1500.0);
         let runs = Controls { run: true, ..RIGHT };
@@ -1890,13 +2104,109 @@ mod tests {
         let (mut play, id) = beside("bicycle", 300.0);
         run(&mut play, 1.5, ACT);
         run(&mut play, 0.2, NONE);
-        let hop = Controls { jump: true, ..NONE };
-        run(&mut play, 0.2, hop);
+        for _ in 0..12 {
+            let rider = play.figures[0].as_mut().unwrap();
+            (rider.is_grounded, rider.rising) = (false, 3.0);
+            play.step([NONE; 2], &Forces::default());
+        }
         let low = |play: &Play| play.posed().get(id).unwrap().shape.bounds().max.y;
         assert!(low(&play) < -50.0, "{}", low(&play));
         play.leave(0);
         run(&mut play, 2.0, NONE);
         assert!(low(&play) > -30.0, "{}", low(&play));
+    }
+
+    #[test]
+    fn who_drives_honks_and_who_cycles_rings() {
+        for (name, horn) in [("car", Horn::Car), ("bicycle", Horn::Bicycle)] {
+            let (mut play, _) = beside(name, 300.0);
+            assert_eq!(play.horn().0, 0);
+            run(&mut play, 1.5, ACT);
+            run(&mut play, 3.0, NONE);
+            let top = |play: &Play| {
+                let drawn = play.drawn(play.figures[0].as_ref().unwrap());
+                -drawn.unwrap().bounds().min.y
+            };
+            let head = top(&play);
+            // Held, it sounds once.
+            run(&mut play, 0.5, Controls { jump: true, ..NONE });
+            assert_eq!(play.horn(), (1, horn));
+            assert!(top(&play) > head + 200.0, "{name}");
+            run(&mut play, 1.0, NONE);
+            let now = top(&play);
+            assert!((now - head).abs() < 30.0, "{name}: {now} {head}");
+        }
+    }
+
+    #[test]
+    fn after_three_horns_they_show_off() {
+        for name in ["car", "bicycle"] {
+            let (mut play, id) = beside(name, 300.0);
+            run(&mut play, 1.5, ACT);
+            run(&mut play, 3.0, NONE);
+            let of = |play: &Play| play.posed().get(id).unwrap().shape.bounds();
+            let still = of(&play);
+            let press = Controls { jump: true, ..NONE };
+            for _ in 0..3 {
+                run(&mut play, 0.1, press);
+                run(&mut play, 0.5, NONE);
+                assert!((of(&play).height() - still.height()).abs() < 5.0, "{name}");
+            }
+            run(&mut play, 0.1, press);
+            assert_eq!(play.horn().0, 3, "{name}");
+            let (mut thinnest, mut highest) = (still.width(), still.height());
+            for _ in 0..60 {
+                run(&mut play, 0.05, NONE);
+                let now = of(&play);
+                thinnest = thinnest.min(now.width());
+                highest = highest.max(now.height());
+                assert!(now.max.y < still.max.y + 20.0, "{name}: {}", now.max.y);
+            }
+            if name == "car" {
+                assert!(thinnest < still.width() * 0.3, "{thinnest}");
+            } else {
+                assert!(highest > still.height() * 1.3, "{highest}");
+            }
+            run(&mut play, 4.0, NONE);
+            assert!((of(&play).width() - still.width()).abs() < 5.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stair_is_walked_up_and_down() {
+        for (tall, to) in [(1.0, 2400.0), (0.65, 2400.0), (1.0, -2400.0)] {
+            let stair = crate::recognize::stair(pt(0.0, 0.0), pt(to, -1700.0)).unwrap();
+            let Shape::Stroke { points } = &stair else {
+                panic!("a stair is a stroke");
+            };
+            let top = *points.last().unwrap();
+            let mut d = Drawing::default();
+            d.add(STYLE, stair);
+            let ends = top + pt(to.signum() * 3000.0, 0.0);
+            d.add(STYLE, Shape::Line { a: top, b: ends });
+            let thing = THINGS.iter().find(|t| t.words.contains(&"person")).unwrap();
+            let at = pt(-to.signum() * 600.0, 0.0);
+            let (shape, traits) = thing.placed(at, None).remove(0);
+            let shape = shape.map(|p| at + (p - at) * tall);
+            let id = d.add_with(STYLE, shape, traits);
+            let mut play = Play::new(&d, false, Some(id));
+            let across = Controls {
+                across: to.signum(),
+                ..NONE
+            };
+            run(&mut play, 4.0, across);
+            assert!(
+                (foot(&play).y - top.y).abs() < 60.0,
+                "{tall}: {:?}",
+                foot(&play)
+            );
+            let back = Controls {
+                across: -to.signum(),
+                ..NONE
+            };
+            run(&mut play, 7.0, back);
+            assert!(foot(&play).y > -60.0, "{tall}: {:?}", foot(&play));
+        }
     }
 
     #[test]
@@ -1973,7 +2283,10 @@ mod tests {
                     let id = d.add(STYLE, person.clone());
                     let walker = if n % 8 == 0 { odd } else { id };
                     let mut play = Play::new(&d, is_plan, Some(walker));
-                    play.keep_within(Bounds::of(pt(-5000.0, -4000.0), pt(5000.0, 1000.0)));
+                    play.keep_within(
+                        Bounds::of(pt(-5000.0, -4000.0), pt(5000.0, 1000.0)),
+                        Some(-3000.0),
+                    );
                     play.join(STYLE);
                     for (seconds, does) in [(0.1, NONE), (0.7, ACT), (0.4, RIGHT), (0.1, ACT)] {
                         run(&mut play, seconds, does);

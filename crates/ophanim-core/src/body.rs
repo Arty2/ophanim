@@ -23,6 +23,9 @@ const RUN_STRIDE: f64 = 1.35;
 /// How far apart the hips and the shoulders are from the middle.
 const HIPS: f64 = 0.075;
 const SHOULDERS: f64 = 0.148;
+/// How high up the back the arms are, and how much of its leaning they go against.
+const SHOULDER: f64 = 0.27;
+const ALONG: f64 = 0.4;
 /// How long someone who stopped still looks where they went, seconds.
 const HOLD: f64 = 1.2;
 /// How long they take to turn to the front, seconds, and back.
@@ -426,9 +429,9 @@ impl Pose {
         let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
-            let forward = forward - self.lean * 0.4;
+            let forward = forward - self.lean * ALONG;
             let shoulder = hip
-                + spine * (0.27 + self.breath)
+                + spine * (SHOULDER + self.breath)
                 + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i]);
             let elbow = shoulder + toward(forward, upper, ways[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, ways[i]);
@@ -539,11 +542,12 @@ impl Pose {
                     let [hip, knee] = reach(rest.pedals + pt(sin, cos) * 0.092);
                     [hip, knee, -8.0 - 10.0 * cos]
                 };
+                let (lean, arms) = holding(rest.bar);
                 Self {
-                    lean: 32.0,
-                    nod: -26.0,
+                    lean,
+                    nod: 6.0 - lean,
                     legs: [pedal(0.0), pedal(0.5)],
-                    arms: [[72.0, 14.0], [76.0, 12.0]],
+                    arms: [arms; 2],
                     ..STANDING
                 }
             }
@@ -578,8 +582,43 @@ pub struct Rest {
     pub up: f64,
     /// Of a bicycle: where the pedals turn about, from the hip.
     pub pedals: Pt,
+    /// And its handlebar, where it's held.
+    pub bar: Pt,
     /// Of who climbs: how far they've sat down up there, from 0 to 1.
     pub sits: f64,
+}
+
+/// How far who cycles leans forward to hold a handlebar, which is there from the hip, and how
+/// both arms are for it: the shoulder forward, the elbow bent.
+fn holding(bar: Pt) -> (f64, [f64; 2]) {
+    // The bar is in the middle of the hand.
+    let lower = FOREARM + 0.02;
+    let from_shoulder = |lean: f64| {
+        let (sin, cos) = lean.to_radians().sin_cos();
+        bar - pt(sin, cos) * SHOULDER
+    };
+    // Further, until the arms are long enough.
+    let leans = (0..=9).map(|i| 32.0 + 4.0 * f64::from(i));
+    let lean = leans
+        .clone()
+        .find(|lean| from_shoulder(*lean).len() < (UPPER_ARM + lower) * 0.97)
+        .unwrap_or(32.0);
+    let to = from_shoulder(lean);
+    let far = to
+        .len()
+        .clamp(UPPER_ARM - lower + 0.02, (UPPER_ARM + lower) * 0.999);
+    let corner = |a: f64, b: f64, across: f64| {
+        let cos = (a * a + b * b - across * across) / (2.0 * a * b);
+        cos.clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    let along = to.x.atan2(-to.y).to_degrees();
+    let forward = along - corner(UPPER_ARM, far, lower);
+    // The arms go along with some of the leaning by themselves.
+    let arms = [
+        forward + lean * ALONG,
+        180.0 - corner(UPPER_ARM, lower, far),
+    ];
+    (lean, arms)
 }
 
 /// The hip forward and the knee bent for a leg from the hip to an ankle.
@@ -616,43 +655,96 @@ fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
     letters.collect()
 }
 
-/// What someone says, rising from their head since some seconds. It has to be read from left to
-/// right in a mirror too.
+/// A letter: the points of its one line, a small letter being 0.6 high and 0.5 wide.
+fn letter(c: char) -> &'static [(f64, f64)] {
+    match c {
+        'a' => &[
+            (0.0, 0.6),
+            (0.5, 0.6),
+            (0.5, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.32),
+            (0.5, 0.32),
+        ],
+        'b' => &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
+        'g' => &[
+            (0.5, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.6),
+            (0.5, 0.6),
+            (0.5, -0.35),
+            (0.0, -0.35),
+        ],
+        'h' => &[(0.0, 1.0), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
+        'i' => &[(0.0, 0.6), (0.0, 0.0)],
+        'k' => &[
+            (0.0, 1.0),
+            (0.0, 0.0),
+            (0.0, 0.25),
+            (0.45, 0.6),
+            (0.15, 0.36),
+            (0.5, 0.0),
+        ],
+        'l' => &[(0.0, 1.0), (0.0, 0.0)],
+        'n' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
+        'o' => &[(0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0), (0.0, 0.0)],
+        'r' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.45), (0.15, 0.6), (0.4, 0.6)],
+        _ => &[],
+    }
+}
+
+/// A word about `at`, `size` high, to be read from left to right in a mirror too.
+fn word(text: &str, at: Pt, size: f64, mirror: f64) -> Vec<Vec<Pt>> {
+    /// Between two letters.
+    const GAP: f64 = 0.3;
+    let wide = |c| letter(c).iter().map(|p| p.0).fold(0.0, f64::max);
+    let all: f64 = text.chars().map(|c| wide(c) + GAP).sum::<f64>() - GAP;
+    let mut x = -all / 2.0;
+    let letters = text.chars().map(|c| {
+        let place = |(px, py): &(f64, f64)| at + pt((x + px) * mirror, *py) * size;
+        let line = letter(c).iter().map(place).collect();
+        x += wide(c) + GAP;
+        line
+    });
+    letters.collect()
+}
+
+/// What's driven, as its horn or bell sounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Horn {
+    Car,
+    Bicycle,
+}
+
+/// How long that's seen, seconds.
+const HONKS: f64 = 1.1;
+
+/// What a horn says, rising above the head: twice, one after the other.
+fn honking(horn: Horn, since: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+    let (text, up) = match horn {
+        // Above the car's roof.
+        Horn::Car => ("honk", 0.13),
+        Horn::Bicycle => ("ring", 0.06),
+    };
+    let words = [(0.0, -0.09), (0.2, 0.09)].map(|(from, aside)| {
+        let part = (since - from) / (HONKS - 0.2);
+        let size = 0.14 * during(part, 0.0, 0.12, 0.7, 1.0);
+        // It shakes as it sounds.
+        let shakes = 0.012 * (since * 70.0).sin() * (1.0 - part).max(0.0);
+        let at = head + pt((aside + shakes) * mirror, up + 0.3 * part + 0.6 * from);
+        (size > 0.001).then(|| word(text, at, size, mirror))
+    });
+    words.into_iter().flatten().flatten().collect()
+}
+
+/// What someone says, rising from their head since some seconds.
 fn saying(since: f64, head: Pt, mirror: f64, much: f64) -> Vec<Vec<Pt>> {
-    /// "blah", each letter in one line from where it starts.
-    const LETTERS: [(f64, &[(f64, f64)]); 4] = [
-        (
-            0.0,
-            &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
-        ),
-        (0.8, &[(0.0, 1.0), (0.0, 0.0)]),
-        (
-            1.1,
-            &[
-                (0.0, 0.6),
-                (0.5, 0.6),
-                (0.5, 0.0),
-                (0.0, 0.0),
-                (0.0, 0.32),
-                (0.5, 0.32),
-            ],
-        ),
-        (
-            1.9,
-            &[(0.0, 1.0), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
-        ),
-    ];
-    const WIDE: f64 = 2.4;
     let words = SAID.iter().zip([-0.05, 0.05]).filter_map(|(from, aside)| {
         let part = (since - from) / HEARD;
         let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
         (size > 0.001).then(|| {
             let at = head + pt(aside * mirror, 0.05 + 0.24 * part);
-            LETTERS.map(|(x, line)| {
-                let place =
-                    |(px, py): &(f64, f64)| at + pt((x + px - WIDE / 2.0) * mirror, *py) * size;
-                line.iter().map(place).collect()
-            })
+            word("blah", at, size, mirror)
         })
     });
     words.flatten().collect()
@@ -720,6 +812,8 @@ pub struct Body {
     threw: f64,
     kicked: f64,
     opened: f64,
+    /// What sounds, and since how many seconds.
+    horn: Option<(Horn, f64)>,
     /// Seconds they've been on what they use.
     settled: f64,
     /// How they're built.
@@ -757,6 +851,7 @@ impl Default for Body {
             threw: THROWS,
             kicked: KICKS,
             opened: OPENS,
+            horn: None,
             settled: 0.0,
             build: DRAWN,
         }
@@ -832,6 +927,11 @@ impl Body {
         self.still = 0.0;
     }
 
+    /// Sounds the horn or bell of what they're on.
+    pub fn honk(&mut self, horn: Horn) {
+        self.horn = Some((horn, 0.0));
+    }
+
     /// How much they walk or climb now, from 0 to 1.
     pub fn moves(&self) -> f64 {
         self.moves
@@ -884,6 +984,10 @@ impl Body {
         self.threw += dt;
         self.kicked += dt;
         self.opened += dt;
+        self.horn = self
+            .horn
+            .map(|(horn, since)| (horn, since + dt))
+            .filter(|(_, since)| *since < HONKS);
         to(&mut self.carries, doing.is_carrying, 12.0);
         to(&mut self.pushes, doing.is_pushing, 9.0);
         to(&mut self.chats, self.is_chatting, 6.0);
@@ -1054,6 +1158,12 @@ impl Body {
                 lines.extend(saying(since, head, mirror, self.chats));
             }
         }
+        if let Some((horn, since)) = self.horn {
+            let head = lines.iter().flatten().copied();
+            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
+                lines.extend(honking(horn, since, head, mirror));
+            }
+        }
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;
         }
@@ -1069,6 +1179,20 @@ mod tests {
     fn width(lines: &[Vec<Pt>], from: f64) -> f64 {
         let x = lines.iter().flatten().filter(|p| p.y > from).map(|p| p.x);
         x.clone().fold(f64::MIN, f64::max) - x.fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn who_cycles_holds_the_handlebar() {
+        // For someone tall, and someone short.
+        for bar in [pt(0.26, -0.01), pt(0.32, 0.0), pt(0.36, 0.01)] {
+            let (lean, [forward, bent]) = holding(bar);
+            let toward = |angle: f64| pt(angle.to_radians().sin(), -angle.to_radians().cos());
+            let forward = forward - lean * ALONG;
+            let shoulder = toward(180.0 - lean) * SHOULDER;
+            let hand = shoulder + toward(forward) * UPPER_ARM;
+            let hand = hand + toward(forward + bent) * (FOREARM + 0.02);
+            assert!(hand.dist(bar) < 0.002, "{hand:?} {bar:?}");
+        }
     }
 
     #[test]

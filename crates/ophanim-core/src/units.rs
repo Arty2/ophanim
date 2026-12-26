@@ -9,7 +9,7 @@ const INCH_PARTS: u64 = 8;
 const MM2_PER_M2: f64 = 1e6;
 const MM2_PER_FT2: f64 = 92_903.04;
 /// The longest length that can be typed, millimetres: 100 m.
-const LONGEST: f64 = 100_000.0;
+pub(crate) const LONGEST: f64 = 100_000.0;
 
 /// The unit sizes are written in, and typed in where none is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -61,6 +61,11 @@ impl Unit {
     /// A length typed: in this unit, or one of its own (`2.4m`, `240 cm`, `7' 10 1/2"`), with
     /// a point or a comma. `None` if it isn't one, or is nothing or too long.
     pub fn parse(self, text: &str) -> Option<f64> {
+        self.parse_from_none(text).filter(|mm| *mm > 0.0)
+    }
+
+    /// A length typed that may be nothing: `0`.
+    pub fn parse_from_none(self, text: &str) -> Option<f64> {
         let text = text.trim().to_lowercase().replace(',', ".");
         let mm = if text.contains(['\'', '"', '′', '″']) {
             parse_feet(&text)?
@@ -85,7 +90,7 @@ impl Unit {
             ));
             number.trim().parse::<f64>().ok()? * unit
         };
-        (mm > 0.0 && mm <= LONGEST).then_some(mm)
+        (0.0..=LONGEST).contains(&mm).then_some(mm)
     }
 }
 

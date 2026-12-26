@@ -23,9 +23,9 @@ pub mod devices {
 }
 
 pub mod gamepad {
-    use ophanim_core::devices::Pad;
+    use ophanim_core::pad::Pad;
 
-    pub fn read() -> Option<Pad> {
+    pub fn read(_pad: usize) -> Option<Pad> {
         None
     }
 }
@@ -128,6 +128,18 @@ pub mod os {
 
     pub fn displays() -> Vec<Display> {
         Vec::new()
+    }
+
+    /// As Linux tells it, for development.
+    pub fn usage() -> Option<(f64, u64)> {
+        let read = |file| std::fs::read_to_string(file).ok();
+        let stat = read("/proc/self/stat")?;
+        // After the name, which can hold anything: hundredths of a second as the 12th and 13th.
+        let mut times = stat.rsplit(')').next()?.split_whitespace().skip(11);
+        let mut time = || times.next()?.parse::<f64>().ok();
+        let spent = (time()? + time()?) / 100.0;
+        let pages: u64 = read("/proc/self/statm")?.split(' ').nth(1)?.parse().ok()?;
+        Some((spent, pages * 4096))
     }
 }
 
