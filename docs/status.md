@@ -12,7 +12,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
-| Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs`, `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs`, `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
@@ -45,6 +45,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm?
 5. Say `three red balls` in the Command Palette: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
+7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?
 
 ## Left out
 

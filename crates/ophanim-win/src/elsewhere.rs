@@ -25,7 +25,7 @@ pub mod devices {
 pub mod gamepad {
     use ophanim_core::devices::Pad;
 
-    pub fn read() -> Option<Pad> {
+    pub fn read(_pad: usize) -> Option<Pad> {
         None
     }
 }

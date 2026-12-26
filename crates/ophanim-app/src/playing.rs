@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Context, Key};
 use ophanim_core::build::BUILDS;
@@ -11,12 +11,13 @@ use ophanim_core::devices::Pad;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
+use ophanim_core::seats::{PADS, Seats};
 
 use crate::app::App;
 use crate::canvas::is_tree;
 use crate::{canvas, happening, menu, puck, theme};
 
-/// How often the gamepad is read, and looked for while there's none: that takes Windows long.
+/// How often the gamepads are read, and others looked for: that takes Windows long.
 const PAD_EVERY: Duration = Duration::from_millis(8);
 const PAD_LOOK: Duration = Duration::from_secs(3);
 
@@ -25,11 +26,12 @@ pub struct Playing {
     walker: Option<ObjectId>,
     drawing: Drawing,
     pads: Pads,
+    seats: Seats,
     calls: [Call; PLAYERS],
     /// Whom − and + change: who was called last.
     called: usize,
-    /// Whether the buttons for that were held before: anyone's, and the gamepad's.
-    changed: [[bool; 2]; 2],
+    /// Whether the buttons for that were held before: anyone's, and each player's gamepad's.
+    changed: [[bool; 2]; 1 + PLAYERS],
     /// It ends once everyone has left.
     is_ending: bool,
     /// Trees that someone passed, and how much they still rustle.
@@ -154,9 +156,9 @@ impl Playing {
     }
 }
 
-/// Reads the gamepad on a thread, while it's wanted.
+/// Reads the gamepads on a thread, while they're wanted.
 struct Pads {
-    now: Arc<Mutex<Option<Pad>>>,
+    now: Arc<Mutex<[Option<Pad>; PADS]>>,
     over: Arc<AtomicBool>,
 }
 
@@ -168,10 +170,20 @@ impl Pads {
         };
         let (now, over) = (Arc::clone(&pads.now), Arc::clone(&pads.over));
         std::thread::spawn(move || {
+            let mut pads = [None; PADS];
+            let mut looked: Option<Instant> = None;
             while !over.load(Ordering::Relaxed) {
-                let pad = ophanim_win::gamepad::read();
-                *now.lock().unwrap_or_else(PoisonError::into_inner) = pad;
-                if pad.is_some() {
+                let looks = looked.is_none_or(|at| at.elapsed() >= PAD_LOOK);
+                if looks {
+                    looked = Some(Instant::now());
+                }
+                for (which, pad) in pads.iter_mut().enumerate() {
+                    if looks || pad.is_some() {
+                        *pad = ophanim_win::gamepad::read(which);
+                    }
+                }
+                *now.lock().unwrap_or_else(PoisonError::into_inner) = pads;
+                if pads.iter().any(Option::is_some) {
                     std::thread::sleep(PAD_EVERY);
                 } else {
                     std::thread::park_timeout(PAD_LOOK);
@@ -181,7 +193,7 @@ impl Pads {
         pads
     }
 
-    fn now(&self) -> Option<Pad> {
+    fn now(&self) -> [Option<Pad>; PADS] {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -236,10 +248,11 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         walker,
         drawing,
         pads: Pads::start(),
+        seats: Seats::default(),
         calls: std::array::from_fn(|_| Call::new()),
         called: 0,
         // Those held now were for something else.
-        changed: [[true; 2]; 2],
+        changed: [[true; 2]; 1 + PLAYERS],
         is_ending: false,
         rustling: Vec::new(),
     });
@@ -287,8 +300,11 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let dt = f64::from(ctx.input(|i| i.stable_dt));
     let mut controls = [Controls::default(); PLAYERS];
     if is_walking && !playing.is_ending {
-        let found = playing.pads.now();
-        let pad = found.map(pad_controls).unwrap_or_default();
+        let here = playing.pads.now();
+        let there = std::array::from_fn(|player| playing.play.has_figure(player));
+        let seats = playing.seats.settle(here.map(|p| p.is_some()), there);
+        let found = seats.map(|pad| pad.and_then(|p| here[p]));
+        let pads = found.map(|p| p.map(pad_controls).unwrap_or_default());
         let keys = |which| {
             if typing {
                 Controls::default()
@@ -297,19 +313,25 @@ pub fn advance(app: &mut App, ctx: &Context) {
             }
         };
         let play = &mut playing.play;
-        controls = match (play.has_figure(0), play.has_figure(1)) {
-            // The second has the gamepad, or else what the first has no need of.
-            (true, true) => match (found.is_some(), is_remote) {
-                (true, _) => [both(remote, keys(Keys::All)), pad],
-                (false, true) => [remote, keys(Keys::All)],
+        let first = both(remote, pads[0]);
+        controls = if there == [true; PLAYERS] {
+            // The second has a gamepad, or else what the first has no need of.
+            match (found[1].is_some(), is_remote || found[0].is_some()) {
+                (true, _) => [both(first, keys(Keys::All)), pads[1]],
+                (false, true) => [first, keys(Keys::All)],
                 (false, false) => [keys(Keys::Letters), keys(Keys::Arrows)],
-            },
-            _ => [both(both(remote, pad), keys(Keys::All)); PLAYERS],
+            }
+        } else {
+            pads.map(|pad| both(both(remote, pad), keys(Keys::All)))
         };
         let numbers = ctx.input(|i| [Key::Num1, Key::Num2].map(|k| i.key_down(k) && !typing));
-        let start = found.is_some_and(|p| p.join);
+        let mut joins = found.map(|p| p.is_some_and(|p| p.join));
+        if there != [true; PLAYERS] && found.iter().flatten().count() == 1 {
+            // A single gamepad brings the second, who then has it.
+            joins = [false, joins[0] || joins[1]];
+        }
         for (player, call) in playing.calls.iter_mut().enumerate() {
-            let is_down = called[player] || numbers[player] || player == 1 && start;
+            let is_down = called[player] || numbers[player] || joins[player];
             if call.take(play, player, is_down, dt, (style, players[player])) {
                 playing.called = player;
             }
@@ -324,11 +346,11 @@ pub fn advance(app: &mut App, ctx: &Context) {
         };
         let has_key = |keys: &[Key]| !typing && ctx.input(|i| keys.iter().any(|k| i.key_down(*k)));
         let keys = [has_key(&[Key::Minus]), has_key(&[Key::Plus, Key::Equals])];
-        let pad = found.map_or([false; 2], |p| p.change);
         let held = [
             (whose(playing.called), [0, 1].map(|i| keys[i] || changes[i])),
-            // The gamepad's own player.
-            (whose(1), pad),
+            // Each gamepad's own player.
+            (whose(0), found[0].map_or([false; 2], |p| p.change)),
+            (whose(1), found[1].map_or([false; 2], |p| p.change)),
         ];
         for ((player, now), was) in held.into_iter().zip(&mut playing.changed) {
             let pressed = [0, 1].map(|i| now[i] && !was[i]);
@@ -348,7 +370,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
             playing.play.fill(player, false);
         }
         playing.calls = std::array::from_fn(|_| Call::new());
-        playing.changed = [[true; 2]; 2];
+        playing.changed = [[true; 2]; 1 + PLAYERS];
     }
     app.settings.players = players;
     for controls in &mut controls {

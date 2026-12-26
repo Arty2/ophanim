@@ -17,28 +17,24 @@ use crate::library::Library;
 
 type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
 
-/// The most that can be connected.
-const PADS: u32 = 4;
-
 /// How far down the stick is to crouch, of 1.
 const CROUCHES: f64 = 0.6;
 
-/// The first gamepad that's connected.
+/// One of the [`PADS`](ophanim_core::seats::PADS) gamepads, if it's connected.
 ///
-/// Looking for ones that aren't takes Windows a while: not for every frame without one.
-pub fn read() -> Option<Pad> {
+/// Looking for one that isn't takes Windows a while: not for every frame.
+pub fn read(which: usize) -> Option<Pad> {
     static GET_STATE: OnceLock<Option<GetState>> = OnceLock::new();
     let get_state = (*GET_STATE.get_or_init(|| {
         let library = Library::load(w!("xinput1_4.dll"))?;
         // SAFETY: the type is XInputGetState's.
         unsafe { library.function(s!("XInputGetState")) }
     }))?;
-    (0..PADS).find_map(|i| {
-        let mut state = XINPUT_STATE::default();
-        // SAFETY: a state to fill in.
-        let got = unsafe { get_state(i, &mut state) };
-        (got == ERROR_SUCCESS.0).then(|| pad(&state.Gamepad))
-    })
+    let which = u32::try_from(which).ok()?;
+    let mut state = XINPUT_STATE::default();
+    // SAFETY: a state to fill in.
+    let got = unsafe { get_state(which, &mut state) };
+    (got == ERROR_SUCCESS.0).then(|| pad(&state.Gamepad))
 }
 
 fn pad(g: &XINPUT_GAMEPAD) -> Pad {

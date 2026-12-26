@@ -180,7 +180,8 @@ Cats and dogs walk about when they are left alone, come to a person who looks at
 who stand close and face each other start to talk. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
-player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
+player. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
+the second player's. Without one, they have the keyboard if the first has the remote, or
 else the arrow keys and <kbd>Enter</kbd>, and the first then uses things with <kbd>E</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
 player wave. Held, it fills the player with air until they burst and are gone.
 

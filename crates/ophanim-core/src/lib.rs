@@ -33,6 +33,7 @@ pub mod picture;
 pub mod play;
 pub mod recognize;
 pub mod remote;
+pub mod seats;
 pub mod session;
 pub mod settings;
 pub mod show;
