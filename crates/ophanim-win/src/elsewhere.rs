@@ -113,3 +113,23 @@ pub mod remote {
         }
     }
 }
+
+pub mod speech {
+    use std::sync::atomic::AtomicBool;
+
+    use ophanim_core::speech::Phrase;
+
+    /// Why it can't listen.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Failed {
+        NoMicrophone,
+        NoEnglish,
+        Other(i32),
+    }
+
+    /// # Errors
+    /// Always: the recognizer is Windows' own.
+    pub fn listen(_phrases: &[Phrase], _stop: &AtomicBool) -> Result<Option<String>, Failed> {
+        Err(Failed::NoMicrophone)
+    }
+}

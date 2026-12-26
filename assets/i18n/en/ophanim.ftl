@@ -95,9 +95,15 @@ type-no-sense = This value is not valid.
 ok = OK
 
 # Words
-words-hint = chair, 3 red balls, rain, help
+words-hint = 3 red balls, rain
 word-space = space
 word-erase = erase
+voice = Speak
+voice-listening = Listening…
+voice-nothing = Nothing was understood. Click the microphone and try again.
+voice-no-microphone = No microphone. Check it in Windows' privacy settings.
+voice-no-english = Add English speech in Windows' language settings.
+voice-failed = Speech recognition failed.
 
 # Playing
 play-walk = Walk: A D. Run: Shift. Jump: Space. Crouch: Ctrl.

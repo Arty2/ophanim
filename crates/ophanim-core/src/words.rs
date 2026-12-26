@@ -45,7 +45,7 @@ pub enum Deed {
     Help,
 }
 
-const DEEDS: &[(Deed, &[&str])] = &[
+pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Grid, &["grid"]),
     (Deed::Snap, &["snap", "snapping"]),
     (Deed::Sizes, &["sizes"]),
@@ -75,7 +75,7 @@ const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Help, &["help", "words"]),
 ];
 
-const EVENTS: &[(Kind, &[&str])] = &[
+pub(crate) const EVENTS: &[(Kind, &[&str])] = &[
     (Kind::Earthquake, &["earthquake", "quake"]),
     (Kind::Rain, &["rain", "shower"]),
     (
@@ -94,7 +94,7 @@ const EVENTS: &[(Kind, &[&str])] = &[
     (Kind::Stars, &["stars"]),
 ];
 
-const COLORS: &[(&str, Rgb)] = &[
+pub(crate) const COLORS: &[(&str, Rgb)] = &[
     ("white", Rgb::WHITE),
     ("red", Rgb([0xfa, 0x4d, 0x56])),
     ("orange", Rgb([0xff, 0x83, 0x2b])),
@@ -107,6 +107,10 @@ const COLORS: &[(&str, Rgb)] = &[
     ("gray", Rgb([0xa8, 0xa8, 0xa8])),
     ("grey", Rgb([0xa8, 0xa8, 0xa8])),
 ];
+
+/// How strongly something happens.
+pub(crate) const HEAVY: &[&str] = &["heavy", "strong", "hard"];
+pub(crate) const LIGHT: &[&str] = &["light", "soft", "weak"];
 
 /// Something from the catalog, or from the user's own by its place among the names given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +149,16 @@ enum Meaning {
     Stop,
 }
 
+/// Every word for a thing of the catalog.
+pub(crate) fn thing_words() -> Vec<&'static str> {
+    THINGS.iter().flat_map(|t| t.words).copied().collect()
+}
+
+/// The names of the user's own objects, as words.
+pub(crate) fn own_words(own: &[String]) -> impl Iterator<Item = String> {
+    own.iter().map(|n| n.trim().to_lowercase())
+}
+
 /// Every word with what it means: each thing's name before its other words.
 fn all(own: &[String]) -> Vec<(String, Meaning)> {
     let mut all = Vec::new();
@@ -162,8 +176,8 @@ fn all(own: &[String]) -> Vec<(String, Meaning)> {
     }
     add(&["stop"], Meaning::Stop);
     // The user's own win over Ophanim's of the same name.
-    let mine = own.iter().enumerate();
-    let mine = mine.map(|(i, n)| (n.trim().to_lowercase(), Meaning::What(What::Own(i))));
+    let mine = own_words(own).enumerate();
+    let mine = mine.map(|(i, n)| (n, Meaning::What(What::Own(i))));
     mine.chain(all)
         .filter(|(word, _)| !word.is_empty())
         .collect()
@@ -201,8 +215,8 @@ fn read(text: &str) -> Read {
             read.size = Some(size);
         } else {
             let strength = match *part {
-                "heavy" | "strong" | "hard" => Some(2.5),
-                "light" | "soft" | "weak" => Some(0.4),
+                w if HEAVY.contains(&w) => Some(2.5),
+                w if LIGHT.contains(&w) => Some(0.4),
                 _ => None,
             };
             match strength {

@@ -1,5 +1,8 @@
 //! The box of words: write what should appear or happen, and it does.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use egui::Ui;
@@ -7,10 +10,13 @@ use egui::{Align2, Area, Button, Color32, Context, FontId, Id, Key, Order, RichT
 use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::speech;
 use ophanim_core::words::{self, Deed, What, Wish};
+use ophanim_win::speech::{Failed, listen};
 
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
+use crate::icons::Icon;
 use crate::{happening, playing, theme, tray};
 
 const TEXT: f32 = 32.0;
@@ -34,8 +40,81 @@ pub struct WordBox {
     offer: Option<String>,
     /// All words are listed.
     lists: bool,
+    /// The microphone's on.
+    hearing: Option<Hearing>,
+    /// Why nothing was heard.
+    trouble: Option<&'static str>,
     /// The pass it was opened in, whose click isn't one elsewhere.
     opened: u64,
+}
+
+type Heard = Result<Option<String>, Failed>;
+
+/// Someone listening, on a thread of its own, until something's heard or this is dropped.
+#[derive(Debug)]
+struct Hearing {
+    heard: Receiver<Heard>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Hearing {
+    fn start(ctx: &Context, own: Vec<String>) -> Self {
+        let (tx, heard) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ctx, stopped) = (ctx.clone(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let said = hear(&own, &stopped);
+            // Gone if the box was closed.
+            let _ = tx.send(said.map(|said| said.map(|s| speech::typed(&s, &own))));
+            ctx.request_repaint();
+        });
+        Self { heard, stop }
+    }
+}
+
+impl Drop for Hearing {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// In development, `OPHANIM_HEARS="three red balls"` is heard after a second.
+fn hear(own: &[String], stop: &AtomicBool) -> Heard {
+    #[cfg(debug_assertions)]
+    if let Ok(said) = std::env::var("OPHANIM_HEARS") {
+        std::thread::sleep(Duration::from_secs(1));
+        return Ok(Some(said).filter(|s| !s.is_empty()));
+    }
+    listen(&speech::phrases(own), stop)
+}
+
+impl WordBox {
+    /// Takes what was heard: it's written, and waits to be confirmed.
+    fn hear(&mut self) {
+        let Some(hearing) = &self.hearing else {
+            return;
+        };
+        let heard = match hearing.heard.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(Failed::Other(0)),
+            Ok(heard) => heard,
+        };
+        self.hearing = None;
+        self.trouble = match heard {
+            Ok(Some(text)) => {
+                self.text = text;
+                self.offer = None;
+                None
+            }
+            Ok(None) => Some("voice-nothing"),
+            Err(Failed::NoMicrophone) => Some("voice-no-microphone"),
+            Err(Failed::NoEnglish) => Some("voice-no-english"),
+            Err(Failed::Other(code)) => {
+                tracing::warn!("listening: {code:#x}");
+                Some("voice-failed")
+            }
+        };
+    }
 }
 
 pub fn toggle(app: &mut App, ctx: &Context) {
@@ -54,6 +133,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     let Some(mut b) = app.words.take() else {
         return;
     };
+    b.hear();
     let own = app.tray.names();
     let (enter, escape, tab) = ctx.input_mut(|i| {
         let mut key = |k| i.consume_key(egui::Modifiers::NONE, k);
@@ -81,7 +161,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             dialog::frame(ui.style())
                 .show(ui, |ui| {
                     dialog::inside(ui, &app.i18n.t("words"), dialog::MEDIUM, |ui| {
-                        write(ui, &mut b, &app.i18n.t("words-hint"));
+                        write(app, ui, &mut b, &own);
                         said = said.take().or(offered(app, ui, &b, &found));
                         letters(app, ui, &mut b);
                         if b.lists {
@@ -113,19 +193,62 @@ pub fn show(app: &mut App, ctx: &Context) {
     }
 }
 
-fn write(ui: &mut Ui, b: &mut WordBox, hint: &str) {
-    let field = TextEdit::singleline(&mut b.text)
-        .font(FontId::proportional(TEXT))
-        .hint_text(egui::RichText::new(hint).size(TEXT))
-        .desired_width(f32::INFINITY);
-    let field = ui.add(field);
-    // Letters clicked below go on at its end.
-    if !field.has_focus() {
-        field.request_focus();
+/// The line of text, and at its right the microphone.
+fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
+    let hint = if b.hearing.is_some() {
+        "voice-listening"
+    } else {
+        "words-hint"
+    };
+    let hint = RichText::new(app.i18n.t(hint)).size(TEXT);
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let high = ui.fonts_mut(|f| f.row_height(&FontId::proportional(TEXT)))
+            + 2.0 * ui.spacing().button_padding.y;
+        let field = TextEdit::singleline(&mut b.text)
+            .font(FontId::proportional(TEXT))
+            .hint_text(hint)
+            .desired_width(ui.available_width() - high - gap);
+        let field = ui.add(field);
+        // Letters clicked below go on at its end.
+        if !field.has_focus() {
+            field.request_focus();
+        }
+        if field.changed() {
+            b.offer = None;
+            b.trouble = None;
+            // Who types doesn't speak.
+            b.hearing = None;
+        }
+        let size = egui::Vec2::splat(field.rect.height());
+        if microphone(app, ui, size, b.hearing.is_some()) {
+            b.trouble = None;
+            b.hearing = if b.hearing.is_some() {
+                None
+            } else {
+                b.text.clear();
+                b.offer = None;
+                Some(Hearing::start(ui.ctx(), own.to_vec()))
+            };
+        }
+    });
+}
+
+/// Whether it was clicked.
+fn microphone(app: &App, ui: &mut Ui, size: egui::Vec2, is_on: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
     }
-    if field.changed() {
-        b.offer = None;
-    }
+    let (icon, color) = if is_on {
+        (Icon::MicrophoneFilled, theme::ACCENT)
+    } else {
+        (Icon::Microphone, theme::TEXT)
+    };
+    icon.paint(ui.painter(), rect.shrink(size.y * 0.22), color);
+    let name = app.i18n.t("voice");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    resp.on_hover_text(&name).clicked()
 }
 
 /// The matches, the nearest word to an unknown one, or the words used last.
@@ -138,7 +261,10 @@ fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<Stri
         }
     };
     ui.horizontal_wrapped(|ui| {
-        if let Some(offer) = &b.offer {
+        if let Some(trouble) = b.trouble {
+            let text = RichText::new(app.i18n.t(trouble)).color(theme::WARNING);
+            ui.label(text);
+        } else if let Some(offer) = &b.offer {
             word(ui, offer);
         } else if b.text.trim().is_empty() {
             for text in &app.recent_words {
@@ -168,6 +294,8 @@ fn letters(app: &App, ui: &mut Ui, b: &mut WordBox) {
             if key(ui, letter.to_string()) {
                 b.text.push(letter);
                 b.offer = None;
+                b.trouble = None;
+                b.hearing = None;
             }
         }
         if key(ui, app.i18n.t("word-space")) {
@@ -176,6 +304,8 @@ fn letters(app: &App, ui: &mut Ui, b: &mut WordBox) {
         if key(ui, app.i18n.t("word-erase")) {
             b.text.pop();
             b.offer = None;
+            b.trouble = None;
+            b.hearing = None;
         }
     });
 }

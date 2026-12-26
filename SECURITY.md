@@ -22,6 +22,9 @@ breaks one of these:
   reports, which stay on your computer. Objects of your own are read from `objects` there, and from `assets\objects`
   beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures are read by a separate process with limited memory and time. A drawing or picture that runs code, reads another file, reaches the
   network, or makes Ophanim write anywhere else is a security problem.
+- **Microphone.** Ophanim listens only after you click the microphone in the box of words, until a phrase is heard or
+  8 seconds have passed. The sound goes to Windows' own recognizer on your computer, and Ophanim neither keeps nor
+  sends it.
 - **Wii Remote.** Ophanim talks to a remote that Windows lists by its maker's numbers, and pairs one only
   when you ask for it in its panel. It understands only the remote's buttons, motion, camera, battery and Nunchuk.
   Messages that make it crash, or press keys or type anywhere, are a security problem.

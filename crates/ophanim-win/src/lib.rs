@@ -20,8 +20,10 @@ pub mod os;
 pub mod pairing;
 #[cfg(windows)]
 pub mod remote;
+#[cfg(windows)]
+pub mod speech;
 
 #[cfg(not(windows))]
 mod elsewhere;
 #[cfg(not(windows))]
-pub use elsewhere::{crash, devices, gamepad, helper, http, os, pairing, remote};
+pub use elsewhere::{crash, devices, gamepad, helper, http, os, pairing, remote, speech};

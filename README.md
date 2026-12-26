@@ -129,6 +129,10 @@ as in `poster 700mm.png`, sets the size.
 or `fireworks`. Commands such as `grid`, `play` and `export` work too, and `help` lists all of it.
 Letters can also be clicked, for use without a keyboard.
 
+The microphone beside the text listens for one phrase in English, such as "three red balls" or
+"heavy rain", and writes it. <kbd>Enter</kbd> or **OK** then does it. Windows' own speech recognition is used. It
+runs on the computer, and nothing that is said is sent or stored.
+
 ### Play
 
 <kbd>F5</kbd> plays the drawing. What each object does is set in its menu: it stays, falls, swings,

@@ -29,6 +29,7 @@ pub mod session;
 pub mod settings;
 pub mod size;
 pub mod snap;
+pub mod speech;
 pub mod symbol;
 pub mod units;
 pub mod update;

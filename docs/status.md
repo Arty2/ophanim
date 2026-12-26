@@ -14,6 +14,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
 | Playing, the figure, gamepads | `core/play.rs`, `app/playing.rs`, `win/gamepad.rs` |
 | Words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
+| Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs` |
 | Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
@@ -27,7 +28,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser and walking.
 - Windows: lints pass for the Windows target.
-- **Not tried anywhere:** pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
+- **Not tried anywhere:** speech recognition, pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
 
 ## To check with hardware (M0b)
@@ -36,7 +37,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
 4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm?
-5. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
+5. Say `three red balls` in the box of words: is it written? Is English speech on the PC?
+6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 
 ## Left out
 
