@@ -8,11 +8,11 @@
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage};
 use hayro_svg::hayro_interpret::InterpreterSettings;
-use hayro_svg::hayro_syntax::page::Page;
 use hayro_svg::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro_svg::{RenderCache, SvgRenderSettings, convert};
 use image::RgbaImage;
@@ -39,6 +39,10 @@ const MAX_ELEMENTS: u64 = 1_000_000;
 const STACK: usize = 64 << 20;
 /// How far into a PDF its first words may be: some have others' before them.
 const PDF_START: usize = 1024;
+/// How a page's SVG starts a group that's clipped, and ends one.
+const GROUP: &str = "    <g";
+const CLIPPED: &str = "    <g clip-path=\"";
+const CLOSED: &str = "    </g>\n";
 const JPEG_QUALITY: u8 = 92;
 /// The most memory a moving picture's frames take once they're drawn; larger ones are made
 /// smaller.
@@ -77,6 +81,8 @@ pub enum Task {
         size: [u32; 2],
         inverted: bool,
     },
+    /// Count the pages of a PDF.
+    Pages,
     /// Make an SVG of a page of a PDF, counted from nothing.
     Page { page: usize },
     /// Draw every frame of a moving one.
@@ -120,11 +126,10 @@ pub enum Answer {
     Refused(Refused),
     /// The picture's bytes, if they aren't the ones that were given.
     Read(About),
-    /// The page's SVG, if it can be read, and how many pages there are.
-    Page {
-        about: Result<About, Refused>,
-        of: usize,
-    },
+    /// How many pages there are.
+    Pages(usize),
+    /// The page's SVG.
+    Page(About),
     /// The pixels: red, green, blue and alpha, premultiplied.
     Drawn {
         size: [usize; 2],
@@ -196,15 +201,12 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
             }
             None => refused(Refused::Unreadable),
         },
+        Task::Pages => match open_pdf(data) {
+            Ok(pdf) => (Answer::Pages(pdf.pages().len()), Vec::new()),
+            Err(why) => refused(why),
+        },
         Task::Page { page } => match read_page(data, page) {
-            Ok((of, Ok((about, svg)))) => {
-                let about = Ok(about);
-                (Answer::Page { about, of }, svg)
-            }
-            Ok((of, Err(why))) => {
-                let about = Err(why);
-                (Answer::Page { about, of }, Vec::new())
-            }
+            Ok((about, svg)) => (Answer::Page(about), svg),
             Err(why) => refused(why),
         },
         Task::Frames { level, inverted } => {
@@ -360,27 +362,21 @@ fn read_svg(data: &[u8]) -> Result<Read, Refused> {
     Ok(Read { about, data: None })
 }
 
-/// A page as an SVG, or why not; and how many pages there are.
-type Pages = (usize, Result<(About, Vec<u8>), Refused>);
-
-fn read_page(data: Vec<u8>, page: usize) -> Result<Pages, Refused> {
+fn open_pdf(data: Vec<u8>) -> Result<Pdf, Refused> {
     let start = &data[..data.len().min(PDF_START)];
     if !start.windows(4).any(|w| w == b"%PDF") {
         return Err(Refused::Unknown);
     }
-    let pdf = Pdf::new(data).map_err(|why| match why {
+    Pdf::new(data).map_err(|why| match why {
         LoadPdfError::Decryption(DecryptionError::PasswordProtected) => Refused::Locked,
         _ => Refused::Unreadable,
-    })?;
-    let pages = pdf.pages();
-    let read = pages.get(page).ok_or(Refused::Unreadable)?;
-    // The others may be fine.
-    let work = std::panic::AssertUnwindSafe(|| draw_page(read));
-    let read = std::panic::catch_unwind(work).unwrap_or(Err(Refused::Unreadable));
-    Ok((pages.len(), read))
+    })
 }
 
-fn draw_page(page: &Page<'_>) -> Result<(About, Vec<u8>), Refused> {
+/// A page as an SVG.
+fn read_page(data: Vec<u8>, page: usize) -> Result<(About, Vec<u8>), Refused> {
+    let pdf = open_pdf(data)?;
+    let page = pdf.pages().get(page).ok_or(Refused::Unreadable)?;
     let (w, h) = page.render_dimensions();
     let unit = page.raw().get::<f32>(b"UserUnit").map_or(1.0, f64::from);
     let paper = plan::paper([w, h].map(f64::from), unit).ok_or(Refused::Unreadable)?;
@@ -390,13 +386,40 @@ fn draw_page(page: &Page<'_>) -> Result<(About, Vec<u8>), Refused> {
         &InterpreterSettings::default(),
         &SvgRenderSettings::default(),
     );
-    let tree = parse_svg(svg.as_bytes())?;
+    let svg = joined(&svg);
+    let read = parse_svg_with(svg.as_bytes(), false)?;
+    // Without a word, the page would seem to be empty.
+    if read.has_left_out.load(Ordering::Relaxed) {
+        return Err(Refused::TooLarge);
+    }
+    let tree = read.tree;
     let about = About {
         size: [tree.size().width(), tree.size().height()].map(f64::from),
         real: Some([paper.x, paper.y]),
         inverted: draw_svg(&tree, JUDGED_AT).is_some_and(|i| is_light(&i)),
     };
     Ok((about, svg.into_bytes()))
+}
+
+/// A page has a group for each line that's clipped. Those that follow one another with the same
+/// clip become one here: a plan is a third as large then, and drawn far sooner.
+fn joined(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    // The last group at the top, and whether it was just closed.
+    let (mut group, mut closed) = ("", false);
+    for line in svg.split_inclusive('\n') {
+        if line.starts_with(CLIPPED) && line == group && closed {
+            out.truncate(out.len() - CLOSED.len());
+            closed = false;
+            continue;
+        }
+        if line.starts_with(GROUP) {
+            group = line;
+        }
+        closed = line == CLOSED;
+        out += line;
+    }
+    out
 }
 
 /// Whether a page is light once it's on white paper, as nearly all are.
@@ -410,12 +433,18 @@ fn is_light(image: &ColorImage) -> bool {
 }
 
 fn parse_svg(data: &[u8]) -> Result<usvg::Tree, Refused> {
-    parse_svg_with(data, false)
+    Ok(parse_svg_with(data, false)?.tree)
+}
+
+struct Svg {
+    tree: usvg::Tree,
+    /// Whether a picture in it was too large.
+    has_left_out: Arc<AtomicBool>,
 }
 
 /// `is_export` for what Ophanim itself wrote: it may be large, as every picture is in it, and
 /// SVGs may be in it too.
-fn parse_svg_with(data: &[u8], is_export: bool) -> Result<usvg::Tree, Refused> {
+fn parse_svg_with(data: &[u8], is_export: bool) -> Result<Svg, Refused> {
     if data.len() > MAX_SVG && !is_export {
         return Err(Refused::TooLarge);
     }
@@ -432,8 +461,10 @@ fn parse_svg_with(data: &[u8], is_export: bool) -> Result<usvg::Tree, Refused> {
     if elements(&document) > MAX_ELEMENTS && !is_export {
         return Err(Refused::TooLarge);
     }
-    usvg::Tree::from_xmltree(&document, &svg_options(text, is_export))
-        .map_err(|_why| Refused::Unreadable)
+    let has_left_out = Arc::default();
+    let options = svg_options(text, is_export, Arc::clone(&has_left_out));
+    let tree = usvg::Tree::from_xmltree(&document, &options).map_err(|_why| Refused::Unreadable)?;
+    Ok(Svg { tree, has_left_out })
 }
 
 /// How many elements an SVG comes to once all that it repeats is drawn: a small file can
@@ -500,7 +531,7 @@ fn has_real_size(data: &[u8]) -> bool {
 }
 
 /// Nothing outside the SVG itself is read, but the fonts Windows has, if it has text.
-fn svg_options(text: &str, is_export: bool) -> usvg::Options<'static> {
+fn svg_options(text: &str, is_export: bool, left_out: Arc<AtomicBool>) -> usvg::Options<'static> {
     let mut fonts = usvg::fontdb::Database::new();
     if text.contains("text") {
         fonts.load_system_fonts();
@@ -521,6 +552,7 @@ fn svg_options(text: &str, is_export: bool) -> usvg::Options<'static> {
                     .into_dimensions()
                     .ok()?;
                 if u64::from(size.0) * u64::from(size.1) * 4 > MAX_MEMORY {
+                    left_out.store(true, Ordering::Relaxed);
                     return None;
                 }
                 let as_png = || {
@@ -557,7 +589,7 @@ fn draw_svg(tree: &usvg::Tree, level: u32) -> Option<ColorImage> {
     let (width, height) = (side(w), side(h));
     let mut pixels = tiny_skia::Pixmap::new(width, height)?;
     let scale = tiny_skia::Transform::from_scale(width as f32 / w, height as f32 / h);
-    resvg::render(tree, scale, &mut pixels.as_mut());
+    crate::render::render(tree, scale, &mut pixels.as_mut());
     let size = [width as usize, height as usize];
     Some(ColorImage::from_rgba_premultiplied(size, pixels.data()))
 }
@@ -590,7 +622,7 @@ fn draw_part(
         start(0) as f32,
         start(1) as f32,
     );
-    resvg::render(&tree, place, &mut pixels.as_mut());
+    crate::render::render(&tree, place, &mut pixels.as_mut());
     let size = size.map(|s| s as usize);
     let mut image = ColorImage::from_rgba_premultiplied(size, pixels.data());
     finish(&mut image, inverted);
@@ -710,7 +742,7 @@ fn frames(
 
 /// A PNG of an SVG that Ophanim wrote, as wide as asked for or as fits.
 fn export(svg: &[u8], width: u32) -> Result<Vec<u8>, Refused> {
-    let tree = parse_svg_with(svg, true)?;
+    let tree = parse_svg_with(svg, true)?.tree;
     let (w, h) = (
         f64::from(tree.size().width()),
         f64::from(tree.size().height()),
@@ -723,7 +755,7 @@ fn export(svg: &[u8], width: u32) -> Result<Vec<u8>, Refused> {
         (f64::from(width) / w) as f32,
         (f64::from(height) / h) as f32,
     );
-    resvg::render(&tree, scale, &mut pixels.as_mut());
+    crate::render::render(&tree, scale, &mut pixels.as_mut());
     pixels.encode_png().map_err(|_why| Refused::Unreadable)
 }
 
@@ -865,16 +897,16 @@ mod tests {
         let night = "0 g 0 0 595.28 841.89 re f 1 g 100 100 200 2 re f";
         let file = pdf(&[lines, painted, night], "");
         for (page, inverted) in [(0, true), (1, true), (2, false)] {
-            let (of, read) = read_page(file.clone(), page).unwrap();
-            let (about, svg) = read.unwrap();
-            assert_eq!((of, about.inverted), (3, inverted), "{page}");
+            let (about, svg) = read_page(file.clone(), page).unwrap();
+            assert_eq!(about.inverted, inverted, "{page}");
             let [w, h] = about.real.unwrap();
             assert!(pt(w, h).dist(pt(210.0, 297.0)) < 0.1);
             assert!(draw(&svg, 64, inverted).is_some());
         }
+        assert_eq!(open_pdf(file.clone()).unwrap().pages().len(), 3);
         assert_eq!(read_page(file, 3).unwrap_err(), Refused::Unreadable);
         let large = pdf(&[lines], "/UserUnit 10");
-        let (about, _) = read_page(large, 0).unwrap().1.unwrap();
+        let (about, _) = read_page(large, 0).unwrap();
         assert!((about.real.unwrap()[0] - 2100.0).abs() < 1.0);
     }
 
@@ -887,6 +919,22 @@ mod tests {
         ] {
             assert_eq!(read_page(bad.to_vec(), 0).unwrap_err(), why);
         }
+    }
+
+    #[test]
+    fn lines_with_the_same_clip_are_drawn_together() {
+        let lines = "100 100 m 400 100 l S 100 200 m 400 200 l S ".repeat(50);
+        let clipped = format!("q 50 50 200 700 re W n {lines} Q {lines}");
+        let (_, svg) = read_page(pdf(&[&clipped], ""), 0).unwrap();
+        let text = String::from_utf8(svg.clone()).unwrap();
+        assert_eq!(text.matches("<g clip-path").count(), 1);
+        assert_eq!(text.matches("</g>").count(), 1);
+        let others = format!("{CLIPPED}a\">\n{CLOSED}{GROUP} opacity=\".5\">\n{CLOSED}");
+        let twice = others.repeat(2);
+        assert_eq!(joined(&twice), twice);
+        // Far closer than the page, where a layer for each clip would take gigabytes.
+        let part = draw_part(&svg, ([0.4, 0.75], [0.44, 0.77]), [2048, 1448], false);
+        assert!(part.is_some_and(|p| p.pixels.iter().any(|p| p.a() > 0)));
     }
 
     #[test]

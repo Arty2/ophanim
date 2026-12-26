@@ -21,7 +21,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
 | Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
-| Plans from PDFs: sizes and scales, a page as an SVG (hayro, in the helper), the box | `core/plan.rs`, `app/helper.rs`, `app/plans.rs` |
+| Plans from PDFs: sizes and scales, a page as an SVG (hayro, in the helper), the box | `core/plan.rs`, `app/helper.rs`, `app/render.rs`, `app/plans.rs` |
 | The part in sight of a very large picture, drawn sharply | `core/part.rs`, `app/pictures.rs` |
 | Videos: decoding (Media Foundation), the helper that streams frames, showing them | `win/video.rs`, `app/video.rs` |
 | SVG export | `core/export.rs`, `app/exporting.rs` |

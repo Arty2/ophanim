@@ -310,16 +310,16 @@ impl Pictures {
         if whole.x.max(whole.y) <= f64::from(LARGEST) || image::guess_format(data).is_ok() {
             return None;
         }
+        // Another object's too: that one may be out of sight by now.
         if let Some((its, its_key, part, job)) = &self.cutting
-            && *its == of
             && let Some(result) = job.poll(ctx)
         {
-            let (key, part) = (*its_key, *part);
+            let (its, key, part) = (*its, *its_key, *part);
             self.cutting = None;
             let image = result.ok().flatten();
             let name = format!("part of {}", key.0);
             let texture = image.map(|i| ctx.load_texture(name, i, TextureOptions::LINEAR));
-            if let Some(piece) = self.pieces.get_mut(&of).filter(|p| p.key == key) {
+            if let Some(piece) = self.pieces.get_mut(&its).filter(|p| p.key == key) {
                 piece.drawn = Some((part, texture));
             }
         }
@@ -545,51 +545,47 @@ pub struct Page {
     pub inverted: bool,
 }
 
-/// A PDF with one of its pages.
-pub struct Sheet {
+/// A PDF, and how many pages it has.
+pub struct Sheets {
     pub pdf: Arc<[u8]>,
-    pub page: Result<Page, Refused>,
-    /// How many pages it has.
-    pub of: usize,
+    pub count: usize,
 }
 
-/// Where a PDF is.
-pub enum Source {
-    File(PathBuf),
-    Read(Arc<[u8]>),
-}
+/// A PDF, or a page of one, being read.
+pub struct Reading<T>(Job<Result<T, Refused>>);
 
-/// A page being read.
-pub struct SheetJob(Job<Result<Sheet, Refused>>);
-
-impl SheetJob {
-    /// The page, once it's there.
-    pub fn poll(&self, ctx: &Context) -> Option<Result<Sheet, Refused>> {
+impl<T: Send + 'static> Reading<T> {
+    /// What was read, once it's there.
+    pub fn poll(&self, ctx: &Context) -> Option<Result<T, Refused>> {
         Some(self.0.poll(ctx)?.unwrap_or_else(Err))
     }
 }
 
-/// Reads a page of a PDF, counted from nothing.
-pub fn sheet(ctx: &Context, source: Source, page: usize) -> std::io::Result<SheetJob> {
-    let work = move |helper: &Helper| read_sheet(source, page, helper);
-    Job::start(ctx, PATIENCE, work).map(SheetJob)
+/// Reads a PDF, but none of its pages: one that can't be read says nothing of the others.
+pub fn sheets(ctx: &Context, path: PathBuf) -> std::io::Result<Reading<Sheets>> {
+    let work = move |helper: &Helper| {
+        let pdf = whole(std::fs::File::open(path).map_err(unreadable)?)?;
+        match ask(Task::Pages, &pdf, MAX_ANSWER, helper).map_err(unreadable)? {
+            (Answer::Pages(count), _) if count > 0 => Ok(Sheets {
+                pdf: pdf.into(),
+                count,
+            }),
+            (Answer::Refused(why), _) => Err(why),
+            _ => Err(Refused::Unreadable),
+        }
+    };
+    Job::start(ctx, PATIENCE, work).map(Reading)
 }
 
-fn read_sheet(source: Source, page: usize, helper: &Helper) -> Result<Sheet, Refused> {
-    let pdf: Arc<[u8]> = match source {
-        Source::File(path) => {
-            let file = std::fs::File::open(path).map_err(unreadable)?;
-            whole(file)?.into()
-        }
-        Source::Read(pdf) => pdf,
-    };
-    let answer = ask(Task::Page { page }, &pdf, MAX_ANSWER, helper);
-    let (about, of, svg) = match answer.map_err(unreadable)? {
-        (Answer::Page { about, of }, svg) => (about, of, svg),
-        (Answer::Refused(why), _) => return Err(why),
-        _ => return Err(Refused::Unreadable),
-    };
-    let page = about.and_then(|about| {
+/// Reads a page of a PDF, counted from nothing.
+pub fn page(ctx: &Context, pdf: Arc<[u8]>, page: usize) -> std::io::Result<Reading<Page>> {
+    let work = move |helper: &Helper| {
+        let answer = ask(Task::Page { page }, &pdf, MAX_ANSWER, helper);
+        let (about, svg) = match answer.map_err(unreadable)? {
+            (Answer::Page(about), svg) => (about, svg),
+            (Answer::Refused(why), _) => return Err(why),
+            _ => return Err(Refused::Unreadable),
+        };
         let [w, h] = about.real.ok_or(Refused::Unreadable)?;
         if svg.len() > MAX_BYTES {
             return Err(Refused::TooLarge);
@@ -600,8 +596,8 @@ fn read_sheet(source: Source, page: usize, helper: &Helper) -> Result<Sheet, Ref
             paper: pt(w, h),
             inverted: about.inverted,
         })
-    });
-    Ok(Sheet { pdf, page, of })
+    };
+    Job::start(ctx, PATIENCE, work).map(Reading)
 }
 
 fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {

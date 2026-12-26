@@ -819,7 +819,10 @@ impl App {
     /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
     /// and nothing over it waits for an answer.
     pub fn is_walking(&self) -> bool {
-        self.playing.is_some() && self.words.is_none() && self.asking.is_none()
+        self.playing.is_some()
+            && self.words.is_none()
+            && self.asking.is_none()
+            && !self.plans.is_open()
     }
 
     /// Whether something that floats is over the drawing where a button was just pressed.
@@ -856,10 +859,8 @@ impl App {
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
-            Done::Plan(path) => {
-                self.show(None, Document::default());
-                plans::start(self, ctx, path);
-            }
+            // It goes behind what's drawn.
+            Done::Plan(path) => plans::start(self, ctx, path),
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(document);

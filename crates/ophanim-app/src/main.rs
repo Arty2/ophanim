@@ -28,6 +28,7 @@ mod plans;
 mod playing;
 mod puck;
 mod remote;
+mod render;
 mod screen;
 mod sizes;
 mod theme;

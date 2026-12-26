@@ -10,7 +10,7 @@ use ophanim_core::plan;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
-use crate::pictures::{self, Refused, Sheet, SheetJob, Source};
+use crate::pictures::{self, Page, Reading, Refused, Sheets};
 use crate::{canvas, theme};
 
 /// The part of the window's height that a page is shown at.
@@ -28,9 +28,10 @@ pub struct Plans {
 /// The file the box is about.
 struct Open {
     path: PathBuf,
-    page: usize,
-    job: Option<SheetJob>,
-    sheet: Option<Sheet>,
+    sheets: Result<Sheets, Reading<Sheets>>,
+    /// The page that's shown, counted from nothing.
+    at: usize,
+    page: Result<Result<Page, Refused>, Option<Reading<Page>>>,
 }
 
 enum Answer {
@@ -48,21 +49,56 @@ impl Plans {
 
 /// Opens the box for a PDF.
 pub fn start(app: &mut App, ctx: &Context, path: PathBuf) {
+    // These have the whole window.
+    if app.calibrating.is_some() || app.aiming.is_some() {
+        return;
+    }
     if app.plans.scale.is_empty() {
         app.plans.scale = written(plan::SCALES[1]);
     }
-    match pictures::sheet(ctx, Source::File(path.clone()), 0) {
-        Ok(job) => {
+    match pictures::sheets(ctx, path.clone()) {
+        Ok(reading) => {
             // One box at a time.
             app.panel = None;
             app.plans.open = Some(Open {
                 path,
-                page: 0,
-                job: Some(job),
-                sheet: None,
+                sheets: Err(reading),
+                at: 0,
+                page: Err(None),
             });
         }
         Err(_) => app.say_refused(&path, Refused::Unreadable),
+    }
+}
+
+impl Open {
+    fn turn(&mut self, ctx: &Context, to: usize) {
+        self.at = to;
+        if let Ok(sheets) = &self.sheets {
+            // The one before is given up.
+            self.page = pictures::page(ctx, Arc::clone(&sheets.pdf), to)
+                .map_or(Ok(Err(Refused::Unreadable)), |reading| Err(Some(reading)));
+        }
+    }
+
+    /// Takes what was read meanwhile, or says why the file can't be.
+    fn poll(&mut self, ctx: &Context) -> Result<(), Refused> {
+        if let Err(reading) = &self.sheets
+            && let Some(read) = reading.poll(ctx)
+        {
+            self.sheets = Ok(read?);
+            self.turn(ctx, 0);
+        }
+        if let Err(Some(reading)) = &self.page
+            && let Some(read) = reading.poll(ctx)
+        {
+            self.page = Ok(read);
+        }
+        Ok(())
+    }
+
+    fn page(&self) -> Option<&Page> {
+        self.page.as_ref().ok()?.as_ref().ok()
     }
 }
 
@@ -74,17 +110,9 @@ pub fn show(app: &mut App, ctx: &Context) {
     let Some(mut open) = app.plans.open.take() else {
         return;
     };
-    if let Some(done) = open.job.as_ref().and_then(|job| job.poll(ctx)) {
-        open.job = None;
-        match (done, &mut open.sheet) {
-            (Ok(sheet), _) => open.sheet = Some(sheet),
-            // The others can still be looked at.
-            (Err(why), Some(sheet)) => sheet.page = Err(why),
-            (Err(why), None) => {
-                app.say_refused(&open.path, why);
-                return;
-            }
-        }
+    if let Err(why) = open.poll(ctx) {
+        app.say_refused(&open.path, why);
+        return;
     }
     let escape = ctx.input(|i| i.key_pressed(Key::Escape));
     let title = app.i18n.t("plan-title");
@@ -96,14 +124,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     }
     match answer {
         Some(Answer::Cancel) => return,
-        Some(Answer::Page(page)) => {
-            if let Some(sheet) = &open.sheet {
-                let pdf = Arc::clone(&sheet.pdf);
-                // The one before is given up.
-                open.job = pictures::sheet(ctx, Source::Read(pdf), page).ok();
-                open.page = page;
-            }
-        }
+        Some(Answer::Page(page)) => open.turn(ctx, page),
         Some(Answer::Place) => {
             place(app, ctx, open, true);
             return;
@@ -118,7 +139,7 @@ pub fn show(app: &mut App, ctx: &Context) {
 }
 
 fn place(app: &mut App, ctx: &Context, open: Open, is_known: bool) {
-    let Some(Ok(page)) = open.sheet.map(|s| s.page) else {
+    let Ok(Ok(page)) = open.page else {
         return;
     };
     let size = plan::scale(&app.plans.scale).and_then(|s| plan::real(page.paper, s));
@@ -130,27 +151,24 @@ fn place(app: &mut App, ctx: &Context, open: Open, is_known: bool) {
 /// What's in the box.
 fn ask(app: &mut App, ui: &mut Ui, open: &Open) -> Buttons<Answer> {
     let mut turned = None;
-    let page = match &open.sheet {
-        Some(sheet) if open.job.is_none() => Some(&sheet.page),
-        _ => None,
-    };
-    look(app, ui, page);
+    look(app, ui, open.page.as_ref().ok());
+    let page = open.page();
     let t = |id| app.i18n.t(id);
-    if let Some(sheet) = open.sheet.as_ref().filter(|s| s.of > 1) {
+    if let Some(sheets) = open.sheets.as_ref().ok().filter(|s| s.count > 1) {
         ui.add_space(4.0);
         dialog::row(ui, |ui| {
-            let is_first = open.page == 0;
+            let is_first = open.at == 0;
             let previous = egui::Button::new(t("plan-previous"));
             if ui.add_enabled(!is_first, previous).clicked() {
-                turned = Some(open.page - 1);
+                turned = Some(open.at - 1);
             }
             let next = egui::Button::new(t("plan-next"));
-            if ui.add_enabled(open.page + 1 < sheet.of, next).clicked() {
-                turned = Some(open.page + 1);
+            if ui.add_enabled(open.at + 1 < sheets.count, next).clicked() {
+                turned = Some(open.at + 1);
             }
             let args = [
-                ("n", (open.page + 1).to_string().into()),
-                ("of", sheet.of.to_string().into()),
+                ("n", (open.at + 1).to_string().into()),
+                ("of", sheets.count.to_string().into()),
             ];
             ui.colored_label(theme::TEXT2, app.i18n.t_args("plan-page", &args));
         });
@@ -169,7 +187,7 @@ fn ask(app: &mut App, ui: &mut Ui, open: &Open) -> Buttons<Answer> {
     });
     dialog::choice(ui, String::new(), |ui| {
         ui.add(TextEdit::singleline(&mut app.plans.scale).desired_width(SCALE_WIDE));
-        let Some(Ok(page)) = page else {
+        let Some(page) = page else {
             return;
         };
         let size = plan::scale(&app.plans.scale).and_then(|s| plan::real(page.paper, s));
@@ -187,7 +205,6 @@ fn ask(app: &mut App, ui: &mut Ui, open: &Open) -> Buttons<Answer> {
     dialog::tip(ui, 2, |ui| {
         ui.colored_label(theme::TEXT2, t("plan-tip"));
     });
-    let page = page.and_then(|p| p.as_ref().ok());
     let has_size = page.is_some_and(|p| {
         let scale = plan::scale(&app.plans.scale);
         scale.and_then(|s| plan::real(p.paper, s)).is_some()
@@ -203,7 +220,7 @@ fn ask(app: &mut App, ui: &mut Ui, open: &Open) -> Buttons<Answer> {
 }
 
 /// The page, or why there's none. Its room is there from the start, so that nothing moves.
-fn look(app: &mut App, ui: &mut Ui, page: Option<&Result<pictures::Page, Refused>>) {
+fn look(app: &mut App, ui: &mut Ui, page: Option<&Result<Page, Refused>>) {
     let high = ui.ctx().content_rect().height() * PAGE_PART;
     let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
     let say = |id: &str, color| {
@@ -219,7 +236,7 @@ fn look(app: &mut App, ui: &mut Ui, page: Option<&Result<pictures::Page, Refused
         None => return say("plan-reading", theme::TEXT2),
         Some(Err(why)) => {
             let id = match why {
-                Refused::TooLarge => "plan-too-detailed",
+                Refused::TooLarge | Refused::TooSlow => "plan-too-detailed",
                 _ => "plan-page-unreadable",
             };
             return say(id, theme::WARNING);
