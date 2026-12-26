@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use egui::{Context, Rect, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
+use egui::{Context, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
 use ophanim_core::board::{Stamp, Tool};
 use ophanim_core::catalog::{Group, THINGS, Thing};
 use ophanim_core::drawing::{Shape, Traits};
@@ -17,7 +17,9 @@ use ophanim_core::picture::Pictures;
 use ophanim_core::units::Unit;
 
 use crate::app::App;
+use crate::dialog::Buttons;
 use crate::files::stem;
+use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
 use crate::{theme, wordbox};
 
@@ -30,7 +32,11 @@ const MOST: usize = 500;
 const KINDS: [&str; 8] = ["ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp"];
 /// The height of a picture that doesn't say, millimetres.
 const HEIGHT: f64 = 500.0;
-const CELL: egui::Vec2 = vec2(104.0, 104.0);
+/// Points for a millimetre: a car is some 140 wide, a cat can still be told.
+const SCALE: f32 = 0.034;
+/// Room around a thing, and under it for its name.
+const AROUND: f32 = 8.0;
+const UNDER: f32 = 20.0;
 const NAME: f32 = 13.0;
 
 /// One of the user's objects.
@@ -186,7 +192,7 @@ pub fn poll(app: &mut App, ctx: &Context) {
                 app.tray.look(ctx, app.folder());
                 if let Ok(Err(e)) = end {
                     tracing::warn!("keeping an object: {e}");
-                    app.message = Some(app.i18n.t("object-not-saved"));
+                    app.failed_writing("object-not-saved");
                 }
             }
         }
@@ -357,7 +363,7 @@ fn file_name(name: &str) -> Option<String> {
 }
 
 /// Shows the folder of the user's objects in Windows' file manager.
-fn open_folder(app: &mut App) {
+pub fn open_folder(app: &mut App) {
     let Some(folder) = app.folder().map(|d| d.join(FOLDER)) else {
         return;
     };
@@ -375,7 +381,7 @@ fn open_folder(app: &mut App) {
 }
 
 /// What's in the panel.
-pub fn panel(app: &mut App, ui: &mut Ui) {
+pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let ctx = ui.ctx().clone();
     app.tray.look(&ctx, app.folder());
     ctx.request_repaint_after(EVERY);
@@ -414,19 +420,10 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         }
         for (id, things) in all {
             ui.label(app.i18n.t(id));
-            ui.horizontal_wrapped(|ui| {
-                for t in things {
-                    if cell(app, ui, t) {
-                        thing = Some(t);
-                    }
-                }
-            });
+            thing = shelf(app, ui, &things).or(thing);
             ui.add_space(8.0);
         }
     });
-    if ui.button(app.i18n.t("open-objects-folder")).clicked() {
-        open_folder(app);
-    }
     if let Some(thing) = thing {
         let objects = thing.placed(Pt::default(), None);
         app.tray.choose_another();
@@ -441,38 +438,90 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
         fetch(app, &ctx, own, None);
         app.panel = None;
     }
+    Buttons::new()
+        .apart(app.i18n.t("open-objects-folder"), Press::OpenFolder)
+        .then(app.i18n.t("close"), Press::Close)
 }
 
-/// A small picture of a thing over its name; whether it was clicked.
-fn cell(app: &App, ui: &mut Ui, thing: &Thing) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(CELL, Sense::click());
+/// The things in rows, on the floor and at one scale, so that they show how large they are
+/// beside each other. Gives the one clicked.
+fn shelf(app: &App, ui: &mut Ui, things: &[&'static Thing]) -> Option<&'static Thing> {
+    let font = egui::FontId::proportional(NAME);
+    let cells: Vec<Cell> = things
+        .iter()
+        .filter_map(|thing| {
+            let lines = thing.lines();
+            let bounds = Bounds::around(lines.iter().flatten().copied())?;
+            let name = app.i18n.t(thing.id);
+            let name = ui
+                .painter()
+                .layout_no_wrap(name, font.clone(), theme::TEXT2);
+            let size = vec2(bounds.width() as f32, bounds.height() as f32) * SCALE;
+            let wide = size.x.max(name.size().x) + 2.0 * AROUND;
+            Some(Cell {
+                thing,
+                lines,
+                bounds,
+                name,
+                high: size.y,
+                wide,
+            })
+        })
+        .collect();
+    let mut clicked = None;
+    let mut rest = cells.as_slice();
+    while !rest.is_empty() {
+        let mut wide = 0.0;
+        let fits = rest.iter().take_while(|c| {
+            wide += c.wide;
+            wide <= ui.available_width()
+        });
+        // One that's wider than all there is still gets a row.
+        let (row, after) = rest.split_at(fits.count().max(1));
+        rest = after;
+        let high = row.iter().map(|c| c.high).fold(0.0, f32::max) + 2.0 * AROUND + UNDER;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for c in row {
+                if cell(ui, c, high) {
+                    clicked = Some(c.thing);
+                }
+            }
+        });
+    }
+    clicked
+}
+
+/// A thing with its place in a row.
+struct Cell {
+    thing: &'static Thing,
+    lines: Vec<Vec<Pt>>,
+    bounds: Bounds,
+    name: std::sync::Arc<egui::Galley>,
+    /// The picture's height and the cell's width.
+    high: f32,
+    wide: f32,
+}
+
+fn cell(ui: &mut Ui, c: &Cell, high: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(c.wide, high), Sense::click());
     let painter = ui.painter();
     if resp.hovered() {
         painter.rect_filled(rect, theme::RADIUS, theme::HOVER);
     }
-    let lines = thing.lines();
-    let Some(all) = Bounds::around(lines.iter().flatten().copied()) else {
-        return false;
-    };
-    let room = Rect::from_min_max(rect.min, rect.max - vec2(0.0, 24.0)).shrink(10.0);
-    let k = (f64::from(room.width()) / all.width()).min(f64::from(room.height()) / all.height());
-    let line = Stroke::new(1.5, theme::DIAL);
-    for points in &lines {
+    let floor = rect.center_bottom() - vec2(0.0, AROUND + UNDER);
+    let foot = pt(c.bounds.center().x, c.bounds.max.y);
+    let line = Stroke::new(1.0, theme::DIAL);
+    for points in &c.lines {
         let at = |p: &Pt| {
-            let v = (*p - all.center()) * k;
-            room.center() + vec2(v.x as f32, v.y as f32)
+            let v = *p - foot;
+            floor + vec2(v.x as f32, v.y as f32) * SCALE
         };
         painter.add(Paint::line(points.iter().map(at).collect(), line));
     }
-    let name = app.i18n.t(thing.id);
-    painter.text(
-        rect.center_bottom() - vec2(0.0, 6.0),
-        egui::Align2::CENTER_BOTTOM,
-        &name,
-        egui::FontId::proportional(NAME),
-        theme::TEXT2,
-    );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let left = floor + vec2(-c.name.size().x / 2.0, UNDER - c.name.size().y);
+    painter.galley(left, std::sync::Arc::clone(&c.name), theme::TEXT2);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, c.name.text()));
     resp.clicked()
 }
 

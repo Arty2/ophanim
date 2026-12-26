@@ -8,6 +8,8 @@ use ophanim_core::export;
 use ophanim_core::file::write_atomic;
 
 use crate::app::App;
+use crate::dialog::Buttons;
+use crate::panels::Press;
 use crate::pictures::{PngJob, png};
 use crate::theme;
 
@@ -52,39 +54,53 @@ impl Default for Exporting {
     }
 }
 
-pub fn panel(app: &mut App, ui: &mut Ui) {
+pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let t = |id| app.i18n.t(id);
     let c = &mut app.exporting.choice;
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut c.is_png, false, t("export-svg"));
-        ui.selectable_value(&mut c.is_png, true, t("export-png"));
-    });
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut c.is_black, true, t("export-black"));
-        ui.selectable_value(&mut c.is_black, false, t("export-clear"));
-    });
-    if c.is_png {
+    let rows = egui::Grid::new("export").num_columns(2);
+    // As high as the buttons in them, so that the names stand level with those.
+    let high = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&egui::TextStyle::Button);
+    rows.min_row_height(high).show(ui, |ui| {
+        ui.label(t("export-format"));
         ui.horizontal(|ui| {
-            for width in WIDTHS {
-                ui.selectable_value(&mut c.width, width, format!("{width} px"));
-            }
+            ui.selectable_value(&mut c.is_png, false, "SVG");
+            ui.selectable_value(&mut c.is_png, true, "PNG");
         });
-    }
+        ui.end_row();
+        ui.label(t("background"));
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut c.is_black, true, t("export-black"));
+            ui.selectable_value(&mut c.is_black, false, t("export-clear"));
+        });
+        ui.end_row();
+        if c.is_png {
+            ui.label(t("export-width"));
+            ui.horizontal(|ui| {
+                for width in WIDTHS {
+                    ui.selectable_value(&mut c.width, width, width.to_string());
+                }
+            });
+            ui.end_row();
+        }
+    });
     let is_empty = app.board.drawing().objects().is_empty();
     let is_free = app.exporting.work.is_none() && !is_empty;
-    let button = egui::Button::new(t("export-to"));
-    let clicked = ui.add_enabled(is_free, button).clicked();
-    let (id, color) = match (&app.exporting.work, app.exporting.end) {
-        (Some(_), _) => ("exporting", theme::TEXT2),
-        (None, Some("exported")) => ("exported", theme::ACCENT),
-        (None, Some(id)) => (id, theme::WARNING),
-        (None, None) if is_empty => ("export-empty", theme::TEXT2),
-        (None, None) => ("export-what", theme::TEXT2),
+    let said = match (&app.exporting.work, app.exporting.end) {
+        (Some(_), _) => Some(("exporting", theme::TEXT2)),
+        (None, Some("exported")) => Some(("exported", theme::ACCENT)),
+        (None, Some(id)) => Some((id, theme::WARNING)),
+        (None, None) if is_empty => Some(("export-empty", theme::TEXT2)),
+        (None, None) if app.board.background.is_some() => {
+            Some(("export-no-background", theme::TEXT2))
+        }
+        (None, None) => None,
     };
-    ui.colored_label(color, t(id));
-    if clicked {
-        start(app, ui.ctx());
+    if let Some((id, color)) = said {
+        ui.colored_label(color, t(id));
     }
+    Buttons::new()
+        .main(t("export-to"), Press::Export, is_free)
+        .then(t("close"), Press::Close)
 }
 
 impl Exporting {
@@ -94,7 +110,7 @@ impl Exporting {
     }
 }
 
-fn start(app: &mut App, ctx: &Context) {
+pub fn start(app: &mut App, ctx: &Context) {
     let drawing = app.board.drawing();
     let Some(area) = export::area(drawing, app.board.unit) else {
         return;
@@ -171,4 +187,8 @@ pub fn poll(app: &mut App, ctx: &Context) {
             Err(TryRecvError::Disconnected) => ended(e, "export-failed-write"),
         },
     };
+    let end = e.end.filter(|id| e.work.is_none() && *id != "exported");
+    if let Some(id) = end {
+        app.failed_writing(id);
+    }
 }

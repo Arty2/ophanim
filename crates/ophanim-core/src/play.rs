@@ -453,6 +453,10 @@ impl Play {
                 let times = if forces.is_slippery { 0.1 } else { 10.0 };
                 c.set_friction(c.friction() * times);
             }
+            // What rests may slide now.
+            for (_, body) in self.world.bodies.iter_mut() {
+                body.wake_up(true);
+            }
         }
         self.push(gravity, forces);
         if let Some(mut figure) = self.figure.take() {

@@ -1,0 +1,138 @@
+//! The one look all boxes and panels share, as Windows' own dialogs have it: a title, what
+//! it's about, and the buttons at the bottom right. What goes on comes first there, what
+//! leaves comes last. Buttons at the bottom left don't close it.
+
+use egui::{Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, RichText, Ui, vec2};
+
+use crate::theme;
+
+/// For a question or a line of text.
+pub const SMALL: f32 = 320.0;
+/// For most.
+pub const MEDIUM: f32 = 400.0;
+/// For what's long: the objects, the report.
+pub const LARGE: f32 = 480.0;
+
+const TITLE: f32 = 20.0;
+/// As narrow as a button gets, so that they look alike.
+const BUTTON: f32 = 80.0;
+const GAP: f32 = 8.0;
+
+/// The buttons, each with what it stands for.
+pub struct Buttons<T> {
+    left: Vec<Button<T>>,
+    right: Vec<Button<T>>,
+}
+
+struct Button<T> {
+    text: String,
+    answer: T,
+    is_on: bool,
+    /// Enter presses it.
+    is_main: bool,
+}
+
+impl<T> Buttons<T> {
+    pub fn new() -> Self {
+        Self {
+            left: Vec::new(),
+            right: Vec::new(),
+        }
+    }
+
+    /// What Enter does too, if it `is_on`.
+    pub fn main(mut self, text: String, answer: T, is_on: bool) -> Self {
+        self.right.push(Button {
+            text,
+            answer,
+            is_on,
+            is_main: true,
+        });
+        self
+    }
+
+    /// The next one at the right.
+    pub fn then(mut self, text: String, answer: T) -> Self {
+        self.right.push(Button {
+            text,
+            answer,
+            is_on: true,
+            is_main: false,
+        });
+        self
+    }
+
+    /// One apart, at the left.
+    pub fn apart(mut self, text: String, answer: T) -> Self {
+        self.left.push(Button {
+            text,
+            answer,
+            is_on: true,
+            is_main: false,
+        });
+        self
+    }
+}
+
+/// Shows a dialog in the middle of the window; gives the answer of the button pressed.
+pub fn show<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> Buttons<T>,
+) -> Option<T> {
+    Area::new(Id::unique(id))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            frame(ui.style())
+                .show(ui, |ui| inside(ui, title, width, body))
+                .inner
+        })
+        .inner
+}
+
+pub fn frame(style: &egui::Style) -> Frame {
+    Frame::window(style).inner_margin(theme::PAD)
+}
+
+/// What's in a dialog's frame.
+pub fn inside<T>(
+    ui: &mut Ui,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> Buttons<T>,
+) -> Option<T> {
+    // A line of text lets go of the focus on Enter, any other control keeps it: then Enter
+    // is that one's.
+    let is_free = ui.memory(|m| m.focused().is_none()) || ui.ctx().text_edit_focused();
+    let enter = is_free && ui.input(|i| i.key_pressed(Key::Enter));
+    ui.set_width(width.min(ui.ctx().content_rect().width() - 64.0));
+    ui.label(RichText::new(title).size(TITLE));
+    ui.add_space(GAP);
+    let Buttons { left, right } = body(ui);
+    ui.add_space(2.0 * GAP);
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for button in left {
+            answer = press(ui, button, enter).or(answer.take());
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            for button in right.into_iter().rev() {
+                answer = press(ui, button, enter).or(answer.take());
+            }
+        });
+    });
+    answer
+}
+
+fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {
+    let mut shown = egui::Button::new(button.text).min_size(vec2(BUTTON, 0.0));
+    if button.is_main && button.is_on {
+        shown = shown.fill(theme::MAIN);
+    }
+    let is_clicked = ui.add_enabled(button.is_on, shown).clicked();
+    (is_clicked || (enter && button.is_main && button.is_on)).then_some(button.answer)
+}

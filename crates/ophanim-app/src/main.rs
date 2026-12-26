@@ -8,6 +8,7 @@ mod canvas;
 mod chrome;
 mod data;
 mod debug;
+mod dialog;
 mod errors;
 mod exporting;
 mod files;

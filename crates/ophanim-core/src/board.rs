@@ -522,7 +522,7 @@ impl Board {
             return;
         };
         let before = self.drawing.clone();
-        for id in &self.selection {
+        for id in &self.free_selected() {
             if let Some(o) = before.get(*id) {
                 let flipped = o.shape.flipped(vertical, bounds.center());
                 self.drawing.set_shape(*id, flipped);
@@ -836,7 +836,7 @@ impl Board {
             Tool::Text => Drag::Spot,
             Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
             Tool::Line | Tool::Rect | Tool::Measure | Tool::Known(_) => {
-                let from = self.snapped(p, p.at);
+                let from = self.drawn_to(p);
                 Drag::Shape {
                     from,
                     to: from,
@@ -910,7 +910,7 @@ impl Board {
                 *toward = if p.constrain {
                     constrained(self.tool, *from, p.at)
                 } else {
-                    self.snapped(p, p.at)
+                    self.drawn_to(p)
                 };
                 *to = typed_end(self.tool, *from, *toward, typed, self.unit);
             }
@@ -1013,6 +1013,18 @@ impl Board {
         if self.tool != Tool::Select {
             self.selection.clear();
         }
+        // A locked one was only held for its menu.
+        self.selection = self.free_selected();
+    }
+
+    /// What's selected and not locked.
+    fn free_selected(&self) -> Vec<ObjectId> {
+        let is_free = |id: &ObjectId| self.drawing.get(*id).is_some_and(|o| !o.traits.locked);
+        self.selection.iter().copied().filter(is_free).collect()
+    }
+
+    pub fn has_free_selected(&self) -> bool {
+        !self.free_selected().is_empty()
     }
 
     pub fn undo(&mut self) {
@@ -1053,7 +1065,7 @@ impl Board {
     pub fn delete_selection(&mut self) {
         self.cancel();
         let before = self.drawing.clone();
-        self.drawing.remove(&self.selection);
+        self.drawing.remove(&self.free_selected());
         self.selection.clear();
         self.keep(before);
     }
@@ -1156,6 +1168,15 @@ impl Board {
             reach: p.mm(SNAP_PX),
             grid: self.grid.then(|| grid_step(p.px_per_mm, GRID_MIN_PX)),
         })
+    }
+
+    /// Where a line or rectangle goes. A length in a picture is measured as it's pointed
+    /// at: the grid has nothing to do with it.
+    fn drawn_to(&mut self, p: Pointer) -> Pt {
+        if matches!(self.tool, Tool::Known(_)) {
+            return p.at;
+        }
+        self.snapped(p, p.at)
     }
 
     fn snapped(&mut self, p: Pointer, at: Pt) -> Pt {
@@ -2050,6 +2071,12 @@ mod tests {
         b.drop_press();
         assert!(b.select_locked(at(0.0, -500.0)));
         assert_eq!(b.selection(), [id]);
+        b.leave_selection();
+        assert!(b.selection().is_empty());
+        assert!(b.select_locked(at(0.0, -500.0)));
+        b.delete_selection();
+        assert!(b.drawing().get(id).is_some());
+        assert!(b.select_locked(at(0.0, -500.0)));
         let was = b.drawing().get(id).unwrap().shape.clone();
         b.resize(id, "5 x 5");
         assert_eq!(b.drawing().get(id).unwrap().shape, was);

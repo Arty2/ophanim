@@ -36,7 +36,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
 4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm?
-5. If something's off, *Record its messages* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
+5. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 
 ## Left out
 

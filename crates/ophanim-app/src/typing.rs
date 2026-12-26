@@ -1,15 +1,15 @@
 //! Asking for a line of text: a note, a known length, a scale, an object's name.
 
-use egui::{Align2, Area, Context, FontId, Frame, Id, Key, Order, TextEdit};
+use egui::{Context, FontId, Key, TextEdit};
 use ophanim_core::drawing::{ObjectId, Shape};
 use ophanim_core::file::Document;
 use ophanim_core::geom::Pt;
 use ophanim_core::view::{grid_step, parse_scale};
 
 use crate::app::App;
+use crate::dialog::{self, Buttons};
 use crate::{canvas, theme, tray};
 
-const WIDTH: f32 = 420.0;
 const TEXT: f32 = 20.0;
 /// A new note's height, pixels, or the next round number of millimetres.
 const NOTE_PX: f64 = 32.0;
@@ -68,36 +68,28 @@ pub fn show(app: &mut App, ctx: &Context) {
     let Some(mut typing) = app.typing.take() else {
         return;
     };
-    let id = match typing.what {
-        What::Note(_) | What::Reword(_) => "type-note",
-        What::Known { .. } => "type-known",
-        What::Scale => "type-scale",
-        What::ObjectName => "type-object-name",
+    let (id, example) = match typing.what {
+        What::Note(_) | What::Reword(_) => ("type-note", ""),
+        What::Known { .. } => ("type-known", "2.4 m"),
+        What::Scale => ("type-scale", "1:20"),
+        What::ObjectName => ("type-object-name", ""),
     };
-    let (enter, escape) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
-    let (mut ok, mut cancel) = (enter, escape);
-    Area::new(Id::unique("typing"))
-        .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            Frame::window(ui.style())
-                .inner_margin(theme::PAD)
-                .show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    ui.label(app.i18n.t(id));
-                    let field = TextEdit::singleline(&mut typing.text)
-                        .font(FontId::proportional(TEXT))
-                        .desired_width(f32::INFINITY);
-                    ui.add(field).request_focus();
-                    if typing.is_wrong {
-                        ui.colored_label(theme::WARNING, app.i18n.t("type-no-sense"));
-                    }
-                    ui.horizontal(|ui| {
-                        ok |= ui.button(app.i18n.t("ok")).clicked();
-                        cancel |= ui.button(app.i18n.t("cancel")).clicked();
-                    });
-                });
-        });
+    let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+    let t = |id| app.i18n.t(id);
+    let answer = dialog::show(ctx, "typing", &t(id), dialog::SMALL, |ui| {
+        let field = TextEdit::singleline(&mut typing.text)
+            .font(FontId::proportional(TEXT))
+            .hint_text(egui::RichText::new(example).size(TEXT))
+            .desired_width(f32::INFINITY);
+        ui.add(field).request_focus();
+        if typing.is_wrong {
+            ui.colored_label(theme::WARNING, t("type-no-sense"));
+        }
+        Buttons::new()
+            .main(t("ok"), true, true)
+            .then(t("cancel"), false)
+    });
+    let (ok, cancel) = (answer == Some(true), escape || answer == Some(false));
     if cancel {
         return;
     }

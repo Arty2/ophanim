@@ -2,19 +2,19 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Area, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Order, Stroke};
-use egui::{Button, Margin, RichText, TextEdit, Ui};
+use egui::Ui;
+use egui::{Align2, Area, Button, Color32, Context, FontId, Id, Key, Order, RichText, TextEdit};
 use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::words::{self, Deed, What, Wish};
 
 use crate::app::{App, Command};
+use crate::dialog::{self, Buttons};
 use crate::{happening, playing, theme, tray};
 
-const WIDTH: f32 = 640.0;
-const TEXT: f32 = 40.0;
-const MATCH: f32 = 22.0;
+const TEXT: f32 = 32.0;
+const MATCH: f32 = 18.0;
 const LETTER: f32 = 24.0;
 /// How long an unknown word shakes the box, and how far, points.
 const SHAKES: Duration = Duration::from_millis(400);
@@ -74,27 +74,25 @@ pub fn show(app: &mut App, ctx: &Context) {
         (part * 6.0 * std::f32::consts::TAU / 2.0).sin() * SHAKE * (1.0 - part)
     });
     let mut said = enter.then(|| b.text.clone());
-    let wide = WIDTH.min(ctx.content_rect().width() - 32.0);
     let area = Area::new(Id::unique("words"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [by, 0.0])
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(theme::CANVAS)
-                .stroke(Stroke::new(1.0, theme::DIAL))
-                .corner_radius(CornerRadius::ZERO)
-                .inner_margin(Margin::same(16))
+            dialog::frame(ui.style())
                 .show(ui, |ui| {
-                    ui.set_width(wide);
-                    ui.vertical_centered(|ui| {
-                        write(ui, &mut b);
+                    dialog::inside(ui, &app.i18n.t("words"), dialog::MEDIUM, |ui| {
+                        write(ui, &mut b, &app.i18n.t("words-hint"));
                         said = said.take().or(offered(app, ui, &b, &found));
                         letters(app, ui, &mut b);
                         if b.lists {
                             lists(ui, &own, &mut said);
                         }
-                    });
-                });
+                        Buttons::new()
+                            .main(app.i18n.t("ok"), true, true)
+                            .then(app.i18n.t("cancel"), false)
+                    })
+                })
+                .inner
         });
     // A click elsewhere closes it, but not the one that opened it.
     let elsewhere = b.opened != ctx.cumulative_pass_nr()
@@ -102,8 +100,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         && ctx
             .pointer_latest_pos()
             .is_some_and(|p| !area.response.rect.contains(p));
-    if elsewhere {
+    if elsewhere || area.inner == Some(false) {
         return;
+    }
+    if area.inner == Some(true) {
+        said = said.or_else(|| Some(b.text.clone()));
     }
     if let Some(text) = said {
         say(app, ctx, b, &text, &own);
@@ -112,11 +113,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     }
 }
 
-fn write(ui: &mut Ui, b: &mut WordBox) {
+fn write(ui: &mut Ui, b: &mut WordBox, hint: &str) {
     let field = TextEdit::singleline(&mut b.text)
         .font(FontId::proportional(TEXT))
-        .align(Align2::CENTER_CENTER)
-        .frame(Frame::NONE)
+        .hint_text(egui::RichText::new(hint).size(TEXT))
         .desired_width(f32::INFINITY);
     let field = ui.add(field);
     // Letters clicked below go on at its end.
@@ -143,9 +143,6 @@ fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<Stri
         } else if b.text.trim().is_empty() {
             for text in &app.recent_words {
                 word(ui, text);
-            }
-            if app.recent_words.is_empty() {
-                ui.colored_label(theme::TEXT2, app.i18n.t("words-hint"));
             }
         } else {
             for text in found {

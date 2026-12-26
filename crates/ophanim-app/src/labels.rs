@@ -90,13 +90,13 @@ pub fn playing(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button(app.i18n.t("play-stop")).clicked() {
-                        asked = Some(Command::Play);
-                    }
+                    ui.colored_label(theme::TEXT2, app.i18n.t(hint));
                     if ui.button(app.i18n.t("play-keep")).clicked() {
                         asked = Some(Command::KeepPlay);
                     }
-                    ui.colored_label(theme::TEXT2, app.i18n.t(hint));
+                    if ui.button(app.i18n.t("play-stop")).clicked() {
+                        asked = Some(Command::Play);
+                    }
                 });
             });
         });

@@ -231,7 +231,10 @@ fn size_of(text: &str) -> Option<(f64, Option<f64>)> {
         return None;
     }
     let sides: Vec<&str> = text.split(['x', '×', '*']).collect();
-    let bare: Vec<f64> = sides.iter().filter_map(|s| s.parse().ok()).collect();
+    let bare: Vec<f64> = sides
+        .iter()
+        .filter_map(|s| s.replace(',', ".").parse().ok())
+        .collect();
     let is_unit = |c: char| !c.is_ascii_digit() && !['.', ','].contains(&c);
     let named = sides.iter().find_map(|s| s.find(is_unit).map(|i| &s[i..]));
     let unit = if bare.len() == sides.len() && bare.iter().all(|v| *v <= CM_UP_TO) {
@@ -409,6 +412,7 @@ mod tests {
         let size = |w, h| Some((w, h));
         assert_eq!(of("door 80x210").3, size(800.0, Some(2100.0)));
         assert_eq!(of("door 800x2100").3, size(800.0, Some(2100.0)));
+        assert_eq!(of("door 80,5x210").3, size(805.0, Some(2100.0)));
         assert_eq!(of("door 80x210cm").3, size(800.0, Some(2100.0)));
         assert_eq!(of("table 1.5x2m").3, size(1500.0, Some(2000.0)));
         assert_eq!(

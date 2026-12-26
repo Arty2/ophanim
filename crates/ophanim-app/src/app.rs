@@ -19,6 +19,7 @@ use crate::aiming::Aiming;
 use crate::calibrate::Calibrating;
 use crate::data::{AT_START, LastRun, Running};
 use crate::debug::Debug;
+use crate::dialog::{self, Buttons};
 use crate::exporting::Exporting;
 use crate::files::{Done, Files, stem};
 use crate::helper::Refused;
@@ -173,7 +174,7 @@ pub struct App {
     pub controls: bool,
     pub puck: puck::Puck,
     /// Where the menu of an object was opened, while it is.
-    pub menu: Option<Pos2>,
+    pub menu: Option<menu::Open>,
     pub palette: Palette,
     /// A size being typed.
     pub editing: Option<Editing>,
@@ -187,7 +188,8 @@ pub struct App {
     asking: Option<Leaving>,
     /// What to do once the save under way is done.
     /// Once what's being written is there.
-    leaving_later: Option<Leaving>,
+    /// What to do once nothing is being written, and what was drawn when it was asked for.
+    leaving_later: Option<(Leaving, Document)>,
     after_save: Option<Leaving>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
@@ -445,7 +447,8 @@ impl App {
             Command::Tool(tool) => (self.board.tool() == *tool, true),
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
-            Command::Delete | Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
+            Command::Duplicate => (false, !self.board.selection().is_empty()),
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
@@ -503,7 +506,7 @@ impl App {
             Command::Pause => self.board.pause_selection(),
             Command::Motion => {
                 // Where the menu was opened, which is where it was held.
-                let at = self.menu.map(|p| canvas::pixel(self, ctx, p));
+                let at = self.menu.map(|m| canvas::pixel(self, ctx, m.at));
                 self.board.next_motion(at.map(|p| self.view.to_world(p)));
             }
             Command::Screen => self.board.screen_selection(),
@@ -640,11 +643,17 @@ impl App {
         self.exporting.is_writing() || self.tray.is_saving()
     }
 
+    /// Something wasn't written: says so, and stays open if it was about to close.
+    pub fn failed_writing(&mut self, id: &str) {
+        self.leaving_later = None;
+        self.message = Some(self.i18n.t(id));
+    }
+
     fn go(&mut self, ctx: &Context, to: Leaving) {
         let ends = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
         if ends && self.is_writing() {
             self.message = Some(self.i18n.t("leaving-later"));
-            self.leaving_later = Some(to);
+            self.leaving_later = Some((to, self.board.document()));
             return;
         }
         match to {
@@ -858,28 +867,21 @@ impl App {
         let Some(to) = self.asking.clone() else {
             return;
         };
-        let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
-            ui.heading(
-                self.i18n
-                    .t_args("unsaved-question", &[("name", self.name().into())]),
-            );
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                for (id, choice) in [
-                    ("save", Answer::Save),
-                    ("dont-save", Answer::Discard),
-                    ("cancel", Answer::Cancel),
-                ] {
-                    if ui.button(self.i18n.t(id)).clicked() {
-                        answer = Some(choice);
-                    }
-                }
-            });
+        let t = |id| self.i18n.t(id);
+        let name = [("name", self.name().into())];
+        let title = self.i18n.t_args("unsaved-question", &name);
+        let frame = dialog::frame(&ctx.global_style());
+        let id = egui::Id::unique("unsaved");
+        let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
+            dialog::inside(ui, &title, dialog::SMALL, |_| {
+                Buttons::new()
+                    .main(t("save"), Answer::Save, true)
+                    .then(t("dont-save"), Answer::Discard)
+                    .then(t("cancel"), Answer::Cancel)
+            })
         });
-        if modal.should_close() {
-            answer = answer.or(Some(Answer::Cancel));
-        }
+        let leaves = modal.should_close().then_some(Answer::Cancel);
+        let answer = modal.inner.or(leaves);
         let Some(answer) = answer else {
             return;
         };
@@ -1100,9 +1102,14 @@ impl eframe::App for App {
             }
         }
         if !self.is_writing()
-            && let Some(to) = self.leaving_later.take()
+            && let Some((to, was)) = self.leaving_later.take()
         {
-            self.go(ctx, to);
+            // Asked already, but not about what was drawn since.
+            if was == self.board.document() {
+                self.go(ctx, to);
+            } else {
+                self.leave(ctx, to);
+            }
         }
         if let Some(at) = self.steady_at {
             let left = at.saturating_duration_since(Instant::now());

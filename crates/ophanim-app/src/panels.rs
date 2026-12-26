@@ -1,15 +1,13 @@
 //! The panels, one at a time: the tray, the remote, exporting, the background and the guide.
 
-use egui::{Align2, Area, Context, Frame, Id, RichText, Slider, Ui, vec2};
+use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::file::{Fit, TILES};
 use ophanim_win::pairing::Failed;
 
 use crate::app::{App, Command};
+use crate::dialog::{self, Buttons};
 use crate::remote::{self, State};
 use crate::{aiming, exporting, theme, tray};
-
-const WIDTH: f32 = 560.0;
-const TITLE: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -18,6 +16,18 @@ pub enum Panel {
     Export,
     Background,
     Guide,
+}
+
+/// What a panel's button asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Close,
+    OpenFolder,
+    Pair,
+    Align,
+    Record,
+    Export,
+    RemoveBackground,
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
@@ -32,31 +42,30 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Background => "background",
         Panel::Guide => "guide",
     };
-    let mut close = false;
-    Area::new(Id::unique("panel"))
-        .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            Frame::window(ui.style())
-                .inner_margin(theme::PAD)
-                .show(ui, |ui| {
-                    ui.set_width(WIDTH.min(ctx.content_rect().width() - 32.0));
-                    ui.label(RichText::new(app.i18n.t(title)).size(TITLE));
-                    ui.add_space(6.0);
-                    match panel {
-                        Panel::Tray => tray::panel(app, ui),
-                        Panel::Remote => remote_panel(app, ui),
-                        Panel::Export => exporting::panel(app, ui),
-                        Panel::Background => background(app, ui),
-                        Panel::Guide => guide(app, ui),
-                    }
-                    ui.add_space(6.0);
-                    close = ui.button(app.i18n.t("close")).clicked();
-                });
-        });
-    // It may have opened another, or closed itself.
-    if close && app.panel == Some(panel) {
-        self::close(app);
+    let width = match panel {
+        Panel::Tray => dialog::LARGE,
+        _ => dialog::MEDIUM,
+    };
+    let title = app.i18n.t(title);
+    let answer = dialog::show(ctx, "panel", &title, width, |ui| match panel {
+        Panel::Tray => tray::panel(app, ui),
+        Panel::Remote => remote_panel(app, ui),
+        Panel::Export => exporting::panel(app, ui),
+        Panel::Background => background(app, ui),
+        Panel::Guide => guide(app, ui),
+    });
+    match answer {
+        None => {}
+        Some(Press::Close) => close(app),
+        Some(Press::OpenFolder) => tray::open_folder(app),
+        Some(Press::Pair) => app.remote.pair(),
+        Some(Press::Align) => aiming::start(app, ctx),
+        Some(Press::Record) => {
+            let folder = app.folder();
+            app.remote.toggle_recording(folder.as_deref());
+        }
+        Some(Press::Export) => exporting::start(app, ctx),
+        Some(Press::RemoveBackground) => app.board.remove_background(),
     }
 }
 
@@ -67,7 +76,7 @@ pub fn close(app: &mut App) {
     }
 }
 
-fn remote_panel(app: &mut App, ui: &mut Ui) {
+fn remote_panel(app: &App, ui: &mut Ui) -> Buttons<Press> {
     let (id, color) = match app.remote.state {
         State::Looking => ("remote-looking", theme::TEXT2),
         State::Pairing => ("remote-pairing", theme::ACCENT),
@@ -81,13 +90,10 @@ fn remote_panel(app: &mut App, ui: &mut Ui) {
     if !app.remote.is_connected() {
         ui.add_space(6.0);
         ui.label(app.i18n.t("remote-how"));
-        ui.add_space(6.0);
         let is_free = app.remote.state != State::Pairing;
-        let pair = egui::Button::new(app.i18n.t("remote-pair"));
-        if ui.add_enabled(is_free, pair).clicked() {
-            app.remote.pair();
-        }
-        return;
+        return Buttons::new()
+            .main(app.i18n.t("remote-pair"), Press::Pair, is_free)
+            .then(app.i18n.t("close"), Press::Close);
     }
     if let Some(battery) = app.remote.battery {
         let percent = format!("{:.0}", battery * 100.0);
@@ -96,7 +102,7 @@ fn remote_panel(app: &mut App, ui: &mut Ui) {
     }
     let input = app.remote.input;
     ui.horizontal(|ui| {
-        let size = vec2(256.0, 192.0);
+        let size = vec2(200.0, 150.0);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         remote::view(&app.remote, ui.painter(), rect);
         ui.vertical(|ui| {
@@ -133,30 +139,25 @@ fn remote_panel(app: &mut App, ui: &mut Ui) {
     if !is_aimed {
         ui.colored_label(theme::WARNING, app.i18n.t("remote-not-aimed"));
     }
-    ui.horizontal(|ui| {
-        if ui.button(app.i18n.t("remote-aim")).clicked() {
-            aiming::start(app, ui.ctx());
-        }
-        let record = if app.remote.is_recording {
-            "remote-record-stop"
-        } else {
-            "remote-record"
-        };
-        if ui.button(app.i18n.t(record)).clicked() {
-            let folder = app.folder();
-            app.remote.toggle_recording(folder.as_deref());
-        }
-    });
+    let record = if app.remote.is_recording {
+        "remote-record-stop"
+    } else {
+        "remote-record"
+    };
+    Buttons::new()
+        .apart(app.i18n.t(record), Press::Record)
+        .main(app.i18n.t("remote-aim"), Press::Align, true)
+        .then(app.i18n.t("close"), Press::Close)
 }
 
 fn dots_missing(app: &App) -> bool {
     app.remote.input.dots.iter().all(Option::is_none)
 }
 
-fn background(app: &mut App, ui: &mut Ui) {
+fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let Some(mut b) = app.board.background else {
         ui.label(app.i18n.t("background-how"));
-        return;
+        return Buttons::new().then(app.i18n.t("close"), Press::Close);
     };
     ui.horizontal(|ui| {
         for (fit, id) in [
@@ -177,28 +178,30 @@ fn background(app: &mut App, ui: &mut Ui) {
     }
     ui.checkbox(&mut b.inverted, app.i18n.t("invert"));
     app.board.background = Some(b);
-    if ui.button(app.i18n.t("background-remove")).clicked() {
-        app.board.remove_background();
-    }
+    Buttons::new()
+        .apart(app.i18n.t("remove"), Press::RemoveBackground)
+        .then(app.i18n.t("close"), Press::Close)
 }
 
 /// How to start, and the keys.
-fn guide(app: &mut App, ui: &mut Ui) {
+fn guide(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let ctx = ui.ctx().clone();
-    for (n, id, button, command) in [
-        ("1", "guide-calibrate", "calibrate", Command::Calibrate),
-        ("2", "guide-remote", "remote", Command::Panel(Panel::Remote)),
-        ("3", "guide-draw", "tray", Command::Panel(Panel::Tray)),
-    ] {
-        ui.horizontal(|ui| {
-            ui.colored_label(theme::ACCENT, n);
-            if ui.button(app.i18n.t(button)).clicked() {
+    // In columns, the buttons as wide as each other.
+    egui::Grid::new("start").num_columns(2).show(ui, |ui| {
+        for (id, button, command) in [
+            ("guide-calibrate", "calibrate", Command::Calibrate),
+            ("guide-remote", "remote", Command::Panel(Panel::Remote)),
+            ("guide-draw", "tray", Command::Panel(Panel::Tray)),
+        ] {
+            let name = egui::Button::new(app.i18n.t(button)).min_size(vec2(96.0, 0.0));
+            if ui.add(name).clicked() {
                 close(app);
                 app.run(&ctx, command);
             }
             ui.label(app.i18n.t(id));
-        });
-    }
+            ui.end_row();
+        }
+    });
     ui.add_space(8.0);
     let high = ctx.content_rect().height() * 0.45;
     egui::ScrollArea::vertical()
@@ -219,6 +222,7 @@ fn guide(app: &mut App, ui: &mut Ui) {
         app.settings.calm = calm;
         app.save_settings();
     }
+    Buttons::new().then(app.i18n.t("close"), Press::Close)
 }
 
 /// The keys, the ones most needed first.

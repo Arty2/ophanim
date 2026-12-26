@@ -56,10 +56,10 @@ Each display keeps its own calibration. Calibrate again when the projector is mo
 
 It needs a sensor bar, or two other infrared lights such as candles, above or below the projection.
 
-1. Open **Wii Remote** on the third page of the dial, choose **Pair a remote**, and press the red
+1. Open **Wii Remote** on the third page of the dial, choose **Pair**, and press the red
    button behind the remote's battery cover. This is needed once. Later, any button on the remote
    connects it. A Mayflash DolphinBar set to mode 4 should work without pairing.
-2. Choose **Align the pointer**, point at the four targets in turn, and press <kbd>A</kbd> at each.
+2. Choose **Align**, point at the four targets in turn, and press <kbd>A</kbd> at each.
    A fifth target shows how far off the pointer is. Align it again when you stand somewhere else.
 
 The panel shows live what the remote sees, which buttons are held, and the battery.
@@ -112,13 +112,13 @@ at about half the height or width of the window. Transparent parts stay transpar
 a transparent background are shown in white, as a projector can't show black; the object's menu has
 **Invert** to change this. Animated GIF, WebP and PNG pictures move.
 
-In a picture's menu, **Set a known length** scales it: drag along something in it whose real length
-you know, and type that length. **Put behind everything** makes it the background of the projection.
+In a picture's menu, **Picture > Set real length** scales it: drag along something in it whose real length
+you know, and type that length. **Use as background**, beside it, makes it the background of the projection.
 
 ### Place objects
 
 <kbd>O</kbd> opens the tray, with about thirty ready-made objects at usual sizes, seen from the front
-or from above. **Keep in the tray** in the menu of an object adds it. You can also put files in the
+or from above. **Add to objects** in the menu of an object adds it. You can also put files in the
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
@@ -142,7 +142,7 @@ drawing, walks:
 | Remote held sideways | Arrows | <kbd>B</kbd> | <kbd>2</kbd> | Down |
 | Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | <kbd>B</kbd> |
 
-Stopping puts everything back where it was. **Keep as it is now** keeps the new places, as one step
+Stopping puts everything back where it was. **Keep** keeps the new places, as one step
 that can be undone.
 
 ### Turn and scale
@@ -228,7 +228,7 @@ off there.
 ## Limitations
 
 - Nothing has been tried on Windows, with a real remote or with a real projector yet. If the remote
-  does not connect or points badly, **Record its messages** in its panel saves a file that helps to
+  does not connect or points badly, **Record** in its panel saves a file that helps to
   find out why.
 - The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
 - Video does not play, and backgrounds are left out of exports.

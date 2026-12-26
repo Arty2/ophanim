@@ -17,6 +17,8 @@ pub const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe4);
 pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 /// Selection, guides and what's switched on (Carbon Cyan 40, as in Seraphim).
 pub const ACCENT: Color32 = Color32::from_rgb(0x33, 0xb1, 0xff);
+/// The button that Enter presses.
+pub const MAIN: Color32 = Color32::from_rgb(0x0b, 0x5a, 0x8a);
 /// Not calibrated, unsaved (Carbon Yellow 30).
 pub const WARNING: Color32 = Color32::from_rgb(0xf1, 0xc2, 0x1b);
 
