@@ -85,7 +85,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         if typing.is_wrong {
             ui.colored_label(theme::WARNING, t("type-no-sense"));
         }
-        Buttons::new()
+        Buttons::new(t("close"), false)
             .main(t("ok"), true, true)
             .then(t("cancel"), false)
     });

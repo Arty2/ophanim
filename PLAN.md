@@ -158,6 +158,8 @@ mouse ────────────────────────�
 |---|---|---|
 | Use the tool, press or drag the puck | A | Left |
 | Erase | B | Right |
+| Erase a letter, while text is written | B | Backspace |
+| Go from key to key on the screen, and press one | Arrows, A | Left, on the key |
 | Undo, redo | −, + | -, + |
 | Swap the last two tools | ←, → | ←, → or A, D |
 | Previous, next version | B held, with ←, → | Shift with ←, → or A, D |
@@ -213,7 +215,7 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 2. Video, and lightning that kicks things while the drawing plays.
 3. A clean canvas on the projector, with controls on the laptop.
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
-5. PDF plans and patterns at real size, layers, DXF.
+5. Patterns at real size, layers, DXF. PDF plans and an A4 sheet on the check card are built.
 
 The larger ideas in [`docs/proposals/`](docs/proposals/README.md) are built as far as its table says.
 

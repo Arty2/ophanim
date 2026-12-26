@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.2.0). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.2.1). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
@@ -11,6 +11,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Size calibration: corners, tape, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
+| Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
 | Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs`, `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs` |
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
@@ -20,6 +21,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
 | Units, scales, areas, Plan | `core/units.rs`, `core/view.rs`, `core/area.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
+| Plans from PDFs: sizes and scales, a page as an SVG (hayro, in the helper), the box | `core/plan.rs`, `app/helper.rs`, `app/render.rs`, `app/plans.rs` |
+| The part in sight of a very large picture, drawn sharply | `core/part.rs`, `app/pictures.rs` |
 | Videos: decoding (Media Foundation), the helper that streams frames, showing them | `win/video.rs`, `app/video.rs` |
 | SVG export | `core/export.rs`, `app/exporting.rs` |
 | Settings, the canvas kept over a restart | `core/settings.rs`, `app/keeper.rs` |
@@ -29,8 +32,10 @@ run on Windows, with a real Wii Remote or with a projector.**
 
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
-  recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players.
+  recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
 - Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
+- Plans: made-up PDFs were placed by scale and by a real length on Linux, and 400 damaged and 15 hostile ones ended within the helper's limits.
+  No architect's PDF was tried yet.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
   Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
 - Windows: lints pass for the Windows target.
@@ -42,7 +47,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
-4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm?
+4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm? Does a sheet of A4 fit its outline?
 5. Say `three red balls` in the Command Palette: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 

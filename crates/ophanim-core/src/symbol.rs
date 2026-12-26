@@ -109,8 +109,8 @@ const SITTING: &[(f64, f64)] = &[
     (0.0, 84.0),
     (4.0, 66.0),
     (3.0, 54.0),
-    (5.0, 44.6),
-    (40.5, 46.3),
+    (5.0, 44.7),
+    (40.5, 46.8),
     (46.5, 41.0),
     (44.5, 28.0),
     (47.5, 10.0),
@@ -151,42 +151,43 @@ const ARM: &[(f64, f64)] = &[
     (11.0, 97.0),
 ];
 
-/// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia 1
-/// of his Autoprogettazione (1974), of planks 20 and strips 5 wide, all 2.5 thick. The legs
-/// are as high as the sides, the seat falls 2.5 to the back, and the back leans on the legs.
+/// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia,
+/// 1123 xP (1973), of planks 20 and strips 5 wide, all 2.5 thick. The seat falls to the
+/// back, which leans on the sides and hides what's behind it.
 pub(crate) const CHAIR: &[&[(f64, f64)]] = &[
+    // The side.
+    &[(8.0, 44.0), (2.5, 44.0), (2.5, 24.0), (11.8, 24.0)],
+    &[(13.1, 44.0), (49.5, 44.0), (49.5, 24.0), (13.4, 24.0)],
+    // The planks across, behind and in front.
     &[
-        (2.5, 24.0),
-        (49.5, 24.0),
-        (49.5, 44.0),
-        (2.5, 44.0),
-        (2.5, 24.0),
-    ],
-    &[
-        (0.0, 21.5),
         (2.5, 21.5),
-        (2.5, 41.5),
-        (0.0, 41.5),
         (0.0, 21.5),
+        (0.0, 41.5),
+        (2.5, 41.5),
+        (2.5, 21.5),
     ],
     &[
-        (49.5, 24.0),
-        (52.0, 24.0),
-        (52.0, 44.0),
-        (49.5, 44.0),
-        (49.5, 24.0),
+        (49.5, 24.5),
+        (52.0, 24.5),
+        (52.0, 44.5),
+        (49.5, 44.4),
+        (49.5, 24.5),
     ],
-    &[(2.5, 0.0), (7.5, 0.0), (7.5, 24.0), (2.5, 24.0), (2.5, 0.0)],
+    // The legs.
+    &[(2.5, 24.0), (2.5, 0.0), (7.5, 0.0), (7.5, 24.0)],
+    &[(44.5, 24.0), (44.5, 0.0), (49.5, 0.0), (49.5, 24.0)],
+    // The seat, left and right of the back's strip.
+    &[(0.0, 41.5), (0.0, 44.0), (7.9, 44.5)],
+    &[(12.9, 44.7), (52.0, 47.0), (52.0, 44.5), (43.3, 44.0)],
+    // That strip, and the plank on it.
     &[
-        (44.5, 0.0),
-        (49.5, 0.0),
-        (49.5, 24.0),
-        (44.5, 24.0),
-        (44.5, 0.0),
+        (0.4, 83.6),
+        (11.9, 23.7),
+        (16.8, 24.6),
+        (5.3, 84.5),
+        (0.4, 83.6),
     ],
-    &[(0.0, 41.5), (0.0, 44.0), (52.0, 46.5), (52.0, 44.0)],
-    &[(7.4, 44.4), (0.4, 84.1), (5.3, 85.0), (12.5, 44.6)],
-    &[(8.8, 65.3), (11.2, 65.7), (7.8, 85.4), (5.3, 85.0)],
+    &[(5.3, 84.5), (7.8, 85.0), (11.5, 65.4), (9.1, 64.9)],
 ];
 
 /// How far left of the sitting person's zero the chair's is: their back is at its planks and

@@ -14,7 +14,8 @@ name: CI
 #     (portable zip only); a tag with a suffix (v0.2.0-beta) publishes a pre-release,
 #     for testing; its branch must have all of main in it. "Run workflow" with a
 #     Release tag does the same without pushing a tag: the release job makes the tag on
-#     the commit it built.
+#     the commit it built. With Draft too, the release waits as a draft, and GitHub makes
+#     the tag once a person publishes it.
 # Every build lists the SHA-256 of its exe and zip in the run summary; a release has no hash
 # files, as GitHub shows each download's SHA-256. Builds carry a signed provenance
 # attestation. A run's artifact is the plain folder (no zip inside a zip).
@@ -34,6 +35,10 @@ on:
         description: Publish a release with this new tag (like v0.2.1); empty for none
         type: string
         default: ''
+      draft:
+        description: Keep that release a draft, which only the project's own people see until one publishes it
+        type: boolean
+        default: false
 
 # New commits on a pull request cancel its older run. Nothing else cancels a run, so a
 # manual build or a release is never cut short (e.g. by someone adding another label).
@@ -304,7 +309,14 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_RELEASE: ${{ inputs.draft }}
         run: |
+          # Publishing a draft makes its tag, which starts this again.
+          if [ "$GITHUB_REF_TYPE" = tag ] && gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$RELEASE_TAG is published already."; exit 0
+          fi
+          draft=""
+          if [ "$DRAFT_RELEASE" = true ]; then draft="--draft"; fi
           # A tag with a suffix (v0.2.0-alpha.1) is a pre-release: for testing.
           pre=""
           case "$RELEASE_TAG" in *-*) pre="--prerelease" ;; esac
@@ -312,4 +324,4 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="--verify-tag"; else tag="--target $GITHUB_SHA"; fi
           gh release create "$RELEASE_TAG" dist/*.zip \
             --repo "$GITHUB_REPOSITORY" --title "Ophanim $RELEASE_TAG" \
-            --notes-file dist/notes.md --generate-notes $tag $pre
+            --notes-file dist/notes.md --generate-notes $tag $pre $draft

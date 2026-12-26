@@ -38,7 +38,7 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
-use crate::{menu, panels, pictures, playing, puck, remote, screen, sizes, theme, tray};
+use crate::{menu, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray};
 use crate::{typing, wordbox};
 
 /// How far a duplicate lands from its original, pixels.
@@ -197,6 +197,7 @@ pub struct App {
     quit: bool,
     title: String,
     pub pictures: Pictures,
+    pub plans: plans::Plans,
     /// Where files were last dropped, and how many of them were placed since.
     dropped: (Option<Pos2>, usize),
     pub debug: Debug,
@@ -222,6 +223,7 @@ pub struct App {
     /// The check card shows.
     pub card: bool,
     pub panel: Option<Panel>,
+    pub changes: panels::Changes,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -259,7 +261,7 @@ pub struct Start {
 }
 
 impl App {
-    pub fn new(ctx: &Context, start: Start) -> Self {
+    pub fn new(ctx: &Context, mut start: Start) -> Self {
         theme::apply(ctx);
         let mut settings_file = start.folder.as_ref().map(|f| f.join(settings::FILE));
         let loaded = settings_file.as_deref().map(Settings::load);
@@ -289,6 +291,7 @@ impl App {
             quit: false,
             title: String::new(),
             pictures: Pictures::default(),
+            plans: plans::Plans::default(),
             dropped: (None, 0),
             debug: Debug::default(),
             updates: Updates::new(settings.check_updates),
@@ -305,6 +308,7 @@ impl App {
             aiming: None,
             card: false,
             panel: None,
+            changes: panels::Changes::default(),
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -331,7 +335,9 @@ impl App {
         if !app.settings.guide_seen && app.settings_file.is_some() {
             app.panel = Some(Panel::Settings);
         }
-        if start
+        if let Some(plan) = start.open.take_if(|f| pictures::is_plan(f)) {
+            plans::start(&mut app, plan);
+        } else if start
             .open
             .as_deref()
             .is_some_and(|f| !pictures::is_drawing(f))
@@ -431,7 +437,13 @@ impl App {
             || self.calibrating.is_some()
             || self.aiming.is_some()
             || self.links.is_asking()
+            || self.plans.is_open()
             || self.typing.is_some()
+    }
+
+    /// Whether a question waits that nothing else may be over.
+    pub fn is_asked(&self) -> bool {
+        self.asking.is_some() || self.links.is_asking()
     }
 
     /// Whether what's on the canvas is there again after a restart.
@@ -674,8 +686,8 @@ impl App {
         match to {
             Leaving::New => self.show(None, Document::default()),
             Leaving::Open(path) => {
-                let kind = self.i18n.t("file-kind");
-                self.files.open(ctx, path, kind);
+                let kinds = ["file-kind", "plan-kind"].map(|id| self.i18n.t(id));
+                self.files.open(ctx, path, kinds);
             }
             Leaving::Quit => {
                 self.quit = true;
@@ -758,7 +770,12 @@ impl App {
             Some(at - window.min.to_vec2())
         });
         self.dropped = (at.or(self.pointer), 0);
-        self.pictures.read(files);
+        let (plans, pictures): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|f| pictures::is_plan(f));
+        self.pictures.read(pictures);
+        for plan in plans {
+            plans::start(self, plan);
+        }
     }
 
     /// Places the pictures that are read, but not in the middle of a stroke.
@@ -783,24 +800,33 @@ impl App {
             }
             Err(why) => {
                 tray::forget(self, &path);
-                let id = match why {
-                    Refused::Unreadable => "picture-unreadable",
-                    Refused::Unknown => "picture-unknown",
-                    Refused::TooLarge => "picture-too-large",
-                    Refused::TooSlow => "picture-too-slow",
-                    Refused::Elsewhere => "video-elsewhere",
-                };
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let args = [("name", name.into_owned().into())];
-                self.message = Some(self.i18n.t_args(id, &args));
+                self.say_refused(&path, why);
             }
         }
+    }
+
+    /// Says why a picture or a plan isn't there.
+    pub fn say_refused(&mut self, path: &std::path::Path, why: Refused) {
+        let id = match why {
+            Refused::Unreadable => "picture-unreadable",
+            Refused::Unknown => "picture-unknown",
+            Refused::TooLarge => "picture-too-large",
+            Refused::TooSlow => "picture-too-slow",
+            Refused::Elsewhere => "video-elsewhere",
+            Refused::Locked => "plan-locked",
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let args = [("name", name.into_owned().into())];
+        self.message = Some(self.i18n.t_args(id, &args));
     }
 
     /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
     /// and nothing over it waits for an answer.
     pub fn is_walking(&self) -> bool {
-        self.playing.is_some() && self.words.is_none() && self.asking.is_none()
+        self.playing.is_some()
+            && self.words.is_none()
+            && self.asking.is_none()
+            && !self.plans.is_open()
     }
 
     /// Whether something that floats is over the drawing where a button was just pressed.
@@ -837,6 +863,8 @@ impl App {
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
+            // It goes behind what's drawn.
+            Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(document);
@@ -893,7 +921,7 @@ impl App {
         let modal = egui::Modal::new(id).area(area).frame(frame);
         let modal = modal.show(ctx, |ui| {
             dialog::inside(ui, &title, dialog::SMALL, |_| {
-                Buttons::new()
+                Buttons::new(t("close"), Answer::Cancel)
                     .main(t("save"), Answer::Save, true)
                     .then(t("dont-save"), Answer::Discard)
                     .then(t("cancel"), Answer::Cancel)
@@ -934,7 +962,8 @@ impl App {
         let has_box = self.asking.is_some()
             || self.typing.is_some()
             || self.words.is_some()
-            || self.links.is_asking();
+            || self.links.is_asking()
+            || self.plans.is_open();
         if has_box || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1109,8 +1138,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &Context, raw: &mut egui::RawInput) {
-        remote::feed(self, raw);
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        remote::feed(self, ctx, raw);
     }
 
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
@@ -1194,6 +1223,7 @@ impl eframe::App for App {
                 || self.words.is_some()
                 || self.typing.is_some()
                 || self.links.is_asking()
+                || self.plans.is_open()
                 || chrome::input(self, ui, window)
                 || self.puck.is_idle() && self.is_under_panel(&ctx)
                 || has_controls
@@ -1230,6 +1260,7 @@ impl eframe::App for App {
         labels::playing(self, &ctx);
         panels::show(self, &ctx);
         typing::show(self, &ctx);
+        plans::show(self, &ctx);
         link::show(self, &ctx);
         wordbox::show(self, &ctx);
         self.after(&ctx);

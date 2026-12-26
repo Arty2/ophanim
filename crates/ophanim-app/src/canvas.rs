@@ -11,6 +11,7 @@ use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::swaying;
 use ophanim_core::hand;
+use ophanim_core::part;
 use ophanim_core::pen;
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
@@ -19,7 +20,7 @@ use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
 use crate::icons::Icon;
-use crate::pictures::{Pictures, Read};
+use crate::pictures::{self, Pictures, Read};
 use crate::{happening, link, sizes, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
@@ -41,6 +42,8 @@ const CAP_INSET: f32 = 0.35;
 /// The most a text is laid out at, points; larger ones are that one magnified, as egui keeps
 /// every letter of every size.
 const LARGEST_FONT: f32 = 128.0;
+/// The same for a plan that's to be measured: the larger, the more exact.
+const PLAN_PLACED: f64 = 0.95;
 /// A picture on a squared-up projection is bent in this many pieces each way.
 const BENT: usize = 12;
 /// The pieces are no smaller than this, pixels: so little can't be seen to bend.
@@ -362,6 +365,19 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
     }
 }
 
+/// Lays a page of a plan behind the drawing, in the middle of the window: at its real size, or
+/// all in sight if that's to be measured first.
+pub fn place_plan(app: &mut App, page: pictures::Page, size: Option<Pt>, ppp: f32) {
+    let map = Map::new(app, app.window, ppp);
+    let window = map.sight(app.window);
+    let fits = (window.width() / page.paper.x).min(window.height() / page.paper.y);
+    let half = size.unwrap_or(page.paper * (fits * PLAN_PLACED)) * 0.5;
+    let middle = window.center();
+    let at = Bounds::of(middle - half, middle + half);
+    let is_known = size.is_some();
+    app.board.add_plan(page.svg, at, page.inverted, is_known);
+}
+
 /// How long someone takes to be back after playing, seconds.
 const RETURNS: f64 = 0.5;
 
@@ -455,9 +471,36 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
     let light = if o.traits.faded { FADED as f32 } else { 1.0 };
     let tint = egui::Color32::WHITE.gamma_multiply(light);
     let uv = |u: f64, v: f64| (if mirrored { 1.0 - u } else { u }, v);
+    let px = pt(frame.width(), frame.height()) * map.view.px_per_mm();
+    let window = map.sight(painter.clip_rect());
+    let sharp = drawing_part(o, window, mirrored)
+        .filter(|_| video.is_none())
+        .and_then(|sight| {
+            let data = board.pictures().get(picture)?;
+            let key = (picture, inverted);
+            pictures.part(painter.ctx(), o.id, key, data, (sight, px))
+        });
     let mut mesh = egui::Mesh::with_texture(texture.id());
-    paste(&mut mesh, map, at, uv, tint);
+    // Beside one another: what's half clear would show twice.
+    let (piece, around) = match &sharp {
+        Some((_, piece)) => (
+            Some(flipped(*piece, mirrored)),
+            around_piece(*piece, mirrored),
+        ),
+        None => (None, vec![WHOLE]),
+    };
+    let on =
+        |b: Bounds| move |u: f64, v: f64| at(b.min.x + b.width() * u, b.min.y + b.height() * v);
+    for b in around {
+        let uv = |u: f64, v: f64| uv(b.min.x + b.width() * u, b.min.y + b.height() * v);
+        paste(&mut mesh, map, on(b), uv, tint);
+    }
     painter.add(mesh);
+    if let (Some((texture, _)), Some(b)) = (&sharp, piece) {
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        paste(&mut mesh, map, on(b), uv, tint);
+        painter.add(mesh);
+    }
     if video.is_some() && !moving {
         // A tap plays it.
         let middle = map.bend(at(0.5, 0.5));
@@ -467,6 +510,43 @@ fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map:
         painter.circle_filled(middle, size * 0.75, theme::CANVAS.gamma_multiply(0.6));
         Icon::Play.paint(painter, around, theme::TEXT);
     }
+}
+
+/// All of a picture, in parts of it.
+const WHOLE: Bounds = Bounds {
+    min: pt(0.0, 0.0),
+    max: pt(1.0, 1.0),
+};
+
+/// The part of an object's picture that shows in `window`.
+fn drawing_part(o: &Object, window: Bounds, mirrored: bool) -> Option<Bounds> {
+    part::sight(o.shape.frame(), o.shape.turn(), mirrored, window)
+}
+
+/// Where a part of a picture is on an object that shows it `mirrored`, or the other way.
+fn flipped(part: Bounds, mirrored: bool) -> Bounds {
+    if !mirrored {
+        return part;
+    }
+    Bounds {
+        min: pt(1.0 - part.max.x, part.min.y),
+        max: pt(1.0 - part.min.x, part.max.y),
+    }
+}
+
+/// What's left of a picture's object around a part of it.
+fn around_piece(piece: Bounds, mirrored: bool) -> Vec<Bounds> {
+    let Bounds { min, max } = flipped(piece, mirrored);
+    let sides = [
+        Bounds::of(pt(0.0, 0.0), pt(1.0, min.y)),
+        Bounds::of(pt(0.0, max.y), pt(1.0, 1.0)),
+        Bounds::of(pt(0.0, min.y), pt(min.x, max.y)),
+        Bounds::of(pt(max.x, min.y), pt(1.0, max.y)),
+    ];
+    let sides = sides.into_iter();
+    sides
+        .filter(|b| b.width() > 0.0 && b.height() > 0.0)
+        .collect()
 }
 
 /// Adds a picture to `mesh`: `at` gives the view's pixel for each part across and down, `uv`

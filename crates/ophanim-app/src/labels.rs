@@ -6,6 +6,7 @@ use ophanim_core::view::grid_step;
 
 use crate::app::{App, Command};
 use crate::chrome::{self, MARGIN};
+use crate::icons::Icon;
 use crate::screen::is_full_screen;
 use crate::{dialog, theme};
 
@@ -137,7 +138,9 @@ pub fn message(app: &mut App, ctx: &Context) {
             Frame::window(ui.style()).show(ui, |ui| {
                 dialog::row(ui, |ui| {
                     ui.label(text);
-                    if ui.button(app.i18n.t("close")).clicked() {
+                    let size = egui::Vec2::splat(ui.spacing().interact_size.y);
+                    let name = app.i18n.t("close");
+                    if dialog::icon(ui, size, Icon::Close, theme::TEXT, &name) {
                         app.message = None;
                     }
                 });

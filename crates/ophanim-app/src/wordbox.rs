@@ -95,6 +95,11 @@ fn hear(own: &[String], stop: &AtomicBool) -> Heard {
 }
 
 impl WordBox {
+    /// The keys on the screen, for the remote's buttons.
+    pub fn keys(&mut self) -> &mut Keyboard {
+        &mut self.keys
+    }
+
     /// Takes what was heard: it's written, and waits to be confirmed.
     fn hear(&mut self) {
         let Some(hearing) = &self.hearing else {
@@ -162,7 +167,6 @@ pub fn show(app: &mut App, ctx: &Context) {
     let mut said = None;
     let mut is_closed = false;
     // As wide as the microphone, which is under it.
-    let close = egui::vec2(high(ctx), dialog::CLOSE);
     let id = Id::unique("words");
     let area = Area::new(id)
         .order(Order::Foreground)
@@ -172,11 +176,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         )
         .show(ctx, |ui| {
             dialog::frame(ui.style()).show(ui, |ui| {
-                dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
-                    dialog::corner(ui, |ui| {
-                        is_closed =
-                            dialog::icon(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
-                    });
+                let answer = dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
                     write(app, ui, &mut b, &own);
                     // Only now: what was typed just before Enter is in it too.
                     said = enter.then(|| b.text.clone());
@@ -188,8 +188,9 @@ pub fn show(app: &mut App, ctx: &Context) {
                         lists(ui, &own, app.settings.greek_keys, &mut said);
                     }
                     // Enter does it; there's no need for buttons.
-                    Buttons::<()>::new()
+                    Buttons::new(app.i18n.t("close"), ())
                 });
+                is_closed = answer.is_some();
             });
         });
     dialog::follow(ctx, id, &area.response);

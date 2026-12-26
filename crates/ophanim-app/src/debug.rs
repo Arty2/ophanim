@@ -99,9 +99,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                     .color(theme::TEXT2);
                 ui.add(egui::Label::new(text).selectable(true).wrap());
             });
-        Buttons::new()
-            .then(t("copy"), None)
-            .then(t("close"), Some(Command::Debug))
+        Buttons::new(t("close"), Some(Command::Debug)).then(t("copy"), None)
     });
     match copy {
         Some(None) => ctx.copy_text(app.debug.text.clone()),

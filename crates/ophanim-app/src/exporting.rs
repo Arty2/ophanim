@@ -97,9 +97,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     if let Some((id, color)) = said {
         ui.colored_label(color, t(id));
     }
-    Buttons::new()
-        .main(t("export-to"), Press::Export, is_free)
-        .then(t("close"), Press::Close)
+    Buttons::new(t("close"), Press::Close).main(t("export-to"), Press::Export, is_free)
 }
 
 impl Exporting {

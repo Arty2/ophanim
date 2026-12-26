@@ -10,16 +10,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
-use egui::{Context, CursorIcon, Event, Id, LayerId, Modifiers, PointerButton, Pos2, RawInput};
+use egui::{
+    Context, CursorIcon, Event, Id, Key, LayerId, Modifiers, PointerButton, Pos2, RawInput,
+};
 use egui::{Stroke, vec2};
 use ophanim_core::aim::{self, Bar, Smooth, Steadiness};
 use ophanim_core::geom::Pt;
 use ophanim_core::play::Controls;
-use ophanim_core::remote::{self as wire, Act, Button, Gestures, Input, Report, recording};
+use ophanim_core::remote::{
+    self as wire, Act, Button, Buttons, Gestures, Input, Report, recording,
+};
 use ophanim_win::pairing::{self, Failed};
 use ophanim_win::remote::Remote as Device;
 
 use crate::app::{App, Command};
+use crate::keyboard::Ask;
 use crate::playing::Playing;
 use crate::{canvas, puck, theme};
 
@@ -53,7 +58,8 @@ const POINTER: f32 = 9.0;
 /// The camera's height for its width.
 const CAMERA_SHAPE: f32 = (wire::CAMERA[1] / wire::CAMERA[0]) as f32;
 /// After the mouse was used, the remote takes the pointer back once it has moved this far,
-/// points: one that lies on the table in sight of the bar only trembles.
+/// points: one that lies on the table in sight of the bar only trembles. So it is after its
+/// arrows were used on the keys on the screen, as pressing them moves the hand.
 const TAKES_OVER: f32 = 30.0;
 /// Reports older than this only count if there's none newer.
 const STALE: Duration = Duration::from_millis(500);
@@ -111,6 +117,10 @@ pub struct Remote {
     at: Option<Pos2>,
     /// Where it pointed when the mouse was used last, until it takes over again.
     yielded: Option<Pos2>,
+    /// Its arrows are on the keys on the screen, and A presses the key they're on.
+    is_on_keys: bool,
+    /// Where it pointed at the last of those presses, if it did.
+    left_at: Option<Pos2>,
     moved: Option<Instant>,
     gestures: Gestures,
     /// A and B, as the app was told.
@@ -157,6 +167,8 @@ impl Remote {
             pointed: None,
             at: None,
             yielded: None,
+            is_on_keys: false,
+            left_at: None,
             moved: None,
             gestures: Gestures::default(),
             held: [false; 2],
@@ -259,7 +271,7 @@ fn controls(input: &Input) -> Controls {
 
 /// Turns what the remote said since the last frame into this one's input. Call it before egui
 /// takes `raw`.
-pub fn feed(app: &mut App, raw: &mut RawInput) {
+pub fn feed(app: &mut App, ctx: &Context, raw: &mut RawInput) {
     let heard: Vec<Heard> = match &app.remote.heard {
         Some(heard) => heard.try_iter().collect(),
         None => return,
@@ -269,7 +281,9 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
     let is_mouse = |e: &Event| matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. });
     if raw.events.iter().any(is_mouse) && app.remote.held == [false; 2] {
         app.remote.yielded = app.remote.at.or(Some(app.window.center()));
+        leave_keys(app);
     }
+    let is_typing = app.words.is_some() || ctx.text_edit_focused();
     let is_hidden = raw.viewport().minimized == Some(true);
     if is_hidden {
         // What's drawn now would only show once the window is back.
@@ -305,7 +319,9 @@ pub fn feed(app: &mut App, raw: &mut RawInput) {
                 app.remote.input = input;
                 let _ = app.remote.gestures.next(input.buttons, at);
             }
-            Heard::Report(at, Report::Input(input)) => take(app, raw, input, at),
+            Heard::Report(at, Report::Input(input)) => {
+                take(app, raw, input, at, is_typing);
+            }
         }
     }
 }
@@ -333,12 +349,43 @@ fn press(raw: &mut RawInput, at: Option<Pos2>, button: PointerButton, pressed: b
     }
 }
 
-fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
+/// The arrows are done with the keys on the screen: the pointer chooses again.
+fn leave_keys(app: &mut App) {
+    if std::mem::take(&mut app.remote.is_on_keys)
+        && let Some(words) = &mut app.words
+    {
+        words.keys().let_go();
+    }
+}
+
+/// What a press of the arrows, or of A once they were used, does on the keys on the screen.
+fn on_keys(was: Buttons, now: Buttons, is_on_keys: bool) -> impl Iterator<Item = Ask> {
+    [
+        (Button::Left, Ask::Left),
+        (Button::Right, Ask::Right),
+        (Button::Up, Ask::Up),
+        (Button::Down, Ask::Down),
+        (Button::A, Ask::Press),
+    ]
+    .into_iter()
+    .filter(move |(button, ask)| {
+        now.has(*button) && !was.has(*button) && (is_on_keys || *ask != Ask::Press)
+    })
+    .map(|(_, ask)| ask)
+}
+
+/// `is_typing` in a line of text: B rubs out a letter there, and the arrows go from key to key
+/// if there are any on the screen.
+fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing: bool) {
     let window = app.window;
     let area = app.screen.area();
     let warp = app.settings.aim(app.screen.key()).and_then(|a| a.warp());
     let is_playing = app.is_walking();
     let is_aiming = app.aiming.is_some();
+    // A question over the box comes first.
+    if app.words.is_none() || app.is_busy() {
+        leave_keys(app);
+    }
     let remote = &mut app.remote;
     let dt = remote
         .last
@@ -366,7 +413,14 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
             remote.yielded = None;
         }
         remote.at = Some(to);
-        if !is_aiming && remote.yielded.is_none() {
+        if remote.is_on_keys {
+            let from = *remote.left_at.get_or_insert(to);
+            if from.distance(to) > TAKES_OVER {
+                leave_keys(app);
+            }
+        }
+        let remote = &mut app.remote;
+        if !is_aiming && remote.yielded.is_none() && !remote.is_on_keys {
             remote.moved = Some(at);
             raw.events.push(Event::PointerMoved(to));
         }
@@ -391,9 +445,20 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
             remote.moved = Some(at);
             raw.events.push(Event::PointerMoved(to));
             app.laser.steer();
+            leave_keys(app);
         }
     }
+    let has_keys = !app.is_busy();
     let remote = &mut app.remote;
+    let mut is_on_key = false;
+    if let Some(words) = app.words.as_mut().filter(|_| has_keys) {
+        for ask in on_keys(was.buttons, input.buttons, remote.is_on_keys) {
+            is_on_key |= ask == Ask::Press;
+            remote.is_on_keys = true;
+            remote.left_at = remote.at.filter(|_| remote.seen.is_some());
+            words.keys().ask(ask);
+        }
+    }
     for (i, (button, mouse)) in [
         (Button::A, PointerButton::Primary),
         (Button::B, PointerButton::Secondary),
@@ -407,7 +472,21 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
         }
         // While it's played, they're the figure's.
         let may = !is_playing && !is_aiming;
-        if now && !before && may && !remote.held[i] && remote.at.is_some() {
+        // With A held on something it still drags the box.
+        let rubs = button == Button::B && is_typing && !remote.held[0];
+        if now && !before && may && rubs {
+            for pressed in [true, false] {
+                raw.events.push(Event::Key {
+                    key: Key::Backspace,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+        } else if now && !before && may && button == Button::A && is_on_key {
+            // It pressed a key on the screen, not what it points at.
+        } else if now && !before && may && !remote.held[i] && remote.at.is_some() {
             remote.held[i] = true;
             // Out of sight of the bar, it goes on from where the mouse left the pointer.
             if remote.yielded.take().is_some() && remote.pointed.is_none() {
@@ -420,8 +499,8 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
     }
     for act in remote.gestures.next(input.buttons, at) {
         // The rest is the figure's while it's played.
-        let is_free =
-            app.playing.is_none() || matches!(act, Act::Play | Act::Words | Act::Laser(false));
+        let is_free = !(is_typing && act.is_of_b_or_arrows())
+            && (app.playing.is_none() || matches!(act, Act::Play | Act::Words | Act::Laser(false)));
         if is_free && !is_aiming || act == Act::Laser(false) {
             remote.asked.push(Asked::Act(act));
         }

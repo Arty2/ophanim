@@ -4,7 +4,7 @@
 use egui::{Align2, Button, Context, Event, FontId, Key, Order, PointerButton, Pos2};
 use egui::{Rect, Stroke, TextEdit, Ui, vec2};
 use ophanim_core::calibrate::{Calibration, Measured, square_corners, squaring};
-use ophanim_core::geom::{Pt, pt};
+use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::view::View;
 
 use crate::app::App;
@@ -23,8 +23,16 @@ const TEXT: f32 = 16.0;
 
 /// The rulers tried for the check card, millimetres: the longest that fits.
 const RULERS: [f64; 6] = [1000.0, 500.0, 200.0, 100.0, 50.0, 20.0];
+/// A sheet of A4 on the check card, millimetres: there's paper where there's no tape. Lying, as
+/// it's held up more easily.
+const A4: [f64; 2] = [297.0, 210.0];
 /// The part of the canvas a ruler may take.
 const RULER_PART: f64 = 0.85;
+
+/// How far the sheet is from the square, of its length.
+const SHEET_APART: f64 = 0.3;
+/// Left free for the text at the card's top, pixels.
+const CARD_TOP: f64 = 64.0;
 
 /// The calibration screen.
 #[derive(Debug)]
@@ -302,7 +310,7 @@ fn fields(app: &App, ctx: &Context, c: &mut Calibrating) -> Option<Done> {
             said(app, ui, c, made.as_ref());
         });
         let is_made = made.is_some();
-        Buttons::new()
+        Buttons::new(t("close"), Some(Done::Cancel))
             .apart(t("remote"), Some(Done::Remote))
             .main(t("save"), made.map(Done::Save), is_made)
             .then(t("cancel"), Some(Done::Cancel))
@@ -376,12 +384,21 @@ pub fn card(app: &App, ui: &Ui, window: Rect, map: &Map) {
     let unit = app.board.unit;
     let below = pt(0.0, y + tick * 0.6);
     write(below, Align2::CENTER_TOP, unit.text(*long), theme::TEXT);
+    let up = -h * 0.12;
+    let frame = |at: Pt, [w, h]: [f64; 2]| {
+        let corners = Bounds::of(at, at + pt(w, h)).corners();
+        let corners = corners.map(|p| map.pos(p));
+        painter.add(egui::Shape::closed_line(corners.to_vec(), line));
+    };
+    let half = side.map_or(0.0, |side| side / 2.0);
+    let sheet = pt(half + A4[0] * SHEET_APART, up + half - A4[1]);
+    if sheet.x + A4[0] <= w / 2.0 && sheet.y >= -h / 2.0 + mm * CARD_TOP {
+        frame(sheet, A4);
+        let middle = sheet + pt(A4[0], A4[1]) * 0.5;
+        write(middle, Align2::CENTER_CENTER, "A4".to_owned(), theme::TEXT);
+    }
     if let Some(side) = side {
-        let half = side / 2.0;
-        let up = -h * 0.12;
-        let square = [(-half, -half), (half, -half), (half, half), (-half, half)]
-            .map(|(x, y)| map.pos(pt(x, y + up)));
-        painter.add(egui::Shape::closed_line(square.to_vec(), line));
+        frame(pt(-half, up - half), [*side, *side]);
         let text = format!("{0} × {0}", unit.text(*side));
         write(pt(0.0, up), Align2::CENTER_CENTER, text, theme::TEXT);
     }

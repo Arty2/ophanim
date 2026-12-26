@@ -2,19 +2,19 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.2.0 · unreleased
+## v0.2.1 · unreleased
 
 ### New
-- Calibration: drag the corners of a rectangle until it's square on the wall, measure it, and type what the tape says. From then on sizes are real on that display. A check card (K) shows a ruler and a square to measure
-- Wii Remote: pair it inside Ophanim, align the pointer once, and draw from anywhere in the room. A draws, B erases, both together drag, Home opens the dial. With a Nunchuk, its stick moves a laser pointer while the remote doesn't see the sensor bar
+- Calibration: drag the corners of a rectangle until it's square on the wall, measure it, and type what the tape says. From then on sizes are real on that display. A check card (K) shows a ruler, a square and an A4 sheet to measure
+- Wii Remote: pair it inside Ophanim, align the pointer once, and draw from anywhere in the room. A draws, B erases, both together drag, Home opens the dial. While you write, B erases a letter, and the arrows and A use the keys on the screen. With a Nunchuk, its stick moves a laser pointer while the remote doesn't see the sensor bar
 - Play (F5, or 1 on the remote): loose things fall and roll, doors swing, wheels turn, and a person walks, jumps, sits, lies down, drives, cycles, climbs trees, carries and throws with the remote, a gamepad or the keys. − and + choose who they are, and a second player can join. Two who face each other talk. Cats and dogs walk about, meet, and can be stroked and picked up. Stopping puts everything back, or keep it as it is
 - Command Palette (Ctrl+Shift+P, or Home twice on the remote): write or, with the microphone, say `chair`, `3 red balls`, `rain` or `night`, and it appears or happens, with sound. Typed words can be Greek too. Keys on the screen, in English and Greek, can be clicked from afar
-- Objects (O): 25 ready-made ones to place, each seen from the front or the top, in a row from small to large, and a folder for your own drawings, SVGs and pictures. A `.toml` file beside one says what else it's called and what it does
+- Objects (O): 25 ready-made ones to place, each seen from the front or the top, in a row from small to large, and a folder for your own drawings, SVGs and pictures. The chair, table, bed and shelf are drawn after Enzo Mari's plans of 1973. A `.toml` file beside one says what else it's called and what it does
 - Export to SVG in millimetres, or PNG, with the background picture, on black or see-through
 - Scales from 1:1 to 1:50, or typed; metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
 - Text, and measuring lines that keep their size beside them
 - Lines that look drawn by hand, wobbly or jittery, and move while the drawing plays
-- Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move, and MP4 videos play
+- Plans: drop an architect's PDF, pick a page and its scale, and draw over it at real size. Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move, and MP4 videos play
 - Rectangles become screens with their diagonal in inches, and step through the usual proportions
 - Screens join Seraphim as devices and show what it shows: timers, messages, pictures, masks and patterns
 - A laser pointer whose trail fades (hold Z, or 2 on the remote), and full screen across all displays (Shift+F11)

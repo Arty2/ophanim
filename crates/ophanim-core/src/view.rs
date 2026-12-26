@@ -135,14 +135,20 @@ fn quarter_turned(p: Pt, quarters: u8) -> Pt {
 
 /// A scale as typed: `1:25`, `1/25`, `25` or `2:1`.
 pub fn parse_scale(text: &str) -> Option<f64> {
-    let number = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok();
-    let scale = match text.split_once([':', '/']) {
-        Some((a, b)) => number(b)? / number(a)?,
-        None => number(text)?,
-    };
+    let scale = parse_ratio(text)?;
     (1.0 / *ZOOM.end()..=1.0 / *ZOOM.start())
         .contains(&scale)
         .then_some(scale)
+}
+
+/// As [`parse_scale`], but any that's more than nothing.
+pub(crate) fn parse_ratio(text: &str) -> Option<f64> {
+    let number = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok();
+    let ratio = match text.split_once([':', '/']) {
+        Some((a, b)) => number(b)? / number(a)?,
+        None => number(text)?,
+    };
+    (ratio.is_finite() && ratio > 0.0).then_some(ratio)
 }
 
 /// The grid's spacing: 1, 2 or 5 times a power of ten millimetres, the smallest at least
