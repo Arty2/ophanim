@@ -39,6 +39,10 @@ const MOST_PIECES: usize = 20_000;
 const BEHIND: u128 = 1;
 /// Turns this near to a quarter count as one, degrees: a pixel over the longest thing.
 const NEARLY: f64 = 0.05;
+/// The most corners of what one stands on.
+const MOST_CORNERS: usize = 500;
+/// What covers less than this is only lines, square millimetres.
+const FLAT: f64 = 1.0;
 /// How near a pivot or a spring's end must be to what it holds, millimetres.
 const HOLDS: f64 = 30.0;
 /// The second player's figure, which isn't in the drawing. Others are numbered from 1.
@@ -335,7 +339,11 @@ impl Play {
             Use::Drive => {
                 let around = hull(&o.shape.lines().concat());
                 let middle = o.shape.bounds().center().y;
-                around.into_iter().filter(|p| p.y < middle).collect()
+                around
+                    .into_iter()
+                    .filter(|p| p.y < middle)
+                    .take(MOST_CORNERS)
+                    .collect()
             }
             _ => vec![role.from, role.to],
         };
@@ -676,8 +684,18 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
     let frame = o.shape.frame();
     let size = Vector::new(real(frame.width() / 2000.0), real(frame.height() / 2000.0));
     let hull = |points: &[Pt]| {
-        let points: Vec<Vector> = points.iter().map(local).collect();
-        SharedShape::convex_hull(&points)
+        // Rapier's own panics when they're all in one place or on one line.
+        let points: Vec<Pt> = points.iter().map(|p| *p - home).collect();
+        let around = hull(&points);
+        let area: f64 = (0..around.len())
+            .map(|i| (around[i], around[(i + 1) % around.len()]))
+            .map(|(a, b)| a.x * b.y - b.x * a.y)
+            .sum();
+        // Upside down here, so the other way round.
+        let points = around.iter().rev().map(|p| to_metres(*p)).collect();
+        (area.abs() > FLAT)
+            .then(|| SharedShape::convex_polyline(points))
+            .flatten()
     };
     let lines = o.shape.lines();
     let whole = match &o.shape {
@@ -1033,6 +1051,31 @@ mod tests {
         run(&mut play, 1.0, Controls::default());
         let guest = play.posed().get(GUEST).unwrap().shape.bounds();
         assert!(guest.width() < 900.0 && guest.height() < 900.0, "{guest:?}");
+    }
+
+    /// Points in one place, on one line, or nearly: Rapier's own hull panics on those.
+    #[test]
+    fn loose_things_of_odd_points_do_no_harm() {
+        for n in 0..300_u64 {
+            let random = |k: u64| hash(n << 8 ^ k) - 0.5;
+            let size = 10.0_f64.powf(random(1) * 16.0);
+            let flat = 10.0_f64.powf(random(2) * 24.0 - 6.0);
+            let at = pt(random(3), random(4)) * 10.0_f64.powf(random(5) * 14.0);
+            let points = (0..3 + n % 5).map(|i| {
+                let across = random(10 + i) * size;
+                at + pt(across, across * 0.3 + random(20 + i) * size * flat.min(1.0))
+            });
+            let line: Vec<Pt> = points.collect();
+            let shape = if n % 2 == 0 {
+                Shape::Figure { lines: vec![line] }
+            } else {
+                Shape::Polygon { points: line }
+            };
+            let mut d = Drawing::default();
+            d.add_with(STYLE, shape, moving(Motion::Loose));
+            let mut play = Play::new(&d, n % 3 == 0, None);
+            run(&mut play, 0.1, Controls::default());
+        }
     }
 
     #[test]

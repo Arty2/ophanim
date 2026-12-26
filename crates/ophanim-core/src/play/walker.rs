@@ -1317,4 +1317,87 @@ mod tests {
         let figure = play.figure(d.get(id).unwrap()).unwrap();
         assert!((figure.height - TALL).abs() < 0.15, "{}", figure.height);
     }
+
+    /// What a file from someone else could hold: nothing of it may stop the app.
+    #[test]
+    fn odd_things_to_use_do_no_harm() {
+        let far = crate::drawing::REACH;
+        let shapes = [
+            vec![pt(0.0, 0.0), pt(0.0, 0.0)],
+            vec![pt(-500.0, 0.0), pt(500.0, 0.0)],
+            vec![pt(0.0, 0.0), pt(0.0, -900.0)],
+            vec![pt(0.0, 0.0), pt(300.0, -500.0), pt(0.0, -1e-9)],
+            vec![pt(-far, 0.0), pt(far, -far)],
+            vec![pt(far, far), pt(far, far - 1.0)],
+        ];
+        let lines = [
+            (0.0, 0.0, 0.0, 0.0),
+            (-far, far, far, -far),
+            (0.0, -400.0, 1e-9, -400.0),
+            (300.0, -400.0, -300.0, -400.0),
+        ];
+        let uses = [
+            Use::Behind,
+            Use::Tree,
+            Use::Stand,
+            Use::Sit,
+            Use::Perch,
+            Use::SitFront,
+            Use::Lie,
+            Use::Drive,
+            Use::Ride,
+            Use::Walk,
+        ];
+        let motions = [Motion::Fixed, Motion::Loose, Motion::Slider];
+        let b = Symbol::Person.standing_at(0.0);
+        let person = Shape::Symbol {
+            symbol: Symbol::Person,
+            a: b.min,
+            b: b.max,
+            turn: 0.0,
+            mirrored: false,
+        };
+        let mut n = 0;
+        for shape in &shapes {
+            for (x0, y0, x1, y1) in lines {
+                for what in uses {
+                    n += 1;
+                    let role = Role {
+                        what,
+                        from: pt(x0, y0),
+                        to: pt(x1, y1),
+                    };
+                    let traits = Traits {
+                        role: Some(role),
+                        motion: motions[n % motions.len()],
+                        ..Traits::default()
+                    };
+                    let is_plan = n % 4 == 0;
+                    let mut d = Drawing::default();
+                    let figure = Shape::Figure {
+                        lines: vec![shape.clone()],
+                    };
+                    let odd = d.add_with(STYLE, figure, traits);
+                    let id = d.add(STYLE, person.clone());
+                    let walker = if n % 8 == 0 { odd } else { id };
+                    let mut play = Play::new(&d, is_plan, Some(walker));
+                    play.keep_within(Bounds::of(pt(-5000.0, -4000.0), pt(5000.0, 1000.0)));
+                    play.join(STYLE);
+                    for (seconds, does) in [(0.1, NONE), (0.7, ACT), (0.4, RIGHT), (0.1, ACT)] {
+                        run(&mut play, seconds, does);
+                    }
+                    play.fill(0, true);
+                    play.leave(1);
+                    run(&mut play, 0.2, NONE);
+                    for now in [play.posed(), play.kept()] {
+                        for o in now.objects() {
+                            let b = o.shape.bounds();
+                            let is_real = [b.min, b.max].iter().all(|p| p.is_within(1e12));
+                            assert!(is_real, "{what:?} {shape:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

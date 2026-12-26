@@ -161,6 +161,8 @@ fn is_fixed(motion: &Motion) -> bool {
 /// How much of a faded object is seen, of 1.
 pub const FADED: f64 = 0.3;
 
+/// The highest number an object in a file may have.
+const HIGHEST: u64 = u64::MAX / 2;
 /// The longest text an object may have, characters.
 pub const LONGEST_TEXT: usize = 500;
 
@@ -705,8 +707,12 @@ impl Drawing {
             return None;
         }
         let last = objects.iter().map(|o| o.id.0).max();
+        if last.is_some_and(|n| n > HIGHEST) {
+            return None;
+        }
         Some(Self {
-            next_id: last.map_or(Some(0), |n| n.checked_add(1))?,
+            // With room for any more, and none is a guest's while it's played.
+            next_id: last.map_or(0, |n| n.saturating_add(1)),
             objects: objects.into_iter().map(Arc::new).collect(),
         })
     }
