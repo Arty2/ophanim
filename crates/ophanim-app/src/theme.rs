@@ -44,6 +44,11 @@ pub fn light() -> FontFamily {
     FontFamily::Name("light".into())
 }
 
+/// The font of all that's written on the canvas: every letter as wide as the others.
+pub fn written(size: f32) -> egui::FontId {
+    egui::FontId::monospace(size)
+}
+
 pub fn color(Rgb([r, g, b]): Rgb) -> Color32 {
     Color32::from_rgb(r, g, b)
 }

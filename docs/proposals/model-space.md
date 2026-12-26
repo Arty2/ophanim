@@ -62,12 +62,23 @@ pixels, so that they can overlap when they're moved on.
 - **Monitor**: the button raises the screen, and lowers it again.
 - **Every third time** that something would be picked up, it isn't. A box (any rectangle that falls) is kicked. A ball is
   blown up until it's a balloon, rises, pops after a while and is back where it was.
+- **Easel**: whoever uses it takes out a brush and paints, line by line. Walking away leaves the picture until the end.
+- **Fan**: it turns from side to side with its blades going, and pushes plants, balloons and small loose things.
+- **Everyone else** in the drawing, standing or sitting, waits, waves at a player who comes near, and talks and slaps hands.
 - Who sits is drawn right in front of what they sit on, and behind what's in front of that.
+
+## The map, groups and the breeze
+
+- A small map of the plan, in squares, at the top right: filled where something stands, dots for people, a frame around
+  what's in sight.
+- The lasso selects what it's drawn around or across. A group is picked, moved, turned and scaled as one; in play its
+  things are still apart.
+- Every few seconds a breeze stirs a few leaves of trees and plants. *Reduce motion* turns that off.
 
 ## Steps
 
 1. Models, their lines from both cameras, the catalog. Files of version 7.
-2. The board: views, turning, order, snapping. Then the canvas and SVG with what's hidden.
+2. The board: views, turning, order, snapping, groups. Then the canvas and SVG with what's hidden.
 3. Play: roles from how things are turned, the sitter, the lift, kicks and balloons.
 4. Two reviews, with what they find put right.
 

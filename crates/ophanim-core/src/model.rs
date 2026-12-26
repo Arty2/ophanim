@@ -82,6 +82,15 @@ impl Kind {
         matches!(self, Self::Person | Self::Sitting | Self::Child)
     }
 
+    /// Whether one says how high it is rather than how wide: what lives and what grows.
+    pub fn is_known_by_height(self) -> bool {
+        self.is_someone()
+            || matches!(
+                self,
+                Self::Cat | Self::Dog | Self::Tree | Self::Strelitzia | Self::Monstera
+            )
+    }
+
     /// Whether it's round, and rolls.
     pub fn is_round(self) -> bool {
         self == Self::Ball
@@ -124,11 +133,18 @@ pub struct Model {
     /// How far up its lift is, from 0 to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     lift: f64,
+    /// How much higher than it is it counts as, seen from above, once it was brought forward or
+    /// sent back there, millimetres.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    raised: f64,
     /// Which one it is, where no two are the same.
     #[serde(default, skip_serializing_if = "is_first")]
     number: u64,
     #[serde(skip)]
     view: View,
+    /// Of a fan that's on: how far its blades have turned, degrees.
+    #[serde(skip)]
+    blades: f64,
     /// Worked out when it's first asked for, and shared by its copies.
     #[serde(skip)]
     look: OnceLock<Arc<Look>>,
@@ -168,8 +184,21 @@ impl PartialEq for Model {
             && self.mirrored == other.mirrored
             && self.tilt == other.tilt
             && self.lift == other.lift
+            && self.raised == other.raised
             && self.number == other.number
     }
+}
+
+/// Where something flat that shows something is seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    /// Its top left corner in the drawing.
+    pub corner: Pt,
+    /// How far a millimetre to the right on it goes in the drawing, and one down.
+    pub across: Pt,
+    pub down: Pt,
+    /// How wide and high it is itself.
+    pub size: Pt,
 }
 
 /// How a model is seen, from its foot, before it's tilted.
@@ -228,8 +257,10 @@ impl Model {
             mirrored: false,
             tilt: 0.0,
             lift: 0.0,
+            raised: 0.0,
             number,
             view,
+            blades: 0.0,
             look: OnceLock::new(),
         }
     }
@@ -267,6 +298,19 @@ impl Model {
     /// Wide, deep and high, before it's turned.
     pub fn size(&self) -> [f64; 3] {
         self.size
+    }
+
+    /// A fan with its blades turned that far, degrees.
+    pub(crate) fn with_blades(mut self, blades: f64) -> Self {
+        self.blades = blades;
+        self.look = OnceLock::new();
+        self
+    }
+
+    /// How high the pot is that it grows in, millimetres, if it's a potted plant.
+    pub fn pot(&self) -> Option<f64> {
+        matches!(self.kind, Kind::Strelitzia | Kind::Monstera)
+            .then(|| furniture::POT * self.size[2] / natural(self.kind, self.number).size[2])
     }
 
     /// Whether it must keep its proportions when it's scaled: seen at a slant, a width is
@@ -314,7 +358,7 @@ impl Model {
     }
 
     /// Whether its right is seen at the left.
-    fn is_other_way(&self) -> bool {
+    pub(crate) fn is_other_way(&self) -> bool {
         self.mirrored != (self.yaw.to_radians().cos() < 0.0)
     }
 
@@ -322,7 +366,24 @@ impl Model {
     pub fn nearness(&self) -> f64 {
         match self.view {
             View::Front => self.at[1],
-            View::Above => self.at[2] + self.size[2],
+            View::Above => self.at[2] + self.size[2] + self.raised,
+        }
+    }
+
+    /// The same one, that counts as so near seen from above.
+    #[must_use]
+    pub(crate) fn raised_to(mut self, nearness: f64) -> Self {
+        self.raised = nearness - self.at[2] - self.size[2];
+        self
+    }
+
+    /// Where `p` on its screen goes once its lift is as far up as `new`'s. All that's painted
+    /// on it goes with the screen, as paint moves in one piece.
+    pub(crate) fn lifts(&self, new: &Self, p: Pt) -> Pt {
+        let high = self.size[2] / natural(self.kind, self.number).size[2];
+        match self.view {
+            View::Front => p - pt(0.0, (new.lift - self.lift) * furniture::LIFTS * high),
+            View::Above => p,
         }
     }
 
@@ -492,6 +553,7 @@ impl Model {
             && self.yaw.is_finite()
             && self.tilt.is_finite()
             && (0.0..=1.0).contains(&self.lift)
+            && self.raised.abs() <= REACH
     }
 
     /// The rectangle around it before it's tilted.
@@ -591,7 +653,11 @@ impl Model {
             let natural = natural(self.kind, self.number);
             let turn = if self.mirrored { -self.yaw } else { self.yaw };
             let mut mesh = Mesh::new(turn);
-            furniture::build(&mut mesh, self.kind, self.lift);
+            let state = match self.kind {
+                Kind::Fan => self.blades,
+                _ => self.lift,
+            };
+            furniture::build(&mut mesh, self.kind, state);
             // Kept in centimetres, as what's near and what's the same is told in those.
             let place = self.place(&natural);
             mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);
@@ -645,6 +711,34 @@ impl Model {
         (grown.lines, grown.pieces)
     }
 
+    /// Where what it shows is seen, if it's a monitor that's turned this way.
+    pub fn glass(&self) -> Option<Glass> {
+        /// Seen narrower than this, of 1, there's nothing to read.
+        const NARROWEST: f64 = 0.05;
+        let is_seen = self.view == View::Front && self.yaw.to_radians().cos() > NARROWEST;
+        if self.kind != Kind::Monitor || !is_seen {
+            return None;
+        }
+        let natural = natural(self.kind, self.number);
+        let place = self.place(&natural);
+        let (foot, middle) = (self.foot(), self.frame().center());
+        let mut corners = furniture::glass(self.lift)
+            .map(|spot| (foot + self.view.see(place(spot)).0).turned(self.tilt(), middle));
+        if self.mirrored {
+            // What it shows isn't seen in a mirror.
+            corners = [corners[1], corners[0], corners[3], corners[2]];
+        }
+        let [corner, right, _, low] = corners;
+        let wide = self.size[0] / natural.size[0] * (furniture::glass(0.0)[1][0] * 2.0);
+        let size = pt(wide, corner.dist(low));
+        Some(Glass {
+            corner,
+            across: (right - corner) * (1.0 / size.x),
+            down: (low - corner) * (1.0 / size.y),
+            size,
+        })
+    }
+
     /// What it's for as it's turned now, and the line in the drawing where that's done.
     pub fn role(&self) -> Option<Role> {
         let natural = natural(self.kind, self.number);
@@ -684,7 +778,16 @@ impl Model {
         };
         match self.kind {
             Kind::Tree => whole(Use::Tree),
-            Kind::Wall | Kind::Easel | Kind::Fan => whole(Use::Push),
+            Kind::Wall => whole(Use::Push),
+            Kind::Fan => whole(Use::Blow),
+            // Only from before it is there anything to see on it.
+            Kind::Easel if cos >= FROM_SIDE => {
+                let [low, high] = furniture::CANVAS;
+                let side = if self.mirrored { -1.0 } else { 1.0 };
+                let [a, b] = [-side, side].map(|k| k * furniture::HALF_CANVAS);
+                role(Use::Paint, [a, 0.0, low], [b, 0.0, high])
+            }
+            Kind::Easel => whole(Use::Behind),
             Kind::Monitor => whole(Use::Lift),
             Kind::Sitting | Kind::Child | Kind::Shelf | Kind::Strelitzia | Kind::Monstera => {
                 whole(Use::Behind)
@@ -901,5 +1004,35 @@ mod tests {
         let text = serde_json::to_string(&m).unwrap();
         assert!(!text.contains("look") && !text.contains("tilt"));
         assert_eq!(serde_json::from_str::<Model>(&text).unwrap(), m);
+    }
+
+    #[test]
+    fn a_monitor_shows_something_only_from_the_front() {
+        let monitor = Model::new(Kind::Monitor, View::Front, pt(100.0, 0.0), 0);
+        let glass = monitor.glass().unwrap();
+        assert!((glass.size.x - 1865.0).abs() < 1.0, "{glass:?}");
+        assert!(monitor.frame().contains(&Bounds::of(
+            glass.corner,
+            glass.corner + glass.across * glass.size.x + glass.down * glass.size.y,
+        )));
+        // Turned it's narrower to who looks, but as wide itself.
+        let turned = monitor.clone().spun(60.0).glass().unwrap();
+        assert!((turned.size.x - glass.size.x).abs() < 1e-6);
+        assert!((turned.across.x - 0.5).abs() < 1e-6 && turned.across.y.abs() < 1e-9);
+        let up = monitor.clone().lifted(1.0).glass().unwrap();
+        assert!((glass.corner.y - up.corner.y - 980.0).abs() < 1e-6);
+        assert!(
+            monitor
+                .flipped(false, pt(0.0, 0.0))
+                .glass()
+                .unwrap()
+                .across
+                .x
+                > 0.0
+        );
+        assert_eq!(monitor.clone().spun(180.0).glass(), None);
+        assert_eq!(monitor.aimed(View::Above).glass(), None);
+        let sofa = Model::new(Kind::Sofa, View::Front, pt(0.0, 0.0), 0);
+        assert_eq!(sofa.glass(), None);
     }
 }

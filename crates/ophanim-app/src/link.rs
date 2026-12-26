@@ -458,7 +458,7 @@ impl Links {
     }
 }
 
-/// Joins with the selected rectangle or screen, or leaves.
+/// Joins with the selected rectangle, screen or monitor, or leaves.
 pub fn toggle(app: &mut App, ctx: &Context) {
     let Some(o) = app.board.only_selected() else {
         return;
@@ -708,6 +708,9 @@ pub fn paint(
     let Some(id) = o.traits.joined else {
         return false;
     };
+    let Some(glass) = o.shape.glass() else {
+        return false;
+    };
     let ctx = painter.ctx();
     if !links.live.contains_key(&id) {
         let Some(frame) = links.frame(id) else {
@@ -720,9 +723,8 @@ pub fn paint(
         return false;
     };
     live.used = Instant::now();
-    let frame = o.shape.frame();
-    let size = pt(frame.width(), frame.height());
-    let brush = Brush::new(painter, map, o);
+    let size = glass.size;
+    let brush = Brush::new(painter, map, o, glass);
     let all = Bounds::of(pt(0.0, 0.0), size);
     let shared = Arc::clone(&live.shared);
     let seen = shared.seen();

@@ -89,7 +89,6 @@ pub struct Tray {
     job: Option<Receiver<Vec<Own>>>,
     looked: Option<Instant>,
     fetches: Vec<Fetch>,
-    saving: Option<Receiver<std::io::Result<()>>>,
 }
 
 /// A size at the end of a name: `poster 700mm`.
@@ -168,10 +167,6 @@ impl Tray {
         held.for_each(|f| f.is_late = true);
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
     /// Every word for the user's objects: their names, then their other words.
     pub fn names(&self) -> Vec<String> {
         self.words().map(|(word, _)| word.to_owned()).collect()
@@ -217,24 +212,9 @@ impl Tray {
     }
 }
 
-/// Holds what was read, and tells how saving went. Call it each frame.
+/// Holds what was read. Call it each frame.
 pub fn poll(app: &mut App, ctx: &Context) {
     app.tray.poll();
-    if let Some(saving) = &app.tray.saving {
-        match saving.try_recv() {
-            Err(TryRecvError::Empty) => {}
-            end => {
-                app.tray.saving = None;
-                // New ones show at once.
-                app.tray.looked = None;
-                app.tray.look(ctx, app.folder());
-                if let Ok(Err(e)) = end {
-                    tracing::warn!("keeping an object: {e}");
-                    app.failed_writing("object-not-saved");
-                }
-            }
-        }
-    }
     // Not in the middle of a stroke.
     if app.board.is_dragging() {
         return;
@@ -351,56 +331,6 @@ fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
         None => stamp,
     };
     wordbox::put(app, ctx, stamp, wanted.at, wanted.count);
-}
-
-/// Keeps a drawing as an object with this name; `false` if there's nowhere to.
-pub fn keep(app: &mut App, ctx: &Context, document: file::Document, name: &str) -> bool {
-    let Some(data) = app.folder() else {
-        return false;
-    };
-    let Some(name) = file_name(name) else {
-        return false;
-    };
-    let (tx, rx) = channel();
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let save = || {
-            let folder = data.join(FOLDER);
-            std::fs::create_dir_all(&folder)?;
-            // Never in place of another.
-            let path = (1..)
-                .map(|i| match i {
-                    1 => name.clone(),
-                    _ => format!("{name} {i}"),
-                })
-                .map(|name| folder.join(format!("{name}.{}", file::EXTENSION)))
-                .find(|path| !path.exists());
-            file::save(&document, &path.ok_or(std::io::ErrorKind::AlreadyExists)?)
-        };
-        // Fails only if the app is gone.
-        let _ = tx.send(save());
-        ctx.request_repaint();
-    });
-    app.tray.saving = Some(rx);
-    true
-}
-
-/// A name that a file can have on Windows; `None` if nothing's left of it.
-fn file_name(name: &str) -> Option<String> {
-    let kept = |c: &char| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c);
-    let name: String = name.chars().filter(kept).take(80).collect();
-    let name = name.trim().trim_end_matches('.').trim().to_owned();
-    // Windows' own names for devices, whatever follows the dot.
-    let first = name.split('.').next().unwrap_or_default().trim_end();
-    let first = first.to_ascii_lowercase();
-    let numbered = |of: &str| {
-        let rest = first.strip_prefix(of);
-        rest.is_some_and(|n| n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()))
-    };
-    let is_device = ["con", "prn", "aux", "nul"].contains(&first.as_str())
-        || numbered("com")
-        || numbered("lpt");
-    (!name.is_empty() && !is_device).then_some(name)
 }
 
 /// Shows the folder of the user's objects in Windows' file manager.
@@ -613,15 +543,6 @@ mod tests {
         ] {
             let (is, height) = split_name(name);
             assert_eq!((is.as_str(), height), read);
-        }
-    }
-
-    #[test]
-    fn names_are_ones_windows_takes() {
-        assert_eq!(file_name(" my: shelf? ").as_deref(), Some("my shelf"));
-        assert_eq!(file_name(r"..\..\x").as_deref(), Some("....x"));
-        for bad in ["", "..", "???", "con", "COM1", "nul.txt"] {
-            assert_eq!(file_name(bad), None, "{bad}");
         }
     }
 

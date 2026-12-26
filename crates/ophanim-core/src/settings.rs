@@ -32,6 +32,8 @@ pub struct Settings {
     pub calm: bool,
     /// Rain, thunder and the like are heard.
     pub sounds: bool,
+    /// The map of the room is shown.
+    pub map: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
     /// The settings were shown once, at the first start.
@@ -63,6 +65,7 @@ impl Default for Settings {
             check_updates: true,
             calm: false,
             sounds: true,
+            map: true,
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),

@@ -171,13 +171,14 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
             Some(shape.map(|p| b.center() + (p - b.center()) * k))
         }
         Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } | Shape::Model(_) => {
-            let size = match unit.parse(text) {
-                // Someone is known by their height, a table by its width.
-                Some(w) if shape.person().is_none() && shape.model().is_some() => {
-                    pt(w, b.height() * w / b.width().max(1e-9))
+            let size = match (unit.parse(text), shape.model()) {
+                // Someone is known by their height, also from above, a table by its width.
+                (Some(h), Some(model)) if model.kind().is_known_by_height() => {
+                    pt(b.width(), b.height()) * (h / model.size()[2].max(1e-9))
                 }
-                Some(h) => pt(b.width() * h / b.height().max(1e-9), h),
-                None => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
+                (Some(w), Some(_)) => pt(w, b.height() * w / b.width().max(1e-9)),
+                (Some(h), None) => pt(b.width() * h / b.height().max(1e-9), h),
+                (None, _) => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
             };
             // Text is read from its start.
             let is_text = matches!(shape, Shape::Text { .. });

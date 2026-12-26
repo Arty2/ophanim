@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::catalog::{Size, Thing};
 use crate::dash::Dash;
 use crate::drawing::{
-    Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits,
+    Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits, carried,
 };
 use crate::erase::{erase, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
@@ -124,6 +124,8 @@ impl PenMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Select,
+    /// Selects what a line is drawn around, and moves what's selected.
+    Lasso,
     Pen,
     Line,
     Rect,
@@ -141,6 +143,11 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// Whether it's to pick objects with, which stay selected.
+    pub fn selects(self) -> bool {
+        matches!(self, Self::Select | Self::Lasso)
+    }
+
     /// Whether it goes from one point to another, rather than between corners.
     fn is_line(self) -> bool {
         matches!(self, Self::Line | Self::Measure | Self::Known(_))
@@ -247,10 +254,13 @@ impl Stamp {
             return;
         }
         self.view = view;
-        for (shape, traits, _, _) in &mut self.objects {
+        for (shape, traits, _, paint) in &mut self.objects {
             if let Shape::Model(model) = &*shape {
-                *shape = Shape::Model(model.clone().aimed(view));
-                traits.role = shape.role();
+                let aimed = Shape::Model(model.clone().aimed(view));
+                let f = |p| carried(shape, &aimed, p);
+                *traits = traits.map(f).of(&aimed);
+                *paint = paint.as_ref().map(|p| p.map(f));
+                *shape = aimed;
             }
         }
         let Some(foot) = self.bounds().map(|b| foot(b, view)) else {
@@ -443,7 +453,14 @@ enum Drag {
         to: Pt,
         keep: Vec<ObjectId>,
     },
+    Lasso {
+        around: Vec<Pt>,
+        keep: Vec<ObjectId>,
+    },
 }
+
+/// How far apart the points of a lasso are, pixels.
+const LASSO_PX: f64 = 6.0;
 
 /// The most versions of a drawing: A to Z.
 pub const MAX_VERSIONS: usize = 26;
@@ -452,7 +469,6 @@ pub const MAX_VERSIONS: usize = 26;
 #[derive(Debug, PartialEq, Default)]
 struct Saved {
     versions: Vec<Drawing>,
-    plan: bool,
     background: Option<Background>,
 }
 
@@ -586,6 +602,7 @@ impl Board {
             last_tool: self.last_tool,
             style: self.style,
             grid: self.grid,
+            grid_mm: self.grid_mm,
             snap: self.snap,
             sizes: self.sizes,
             squares: self.squares,
@@ -601,11 +618,7 @@ impl Board {
         if matches!(self.tool, Tool::Known(_)) {
             self.tool = Tool::Select;
         }
-        self.saved.plan = self.plan;
-        self.aim();
-        if let Some(saved) = self.saved.versions.first_mut() {
-            saved.aim(View::of(self.plan));
-        }
+        self.aim_all();
         self.saved.background = self.background;
     }
 
@@ -628,7 +641,7 @@ impl Board {
             self.last_tool = self.tool;
         }
         self.tool = tool;
-        if tool != Tool::Select {
+        if !tool.selects() {
             self.selection.clear();
         }
     }
@@ -657,6 +670,16 @@ impl Board {
     pub fn set_plan(&mut self, is_plan: bool) {
         self.cancel();
         self.plan = is_plan;
+        self.aim_all();
+    }
+
+    /// Has all versions seen from there, and what's in the file: only looking isn't a change.
+    fn aim_all(&mut self) {
+        let view = View::of(self.plan);
+        let others = self.versions.iter_mut().map(|(drawing, _)| drawing);
+        for drawing in others.chain(&mut self.saved.versions) {
+            drawing.aim(view);
+        }
         self.aim();
     }
 
@@ -667,10 +690,9 @@ impl Board {
         self.stamp.aim(view);
     }
 
-    /// Whether anything changed since it was saved or opened.
+    /// Whether anything changed since it was saved or opened. From where it's seen is no change.
     pub fn is_unsaved(&self) -> bool {
         self.versions.len() != self.saved.versions.len()
-            || self.plan != self.saved.plan
             || self.background != self.saved.background
             || (0..self.versions.len()).any(|i| *self.version(i) != self.saved.versions[i])
     }
@@ -679,9 +701,9 @@ impl Board {
     pub fn mark_saved(&mut self, document: Document) {
         self.saved = Saved {
             versions: document.versions,
-            plan: document.plan,
             background: document.background,
         };
+        self.aim_all();
     }
 
     fn version(&self, i: usize) -> &Drawing {
@@ -865,8 +887,8 @@ impl Board {
             && let Some(model) = o.shape.model()
         {
             let lift = if lift < 0.5 { 1.0 } else { 0.0 };
-            self.drawing
-                .set_shape(id, Shape::Model(model.clone().lifted(lift)));
+            let shape = Shape::Model(model.clone().lifted(lift));
+            self.drawing.reshape(id, shape);
         }
         self.keep(before);
     }
@@ -934,6 +956,13 @@ impl Board {
     }
 
     /// The rectangle being dragged around objects to select them.
+    pub fn lasso(&self) -> &[Pt] {
+        match &self.drag {
+            Some((Drag::Lasso { around, .. }, _)) => around,
+            _ => &[],
+        }
+    }
+
     pub fn marquee(&self) -> Option<Bounds> {
         match &self.drag.as_ref()?.0 {
             Drag::Marquee { from, to, .. } => Some(Bounds::of(*from, *to)),
@@ -1148,7 +1177,7 @@ impl Board {
             }
             Tool::Symbol(symbol) => Drag::Place(symbol, self.placed(symbol, p)),
             Tool::Eraser => return self.press_erase(p),
-            Tool::Select => self.press_select(p),
+            Tool::Select | Tool::Lasso => self.press_select(p),
         };
         self.drag = Some((drag, before));
     }
@@ -1163,7 +1192,17 @@ impl Board {
                 };
             }
         }
-        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+        let hit = self.drawing.hit(p.at, p.mm(PICK_PX));
+        if self.tool == Tool::Lasso && !hit.is_some_and(|id| self.selection.contains(&id)) {
+            if !p.add {
+                self.selection.clear();
+            }
+            return Drag::Lasso {
+                around: vec![p.at],
+                keep: self.selection.clone(),
+            };
+        }
+        let Some(id) = hit else {
             if !p.add {
                 self.selection.clear();
             }
@@ -1173,17 +1212,11 @@ impl Board {
                 keep: self.selection.clone(),
             };
         };
-        match self.selection.iter().position(|s| *s == id) {
-            Some(i) if p.add => {
-                self.selection.remove(i);
-            }
-            Some(_) => {}
-            None => {
-                if !p.add {
-                    self.selection.clear();
-                }
-                self.selection.push(id);
-            }
+        let picked = self.drawing.with_groups(vec![id]);
+        match self.selection.contains(&id) {
+            true if p.add => self.selection.retain(|s| !picked.contains(s)),
+            true => {}
+            false => self.pick(picked, p.add),
         }
         Drag::Move {
             from: p.at,
@@ -1191,6 +1224,19 @@ impl Board {
             taps: !p.add,
             turn: 0.0,
         }
+    }
+
+    /// Selects these too, or else only these.
+    fn pick(&mut self, ids: Vec<ObjectId>, is_adding: bool) {
+        if !is_adding {
+            self.selection.clear();
+        }
+        let selection = &self.selection;
+        let new: Vec<_> = ids
+            .into_iter()
+            .filter(|id| !selection.contains(id))
+            .collect();
+        self.selection.extend(new);
     }
 
     pub fn moved(&mut self, p: Pointer) {
@@ -1274,7 +1320,14 @@ impl Board {
                     .filter(|o| !o.traits.locked && !keep.contains(&o.id))
                     .filter(|o| area.contains(&o.shape.bounds()))
                     .map(|o| o.id);
-                self.selection = keep.iter().copied().chain(caught).collect();
+                let caught = keep.iter().copied().chain(caught).collect();
+                self.selection = self.drawing.with_groups(caught);
+            }
+            Drag::Lasso { around, .. } => {
+                let is_farther = |last: &Pt| last.dist(p.at) >= p.mm(LASSO_PX);
+                if around.last().is_none_or(is_farther) {
+                    around.push(p.at);
+                }
             }
         }
         self.drag = Some((drag, before));
@@ -1288,6 +1341,17 @@ impl Board {
             return;
         };
         match drag {
+            Drag::Lasso { around, keep } => {
+                self.selection = keep;
+                let caught = if around.len() > 2 {
+                    self.drawing.caught(&around)
+                } else {
+                    // A click picks what's there.
+                    self.drawing.hit(p.at, p.mm(PICK_PX)).into_iter().collect()
+                };
+                let caught = self.drawing.with_groups(caught);
+                self.pick(caught, true);
+            }
             Drag::Stroke(points) => {
                 let shape =
                     recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.mode == PenMode::Shapes);
@@ -1360,9 +1424,9 @@ impl Board {
         }
     }
 
-    /// Clears a selection that only the Select tool would keep.
+    /// Clears a selection that only Select and Lasso would keep.
     pub fn leave_selection(&mut self) {
-        if self.tool != Tool::Select {
+        if !self.tool.selects() {
             self.selection.clear();
         }
         // A locked one was only held for its menu.
@@ -1406,13 +1470,15 @@ impl Board {
         self.cancel();
         let before = self.drawing.clone();
         self.drawing.reorder(&self.selection, order);
-        let is_back = matches!(order, Order::Back | Order::Backward);
-        let behind = if is_back {
-            self.selection.clone()
+        self.restyling = false;
+        if self.plan {
+            self.drawing.stand_apart(&[], &self.selection);
+        } else if matches!(order, Order::Back | Order::Backward) {
+            self.drawing.stand_apart(&self.selection, &self.selection);
         } else {
-            Vec::new()
-        };
-        self.keep_behind(before, &behind);
+            self.drawing.stand_apart(&self.selection, &[]);
+        }
+        self.keep_only(before);
     }
 
     /// Whether [`Self::order`] would change anything.
@@ -1451,6 +1517,27 @@ impl Board {
                 id
             })
             .collect();
+        self.drawing.regroup(&self.selection);
+        self.keep(before);
+    }
+
+    /// Whether what's selected is grouped, so that it can only be ungrouped.
+    pub fn is_group_selected(&self) -> bool {
+        let group = |id: &ObjectId| self.drawing.get(*id)?.traits.group;
+        let mut groups = self.selection.iter().map(group);
+        let first = groups.next().flatten();
+        self.selection.len() > 1 && first.is_some() && groups.all(|g| g == first)
+    }
+
+    /// Makes one group of what's selected, or takes the one that is selected apart.
+    pub fn group_selection(&mut self) {
+        self.cancel();
+        if self.selection.len() < 2 {
+            return;
+        }
+        let before = self.drawing.clone();
+        let is_group = !self.is_group_selected();
+        self.drawing.set_group(&self.selection, is_group);
         self.keep(before);
     }
 
@@ -1518,14 +1605,19 @@ impl Board {
     }
 
     fn keep(&mut self, before: Drawing) {
-        self.keep_behind(before, &[]);
+        self.restyling = false;
+        if self.drawing == before {
+            return;
+        }
+        let objects = self.drawing.objects().iter();
+        let is_changed = |o: &&Arc<Object>| before.get(o.id).is_none_or(|b| b.shape != o.shape);
+        let changed: Vec<_> = objects.filter(is_changed).map(|o| o.id).collect();
+        self.drawing.stand_apart(&changed, &[]);
+        self.keep_only(before);
     }
 
-    /// As [`Self::keep`], where these went back.
-    fn keep_behind(&mut self, before: Drawing, behind: &[ObjectId]) {
-        self.restyling = false;
+    fn keep_only(&mut self, before: Drawing) {
         if self.drawing != before {
-            self.drawing.stand_apart(behind);
             self.history.push(before);
         }
     }
@@ -1577,7 +1669,7 @@ impl Board {
         let Some(how) = self.snapping(p) else {
             return at;
         };
-        let skip = if self.tool == Tool::Select {
+        let skip = if self.tool.selects() {
             self.selection.as_slice()
         } else {
             &[]
@@ -1625,18 +1717,21 @@ impl Board {
         };
         let stamped = self.stamp.at(p.at);
         let models: Vec<Model> = stamped.filter_map(|o| o.0.model().cloned()).collect();
-        if let Some(by) = self.stand_beside(&models, &[], p) {
-            return p.at + by;
-        }
+        let others: Vec<&Model> = {
+            let objects = self.drawing.objects().iter();
+            objects.filter_map(|o| o.shape.model()).collect()
+        };
+        let found = beside(&models, &others, p.mm(BESIDE_PX));
+        let is_along = found.as_ref().map_or((false, false), |f| f.is_along);
+        let by = found.as_ref().map_or(Pt::default(), |f| f.by);
+        self.guides = found.map(|f| f.guides).unwrap_or_default();
         // Nothing stands on the ceiling.
         let how = Snapping {
             ceiling: None,
             ..how
         };
-        let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + pt(x, b.max.y));
-        let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
-        self.guides = guides;
-        p.at + by
+        let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + by + pt(x, b.max.y));
+        p.at + by + self.snap_free(&feet, &targets(&self.drawing, &[]), how, is_along)
     }
 
     /// How far to move things in the room so that they stand beside others or in line with
@@ -1682,6 +1777,7 @@ impl Board {
                 id
             })
             .collect();
+        self.drawing.regroup(&ids);
         if self.plan {
             self.drawing.sort_by_nearness();
         } else if let [id] = ids[..] {
@@ -1717,27 +1813,6 @@ impl Board {
         objects
             .map(|(shape, _, style, _)| (shape, style.unwrap_or(self.style)))
             .collect()
-    }
-
-    /// The selection as a drawing of its own; `None` if nothing is selected.
-    pub fn selection_document(&self) -> Option<Document> {
-        let mut only = self.drawing.clone();
-        let rest: Vec<_> = only.objects().iter().map(|o| o.id).collect();
-        let rest: Vec<_> = rest
-            .into_iter()
-            .filter(|id| !self.selection.contains(id))
-            .collect();
-        only.remove(&rest);
-        if only.objects().is_empty() {
-            return None;
-        }
-        let pictures = self.pictures.only(only.pictures());
-        Some(Document {
-            versions: vec![only],
-            pictures,
-            plan: self.plan,
-            background: None,
-        })
     }
 
     /// What must be typed for the last press to go on, once.
@@ -1890,7 +1965,7 @@ impl Board {
         self.cancel();
         let hit = self.drawing.hit_locked(p.at, p.mm(PICK_PX));
         if let Some(id) = hit {
-            self.selection = vec![id];
+            self.selection = self.drawing.with_groups(vec![id]);
         }
         hit.is_some()
     }
@@ -1927,7 +2002,7 @@ impl Board {
     }
 
     /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
-    /// rectangle.
+    /// rectangle. A monitor stays one.
     pub fn join_screen(&mut self, id: ObjectId, joined: u64) {
         self.cancel();
         let before = self.drawing.clone();
@@ -1936,7 +2011,7 @@ impl Board {
         };
         if let Shape::Rect { a, b, turn } = o.shape {
             self.drawing.reshape(id, Shape::Screen { a, b, turn });
-        } else if !matches!(o.shape, Shape::Screen { .. }) {
+        } else if !matches!(o.shape, Shape::Screen { .. }) && !is_monitor(&o.shape) {
             return;
         }
         let traits = Traits {
@@ -2005,6 +2080,30 @@ impl Board {
         self.keep(before);
     }
 
+    /// How far these points are from the grid and the others' lines, where they aren't set
+    /// already: what stands beside something stays there.
+    fn snap_free(
+        &mut self,
+        points: &[Pt],
+        others: &[Pt],
+        how: Snapping,
+        is_along: (bool, bool),
+    ) -> Pt {
+        if is_along == (true, true) {
+            return Pt::default();
+        }
+        let Some((more, guides)) = snap_any(points, others, how) else {
+            return Pt::default();
+        };
+        let is_kept = |g: &Guide| {
+            let is_upright = (g.from.x - g.to.x).abs() < (g.from.y - g.to.y).abs();
+            !(if is_upright { is_along.0 } else { is_along.1 })
+        };
+        self.guides.extend(guides.into_iter().filter(is_kept));
+        let free = |is_set: bool, v: f64| if is_set { 0.0 } else { v };
+        pt(free(is_along.0, more.x), free(is_along.1, more.y))
+    }
+
     fn move_selection(&mut self, before: &Drawing, from: Pt, p: Pointer) {
         let mut by = p.at - from;
         if p.constrain {
@@ -2038,18 +2137,7 @@ impl Board {
             let c = b.corners();
             let points = [c[0], c[1], c[2], c[3], b.center()].map(|q| q + by);
             let others = targets(before, &self.selection);
-            if is_along != (true, true)
-                && let Some((more, guides)) = snap_any(&points, &others, how)
-            {
-                // What stands beside something stays there.
-                let free = |is_set: bool, v: f64| if is_set { 0.0 } else { v };
-                by = by + pt(free(is_along.0, more.x), free(is_along.1, more.y));
-                let is_kept = |g: &Guide| {
-                    let is_upright = (g.from.x - g.to.x).abs() < (g.from.y - g.to.y).abs();
-                    !(if is_upright { is_along.0 } else { is_along.1 })
-                };
-                self.guides.extend(guides.into_iter().filter(is_kept));
-            }
+            by = by + self.snap_free(&points, &others, how, is_along);
         }
         self.reshape(before, |q| q + by);
     }
@@ -2126,6 +2214,11 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
+/// Whether it can show something, however it's turned now.
+fn is_monitor(shape: &Shape) -> bool {
+    shape.model().is_some_and(|m| m.kind() == Kind::Monitor)
+}
+
 fn tidy_text(text: &str) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let text: String = text.chars().take(LONGEST_TEXT).collect();
@@ -2720,7 +2813,7 @@ mod tests {
     #[test]
     fn what_is_stamped_takes_the_pens_color_and_saves_back() {
         let (mut b, _) = rect_board();
-        let document = b.selection_document().unwrap();
+        let document = b.document();
         let mut stamp = Stamp::of(document);
         assert_eq!(stamp.objects[0].0.frame().max, pt(500.0, 0.0));
         stamp.objects[0].2 = None;
@@ -2840,5 +2933,240 @@ mod tests {
         assert!(paint(&b, id).is_some());
         b.undo();
         assert_eq!(*b.drawing(), before);
+    }
+
+    /// Has these things in the room, by the words for them, seen from there.
+    fn room(is_plan: bool, things: &[(&str, f64, f64)]) -> (Board, Vec<ObjectId>) {
+        let mut b = board();
+        b.set_plan(is_plan);
+        let ids = things.iter().map(|(word, x, y)| {
+            let thing = crate::catalog::THINGS
+                .iter()
+                .find(|t| t.words.contains(word));
+            let stamp = Stamp::of_thing(thing.unwrap(), None, None, 0, is_plan);
+            b.insert(stamp, &[pt(*x, *y)]);
+            b.drawing
+                .objects()
+                .iter()
+                .map(|o| o.id.0)
+                .max()
+                .map(ObjectId)
+                .unwrap()
+        });
+        let ids = ids.collect();
+        b.mark_saved(b.document());
+        (b, ids)
+    }
+
+    fn order_of(b: &Board) -> Vec<ObjectId> {
+        b.drawing.objects().iter().map(|o| o.id).collect()
+    }
+
+    #[test]
+    fn things_side_by_side_on_the_floor_stay_so_whatever_is_done_on_the_wall() {
+        let (mut b, ids) = room(true, &[("riser", 0.0, 1000.0), ("riser", 1000.0, 1000.0)]);
+        b.set_plan(false);
+        let line = Shape::Line {
+            a: pt(9000.0, 0.0),
+            b: pt(9000.0, -500.0),
+        };
+        let before = b.drawing.clone();
+        b.drawing.add(b.style, line);
+        b.keep(before);
+        for id in ids {
+            let shape = &b.drawing.get(id).unwrap().shape;
+            assert_eq!(shape.model().unwrap().from_wall(), 1000.0);
+        }
+    }
+
+    #[test]
+    fn what_was_sent_back_on_the_floor_stays_there() {
+        let (mut b, ids) = room(true, &[("table", 0.0, 0.0), ("shelf", 0.0, 0.0)]);
+        assert_eq!(order_of(&b), ids);
+        b.selection = vec![ids[1]];
+        b.order(Order::Back);
+        assert_eq!(order_of(&b), [ids[1], ids[0]]);
+        let chair = crate::catalog::THINGS
+            .iter()
+            .find(|t| t.words.contains(&"chair"));
+        let stamp = Stamp::of_thing(chair.unwrap(), None, None, 0, true);
+        b.insert(stamp, &[pt(9000.0, 0.0)]);
+        b.set_plan(false);
+        b.set_plan(true);
+        let order = order_of(&b);
+        let place = |id| order.iter().position(|o| *o == id);
+        assert!(place(ids[1]) < place(ids[0]));
+        // Between two that are as high as each other too.
+        let (mut b, ids) = room(
+            true,
+            &[("riser", 0.0, 0.0), ("riser", 0.0, 90.0), ("bed", 0.0, 0.0)],
+        );
+        b.selection = vec![ids[2]];
+        b.order(Order::Backward);
+        assert_eq!(order_of(&b), [ids[0], ids[2], ids[1]]);
+        b.drawing.sort_by_nearness();
+        assert_eq!(order_of(&b), [ids[0], ids[2], ids[1]]);
+    }
+
+    #[test]
+    fn only_looking_from_elsewhere_is_no_change() {
+        let (mut b, ids) = room(
+            true,
+            &[
+                ("riser", 0.0, 1000.0),
+                ("riser", 90.0, 500.0),
+                ("shelf", 7.0, 3.0),
+            ],
+        );
+        b.drawing
+            .puff(ids[2], pt(33.3, 1.7), 50.0, Rgb::WHITE, true);
+        b.add_version();
+        b.mark_saved(b.document());
+        let order = order_of(&b);
+        for _ in 0..3 {
+            b.set_plan(false);
+            b.cycle_version(true);
+            b.set_plan(true);
+            assert!(!b.is_unsaved());
+            assert_eq!(order_of(&b), order);
+        }
+        b.set_plan(false);
+        b.set_plan(true);
+        b.replace(b.document());
+        b.cycle_version(true);
+        assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn paint_goes_up_with_the_screen_it_is_on() {
+        let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0)]);
+        b.drawing
+            .puff(ids[0], pt(0.0, -900.0), 50.0, Rgb::WHITE, true);
+        b.selection = ids.clone();
+        b.lift_selection();
+        let o = b.drawing.get(ids[0]).unwrap();
+        let dots = o.paint.as_ref().unwrap().dots(&o.shape);
+        assert!(!dots.is_empty());
+        assert!(
+            dots.iter().all(|d| (d.at.y + 1880.0).abs() < 60.0),
+            "{dots:?}"
+        );
+    }
+
+    #[test]
+    fn the_grid_stays_as_it_was_set_with_another_drawing() {
+        let mut b = board();
+        b.grid_mm = 250.0;
+        b.replace(Document::default());
+        assert_eq!(b.grid_mm, 250.0);
+    }
+
+    #[test]
+    fn who_lives_is_as_high_as_one_says() {
+        for word in ["person", "child", "tree", "monstera"] {
+            let thing = crate::catalog::THINGS
+                .iter()
+                .find(|t| t.words.contains(&word))
+                .unwrap();
+            for view in [View::Front, View::Above] {
+                let (shape, _) = thing
+                    .placed_as(pt(0.0, 0.0), Some((1800.0, None)), 0, view)
+                    .remove(0);
+                let high = |s: &Shape| s.model().unwrap().size()[2].round();
+                assert_eq!(high(&shape), 1800.0, "{word}");
+                let shape = crate::size::retyped(&shape, "1200", Unit::Mm).unwrap();
+                assert_eq!(high(&shape), 1200.0, "{word}");
+            }
+        }
+    }
+
+    /// Draws along these with the button held.
+    fn drag_along(b: &mut Board, points: &[(f64, f64)], add: bool) {
+        let p = |(x, y): (f64, f64)| Pointer { add, ..at(x, y) };
+        b.button(Button::Draw, true, p(points[0]));
+        points.iter().for_each(|q| b.moved(p(*q)));
+        b.button(Button::Draw, false, p(points[points.len() - 1]));
+    }
+
+    #[test]
+    fn a_lasso_selects_what_is_mostly_inside_it_and_a_click_what_is_there() {
+        let (mut b, ids) = room(
+            true,
+            &[
+                ("riser", 0.0, 0.0),
+                ("riser", 2000.0, 0.0),
+                ("riser", 2000.0, 2000.0),
+            ],
+        );
+        b.set_tool(Tool::Lasso);
+        // Around the corner between the first and the last, over the second.
+        let around = [
+            (-900.0, -900.0),
+            (3000.0, -900.0),
+            (3000.0, 900.0),
+            (-900.0, 900.0),
+        ];
+        drag_along(&mut b, &around, false);
+        assert_eq!(b.selection(), &ids[..2]);
+        assert!(b.lasso().is_empty());
+        drag_along(&mut b, &[(1600.0, 1800.0)], true);
+        assert_eq!(b.selection(), ids);
+        // What's selected is moved, not drawn around.
+        let was = b.drawing().get(ids[0]).unwrap().shape.bounds();
+        drag_along(&mut b, &[(400.0, 0.0), (400.0, -5000.0)], false);
+        assert!(b.drawing().get(ids[0]).unwrap().shape.bounds().max.y < was.min.y);
+        assert_eq!(b.selection(), ids);
+        drag_along(&mut b, &[(9000.0, 9000.0)], false);
+        assert!(b.selection().is_empty());
+    }
+
+    #[test]
+    fn a_group_is_picked_moved_and_copied_as_one_and_taken_apart() {
+        let (mut b, ids) = room(
+            true,
+            &[
+                ("riser", 0.0, 0.0),
+                ("riser", 2000.0, 0.0),
+                ("riser", 5000.0, 0.0),
+            ],
+        );
+        b.set_tool(Tool::Select);
+        b.selection = vec![ids[0]];
+        b.group_selection();
+        assert!(!b.is_unsaved(), "one alone is no group");
+        b.selection = ids[..2].to_vec();
+        b.group_selection();
+        assert!(b.is_group_selected());
+        b.deselect();
+        drag_along(&mut b, &[(450.0, 0.0)], false);
+        assert_eq!(b.selection(), &ids[..2]);
+        b.duplicate_selection(pt(0.0, 3000.0));
+        let copies = b.selection().to_vec();
+        let group = |b: &Board, id| b.drawing().get(id).unwrap().traits.group;
+        assert!(b.is_group_selected());
+        assert_ne!(group(&b, copies[0]), group(&b, ids[0]));
+        // With the button that adds, all of it goes from the selection.
+        drag_along(&mut b, &[(450.0, 3000.0)], true);
+        assert!(b.selection().is_empty());
+        drag_along(&mut b, &[(450.0, 0.0)], false);
+        b.group_selection();
+        assert_eq!(group(&b, ids[1]), None);
+        assert_eq!(group(&b, copies[1]), group(&b, copies[0]));
+        b.undo();
+        assert!(group(&b, ids[1]).is_some());
+    }
+
+    #[test]
+    fn a_monitor_joins_and_stays_a_monitor() {
+        let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0), ("table", 5000.0, 0.0)]);
+        b.join_screen(ids[0], 7);
+        b.join_screen(ids[1], 8);
+        let o = b.drawing().get(ids[0]).unwrap();
+        assert_eq!(o.traits.joined, Some(7));
+        assert!(o.shape.glass().is_some());
+        assert_eq!(b.drawing().get(ids[1]).unwrap().traits.joined, None);
+        b.selection = vec![ids[0]];
+        b.lift_selection();
+        assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
     }
 }

@@ -24,9 +24,6 @@ const THROWN: (f64, f64) = (3.4, 2.6);
 /// How far from another player's someone stands to slap hands, and how far at most, metres.
 const APART: f64 = 0.95;
 const MEETS: f64 = 1.3;
-/// How near two stand to talk, metres, and how long before they begin, seconds.
-const TALKS: f64 = 1.8;
-const BEGINS: f64 = 1.0;
 
 /// Something in someone's hands.
 #[derive(Debug, Clone, Copy)]
@@ -117,40 +114,16 @@ impl Play {
         self.doors.retain(|d| d.is_open || d.open > 0.0);
     }
 
-    /// Lets two who are near and look at each other talk, once they've been for a bit.
-    pub(super) fn chat(&mut self) {
-        let is_facing = match &self.figures {
-            [Some(a), Some(b)] if a.is_idle() && b.is_idle() => {
-                let at = [a, b].map(|f| self.foot(f).map(to_metres));
-                let k = (a.scale() + b.scale()) / 2.0;
-                at[0].zip(at[1]).is_some_and(|(p, q)| {
-                    let (across, up) = (f64::from(q.x - p.x), f64::from(q.y - p.y));
-                    let faces = a.looks_left == (across < 0.0) && b.looks_left == (across > 0.0);
-                    faces && across.abs() < TALKS * k && up.abs() < 0.6 * k
-                })
-            }
-            _ => false,
-        };
-        self.together = if is_facing {
-            self.together + 1.0 / STEPS
-        } else {
-            0.0
-        };
-        let since = self.together - BEGINS;
-        for (i, figure) in self.figures.iter_mut().enumerate() {
-            if let Some(f) = figure {
-                f.looks.chat((since > 0.0).then_some((since, i == 0)));
-            }
-        }
-    }
-
     /// An open door, or an animal as it is now.
     pub(super) fn changed(&self, o: &Object) -> Option<Shape> {
         if let Some(door) = self.doors.iter().find(|d| d.id == o.id) {
             return opened(o, eased(door.open));
         }
-        if self.sitter == Some(o.id) {
+        if self.emptied.contains(&o.id) {
             return o.shape.emptied();
+        }
+        if let Some(fan) = self.fans.iter().find(|f| f.id == o.id) {
+            return fan.seen(&o.shape);
         }
         if self.is_away(o.id) {
             return self.balloon(o);
@@ -165,7 +138,8 @@ impl Play {
         let f = figures.find(|f| f.climbs() == Some(o.id))?;
         let much = 0.9 * f.looks.moves();
         let time = self.steps as f64 / STEPS;
-        (much > 0.01).then(|| crate::grown::swaying(&o.shape, false, much, 0.0, time * 2.0))
+        let leaves = crate::grown::Leaves::of(o).filter(|_| much > 0.01)?;
+        Some(o.shape.flat().map(leaves.sway(much, 0.0, time * 2.0)))
     }
 
     pub(super) fn open(&mut self, id: ObjectId) {

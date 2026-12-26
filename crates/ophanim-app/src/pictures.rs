@@ -257,24 +257,7 @@ impl Pictures {
         let level = (px.min(f64::from(LARGEST)) as u32)
             .next_power_of_two()
             .clamp(SMALLEST, LARGEST);
-        if let Some(result) = self.drawing.get(&key).and_then(|(_, job)| job.poll(ctx)) {
-            let level = self.drawing.remove(&key).map_or(level, |(level, _)| level);
-            let image = result.ok().flatten();
-            if image.is_none() {
-                tracing::warn!("a picture couldn't be drawn");
-            }
-            let options = TextureOptions::LINEAR;
-            let moves = image.as_ref().is_some_and(|(_, moves)| *moves);
-            let texture = image.map(|(i, _)| ctx.load_texture(format!("picture {id}"), i, options));
-            let was = self.shown.remove(&key).and_then(|s| s.texture);
-            let shown = Shown {
-                texture: texture.or(was),
-                level,
-                moves,
-                seen: Instant::now(),
-            };
-            self.shown.insert(key, shown);
-        }
+        self.collect(ctx);
         let is_enough = self.shown.get_mut(&key).is_some_and(|s| {
             s.seen = Instant::now();
             // Not made smaller at once: zooming goes back and forth.
@@ -294,6 +277,33 @@ impl Pictures {
             }
         }
         self.shown.get(&key)?.texture.clone()
+    }
+
+    /// Takes over the pictures that are ready, also those no one asks for any more: they'd keep
+    /// others from being drawn.
+    fn collect(&mut self, ctx: &Context) {
+        let jobs = self.drawing.iter();
+        let ready: Vec<_> = jobs
+            .filter_map(|(key, (level, job))| Some((*key, *level, job.poll(ctx)?)))
+            .collect();
+        for (key, level, result) in ready {
+            self.drawing.remove(&key);
+            let image = result.ok().flatten();
+            if image.is_none() {
+                tracing::warn!("a picture couldn't be drawn");
+            }
+            let moves = image.as_ref().is_some_and(|(_, moves)| *moves);
+            let name = format!("picture {}", key.0);
+            let texture = image.map(|(i, _)| ctx.load_texture(name, i, TextureOptions::LINEAR));
+            let was = self.shown.remove(&key).and_then(|s| s.texture);
+            let shown = Shown {
+                texture: texture.or(was),
+                level,
+                moves,
+                seen: Instant::now(),
+            };
+            self.shown.insert(key, shown);
+        }
     }
 
     /// How large a picture is there now, along its longest side.
@@ -401,10 +411,10 @@ impl Pictures {
         level: u32,
     ) -> Option<TextureHandle> {
         if let Some((of, level, job)) = &self.filming
-            && *of == key
             && let Some(result) = job.poll(ctx)
         {
-            let level = *level;
+            // Another one's too: that one may be out of sight by now.
+            let (key, level) = (*of, *level);
             self.filming = None;
             let film = result.ok().flatten().and_then(|frames| {
                 let (first, _) = frames.first()?;

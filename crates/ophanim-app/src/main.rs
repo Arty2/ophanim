@@ -24,6 +24,7 @@ mod labels;
 mod laser;
 mod link;
 mod menu;
+mod minimap;
 mod outlines;
 mod pad;
 mod panels;

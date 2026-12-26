@@ -8,7 +8,7 @@ use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::hand::Hand;
 use crate::mesh::View;
-use crate::model::Model;
+use crate::model::{Glass, Model};
 use crate::outline::is_in;
 use crate::paint::{self, Paint};
 use crate::picture::PictureId;
@@ -111,6 +111,10 @@ pub enum Use {
     Push,
     /// Something on a lift, to send up and down.
     Lift,
+    /// A canvas to paint on, between its lower left corner and its upper right one.
+    Paint,
+    /// A fan to turn on and off.
+    Blow,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.
@@ -142,6 +146,9 @@ pub struct Traits {
     /// lets it in stays on the PC where it joined ([`crate::link::Frames`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joined: Option<u64>,
+    /// Those with the same number are picked and moved together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<u64>,
 }
 
 impl Traits {
@@ -151,7 +158,7 @@ impl Traits {
 
     /// The same for an object of this shape: what a thing in the room is for depends on how
     /// it's turned.
-    fn of(mut self, shape: &Shape) -> Self {
+    pub(crate) fn of(mut self, shape: &Shape) -> Self {
         if shape.model().is_some() {
             self.role = shape.role();
         }
@@ -175,7 +182,7 @@ impl Traits {
             _ => true,
         };
         let is_near = |r: Role| r.from.is_within(REACH) && r.to.is_within(REACH);
-        is_motion_valid && self.role.is_none_or(is_near)
+        is_motion_valid && self.role.is_none_or(is_near) && self.group.is_none_or(|g| g <= HIGHEST)
     }
 }
 
@@ -499,6 +506,24 @@ impl Shape {
         lines
     }
 
+    /// Where what it shows is seen, for a screen, and for a monitor that's turned this way.
+    pub fn glass(&self) -> Option<Glass> {
+        match self {
+            Self::Model(model) => model.glass(),
+            Self::Screen { a, b, turn } => {
+                let frame = Bounds::of(*a, *b);
+                let side = |p: Pt| p.turned(*turn, Pt::default());
+                Some(Glass {
+                    corner: frame.min.turned(*turn, frame.center()),
+                    across: side(pt(1.0, 0.0)),
+                    down: side(pt(0.0, 1.0)),
+                    size: pt(frame.width(), frame.height()),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Distance from `p` to the nearest line.
     pub fn distance(&self, p: Pt) -> f64 {
         self.lines()
@@ -772,8 +797,18 @@ impl Object {
     }
 }
 
+/// To a millionth of a millimetre.
+fn rounded(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
 /// Where a point on `was` is once that's become `new`, which has the same kind of shape.
-fn carried(was: &Shape, new: &Shape, p: Pt) -> Pt {
+pub(crate) fn carried(was: &Shape, new: &Shape, p: Pt) -> Pt {
+    if let (Shape::Model(was), Shape::Model(new)) = (was, new)
+        && was.lift() != new.lift()
+    {
+        return was.lifts(new, p);
+    }
     if let (
         Shape::Line { a, b } | Shape::Measure { a, b },
         Shape::Line { a: c, b: d } | Shape::Measure { a: c, b: d },
@@ -795,6 +830,21 @@ fn carried(was: &Shape, new: &Shape, p: Pt) -> Pt {
     );
     (to.center() + p).turned(new.turn(), to.center())
 }
+
+/// Whether `p` is inside a closed line of any form: a ray from there crosses it an odd number of
+/// times.
+fn is_around(line: &[Pt], p: Pt) -> bool {
+    let sides = line.iter().zip(line.iter().cycle().skip(1));
+    let crossed = sides.filter(|(a, b)| {
+        (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+    });
+    crossed.count() % 2 == 1
+}
+
+/// The least that something must be nearer to be before something else, millimetres.
+const NEARER: f64 = 1.0;
+/// What two must overlap by for one to be before the other.
+const OVERLAPS: f64 = 2.0;
 
 /// Where to put objects among the others, front to back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -901,6 +951,75 @@ impl Drawing {
         id
     }
 
+    /// A number no group has.
+    fn new_group(&self) -> u64 {
+        let groups = self.objects.iter().filter_map(|o| o.traits.group);
+        groups.max().map_or(0, |highest| highest.saturating_add(1))
+    }
+
+    /// Makes one group of these, or of none of them.
+    pub fn set_group(&mut self, ids: &[ObjectId], is_group: bool) {
+        let group = is_group.then(|| self.new_group());
+        self.change_groups(ids, |_| group);
+    }
+
+    /// Gives copies groups of their own, apart from those they were copied from.
+    pub fn regroup(&mut self, copies: &[ObjectId]) {
+        let first = self.new_group();
+        let mut known = Vec::new();
+        self.change_groups(copies, |was| {
+            let was = was?;
+            let i = known.iter().position(|k| *k == was).unwrap_or_else(|| {
+                known.push(was);
+                known.len() - 1
+            });
+            Some(first.saturating_add(i as u64))
+        });
+    }
+
+    fn change_groups(&mut self, ids: &[ObjectId], mut new: impl FnMut(Option<u64>) -> Option<u64>) {
+        for o in self.objects.iter_mut().filter(|o| ids.contains(&o.id)) {
+            let group = new(o.traits.group);
+            if group != o.traits.group {
+                Arc::make_mut(o).traits.group = group;
+            }
+        }
+    }
+
+    /// What's mostly inside a line that goes around it, and not locked.
+    pub fn caught(&self, around: &[Pt]) -> Vec<ObjectId> {
+        let Some(area) = Bounds::around(around.iter().copied()) else {
+            return Vec::new();
+        };
+        let free = self.objects.iter().filter(|o| !o.traits.locked);
+        let near = free.filter(|o| area.meets(&o.shape.bounds(), 0.0));
+        let is_caught = |o: &&Arc<Object>| {
+            let points: Vec<_> = o.shape.lines().into_iter().flatten().collect();
+            let inside = points.iter().filter(|p| is_around(around, **p)).count();
+            if points.is_empty() {
+                is_around(around, o.shape.bounds().center())
+            } else {
+                2 * inside > points.len()
+            }
+        };
+        near.filter(is_caught).map(|o| o.id).collect()
+    }
+
+    /// These and the ones grouped with them.
+    pub fn with_groups(&self, mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+        let group = |id: &ObjectId| self.get(*id)?.traits.group;
+        let groups: Vec<_> = ids.iter().filter_map(group).collect();
+        if !groups.is_empty() {
+            let theirs = self.objects.iter().filter(|o| {
+                let is_grouped = o.traits.group.is_some_and(|g| groups.contains(&g));
+                is_grouped && !ids.contains(&o.id)
+            });
+            let theirs: Vec<_> = theirs.map(|o| o.id).collect();
+            ids.extend(theirs);
+        }
+        ids
+    }
+
     pub fn remove(&mut self, ids: &[ObjectId]) {
         self.objects.retain(|o| !ids.contains(&o.id));
     }
@@ -971,7 +1090,11 @@ impl Drawing {
         self.repose(|o| {
             let model = o.shape.model().filter(|m| m.view() != view)?;
             let shape = Shape::Model(model.clone().aimed(view));
-            let f = |p| carried(&o.shape, &shape, p);
+            let f = |p| {
+                let p = carried(&o.shape, &shape, p);
+                // There and back again it's where it was, to the last bit.
+                pt(rounded(p.x), rounded(p.y))
+            };
             let (traits, paint) = (o.traits.map(f), o.painted(f));
             Some((shape, traits, paint))
         });
@@ -990,20 +1113,31 @@ impl Drawing {
             .filter(|o| is_model(o))
             .cloned()
             .collect();
-        models.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        // Those as near as each other are in the same order whoever looks.
+        models.sort_by(|a, b| near(a).total_cmp(&near(b)).then(a.id.0.cmp(&b.id.0)));
         let slots = self.objects.iter_mut().filter(|o| is_model(o));
         for (slot, model) in slots.zip(models) {
             *slot = model;
         }
     }
 
-    /// On the wall, has things in the room stand as far in front of each other as they're
-    /// drawn, so that they're in the same order when they're seen from above and back. Only
-    /// those that hide one another are moved. `backward` ones go back rather than have the
-    /// others come forward.
-    pub fn stand_apart(&mut self, backward: &[ObjectId]) {
-        /// The least that one must be nearer, millimetres.
-        const NEARER: f64 = 1.0;
+    /// Has things in the room be as near as they're drawn, so that they stay in that order when
+    /// they're looked at from elsewhere: on the wall by where they stand, on the floor by what
+    /// they count as. Only for the `changed` ones, and those they push on. `backward` ones go
+    /// back rather than have the others come forward.
+    pub fn stand_apart(&mut self, changed: &[ObjectId], backward: &[ObjectId]) {
+        let mut models = self.objects.iter().filter_map(|o| o.shape.model());
+        if models.any(|m| m.view() == View::Above) {
+            if !backward.is_empty() {
+                self.stack(backward);
+            }
+        } else {
+            self.step_apart(changed, backward);
+        }
+        self.sort_by_nearness();
+    }
+
+    fn step_apart(&mut self, changed: &[ObjectId], backward: &[ObjectId]) {
         let models: Vec<_> = self
             .objects
             .iter()
@@ -1012,6 +1146,8 @@ impl Drawing {
                 Some((o.id, m.from_wall(), m.reaches(), o.shape.bounds()))
             })
             .collect();
+        // Those that only touch, as they do when they're snapped together, hide nothing.
+        let hides = |a: &Bounds, b: &Bounds| a.meets(b, -OVERLAPS);
         let mut places: Vec<f64> = models.iter().map(|m| m.1).collect();
         for i in (0..models.len()).rev() {
             let (id, _, reach, around) = &models[i];
@@ -1020,42 +1156,81 @@ impl Drawing {
             }
             for k in i + 1..models.len() {
                 let (_, _, other, bounds) = &models[k];
-                if bounds.meets(around, 0.0) && places[k] < places[i] + NEARER {
+                if hides(bounds, around) && places[k] < places[i] + NEARER {
                     places[i] = places[k] - other - reach;
                 }
             }
         }
+        let mut is_changed: Vec<_> = models.iter().map(|m| changed.contains(&m.0)).collect();
         for i in 1..models.len() {
             for k in 0..i {
-                let is_over = models[i].3.meets(&models[k].3, 0.0);
-                if is_over && places[i] < places[k] + NEARER {
+                if (is_changed[i] || is_changed[k])
+                    && places[i] < places[k] + NEARER
+                    && hides(&models[i].3, &models[k].3)
+                {
                     places[i] = places[k] + models[k].2 + models[i].2;
+                    is_changed[i] = true;
                 }
             }
         }
         for ((id, was, ..), y) in models.into_iter().zip(places) {
             if was != y {
-                self.put_from_wall(id, y);
+                self.change_model(id, |m| m.put_from_wall(y));
             }
         }
     }
 
-    /// Has a thing in the room stand so far from the wall.
-    fn put_from_wall(&mut self, id: ObjectId, y: f64) {
-        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
-            && let Shape::Model(model) = &o.shape
-        {
-            let model = model.clone().put_from_wall(y);
-            Arc::make_mut(o).shape = Shape::Model(model);
+    /// On the floor, has these count as so high as their place in the order says.
+    fn stack(&mut self, ids: &[ObjectId]) {
+        let models = |d: &Self| -> Vec<(ObjectId, f64)> {
+            let model = |o: &Arc<Object>| Some((o.id, o.shape.model()?.nearness()));
+            d.objects.iter().filter_map(model).collect()
+        };
+        let order: Vec<_> = models(self).iter().map(|m| m.0).collect();
+        for (i, id) in order.iter().enumerate().filter(|(_, id)| ids.contains(id)) {
+            let now = models(self);
+            let under = i.checked_sub(1).map(|i| now[i].1);
+            let mut over = now[i + 1..].iter().filter(|m| !ids.contains(&m.0));
+            let to = match (under, over.next().map(|m| m.1)) {
+                (Some(under), Some(over)) => f64::midpoint(under, over),
+                (Some(under), None) => now[i].1.max(under + NEARER),
+                (None, Some(over)) => now[i].1.min(over - NEARER),
+                (None, None) => continue,
+            };
+            self.change_model(*id, |m| m.raised_to(to));
+        }
+        // Between two of the same height there's no room: those above make some.
+        let mut under = f64::NEG_INFINITY;
+        for (id, near) in models(self) {
+            let near = if near <= under { under + NEARER } else { near };
+            self.change_model(id, |m| {
+                if m.nearness() < near {
+                    m.raised_to(near)
+                } else {
+                    m
+                }
+            });
+            under = near;
         }
     }
 
-    /// Has a new thing in the room stand against the wall, if it's seen on one.
+    fn change_model(&mut self, id: ObjectId, change: impl FnOnce(Model) -> Model) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
+            && let Shape::Model(model) = &o.shape
+        {
+            let changed = change(model.clone());
+            if changed != *model {
+                Arc::make_mut(o).shape = Shape::Model(changed);
+            }
+        }
+    }
+
+    /// Has a thing on the wall stand with its back to it.
     pub(crate) fn stand_against_wall(&mut self, id: ObjectId) {
         let model = self.get(id).and_then(|o| o.shape.model());
         if let Some(m) = model.filter(|m| m.view() == View::Front) {
             let y = m.reaches();
-            self.put_from_wall(id, y);
+            self.change_model(id, |m| m.put_from_wall(y));
         }
     }
 

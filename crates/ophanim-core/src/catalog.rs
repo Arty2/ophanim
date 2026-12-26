@@ -296,6 +296,7 @@ impl Thing {
             };
             let k = match size {
                 None => pt(1.0, 1.0),
+                Some((h, None)) if kind.is_known_by_height() => pt(1.0, 1.0) * (h / natural[2]),
                 Some((w, None)) => pt(w / across, w / across),
                 Some((w, Some(h))) => pt(w / across, h / up),
             };

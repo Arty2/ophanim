@@ -35,6 +35,7 @@ const LEFT: Groups = &[
         "keys-tools",
         &[
             ("V", "tool-select"),
+            ("J", "tool-lasso"),
             ("P", "tool-pen"),
             ("X", "pen-mode"),
             ("L", "tool-line"),
@@ -53,6 +54,7 @@ const LEFT: Groups = &[
             ("Ctrl Z", "undo"),
             ("Ctrl Y", "redo"),
             ("Ctrl D", "duplicate"),
+            ("Ctrl G", "group"),
             ("Del", "delete"),
             ("Shift L", "lock"),
             ("Shift F", "fade"),

@@ -9,9 +9,10 @@ use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
 use ophanim_core::file::Document;
-use ophanim_core::geom::{Pt, pt};
+use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
+use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
@@ -38,7 +39,9 @@ use crate::tray::Tray;
 use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
-use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
+use crate::{
+    aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
+};
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray,
 };
@@ -78,6 +81,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
+    /// Show or hide the map of the room.
+    Map,
     /// The next of what the pen makes of a stroke.
     NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
@@ -100,8 +105,8 @@ pub enum Command {
     AsBackground,
     /// Changes what this text says.
     Reword(ObjectId),
-    /// Keeps the selection as an object of the tray.
-    KeepObject,
+    /// Makes one group of the selection, or takes it apart.
+    Group,
     /// Removes everything in this version.
     Clear,
     AddVersion,
@@ -177,6 +182,8 @@ pub struct App {
     pub i18n: I18n,
     pub board: Board,
     pub view: View,
+    /// How far up the view was from the other side: from the front, or from above.
+    other_height: Option<f64>,
     pub path: Option<PathBuf>,
     /// Whether the puck and labels show.
     pub controls: bool,
@@ -288,6 +295,7 @@ impl App {
             i18n: I18n::english(),
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
+            other_height: None,
             path: None,
             controls: true,
             puck: puck::Puck::parked(settings.puck),
@@ -346,6 +354,7 @@ impl App {
             is_up: false,
             steady_at: Some(Instant::now() + AT_START),
         };
+        app.board.replace(start::scene());
         app.restore();
         app.board.unit = app.settings.unit;
         app.board.grid_mm = app.settings.grid;
@@ -447,6 +456,28 @@ impl App {
         [floor, self.settings.ceiling.min(high - floor)]
     }
 
+    /// From the front to above and back, where the same things are in sight: up and down are
+    /// other ways in the room then.
+    fn look_from_elsewhere(&mut self, ctx: &Context) {
+        /// How much is left before the first of them, of the window's height.
+        const BEFORE: f64 = 0.1;
+        self.board.set_plan(!self.board.is_plan());
+        let now = self.view.origin.y;
+        self.view.origin.y = self.other_height.replace(now).unwrap_or(now);
+        let sight = canvas::sight(self, ctx);
+        let objects = self.board.drawing().objects().iter();
+        let bounds: Vec<_> = objects.map(|o| o.shape.bounds()).collect();
+        let is_in_sight = |b: &Bounds| b.meets(&sight, 0.0);
+        if bounds.iter().any(is_in_sight) {
+            return;
+        }
+        let aside = |b: &&Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
+        let near = bounds.iter().filter(aside).map(|b| b.min.y);
+        if let Some(first) = near.min_by(f64::total_cmp) {
+            self.view.origin.y += first - sight.height() * BEFORE - sight.min.y;
+        }
+    }
+
     /// Shows the drawing at one to `scale`, about the middle.
     pub fn set_scale(&mut self, ctx: &Context, scale: f64) {
         let middle = canvas::pixel(self, ctx, self.window.center());
@@ -512,11 +543,16 @@ impl App {
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
             Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Group => {
+                let is_group = self.board.is_group_selected();
+                (is_group, self.board.selection().len() > 1)
+            }
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
+            Command::Map => (self.settings.map, true),
             Command::NextMode => (self.board.tool() == Tool::Pen, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
@@ -570,6 +606,7 @@ impl App {
             Command::Snap => self.board.snap = !self.board.snap,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
+            Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
                 self.board.cancel();
                 // With another tool in hand it only takes the pen.
@@ -595,7 +632,7 @@ impl App {
                 self.panel = Some(Panel::Background);
             }
             Command::Reword(id) => typing::start(self, TypedWhat::Reword(id)),
-            Command::KeepObject => typing::start(self, TypedWhat::ObjectName),
+            Command::Group => self.board.group_selection(),
             Command::Clear => self.board.clear(),
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
@@ -629,7 +666,7 @@ impl App {
             Command::Card => self.card = !self.card,
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.board.set_plan(!self.board.is_plan()),
+            Command::Plan => self.look_from_elsewhere(ctx),
             Command::TurnView => {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
@@ -719,7 +756,7 @@ impl App {
 
     /// Whether a file is being written that ending now would lose.
     fn is_writing(&self) -> bool {
-        self.exporting.is_writing() || self.tray.is_saving()
+        self.exporting.is_writing()
     }
 
     /// Something wasn't written: says so, and stays open if it was about to close.
@@ -736,7 +773,7 @@ impl App {
             return;
         }
         match to {
-            Leaving::New => self.show(None, Document::default()),
+            Leaving::New => self.show(None, start::scene()),
             Leaving::Open(path) => {
                 let kinds = ["file-kind", "plan-kind"].map(|id| self.i18n.t(id));
                 self.files.open(ctx, path, kinds);
@@ -902,6 +939,7 @@ impl App {
         menu::close(self);
         self.board.replace(document);
         self.view = self.fresh_view();
+        self.other_height = None;
         self.events.clear();
         self.burning = None;
         self.sweeping = None;
@@ -1059,6 +1097,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls
+            | Command::Map
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
@@ -1111,6 +1150,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::F5, Command::KeepPlay),
         shift(Key::F11, Command::AllDisplays),
         shift(Key::M, Command::Areas),
+        shift(Key::Q, Command::Map),
         shift(Key::G, Command::Plan),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
@@ -1137,12 +1177,14 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::Enter, Command::FullScreen),
         ctrl(Key::D, Command::Duplicate),
+        ctrl(Key::G, Command::Group),
         ctrl(Key::Num0, Command::ResetView),
         ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
         ctrl(Key::OpenBracket, Command::Order(Order::Backward)),
         key(Key::CloseBracket, Command::Order(Order::Front)),
         key(Key::OpenBracket, Command::Order(Order::Back)),
         key(Key::V, Command::Tool(Tool::Select)),
+        key(Key::J, Command::Tool(Tool::Lasso)),
         key(Key::P, Command::Tool(Tool::Pen)),
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
@@ -1297,6 +1339,9 @@ impl eframe::App for App {
             }
             self.after(&ctx);
             return;
+        }
+        if self.controls {
+            minimap::show(self, &ctx);
         }
         if has_controls {
             labels::show(self, &ctx);

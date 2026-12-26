@@ -28,7 +28,7 @@ pub struct Seen<'a> {
     pub pieces: Vec<Vec<Pt>>,
     /// Whether what's hidden of it is shown nevertheless, dashed.
     pub is_ghost: bool,
-    /// Whether there's paint on it, which is hidden too.
+    /// Whether there's paint on it, or it shows something, which is hidden too.
     pub is_painted: bool,
 }
 
@@ -44,7 +44,7 @@ impl<'a> Seen<'a> {
                 o.shape.pieces()
             },
             is_ghost: is_someone(&o.shape),
-            is_painted: o.paint.is_some(),
+            is_painted: o.paint.is_some() || o.traits.joined.is_some(),
         }
     }
 }
@@ -69,6 +69,11 @@ pub struct Covered {
 }
 
 impl Covered {
+    /// The pieces that hide something on it, if it's painted or shows something.
+    pub fn pieces(&self) -> impl Iterator<Item = &[Pt]> {
+        self.by.iter().map(|(_, piece)| piece.as_slice())
+    }
+
     /// Whether what's at `p` on it is hidden.
     pub fn hides(&self, p: Pt) -> bool {
         let at = Bounds::of(p, p);

@@ -4,7 +4,8 @@
 use egui::{Align2, Event, FontId, Id, LayerId, Order as Layer, PointerButton, Pos2, Rect, Ui};
 use egui::{CursorIcon, Stroke, StrokeKind, Vec2, pos2, vec2};
 use ophanim_core::board::Tool;
-use ophanim_core::drawing::{Motion, Order, Shape};
+use ophanim_core::drawing::{Motion, Object, Order, Shape};
+use ophanim_core::model::Kind;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
@@ -89,12 +90,9 @@ fn rows(app: &App) -> Vec<Row> {
             }
             Shape::Screen { .. } => {
                 rows.push(row(Icon::Screen, "next-proportions", Command::Screen));
-                rows.push(if app.links.has(o) {
-                    row(Icon::Unlink, "unlink", Command::Link)
-                } else {
-                    row(Icon::Link, "link", Command::Link)
-                });
+                rows.push(joins(app, o));
             }
+            Shape::Model(ref model) if model.kind() == Kind::Monitor => rows.push(joins(app, o)),
             _ => {}
         }
     }
@@ -120,10 +118,26 @@ fn rows(app: &App) -> Vec<Row> {
             row(Icon::ArrowDown, "lower", Command::Lift)
         });
     }
-    rows.push(row(Icon::Catalog, "keep-object", Command::KeepObject));
+    if app.board.selection().len() > 1 {
+        let text = if app.board.is_group_selected() {
+            "ungroup"
+        } else {
+            "group"
+        };
+        rows.push(row(Icon::GroupObjects, text, Command::Group));
+    }
     rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
     rows.push(row(Icon::TrashCan, "delete", Command::Delete));
     rows
+}
+
+/// Joins Seraphim, or leaves it.
+fn joins(app: &App, screen: &Object) -> Row {
+    if app.links.has(screen) {
+        row(Icon::Unlink, "unlink", Command::Link)
+    } else {
+        row(Icon::Link, "link", Command::Link)
+    }
 }
 
 fn more_rows(app: &App, more: More) -> Vec<Row> {

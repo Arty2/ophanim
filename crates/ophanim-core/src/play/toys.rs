@@ -38,6 +38,8 @@ const RISES: f64 = 0.6;
 /// How far it goes from side to side as it does, metres a second, and how long that takes.
 const DRIFTS: f64 = 0.12;
 const EVERY: f64 = 3.1;
+/// How fast it goes before a fan, metres a second.
+const BLOWN: f64 = 1.3;
 /// How quickly it does what it's to, in a second.
 const YIELDS: f64 = 2.5;
 /// How long nothing's there once it popped, and how long it takes to be back, seconds.
@@ -75,7 +77,7 @@ pub(super) struct Kicked {
 /// A ball that's a balloon for a while.
 #[derive(Debug)]
 pub(super) struct Balloon {
-    id: ObjectId,
+    pub(super) id: ObjectId,
     body: RigidBodyHandle,
     now: Air,
     /// As physics knew it before.
@@ -243,15 +245,20 @@ impl Play {
             lift.now = (lift.now + by * dt).clamp(0.0, 1.0);
         }
         let mut balloons = std::mem::take(&mut self.balloons);
+        let wind = |play: &Self, body: RigidBodyHandle| {
+            let at = play.world.bodies.get(body).map(|b| to_mm(b.translation()));
+            at.map_or(0.0, |at| BLOWN * super::fans::blown_at(&play.fans, at))
+        };
         for balloon in &mut balloons {
             match &mut balloon.now {
                 Air::Fills(t) | Air::Returns(t) => *t += dt,
                 Air::Floats(t) => {
                     *t += dt;
                     let (since, is_over) = (*t, *t > FLOATS);
+                    let wind = wind(self, balloon.body);
                     if let Some(body) = self.world.bodies.get_mut(balloon.body) {
                         let turn = since / EVERY * std::f64::consts::TAU;
-                        let to = Vector::new(real(DRIFTS * turn.sin()), real(RISES));
+                        let to = Vector::new(real(DRIFTS * turn.sin() + wind), real(RISES));
                         let now = body.linvel();
                         body.set_linvel(now.lerp(to, real(YIELDS * dt)), true);
                     }

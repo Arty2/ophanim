@@ -211,10 +211,7 @@ fn object(
         _ => {}
     }
     let seen = covered.map_or(&o.shape, |c| &c.shown);
-    let mut lines = pen::pieces(seen, o.style, o.style.width, pen::seed(o, 0));
-    if let Some(hidden) = covered.and_then(|c| c.hidden.as_ref()) {
-        lines.extend(pen::pieces(hidden, scene::ghost(o.style), o.style.width, 0));
-    }
+    let lines = pen::pieces(seen, o.style, o.style.width, pen::seed(o, 0));
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
@@ -228,6 +225,12 @@ fn object(
             line.is_closed,
             line.weight * o.style.width,
         );
+    }
+    if let Some(hidden) = covered.and_then(|c| c.hidden.as_ref()) {
+        let ghost = scene::ghost(o.style);
+        for line in pen::pieces(hidden, ghost, ghost.width, 0) {
+            path(out, &line.points, line.is_closed, line.weight * ghost.width);
+        }
     }
     if let Shape::Screen { .. } = o.shape {
         for line in o.shape.pattern() {
@@ -300,7 +303,7 @@ fn write_text(out: &mut String, text: &str, b: Bounds, turn: f64, color: &str) {
     let c = b.center();
     let _ = writeln!(
         out,
-        "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"{:.2}\" \
+        "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"monospace\" font-size=\"{:.2}\" \
          textLength=\"{:.2}\" lengthAdjust=\"spacingAndGlyphs\" fill=\"{color}\" \
          transform=\"rotate({turn:.3} {:.2} {:.2})\">{}</text>",
         b.min.x,

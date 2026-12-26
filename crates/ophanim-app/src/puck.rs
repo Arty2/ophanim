@@ -82,8 +82,8 @@ struct Hold {
     over: bool,
 }
 
-/// Where it's parked at first.
-const PARKED: Vec2 = vec2(0.94, 0.2);
+/// Where it's parked at first: under the map.
+const PARKED: Vec2 = vec2(0.94, 0.3);
 
 impl Default for Puck {
     fn default() -> Self {
@@ -384,7 +384,7 @@ fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
             tool(Icon::Person, "tool-person", Tool::Symbol(Symbol::Person)),
             tool(Icon::Sitting, "tool-sitting", Tool::Symbol(Symbol::Sitting)),
             turn(Icon::More, "more", Page::More),
-            run(Icon::Layers, "add-version", Command::AddVersion),
+            tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
             run(Icon::DiagonalLineDashed, "line-style", Command::NextDash),
             run(Icon::Undo, "undo", Command::Undo),
             tool(Icon::Erase, "tool-eraser", Tool::Eraser),
@@ -402,7 +402,7 @@ fn sectors(page: Page, full: bool, mode: PenMode) -> [Sector; SECTORS] {
             run(Icon::Export, "export", Command::Panel(Panel::Export)),
             turn(Icon::Settings, "show", Page::Show),
             run(Icon::Terminal, "words", Command::Words),
-            run(Icon::Calibrate, "calibrate", Command::Calibrate),
+            run(Icon::Layers, "add-version", Command::AddVersion),
         ],
         Page::Show => [
             run(Icon::Ruler, "sizes", Command::Sizes),

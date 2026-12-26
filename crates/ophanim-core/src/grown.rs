@@ -3,9 +3,10 @@
 
 use std::f64::consts::TAU;
 
-use crate::drawing::Shape;
+use crate::drawing::{Object, Shape, Use};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::hash;
+use crate::mesh::View;
 use crate::outline::{hull, limb, outline};
 
 /// Numbers that look random, the same for the same tree.
@@ -299,6 +300,99 @@ fn part(a: (f64, f64), b: (f64, f64), wide: [f64; 2]) -> Vec<Pt> {
     limb(pt(a.0, a.1), pt(b.0, b.1), wide)
 }
 
+/// The leaves of a tree or a plant: where they are, and whether they're seen from above.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leaves {
+    /// Down to where the wind bends it: the foot of a trunk, or a pot's edge.
+    pub bounds: Bounds,
+    pub is_above: bool,
+}
+
+impl Leaves {
+    pub fn of(o: &Object) -> Option<Self> {
+        let role = o.traits.role.filter(|r| r.what == Use::Tree);
+        let model = o.shape.model();
+        let pot = model.and_then(crate::model::Model::pot);
+        if role.is_none() && pot.is_none() {
+            return None;
+        }
+        let is_above = match model {
+            Some(model) => model.view() == View::Above,
+            None => role.is_some_and(|r| r.from != r.to),
+        };
+        let mut bounds = o.shape.bounds();
+        if !is_above {
+            bounds.max.y -= pot.unwrap_or(0.0).min(bounds.height() * 0.9);
+        }
+        Some(Self { bounds, is_above })
+    }
+
+    /// Where a point of it goes in the wind, as [`sway`] has it.
+    pub fn sway(&self, wind: f64, quake: f64, time: f64) -> impl Fn(Pt) -> Pt + use<> {
+        sway(self.bounds, self.is_above, wind, quake, time)
+    }
+
+    /// Where a point of it goes in a breeze that only stirs a few leaves now and then; `None`
+    /// while it's still. `own` tells one plant from another.
+    pub fn stir(&self, own: u64, time: f64) -> Option<impl Fn(Pt) -> Pt + use<>> {
+        /// How many places move at a time, and how large each is, of the whole.
+        const PLACES: u64 = 3;
+        const LARGE: f64 = 0.13;
+        /// How far a leaf goes at most, of the whole.
+        const FAR: f64 = 0.011;
+        /// The part of them that a breeze leaves alone.
+        const SPARED: f64 = 0.35;
+        let (number, since) = breeze(time);
+        let random = |k: u64| hash(own.wrapping_mul(31) ^ number.wrapping_mul(977) ^ k << 40);
+        // It doesn't reach all of them at once.
+        let at = since - (STIRS - STIR) * random(0);
+        if random(1) < SPARED || !(0.0..STIR).contains(&at) {
+            return None;
+        }
+        let much = (at / STIR * std::f64::consts::PI).sin();
+        let b = self.bounds;
+        let size = b.width().max(b.height()).max(1.0);
+        let places: [Pt; PLACES as usize] = std::array::from_fn(|i| {
+            let i = i as u64;
+            // Among the leaves, not at the stem's foot.
+            pt(
+                b.min.x + b.width() * (0.1 + 0.8 * random(10 + i)),
+                b.min.y + b.height() * (0.08 + 0.55 * random(20 + i)),
+            )
+        });
+        Some(move |p: Pt| {
+            let mut to = p;
+            for (i, place) in places.iter().enumerate() {
+                let near = p.dist(*place) / (size * LARGE);
+                if near < 3.0 {
+                    let turn = at * (8.0 + 1.7 * i as f64) + i as f64;
+                    let by = pt(turn.sin(), 0.7 * (turn * 0.8 + 1.0).sin());
+                    to = to + by * (size * FAR * much * (-near * near).exp());
+                }
+            }
+            to
+        })
+    }
+}
+
+/// How often a breeze comes, how long it is until it's over everywhere, and how long one plant
+/// stirs in it, seconds.
+const EVERY: f64 = 6.5;
+const STIRS: f64 = 2.8;
+const STIR: f64 = 1.9;
+
+/// Which breeze it is, and how long ago it began.
+fn breeze(time: f64) -> (u64, f64) {
+    let time = time.max(0.0);
+    ((time / EVERY) as u64, time.rem_euclid(EVERY))
+}
+
+/// How long until a breeze comes, seconds: 0 while there's one.
+pub fn until_breeze(time: f64) -> f64 {
+    let (_, since) = breeze(time);
+    if since < STIRS { 0.0 } else { EVERY - since }
+}
+
 /// A tree in the wind, or while the ground shakes, both of which are 1 when usual. Its foot
 /// stays where it is; from above, its trunk.
 pub fn swaying(shape: &Shape, is_above: bool, wind: f64, quake: f64, time: f64) -> Shape {
@@ -457,6 +551,7 @@ pub fn dog_above() -> Grown {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Kind, Model};
 
     #[test]
     fn no_two_trees_are_the_same_but_each_is_a_tree() {
@@ -469,6 +564,68 @@ mod tests {
                 assert!((65.0..460.0).contains(&b.width()), "{number}: {b:?}");
                 assert!((65.0..640.0).contains(&b.height()), "{number}: {b:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_breeze_stirs_a_few_leaves_now_and_then() {
+        let mut d = crate::drawing::Drawing::default();
+        for (i, kind) in [Kind::Tree, Kind::Strelitzia, Kind::Monstera]
+            .into_iter()
+            .enumerate()
+        {
+            for view in [View::Front, View::Above] {
+                let model = Model::new(kind, view, pt(3000.0 * i as f64, 0.0), 1);
+                let id = d.add(style(), Shape::Model(model));
+                let o = d.get(id).unwrap();
+                let leaves = Leaves::of(o).unwrap();
+                assert_eq!(leaves.is_above, view == View::Above);
+                let (mut still, mut moving) = (0, 0);
+                for step in 0..2000 {
+                    let time = f64::from(step) * 0.1;
+                    let Some(to) = leaves.stir(o.id.0, time) else {
+                        still += 1;
+                        continue;
+                    };
+                    assert_eq!(until_breeze(time), 0.0);
+                    let points = o.shape.lines().concat();
+                    let far = points.iter().map(|p| to(*p).dist(*p));
+                    let far = far.fold(0.0, f64::max);
+                    assert!(far < 100.0, "{kind:?}: {far}");
+                    moving += usize::from(far > 5.0);
+                    if view == View::Front {
+                        // Its foot stays.
+                        let foot = pt(o.shape.bounds().center().x, 0.0);
+                        assert!(to(foot).dist(foot) < 2.0, "{kind:?}");
+                    }
+                }
+                assert!(still > 1000 && moving > 100, "{kind:?}: {still} {moving}");
+            }
+        }
+        // What isn't a plant has no leaves.
+        let id = d.add(
+            style(),
+            Shape::Model(Model::new(Kind::Fan, View::Front, pt(0.0, 0.0), 0)),
+        );
+        assert!(Leaves::of(d.get(id).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_pot_stands_still_in_the_wind() {
+        let mut d = crate::drawing::Drawing::default();
+        let model = Model::new(Kind::Strelitzia, View::Front, pt(0.0, 0.0), 0);
+        let id = d.add(style(), Shape::Model(model));
+        let to = Leaves::of(d.get(id).unwrap()).unwrap().sway(-1.0, 0.0, 2.0);
+        assert_eq!(to(pt(250.0, -449.0)), pt(250.0, -449.0));
+        assert!(to(pt(0.0, -2000.0)).x < -10.0);
+    }
+
+    fn style() -> crate::drawing::Style {
+        crate::drawing::Style {
+            color: crate::drawing::Rgb::WHITE,
+            width: 5.0,
+            dash: crate::dash::Dash::Solid,
+            hand: crate::hand::Hand::Clean,
         }
     }
 

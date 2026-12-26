@@ -11,7 +11,7 @@ use rapier2d::prelude::{
 };
 
 use crate::body::Horn;
-use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use};
+use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use, carried};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
 use crate::outline::hull;
@@ -19,12 +19,18 @@ use crate::paint::Paint;
 use crate::symbol::Symbol;
 
 mod animals;
+mod bystanders;
 mod deeds;
+mod fans;
+mod paintings;
 mod toys;
 mod walker;
 
 use animals::Animal;
+use bystanders::Talk;
 use deeds::Door;
+use fans::Fan;
+use paintings::Painting;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
@@ -53,6 +59,8 @@ const MOST_CORNERS: usize = 500;
 const FLAT: f64 = 1.0;
 /// How near a pivot or a spring's end must be to what it holds, millimetres.
 const HOLDS: f64 = 30.0;
+/// Who's moved less than this stays where they were drawn, millimetres.
+const STAYED: f64 = 1.0;
 /// The group of the ceiling alone.
 const CEILING: Group = Group::GROUP_2;
 /// The second player's figure, which isn't in the drawing. Others are numbered from 1.
@@ -92,6 +100,10 @@ pub struct Controls {
     /// Sits down, lies down, gets in or on, or up again.
     pub act: bool,
 }
+
+/// The most people who do something of their own besides the players: every one of them is
+/// drawn anew for each picture.
+const MOST_OTHERS: usize = 24;
 
 /// How many can play.
 pub const PLAYERS: usize = 2;
@@ -170,7 +182,8 @@ pub struct Play {
     movers: Vec<Mover>,
     links: Vec<Link>,
     tops: Vec<Top>,
-    figures: [Option<Figure>; PLAYERS],
+    /// The players, then everyone else who's there.
+    figures: Vec<Option<Figure>>,
     /// Whom the first player walks about.
     walker: Option<ObjectId>,
     /// What there is to use, with its role as it's drawn.
@@ -183,8 +196,12 @@ pub struct Play {
     /// Those who sit there, and who of them got up as the second player.
     sitters: Vec<(ObjectId, RigidBodyHandle)>,
     sitter: Option<ObjectId>,
-    /// How long the players have been facing each other, seconds.
-    together: f64,
+    /// Whose chairs are drawn empty, as they're figures now.
+    emptied: Vec<ObjectId>,
+    /// Who talks with whom.
+    talks: Vec<Talk>,
+    fans: Vec<Fan>,
+    paintings: Vec<Painting>,
     /// Where a guest comes, if nobody else is there.
     middle: Pt,
     /// The ceiling and its height, millimetres.
@@ -222,7 +239,15 @@ fn real(v: f64) -> f32 {
 fn is_only_seen(what: Use) -> bool {
     matches!(
         what,
-        Use::Behind | Use::Tree | Use::Walk | Use::Open | Use::Stroke | Use::Push | Use::Lift
+        Use::Behind
+            | Use::Tree
+            | Use::Walk
+            | Use::Open
+            | Use::Stroke
+            | Use::Push
+            | Use::Lift
+            | Use::Paint
+            | Use::Blow
     )
 }
 
@@ -252,7 +277,7 @@ impl Play {
             movers: Vec::new(),
             links: Vec::new(),
             tops: Vec::new(),
-            figures: [None, None],
+            figures: (0..PLAYERS).map(|_| None).collect(),
             uses: Vec::new(),
             walker: None,
             doors: Vec::new(),
@@ -261,7 +286,10 @@ impl Play {
             lifts: Vec::new(),
             sitters: Vec::new(),
             sitter: None,
-            together: 0.0,
+            emptied: Vec::new(),
+            talks: Vec::new(),
+            fans: Vec::new(),
+            paintings: Vec::new(),
             middle: Pt::default(),
             ceiling: None,
             left: 0.0,
@@ -273,9 +301,12 @@ impl Play {
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
         let mut walks = None;
+        let mut others = Vec::new();
         for o in drawing.objects() {
             if Some(o.id) == walker && can_walk(o, is_plan) {
                 walks = Some(&**o);
+            } else if others.len() < MOST_OTHERS && bystanders::stands(o, is_plan) {
+                others.push(&**o);
             } else if let Some(body) = play.add_body(o, &mut room) {
                 bodies.push((&**o, body));
             }
@@ -284,6 +315,18 @@ impl Play {
             play.world.detect_collisions(&(), &());
             play.figures[0] = play.figure(o);
             play.walker = play.figures[0].as_ref().and_then(|f| f.id);
+            if let Some(f) = play.figures[0].take() {
+                play.stand_before(&f);
+                play.figures[0] = Some(f);
+            }
+        }
+        for o in others {
+            play.stand(o);
+        }
+        if !is_plan {
+            for (o, _) in &bodies {
+                play.sit(o);
+            }
         }
         for (o, body) in &bodies {
             play.hang(o, *body, &bodies);
@@ -593,7 +636,10 @@ impl Play {
                 self.figures[i] = (!figure.is_gone()).then_some(figure);
             }
         }
+        self.live(gravity, forces);
         self.chat();
+        self.paint();
+        self.blow_on();
         self.pass_time();
         self.lift();
         self.roam();
@@ -632,6 +678,10 @@ impl Play {
                 let meets = f64::from(mover.size.y).min(10.0);
                 force += Vector::new(real(90.0 * meets * forces.wind), 0.0);
             }
+            let blown = fans::blown_at(&self.fans, to_mm(body.translation()));
+            if blown != 0.0 {
+                force += fans::push(mover, blown) * real(mass);
+            }
             if forces.quake > 0.0 {
                 let random = |k: u64| hash(self.steps ^ (i as u64) << 32 ^ k << 60) * 2.0 - 1.0;
                 let hard = 40.0 * forces.quake.min(3.0) * mass;
@@ -647,7 +697,8 @@ impl Play {
                 force -= body.linvel() * real(2.0 * mass * under);
             }
             body.reset_forces(false);
-            let must_wake = forces.wind > 0.0 || forces.quake > 0.0 || forces.water > 0.0;
+            let must_wake =
+                blown != 0.0 || forces.wind > 0.0 || forces.quake > 0.0 || forces.water > 0.0;
             body.add_force(force, must_wake || mover.motion == Motion::Propeller);
         }
         if (forces.gravity - 1.0).abs() > f64::EPSILON {
@@ -693,25 +744,38 @@ impl Play {
         let is_changed = !self.doors.is_empty()
             || !self.animals.is_empty()
             || !self.balloons.is_empty()
-            || self.sitter.is_some()
+            || !self.emptied.is_empty()
+            || !self.fans.is_empty()
             || is_climbed;
         if is_changed {
             drawing.repose(|o| {
                 let shape = self.changed(o).or_else(|| self.rustled(o))?;
-                Some((shape, o.traits, o.paint.clone()))
+                let is_balloon = self.balloons.iter().any(|b| b.id == o.id);
+                let paint = if is_balloon {
+                    o.painted(|p| carried(&o.shape, &shape, p))
+                } else {
+                    o.paint.clone()
+                };
+                Some((shape, o.traits, paint))
             });
         }
+        for figure in self.figures.iter().flatten().filter(|f| f.id.is_none()) {
+            if let Some(shape) = self.drawn(figure) {
+                drawing.add_guest(figure.seen_as, figure.style, shape);
+            }
+        }
         self.arrange(&mut drawing);
+        self.hang_paintings(&mut drawing);
         drawing
     }
 
     /// Puts who's on something right in front of it, and what they carry in front of them.
     fn arrange(&self, drawing: &mut Drawing) {
         for figure in self.figures.iter().flatten() {
-            let id = figure.id.unwrap_or(GUEST);
+            let id = figure.seen_as;
             // A guest came from their chair, or beside the first player.
             let first = self.figures[0].as_ref().and_then(|f| f.id);
-            let came = self.sitter.or(first).filter(|_| figure.id.is_none());
+            let came = self.sitter.or(first).filter(|_| id == GUEST);
             if let Some(behind) = figure.on().or(came) {
                 drawing.put_after(id, behind);
             }
@@ -725,7 +789,7 @@ impl Play {
     /// What a figure hides, in pieces without hollows; `None` if it's no figure's.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         let mut figures = self.figures.iter().flatten();
-        let figure = figures.find(|f| f.id.unwrap_or(GUEST) == id)?;
+        let figure = figures.find(|f| f.seen_as == id)?;
         Some(self.hides(figure).unwrap_or_default())
     }
 
@@ -747,7 +811,8 @@ impl Play {
                 return posed(o, *home, pose, *is_mirrored);
             }
             if let Some(shape) = self.lifted(o) {
-                return Some((shape, o.traits, o.paint.clone()));
+                let paint = o.painted(|p| carried(&o.shape, &shape, p));
+                return Some((shape, o.traits, paint));
             }
             if let Some(link) = links.get(&o.id) {
                 return Some((self.linked(link, &o.shape), o.traits, o.paint.clone()));
@@ -766,11 +831,6 @@ impl Play {
             };
             Some((self.drawn(figure)?, o.traits, paint))
         });
-        for figure in self.figures.iter().flatten().filter(|f| f.id.is_none()) {
-            if let Some(shape) = self.drawn(figure) {
-                drawing.add_guest(GUEST, figure.style, shape);
-            }
-        }
         drawing
     }
 
@@ -778,7 +838,6 @@ impl Play {
     /// there as they were drawn.
     pub fn kept(&self) -> Drawing {
         let mut drawing = self.moved();
-        drawing.remove(&[GUEST]);
         for figure in self.figures.iter().flatten() {
             let Some((id, foot)) = figure.id.zip(self.foot(figure)) else {
                 continue;
@@ -798,6 +857,9 @@ impl Play {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
                 let by = foot - pt(b.center().x, b.max.y);
+                if by.len() < STAYED {
+                    return Some((o.shape.clone(), o.traits, o.paint.clone()));
+                }
                 Some((o.shape.map(|p| p + by), o.traits, o.painted(|p| p + by)))
             });
         }
