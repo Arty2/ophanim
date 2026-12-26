@@ -33,6 +33,9 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - Rust follows Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/) (a copy may be in
   `~/rust-guidelines.txt`), and reviews check against them. Weigh most: errors as `Result`, never panics; interfaces that can
   grow; no needless copies or allocations where it runs every frame; the usual Rust ways. This file wins where they differ.
+- Skills for Rust are in `.claude/skills/` (from `actionbook/rust-skills`, pinned in `skills-lock.json`): style, errors,
+  threads, speed, anti-patterns, `unsafe`, and crates and the web in case there's a WebAssembly version one day. This file
+  wins there too: no async, and no new crates because one says so.
 - Lint overrides are `#[expect(lint, reason = "…")]`. Named constants say why this value.
 - Put every question and suggestion to the person in the question tool, never only in a reply.
 - `CHANGELOG.md` starts each release's notes and is written for users, under `### New` and `### Fixed`: plain text and

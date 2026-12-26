@@ -1,7 +1,8 @@
 //! Snapping: to other objects' points, in line with them, then to the grid.
 
 use crate::drawing::{Drawing, ObjectId, Shape};
-use crate::geom::{Pt, pt};
+use crate::geom::{Bounds, Pt, pt};
+use crate::model::Model;
 use crate::view::nearest_grid;
 
 /// What to snap to, and from how far (millimetres).
@@ -37,6 +38,7 @@ pub fn key_points(shape: &Shape) -> Vec<Pt> {
         },
         Shape::Line { a, b } | Shape::Measure { a, b } => vec![*a, a.lerp(*b, 0.5), *b],
         Shape::Polygon { points } => points.clone(),
+        Shape::Model(model) => around(model.corners()),
         Shape::Rect { .. }
         | Shape::Ellipse { .. }
         | Shape::Symbol { .. }
@@ -45,20 +47,127 @@ pub fn key_points(shape: &Shape) -> Vec<Pt> {
         | Shape::Screen { .. }
         | Shape::Picture { .. } => {
             let b = shape.frame();
-            let [p, q, r, s] = b.corners().map(|p| p.turned(shape.turn(), b.center()));
-            let middles = [
-                p.lerp(q, 0.5),
-                q.lerp(r, 0.5),
-                r.lerp(s, 0.5),
-                s.lerp(p, 0.5),
-            ];
-            let mut points = Vec::with_capacity(9);
-            points.extend([p, q, r, s]);
-            points.extend(middles);
-            points.push(b.center());
-            points
+            around(b.corners().map(|p| p.turned(shape.turn(), b.center())))
         }
     }
+}
+
+/// The corners, middles of the sides and middle of a rectangle.
+fn around([p, q, r, s]: [Pt; 4]) -> Vec<Pt> {
+    vec![
+        p,
+        q,
+        r,
+        s,
+        p.lerp(q, 0.5),
+        q.lerp(r, 0.5),
+        r.lerp(s, 0.5),
+        s.lerp(p, 0.5),
+        p.lerp(r, 0.5),
+    ]
+}
+
+/// How far to move things in the room so that they stand against others or line up with
+/// them, along each side of whichever they're nearest to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub by: Pt,
+    /// Whether they were moved along the drawing's x and y.
+    pub is_along: (bool, bool),
+    pub guides: Vec<Guide>,
+}
+
+/// Turned alike, give or take this many degrees, two things have sides to put together.
+const ALIKE: f64 = 0.5;
+
+/// Has `moving`, which move together, stand side to side with others or in line with their
+/// sides and middles, also when both are turned. `None` if nothing is within `reach`.
+pub fn beside(moving: &[Model], others: &[&Model], reach: f64) -> Option<Beside> {
+    let mut best: Option<(f64, Beside)> = None;
+    for other in others {
+        let corners = other.corners();
+        let [p, q, ..] = corners;
+        let turn = (q - p).y.atan2((q - p).x).to_degrees();
+        // Along the other's own sides.
+        let own = |p: Pt| p.turned(-turn, Pt::default());
+        let to = Bounds::around(corners.map(own))?;
+        for model in moving {
+            let corners = model.corners();
+            let [p, q, ..] = corners;
+            let off = (q - p).y.atan2((q - p).x).to_degrees() - turn;
+            if ((off + 45.0).rem_euclid(90.0) - 45.0).abs() > ALIKE {
+                continue;
+            }
+            let is = Bounds::around(corners.map(own))?;
+            // Far apart one way, being in line the other way says nothing.
+            let near = |a: (f64, f64), b: (f64, f64)| {
+                a.0 - b.1 <= reach.max(b.1 - b.0) && b.0 - a.1 <= reach.max(b.1 - b.0)
+            };
+            let sides = |b: &Bounds| ((b.min.x, b.max.x), (b.min.y, b.max.y));
+            let ((in_x, in_y), (to_x, to_y)) = (sides(&is), sides(&to));
+            if !near(in_x, to_x) || !near(in_y, to_y) {
+                continue;
+            }
+            let least = |i: (f64, f64), t: (f64, f64)| {
+                let middle = f64::midpoint(t.0, t.1) - f64::midpoint(i.0, i.1);
+                [t.0 - i.1, t.1 - i.0, t.0 - i.0, t.1 - i.1, middle]
+                    .into_iter()
+                    .filter(|d| d.abs() <= reach)
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            };
+            let (dx, dy) = (least(in_x, to_x), least(in_y, to_y));
+            if dx.is_none() && dy.is_none() {
+                continue;
+            }
+            let by = pt(dx.unwrap_or_default(), dy.unwrap_or_default());
+            // Both ways are better than one, and then the nearest is.
+            let missing = f64::from(u8::from(dx.is_none()) + u8::from(dy.is_none()));
+            let gap = is.center().dist(to.center()) - (to.width() + to.height()) / 2.0;
+            let far = by.len() + missing * reach + gap.max(0.0) * 0.1;
+            if best.as_ref().is_some_and(|(least, _)| *least <= far) {
+                continue;
+            }
+            let back = |p: Pt| p.turned(turn, Pt::default());
+            let now = Bounds {
+                min: is.min + by,
+                max: is.max + by,
+            };
+            let all = now.union(to);
+            let mut guides = Vec::new();
+            let on = |a: f64, b: (f64, f64)| (a - b.0).abs() < 1e-6 || (a - b.1).abs() < 1e-6;
+            if dx.is_some() {
+                let at = [now.min.x, now.max.x].into_iter().find(|x| on(*x, to_x));
+                let x = at.unwrap_or(now.center().x);
+                guides.push((pt(x, all.min.y), pt(x, all.max.y)));
+            }
+            if dy.is_some() {
+                let at = [now.min.y, now.max.y].into_iter().find(|y| on(*y, to_y));
+                let y = at.unwrap_or(now.center().y);
+                guides.push((pt(all.min.x, y), pt(all.max.x, y)));
+            }
+            let guides = guides.into_iter().map(|(from, to)| Guide {
+                from: back(from),
+                to: back(to),
+            });
+            let square = (turn + 45.0).rem_euclid(90.0) - 45.0;
+            let is_swapped = (turn.rem_euclid(180.0) - 90.0).abs() < 45.0;
+            let is_along = if square.abs() > ALIKE {
+                // At a slant neither x nor y is left to be found otherwise.
+                (true, true)
+            } else if is_swapped {
+                (dy.is_some(), dx.is_some())
+            } else {
+                (dx.is_some(), dy.is_some())
+            };
+            let found = Beside {
+                by: back(by),
+                is_along,
+                guides: guides.collect(),
+            };
+            best = Some((far, found));
+        }
+    }
+    best.map(|(_, found)| found)
 }
 
 /// Every point to snap to, except those of the objects in `skip`.
@@ -185,5 +294,25 @@ mod tests {
         };
         assert_eq!(snap(pt(12.0, -2427.0), &[], how).at, pt(0.0, -2430.0));
         assert_eq!(snap(pt(12.0, -2402.0), &[], how).at, pt(0.0, -2400.0));
+    }
+
+    #[test]
+    fn walls_meet_side_to_side_also_when_they_are_turned() {
+        use crate::mesh::View;
+        use crate::model::Kind;
+        for turn in [0.0, 30.0, 90.0] {
+            let wall = Model::new(Kind::Wall, View::Above, Pt::default(), 0).spun(turn);
+            let to = |p: Pt| p.turned(turn, Pt::default());
+            // 1600 wide each, 30 too far and 20 out of line.
+            let off = wall.map(|p| p + to(pt(1630.0, 20.0)));
+            let found = beside(&[off], &[&wall], 50.0).unwrap();
+            assert!(
+                found.by.dist(to(pt(-30.0, -20.0))) < 1e-6,
+                "{turn} {found:?}"
+            );
+            // Pushed on, they overlap.
+            let over = wall.map(|p| p + to(pt(1400.0, 300.0)));
+            assert_eq!(beside(&[over], &[&wall], 50.0), None);
+        }
     }
 }

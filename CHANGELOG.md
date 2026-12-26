@@ -2,6 +2,27 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.3.0 · unreleased
+
+### New
+- One room: what stands on the wall is the same thing on the floor. Shift+G looks at it from above, and turning a chair there turns it on the wall too
+- Turn furniture, cars, people and plants about their upright axis: press left or right on the D-pad while dragging them, or the arrow keys, or turn the wheel, the hand or the right stick
+- What's in front hides what's behind it, on the wall, on the floor and in exported SVGs. Hidden parts of people, and of what's selected, show as dashed lines
+- Furniture and movable walls snap edge to edge, also when turned, and can still overlap when moved a little further
+- New objects: Monitor (an 85″ screen on a motorized trolley), Easel, Lounge chair, Stage riser, Strelitzia and Monstera. Its menu raises and lowers the Monitor, and in play the use button does
+- Trees, the car, the sofa and the child are redrawn, doors have a frame, and the fan stands on the floor. Box, ramp and domino are no longer in the tray: draw them
+- Play: if someone sits in the drawing, the second player is them. They get up and wave, and their chair is free
+- Play: every third time, a loose box is kicked instead of picked up, and a ball is blown up into a balloon that rises, pops and comes back
+- Play: people who aren't played wait, wave, talk and slap hands too, and grown-ups get down to a child they talk with. Use the easel to paint at it, and the fan to have it blow at plants, balloons and balls
+- Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
+- A round map at the top right shows the room from above (Shift+Q). Click on it to go there
+- A Monitor can show Seraphim, as rectangles can
+- A new drawing begins with two people, a cat and a few objects. No two plants are the same, as with trees, and a breeze stirs them now and then
+- Calibrate is a button beside the gear, with an orange dot until it's done. Add to objects is gone: put files in the tray's folder instead
+
+### Fixed
+- People look the same from above as from the front, with the same arm raised
+
 ## v0.2.1 · unreleased
 
 ### New

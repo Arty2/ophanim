@@ -16,6 +16,7 @@ use ophanim_core::catalog::{Group, THINGS, Thing};
 use ophanim_core::drawing::Shape;
 use ophanim_core::file;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::mesh::View;
 use ophanim_core::picture::Pictures;
 use ophanim_core::units::Unit;
 
@@ -88,7 +89,6 @@ pub struct Tray {
     job: Option<Receiver<Vec<Own>>>,
     looked: Option<Instant>,
     fetches: Vec<Fetch>,
-    saving: Option<Receiver<std::io::Result<()>>>,
 }
 
 /// A size at the end of a name: `poster 700mm`.
@@ -167,10 +167,6 @@ impl Tray {
         held.for_each(|f| f.is_late = true);
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
     /// Every word for the user's objects: their names, then their other words.
     pub fn names(&self) -> Vec<String> {
         self.words().map(|(word, _)| word.to_owned()).collect()
@@ -216,24 +212,9 @@ impl Tray {
     }
 }
 
-/// Holds what was read, and tells how saving went. Call it each frame.
+/// Holds what was read. Call it each frame.
 pub fn poll(app: &mut App, ctx: &Context) {
     app.tray.poll();
-    if let Some(saving) = &app.tray.saving {
-        match saving.try_recv() {
-            Err(TryRecvError::Empty) => {}
-            end => {
-                app.tray.saving = None;
-                // New ones show at once.
-                app.tray.looked = None;
-                app.tray.look(ctx, app.folder());
-                if let Ok(Err(e)) = end {
-                    tracing::warn!("keeping an object: {e}");
-                    app.failed_writing("object-not-saved");
-                }
-            }
-        }
-    }
     // Not in the middle of a stroke.
     if app.board.is_dragging() {
         return;
@@ -293,7 +274,7 @@ pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
     let own = app.tray.words().nth(i).map(|(_, own)| own.clone());
     if let Some(own) = own {
         let mut wanted = wanted;
-        if own.about.floor && !app.board.plan {
+        if own.about.floor && !app.board.is_plan() {
             wanted.at.y = 0.0;
         }
         fetch(app, ctx, own, Some(wanted));
@@ -352,56 +333,6 @@ fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
     wordbox::put(app, ctx, stamp, wanted.at, wanted.count);
 }
 
-/// Keeps a drawing as an object with this name; `false` if there's nowhere to.
-pub fn keep(app: &mut App, ctx: &Context, document: file::Document, name: &str) -> bool {
-    let Some(data) = app.folder() else {
-        return false;
-    };
-    let Some(name) = file_name(name) else {
-        return false;
-    };
-    let (tx, rx) = channel();
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let save = || {
-            let folder = data.join(FOLDER);
-            std::fs::create_dir_all(&folder)?;
-            // Never in place of another.
-            let path = (1..)
-                .map(|i| match i {
-                    1 => name.clone(),
-                    _ => format!("{name} {i}"),
-                })
-                .map(|name| folder.join(format!("{name}.{}", file::EXTENSION)))
-                .find(|path| !path.exists());
-            file::save(&document, &path.ok_or(std::io::ErrorKind::AlreadyExists)?)
-        };
-        // Fails only if the app is gone.
-        let _ = tx.send(save());
-        ctx.request_repaint();
-    });
-    app.tray.saving = Some(rx);
-    true
-}
-
-/// A name that a file can have on Windows; `None` if nothing's left of it.
-fn file_name(name: &str) -> Option<String> {
-    let kept = |c: &char| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c);
-    let name: String = name.chars().filter(kept).take(80).collect();
-    let name = name.trim().trim_end_matches('.').trim().to_owned();
-    // Windows' own names for devices, whatever follows the dot.
-    let first = name.split('.').next().unwrap_or_default().trim_end();
-    let first = first.to_ascii_lowercase();
-    let numbered = |of: &str| {
-        let rest = first.strip_prefix(of);
-        rest.is_some_and(|n| n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()))
-    };
-    let is_device = ["con", "prn", "aux", "nul"].contains(&first.as_str())
-        || numbered("com")
-        || numbered("lpt");
-    (!name.is_empty() && !is_device).then_some(name)
-}
-
 /// Shows the folder of the user's objects in Windows' file manager.
 pub fn open_folder(app: &mut App) {
     let Some(folder) = app.folder().map(|d| d.join(FOLDER)) else {
@@ -433,20 +364,17 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ctx.request_repaint_after(EVERY);
     let mut thing = None;
     let mut own = None;
-    let is_top = app.tray.is_top.unwrap_or(app.board.plan);
-    let [front, toys] = [Group::Wall, Group::Play].map(|group| {
+    let is_top = app.tray.is_top.unwrap_or(app.board.is_plan());
+    let of = |group: Group, view: View| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
         things.sort_by_cached_key(|t| t.longest().round() as u64);
-        things
-    });
-    // The same things from above are at the same places in the row.
-    let above = |things: &[&'static Thing]| -> Vec<_> {
-        things.iter().filter_map(|t| t.from_above()).collect()
+        // From above they're at the same places in the row.
+        let seen: Vec<_> = things.iter().map(|t| t.seen_from(view)).collect();
+        cells(app, ui, &seen, view)
     };
-    let (top, toys_above) = (above(&front), above(&toys));
-    let [front, toys, top, toys_above] =
-        [front, toys, top, toys_above].map(|things| cells(app, ui, &things));
+    let [front, toys] = [Group::Room, Group::Play].map(|group| of(group, View::Front));
+    let [top, toys_above] = [Group::Room, Group::Play].map(|group| of(group, View::Above));
     // Of both views, so that the box keeps its size.
     let highest = front.iter().chain(&top).chain(&toys).chain(&toys_above);
     let highest = highest.map(|c| c.high).fold(0.0, f32::max);
@@ -480,7 +408,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     });
     if let Some(thing) = thing {
         app.tray.choose_another();
-        app.board.stamp = Stamp::of_thing(thing, None, None, any_number());
+        app.board.stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.is_plan());
         app.board.set_tool(Tool::Stamp);
         app.panel = None;
     }
@@ -527,10 +455,10 @@ fn names(ui: &mut Ui, own: &[Own]) -> Option<Own> {
 
 /// The things with their pictures' sizes, all at one scale, so that they show how large they
 /// are beside each other.
-fn cells(app: &App, ui: &Ui, things: &[&'static Thing]) -> Vec<Cell> {
+fn cells(app: &App, ui: &Ui, things: &[&'static Thing], view: View) -> Vec<Cell> {
     let font = egui::FontId::proportional(NAME);
     let cell = |thing: &&'static Thing| {
-        let lines = thing.lines();
+        let lines = thing.lines(view);
         let bounds = Bounds::around(lines.iter().flatten().copied())?;
         let name = app.i18n.t(thing.id);
         let name = ui
@@ -615,15 +543,6 @@ mod tests {
         ] {
             let (is, height) = split_name(name);
             assert_eq!((is.as_str(), height), read);
-        }
-    }
-
-    #[test]
-    fn names_are_ones_windows_takes() {
-        assert_eq!(file_name(" my: shelf? ").as_deref(), Some("my shelf"));
-        assert_eq!(file_name(r"..\..\x").as_deref(), Some("....x"));
-        for bad in ["", "..", "???", "con", "COM1", "nul.txt"] {
-            assert_eq!(file_name(bad), None, "{bad}");
         }
     }
 

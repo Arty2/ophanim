@@ -13,3 +13,6 @@ the drafts stay as the reasons behind them.
 | [PDF plans](pdf-plans.md) | Drop an architect's PDF and walk through it at real size | Medium to large | 0.2.1. Pages are looked at one by one; coloured lines change their hue when a plan is inverted |
 | [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large | 0.2.0: also with a Nunchuk. Two can play, with one remote, gamepads or the keys; a second remote is left out |
 | [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium | 0.2.0. English and Greek; spoken words are English only |
+| [One room](model-space.md) | Things in three dimensions: the same on the wall and the floor, turned, snapping, hiding what's behind | Large | 0.3.0 |
+| [The map, and petting plants](map-and-petting.md) | The map zooms to what's in the window and shows what each thing is; people pet the leaves of plants | Medium | Not yet: next |
+| [Three shaders](shaders.md) | Things as lines, in flat tones or as clay, on black | Large | Not yet: next |

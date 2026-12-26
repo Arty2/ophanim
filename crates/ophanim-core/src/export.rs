@@ -11,6 +11,7 @@ use crate::geom::{Bounds, Pt, pt};
 use crate::paint::Dot;
 use crate::pen;
 use crate::picture::Pictures;
+use crate::scene::{self, Covered, Seen};
 use crate::size;
 use crate::units::Unit;
 
@@ -97,12 +98,14 @@ pub fn svg(
     if let Behind::Picture(b, aspect) = behind {
         background(&mut out, b, aspect, pictures, area);
     }
+    let seen: Vec<_> = drawing.objects().iter().map(|o| Seen::of(o)).collect();
+    let covered = scene::cover(&seen);
     for o in drawing.objects() {
         if o.traits.faded {
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
-        object(&mut out, o, pictures, unit);
-        paint(&mut out, o);
+        object(&mut out, o, covered.get(&o.id), pictures, unit);
+        paint(&mut out, o, covered.get(&o.id));
         if o.traits.faded {
             out.push_str("</g>\n");
         }
@@ -158,7 +161,13 @@ fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures,
     let _ = writeln!(out, "{}", image(c.x - wide / 2.0, c.y - high / 2.0));
 }
 
-fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
+fn object(
+    out: &mut String,
+    o: &Object,
+    covered: Option<&Covered>,
+    pictures: &Pictures,
+    unit: Unit,
+) {
     let color = hex(o.style.color);
     match &o.shape {
         Shape::Picture {
@@ -201,7 +210,8 @@ fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
         }
         _ => {}
     }
-    let lines = pen::pieces(&o.shape, o.style, o.style.width, pen::seed(o, 0));
+    let seen = covered.map_or(&o.shape, |c| &c.shown);
+    let lines = pen::pieces(seen, o.style, o.style.width, pen::seed(o, 0));
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
@@ -216,6 +226,12 @@ fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
             line.weight * o.style.width,
         );
     }
+    if let Some(hidden) = covered.and_then(|c| c.hidden.as_ref()) {
+        let ghost = scene::ghost(o.style);
+        for line in pen::pieces(hidden, ghost, ghost.width, 0) {
+            path(out, &line.points, line.is_closed, line.weight * ghost.width);
+        }
+    }
     if let Shape::Screen { .. } = o.shape {
         for line in o.shape.pattern() {
             path(out, &line, false, PATTERN * o.style.width);
@@ -228,11 +244,12 @@ fn object(out: &mut String, o: &Object, pictures: &Pictures, unit: Unit) {
 }
 
 /// The paint on an object: all dots of a color and size that follow each other are one path.
-fn paint(out: &mut String, o: &Object) {
+fn paint(out: &mut String, o: &Object, covered: Option<&Covered>) {
     let Some(paint) = &o.paint else {
         return;
     };
     let mut dots = paint.dots(&o.shape);
+    dots.retain(|dot| covered.is_none_or(|c| !c.hides(dot.at)));
     // Those of one color lie side by side, in whatever order.
     for same in dots.chunk_by_mut(|a, b| a.color == b.color) {
         same.sort_by(|a, b| a.radius.total_cmp(&b.radius));
@@ -286,7 +303,7 @@ fn write_text(out: &mut String, text: &str, b: Bounds, turn: f64, color: &str) {
     let c = b.center();
     let _ = writeln!(
         out,
-        "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"{:.2}\" \
+        "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"monospace\" font-size=\"{:.2}\" \
          textLength=\"{:.2}\" lengthAdjust=\"spacingAndGlyphs\" fill=\"{color}\" \
          transform=\"rotate({turn:.3} {:.2} {:.2})\">{}</text>",
         b.min.x,

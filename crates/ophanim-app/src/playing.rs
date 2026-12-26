@@ -6,12 +6,12 @@ use ophanim_core::body::Horn;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::grown::Leaves;
 use ophanim_core::pad::{Button, Pad};
 use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
 use ophanim_core::seats::Seats;
 
 use crate::app::App;
-use crate::canvas::is_tree;
 use crate::{canvas, happening, menu, puck, theme};
 
 pub struct Playing {
@@ -26,7 +26,7 @@ pub struct Playing {
     changed: [[bool; 2]; 1 + PLAYERS],
     /// It ends once everyone has left.
     is_ending: bool,
-    /// Trees that someone passed, and how much they still rustle.
+    /// Trees and plants that someone passed, and how much they still rustle.
     rustling: Vec<(ObjectId, f64)>,
     /// Seconds since each player came, while they're here.
     came: [Option<f64>; PLAYERS],
@@ -105,6 +105,21 @@ impl Playing {
         &self.drawing
     }
 
+    /// What a figure hides; `None` for anything else.
+    pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
+        self.play.pieces(id)
+    }
+
+    /// Where each player is.
+    pub fn players(&self) -> [Option<Pt>; PLAYERS] {
+        std::array::from_fn(|player| self.play.figure_at(player))
+    }
+
+    /// Who still sits on the chair they're drawn on.
+    pub fn sitters(&self) -> Vec<ObjectId> {
+        self.play.sitters()
+    }
+
     pub fn figure_at(&self) -> Option<Pt> {
         self.play.figure_at(0).or_else(|| self.play.figure_at(1))
     }
@@ -129,10 +144,15 @@ impl Playing {
         self.play.presence(id)
     }
 
-    /// How much a tree rustles from someone passing, from 0 to 1.
-    pub fn rustles(&self, id: ObjectId) -> f64 {
-        let found = self.rustling.iter().find(|(tree, _)| *tree == id);
-        found.map_or(0.0, |(_, much)| *much)
+    /// How strongly a plant is blown at, by a fan or by someone passing, as the wind blows: to
+    /// the left if it's less than 0.
+    pub fn blows(&self, plant: &Object) -> f64 {
+        /// Of the usual wind.
+        const PASSES: f64 = 0.7;
+        const FAN: f64 = 3.0;
+        let found = self.rustling.iter().find(|(id, _)| *id == plant.id);
+        let passed = found.map_or(0.0, |(_, much)| *much);
+        PASSES * passed + FAN * self.play.wind_at(plant.shape.bounds())
     }
 
     fn rustle(&mut self, dt: f64) {
@@ -143,8 +163,8 @@ impl Playing {
         // It starts gently.
         let more = dt * STIRS;
         let passing = self.play.passing();
-        let trees = self.drawing.objects().iter().filter(|o| is_tree(o));
-        for tree in trees {
+        let plants = self.drawing.objects().iter();
+        for tree in plants.filter(|o| Leaves::of(o).is_some()) {
             let b = tree.shape.bounds();
             let near = passing.iter().filter(|p| p.y > b.min.y && p.y < b.max.y);
             let near = near.map(|p| 1.0 - (p.x - b.center().x).abs() / RUSTLES);
@@ -183,7 +203,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     let selected = app
         .board
         .only_selected()
-        .filter(|o| can_walk(o, app.board.plan));
+        .filter(|o| can_walk(o, app.board.is_plan()));
     let walker = walker.or(selected.map(|o| o.id)).or_else(|| {
         // The one nearest to the middle.
         let middle = canvas::sight(app, ctx).center().x;
@@ -191,12 +211,12 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         let people = drawing
             .objects()
             .iter()
-            .filter(|o| can_walk(o, app.board.plan));
+            .filter(|o| can_walk(o, app.board.is_plan()));
         let nearest = people.min_by(|a, b| far(a).total_cmp(&far(b)));
         nearest.map(|o| o.id)
     });
     menu::close(app);
-    let mut play = Play::new(&drawing, app.board.plan, walker);
+    let mut play = Play::new(&drawing, app.board.is_plan(), walker);
     play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
     play.change(0, app.settings.players[0].into());
     app.playing = Some(Playing {
@@ -336,7 +356,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     for controls in &mut controls {
         controls.across = controls.across.clamp(-1.0, 1.0);
         controls.along = controls.along.clamp(-1.0, 1.0);
-        if app.board.plan {
+        if app.board.is_plan() {
             // As it looks, however the view is turned.
             let way = app.view.way(pt(controls.across, controls.along));
             (controls.across, controls.along) = (way.x, way.y);

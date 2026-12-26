@@ -30,6 +30,46 @@ pub fn hull(points: &[Pt]) -> Vec<Pt> {
     around
 }
 
+/// A polygon that may have hollows as triangles, each going round as a [`hull`] does. One
+/// that crosses itself becomes what can be made of it.
+pub fn triangles(around: &[Pt]) -> Vec<Vec<Pt>> {
+    let turns = |a: Pt, b: Pt, c: Pt| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut left = around.to_vec();
+    left.dedup();
+    if left.len() > 1 && left.first() == left.last() {
+        left.pop();
+    }
+    let n = left.len();
+    let area: f64 = (0..n)
+        .map(|i| turns(Pt::default(), left[i], left[(i + 1) % n]))
+        .sum();
+    if area < 0.0 {
+        left.reverse();
+    }
+    let mut pieces = Vec::with_capacity(n.saturating_sub(2));
+    while left.len() > 2 {
+        let n = left.len();
+        let corner = |i: usize| (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
+        // One that sticks out, with none of the others in it.
+        let ear = (0..n).find(|i| {
+            let (a, b, c) = corner(*i);
+            turns(a, b, c) > 0.0
+                && !left.iter().any(|p| {
+                    ![a, b, c].contains(p)
+                        && turns(a, b, *p) >= 0.0
+                        && turns(b, c, *p) >= 0.0
+                        && turns(c, a, *p) >= 0.0
+                })
+        });
+        if let Some(i) = ear {
+            let (a, b, c) = corner(i);
+            pieces.push(vec![a, b, c]);
+        }
+        left.remove(ear.unwrap_or_default());
+    }
+    pieces
+}
+
 /// The parts of the line from `a` to `b`, from 0 to 1, that are inside the convex `piece`.
 fn inside(a: Pt, b: Pt, piece: &[Pt]) -> Option<(f64, f64)> {
     let (mut from, mut to) = (0.0_f64, 1.0_f64);
@@ -128,6 +168,16 @@ pub fn limb(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
         }
     }
     hull(&points)
+}
+
+/// Whether `p` is in a piece without hollows that goes round as a [`hull`] does.
+pub(crate) fn is_in(piece: &[Pt], p: Pt) -> bool {
+    let sides = piece.iter().zip(piece.iter().cycle().skip(1));
+    piece.len() > 2
+        && sides.into_iter().all(|(a, b)| {
+            let (side, off) = (*b - *a, p - *a);
+            side.x * off.y - side.y * off.x >= 0.0
+        })
 }
 
 #[cfg(test)]

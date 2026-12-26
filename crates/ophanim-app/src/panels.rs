@@ -223,6 +223,7 @@ pub struct Changes {
     unit: Option<Unit>,
     sounds: Option<bool>,
     calm: Option<bool>,
+    map: Option<bool>,
     check_updates: Option<bool>,
     scale: Option<f64>,
     /// The floor's and the ceiling's heights.
@@ -236,6 +237,7 @@ fn save(app: &mut App, ctx: &Context) {
     app.board.unit = changes.unit.unwrap_or(app.board.unit);
     app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
     app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
+    app.settings.map = changes.map.unwrap_or(app.settings.map);
     if let Some(on) = changes.check_updates {
         app.run(ctx, Command::CheckAtStart(on));
     }
@@ -345,6 +347,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         ..
     } = app;
     for (id, change, was, is_shown) in [
+        ("map", &mut changes.map, settings.map, true),
         ("sounds", &mut changes.sounds, settings.sounds, true),
         ("calm", &mut changes.calm, settings.calm, true),
         (

@@ -53,7 +53,8 @@ pub fn of(shape: &Shape) -> Option<Area> {
         | Shape::Measure { .. }
         | Shape::Symbol { .. }
         | Shape::Text { .. }
-        | Shape::Figure { .. } => None,
+        | Shape::Figure { .. }
+        | Shape::Model(_) => None,
     }
 }
 

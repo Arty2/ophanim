@@ -32,6 +32,8 @@ pub struct Settings {
     pub calm: bool,
     /// Rain, thunder and the like are heard.
     pub sounds: bool,
+    /// The map of the room is shown.
+    pub map: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
     /// The settings were shown once, at the first start.
@@ -63,6 +65,7 @@ impl Default for Settings {
             check_updates: true,
             calm: false,
             sounds: true,
+            map: true,
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
@@ -176,7 +179,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds greek_keys guide_seen unit floor ceiling grid style palette players puck);
+        take!(check_updates calm sounds map greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -270,6 +273,7 @@ mod tests {
         one.set_calibration(calibration(3000.0));
         one.save_since(&mut was_one, &path).unwrap();
         two.unit = two.unit.next();
+        two.map = !two.map;
         two.save_since(&mut was_two, &path).unwrap();
         let both = Settings::load(&path).unwrap();
         assert_eq!(both.calibrations, [calibration(3000.0)]);

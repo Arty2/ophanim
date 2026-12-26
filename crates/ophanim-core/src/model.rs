@@ -1,0 +1,1045 @@
+//! Things that stand in the room, seen on the wall from the front and on the floor from above.
+//!
+//! Millimetres. In the room x goes right, y from the wall towards the viewer and z up. A
+//! drawing goes right and down: on the wall that's x and -z, on the floor x and y.
+
+use std::sync::{Arc, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+use crate::drawing::{REACH, Role, Use};
+use crate::furniture::{self, Cutout};
+use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::{Mesh, Spot, View};
+use crate::symbol::Symbol;
+
+/// What a model is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Person,
+    Sitting,
+    Child,
+    Cat,
+    Dog,
+    Tree,
+    Chair,
+    Stool,
+    Table,
+    Sofa,
+    Bed,
+    Shelf,
+    Door,
+    /// One that can be pushed about.
+    Wall,
+    Car,
+    Bicycle,
+    Strelitzia,
+    Monstera,
+    Riser,
+    Monitor,
+    Easel,
+    Lounge,
+    Ball,
+    Balloon,
+    Fan,
+    Rocket,
+}
+
+impl Kind {
+    /// All of them.
+    pub const ALL: [Self; 26] = [
+        Self::Person,
+        Self::Sitting,
+        Self::Child,
+        Self::Cat,
+        Self::Dog,
+        Self::Tree,
+        Self::Chair,
+        Self::Stool,
+        Self::Table,
+        Self::Sofa,
+        Self::Bed,
+        Self::Shelf,
+        Self::Door,
+        Self::Wall,
+        Self::Car,
+        Self::Bicycle,
+        Self::Strelitzia,
+        Self::Monstera,
+        Self::Riser,
+        Self::Monitor,
+        Self::Easel,
+        Self::Lounge,
+        Self::Ball,
+        Self::Balloon,
+        Self::Fan,
+        Self::Rocket,
+    ];
+
+    /// Whether it's someone, who's seen through what's in front of them.
+    pub fn is_someone(self) -> bool {
+        matches!(self, Self::Person | Self::Sitting | Self::Child)
+    }
+
+    /// Whether one says how high it is rather than how wide: what lives and what grows.
+    pub fn is_known_by_height(self) -> bool {
+        self.is_someone()
+            || matches!(
+                self,
+                Self::Cat | Self::Dog | Self::Tree | Self::Strelitzia | Self::Monstera
+            )
+    }
+
+    /// Whether it's round, and rolls.
+    pub fn is_round(self) -> bool {
+        self == Self::Ball
+    }
+
+    /// How large it is when it isn't said, millimetres: wide, deep and high.
+    pub fn size(self) -> [f64; 3] {
+        natural(self, 0).size.map(|v| v * CM)
+    }
+}
+
+const CM: f64 = 10.0;
+/// The least any side may be, millimetres.
+const LEAST: f64 = 1e-3;
+/// Turned this nearly square to who looks, of 1, only the one side changes when it's
+/// stretched.
+const SQUARE_ON: f64 = 1e-3;
+/// Something is seen from its side rather than from the front or behind when it's turned so
+/// that at least this much of its length shows, of 1.
+const FROM_SIDE: f64 = 0.5;
+
+/// Something in the room. Its lines depend on the [`View`] it's seen from, which isn't part
+/// of what it is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Model {
+    kind: Kind,
+    /// The middle of its foot.
+    at: [f64; 3],
+    /// Wide, deep and high, before it's turned.
+    size: [f64; 3],
+    /// About its upright axis, degrees, clockwise seen from above.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    yaw: f64,
+    /// Left and right swapped, before it's turned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    mirrored: bool,
+    /// On the wall, as something that tumbled over: degrees, clockwise.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    tilt: f64,
+    /// How far up its lift is, from 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    lift: f64,
+    /// How much higher than it is it counts as, seen from above, once it was brought forward or
+    /// sent back there, millimetres.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    raised: f64,
+    /// Which one it is, where no two are the same.
+    #[serde(default, skip_serializing_if = "is_first")]
+    number: u64,
+    #[serde(skip)]
+    view: View,
+    /// Of a fan that's on: how far its blades have turned, degrees.
+    #[serde(skip)]
+    blades: f64,
+    /// Worked out when it's first asked for, and shared by its copies.
+    #[serde(skip)]
+    look: OnceLock<Arc<Look>>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_first(number: &u64) -> bool {
+    *number == 0
+}
+
+/// Compares what's in the room, not where it's looked at from.
+impl PartialEq for Model {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.at == other.at
+            && self.size == other.size
+            && self.yaw == other.yaw
+            && self.mirrored == other.mirrored
+            && self.tilt == other.tilt
+            && self.lift == other.lift
+            && self.raised == other.raised
+            && self.number == other.number
+    }
+}
+
+/// Where something flat that shows something is seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    /// Its top left corner in the drawing.
+    pub corner: Pt,
+    /// How far a millimetre to the right on it goes in the drawing, and one down.
+    pub across: Pt,
+    pub down: Pt,
+    /// How wide and high it is itself.
+    pub size: Pt,
+}
+
+/// How a model is seen, from its foot, before it's tilted.
+#[derive(Debug)]
+struct Look {
+    lines: Vec<Vec<Pt>>,
+    /// What it hides, in pieces without hollows that go round as a [hull] does.
+    ///
+    /// [hull]: crate::outline::hull
+    pieces: Vec<Vec<Pt>>,
+    bounds: Bounds,
+}
+
+/// A thing before anyone placed it, in centimetres.
+struct Natural {
+    /// Where the middle of its foot is, as it's made.
+    foot: Spot,
+    size: [f64; 3],
+}
+
+fn natural(kind: Kind, number: u64) -> Natural {
+    if let Some(Cutout { front, above }) = furniture::cutout(kind, number) {
+        let size = |lines: &[Vec<Pt>]| {
+            let around = Bounds::around(lines.iter().flatten().copied());
+            around.map_or(pt(1.0, 1.0), |b| pt(b.width(), b.height()))
+        };
+        let (front, above) = (size(&front.lines), size(&above.lines));
+        return Natural {
+            foot: [0.0; 3],
+            size: [front.x, above.y, front.y],
+        };
+    }
+    let mut mesh = Mesh::new(0.0);
+    furniture::build(&mut mesh, kind, 0.0, number);
+    let [min, max] = mesh.extent();
+    let middle = |i: usize| f64::midpoint(min[i], max[i]);
+    Natural {
+        foot: [middle(0), middle(1), min[2]],
+        size: std::array::from_fn(|i| (max[i] - min[i]).max(LEAST)),
+    }
+}
+
+impl Model {
+    /// One standing at `foot`, in its usual size, as it's seen from there. On the floor
+    /// `foot` is its middle.
+    pub fn new(kind: Kind, view: View, foot: Pt, number: u64) -> Self {
+        let at = match view {
+            View::Front => [foot.x, 0.0, -foot.y],
+            View::Above => [foot.x, foot.y, 0.0],
+        };
+        Self {
+            kind,
+            at,
+            size: natural(kind, number).size.map(|v| v * CM),
+            yaw: 0.0,
+            mirrored: false,
+            tilt: 0.0,
+            lift: 0.0,
+            raised: 0.0,
+            number,
+            view,
+            blades: 0.0,
+            look: OnceLock::new(),
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// How far it's turned about its upright axis, degrees, clockwise from above.
+    pub fn yaw(&self) -> f64 {
+        self.yaw
+    }
+
+    pub fn is_mirrored(&self) -> bool {
+        self.mirrored
+    }
+
+    /// How far it's tumbled over on the wall, degrees. From above nothing is.
+    pub fn tilt(&self) -> f64 {
+        match self.view {
+            View::Front => self.tilt,
+            View::Above => 0.0,
+        }
+    }
+
+    /// Whether it has a lift, and how far up that is, of 1.
+    pub fn lift(&self) -> Option<f64> {
+        (self.kind == Kind::Monitor).then_some(self.lift)
+    }
+
+    /// Wide, deep and high, before it's turned.
+    pub fn size(&self) -> [f64; 3] {
+        self.size
+    }
+
+    /// A fan with its blades turned that far, degrees.
+    pub(crate) fn with_blades(mut self, blades: f64) -> Self {
+        self.blades = blades;
+        self.look = OnceLock::new();
+        self
+    }
+
+    /// How high the pot is that it grows in, millimetres, if it's a potted plant.
+    pub fn pot(&self) -> Option<f64> {
+        matches!(self.kind, Kind::Strelitzia | Kind::Monstera)
+            .then(|| furniture::POT * self.size[2] / natural(self.kind, self.number).size[2])
+    }
+
+    /// Whether it must keep its proportions when it's scaled: seen at a slant, a width is
+    /// neither its own nor its depth.
+    pub fn is_slanted(&self) -> bool {
+        self.tilt() != 0.0 || !self.is_square_on()
+    }
+
+    fn is_square_on(&self) -> bool {
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        sin.abs() < SQUARE_ON || cos.abs() < SQUARE_ON
+    }
+
+    /// The person it is, and whether they look the other way.
+    pub fn person(&self) -> Option<(Symbol, bool)> {
+        let symbol = match self.kind {
+            Kind::Person => Symbol::Person,
+            Kind::Sitting => Symbol::Sitting,
+            _ => return None,
+        };
+        Some((symbol, self.is_other_way()))
+    }
+
+    /// The chair of someone who sits on one, without them.
+    pub fn emptied(&self) -> Option<Self> {
+        /// How far to their back its middle is from theirs, millimetres: their feet are in
+        /// front of it.
+        const BACK: f64 = 166.5;
+        if self.kind != Kind::Sitting || self.tilt != 0.0 {
+            return None;
+        }
+        let whole = Kind::Sitting.size();
+        let k: [f64; 3] = std::array::from_fn(|i| self.size[i] / whole[i]);
+        let chair = Kind::Chair.size();
+        let side = if self.mirrored { BACK } else { -BACK } * k[0];
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        let [x, y, z] = self.at;
+        Some(Self {
+            kind: Kind::Chair,
+            at: [x + side * cos, y + side * sin, z],
+            size: std::array::from_fn(|i| chair[i] * k[i]),
+            look: OnceLock::new(),
+            ..self.clone()
+        })
+    }
+
+    /// Whether its right is seen at the left.
+    pub(crate) fn is_other_way(&self) -> bool {
+        self.mirrored != (self.yaw.to_radians().cos() < 0.0)
+    }
+
+    /// How near it is to who looks: its foot on the wall, its top on the floor.
+    pub fn nearness(&self) -> f64 {
+        match self.view {
+            View::Front => self.at[1],
+            View::Above => self.at[2] + self.size[2] + self.raised,
+        }
+    }
+
+    /// The same one, that counts as so near seen from above.
+    #[must_use]
+    pub(crate) fn raised_to(mut self, nearness: f64) -> Self {
+        self.raised = nearness - self.at[2] - self.size[2];
+        self
+    }
+
+    /// Where `p` on its screen goes once its lift is as far up as `new`'s. All that's painted
+    /// on it goes with the screen, as paint moves in one piece.
+    pub(crate) fn lifts(&self, new: &Self, p: Pt) -> Pt {
+        let high = self.size[2] / natural(self.kind, self.number).size[2];
+        match self.view {
+            View::Front => p - pt(0.0, (new.lift - self.lift) * furniture::LIFTS * high),
+            View::Above => p,
+        }
+    }
+
+    /// How far its foot is from the wall, to the viewer.
+    pub fn from_wall(&self) -> f64 {
+        self.at[1]
+    }
+
+    /// How far it reaches from its foot towards who looks at the wall, and away.
+    pub fn reaches(&self) -> f64 {
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        (self.size[0] * sin).abs().max((self.size[1] * cos).abs()) / 2.0
+    }
+
+    /// The same one so far from the wall.
+    #[must_use]
+    pub fn put_from_wall(mut self, y: f64) -> Self {
+        self.at[1] = y;
+        self
+    }
+
+    /// The same one seen from elsewhere.
+    #[must_use]
+    pub fn aimed(mut self, view: View) -> Self {
+        if self.view != view {
+            self.view = view;
+            self.look = OnceLock::new();
+        }
+        self
+    }
+
+    /// The same one from above, standing upright in the middle of the room, with nothing up.
+    pub(crate) fn at_rest(&self) -> Self {
+        let mut model = self.clone().aimed(View::Above).lifted(0.0);
+        (model.at, model.tilt, model.raised) = ([0.0; 3], 0.0, 0.0);
+        model
+    }
+
+    /// The same one with its lift so far up, from 0 to 1.
+    #[must_use]
+    pub fn lifted(mut self, lift: f64) -> Self {
+        let lift = lift.clamp(0.0, 1.0);
+        if self.lift().is_some_and(|was| was != lift) {
+            self.lift = lift;
+            self.look = OnceLock::new();
+        }
+        self
+    }
+
+    /// The same one, turned so many degrees about its own upright axis.
+    #[must_use]
+    pub fn spun(mut self, by: f64) -> Self {
+        if by != 0.0 {
+            self.yaw = (self.yaw + by).rem_euclid(360.0);
+            self.look = OnceLock::new();
+        }
+        self
+    }
+
+    /// The same one so wide, deep and high.
+    #[must_use]
+    fn sized(mut self, size: [f64; 3]) -> Self {
+        if self.size != size {
+            self.size = size.map(|v| v.abs().max(LEAST));
+            self.look = OnceLock::new();
+        }
+        self
+    }
+
+    /// Where its foot is seen.
+    pub fn foot(&self) -> Pt {
+        self.view.see(self.at).0
+    }
+
+    #[must_use]
+    fn put(mut self, foot: Pt) -> Self {
+        match self.view {
+            View::Front => (self.at[0], self.at[2]) = (foot.x, -foot.y),
+            View::Above => (self.at[0], self.at[1]) = (foot.x, foot.y),
+        }
+        self
+    }
+
+    /// Every point moved by `f`, which moves, stretches along the drawing's directions, or
+    /// both.
+    #[must_use]
+    pub fn map(&self, f: impl Fn(Pt) -> Pt) -> Self {
+        /// How far apart the points are that show how it's stretched, millimetres.
+        const APART: f64 = 1000.0;
+        /// Less than this is only how numbers are rounded.
+        const SAME: f64 = 1e-9;
+        let foot = self.foot();
+        let to = f(foot);
+        let kx = f(foot + pt(APART, 0.0)).dist(to) / APART;
+        let ky = f(foot + pt(0.0, APART)).dist(to) / APART;
+        let near = |a: f64, b: f64| (a - b).abs() <= SAME * a.abs().max(1.0);
+        let [w, d, h] = self.size;
+        let moved = self.clone().put(to);
+        if near(kx, 1.0) && near(ky, 1.0) {
+            return moved;
+        }
+        if near(kx, ky) {
+            return moved.sized([w * kx, d * kx, h * kx]);
+        }
+        let is_across = self.yaw.to_radians().sin().abs() > 0.5;
+        let is_square_on = self.is_square_on();
+        moved.sized(match self.view {
+            View::Front if !is_square_on => [w * kx, d * kx, h * ky],
+            View::Front if is_across => [w, d * kx, h * ky],
+            View::Front => [w * kx, d, h * ky],
+            View::Above if !is_square_on => {
+                let k = (kx * ky).sqrt();
+                [w * k, d * k, h]
+            }
+            View::Above if is_across => [w * ky, d * kx, h],
+            View::Above => [w * kx, d * ky, h],
+        })
+    }
+
+    /// Turned clockwise about a point of the drawing: on the wall it tumbles, on the floor it
+    /// turns about its upright axis.
+    #[must_use]
+    pub fn turned(&self, by: f64, about: Pt) -> Self {
+        match self.view {
+            View::Front => {
+                let middle = self.frame().center();
+                let foot = self.foot() + middle.turned(by, about) - middle;
+                let mut model = self.clone().put(foot);
+                model.tilt = (model.tilt + by).rem_euclid(360.0);
+                model
+            }
+            View::Above => {
+                let foot = self.foot().turned(by, about);
+                self.clone().put(foot).spun(by)
+            }
+        }
+    }
+
+    /// In a mirror: left and right swapped, or up and down in the drawing if `vertical`.
+    #[must_use]
+    pub fn flipped(&self, vertical: bool, about: Pt) -> Self {
+        let middle = self.frame().center();
+        let foot = self.foot();
+        let mut model = self.clone();
+        model.look = OnceLock::new();
+        model.mirrored = !self.mirrored;
+        model.yaw = (-self.yaw).rem_euclid(360.0);
+        match (vertical, self.view) {
+            (false, view) => {
+                if view == View::Front {
+                    model.tilt = (-self.tilt).rem_euclid(360.0);
+                }
+                model.put(pt(2.0 * about.x - foot.x, foot.y))
+            }
+            // Up and down are swapped as left and right are, and half a turn.
+            (true, View::Above) => {
+                model.yaw = (180.0 - self.yaw).rem_euclid(360.0);
+                model.put(pt(foot.x, 2.0 * about.y - foot.y))
+            }
+            (true, View::Front) => {
+                model.tilt = (180.0 - self.tilt).rem_euclid(360.0);
+                // It turns about its middle, which is where that's mirrored to.
+                let was = model.frame().center();
+                let to = pt(middle.x, 2.0 * about.y - middle.y);
+                let foot = model.foot() + to - was;
+                model.put(foot)
+            }
+        }
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        self.at.iter().all(|v| v.abs() <= REACH)
+            && self.size.iter().all(|v| (LEAST..=REACH).contains(v))
+            && self.yaw.is_finite()
+            && self.tilt.is_finite()
+            && (0.0..=1.0).contains(&self.lift)
+            && self.raised.abs() <= REACH
+    }
+
+    /// The rectangle around it before it's tilted.
+    pub fn frame(&self) -> Bounds {
+        let foot = self.foot();
+        let b = self.look().bounds;
+        Bounds {
+            min: foot + b.min,
+            max: foot + b.max,
+        }
+    }
+
+    fn moved(&self, lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+        let foot = self.foot();
+        let tilt = self.tilt();
+        let middle = self.frame().center();
+        let to = |p: &Pt| {
+            let p = foot + *p;
+            if tilt == 0.0 {
+                p
+            } else {
+                p.turned(tilt, middle)
+            }
+        };
+        lines.iter().map(|l| l.iter().map(to).collect()).collect()
+    }
+
+    /// What's drawn of it before it's tilted.
+    pub(crate) fn upright_lines(&self) -> Vec<Vec<Pt>> {
+        let foot = self.foot();
+        let to = |p: &Pt| foot + *p;
+        let lines = &self.look().lines;
+        lines.iter().map(|l| l.iter().map(to).collect()).collect()
+    }
+
+    /// What it hides, in pieces without hollows that go round as a [`crate::outline::hull`]
+    /// does.
+    pub fn pieces(&self) -> Vec<Vec<Pt>> {
+        self.moved(&self.look().pieces)
+    }
+
+    /// The four corners of where it stands, seen from above, in order around it, or of its
+    /// frame on the wall.
+    pub fn corners(&self) -> [Pt; 4] {
+        match self.view {
+            View::Front => {
+                let b = self.frame();
+                b.corners().map(|p| p.turned(self.tilt, b.center()))
+            }
+            View::Above => {
+                let [w, d, _] = self.size.map(|v| v / 2.0);
+                [pt(-w, -d), pt(w, -d), pt(w, d), pt(-w, d)]
+                    .map(|p| self.foot() + p.turned(self.yaw, Pt::default()))
+            }
+        }
+    }
+
+    fn look(&self) -> &Look {
+        self.look.get_or_init(|| Arc::new(self.seen()))
+    }
+
+    /// From the way it's made, in centimetres from its foot, to where that is from its foot
+    /// in the room.
+    fn place(&self, natural: &Natural) -> impl Fn(Spot) -> Spot + use<> {
+        let k: [f64; 3] = std::array::from_fn(|i| self.size[i] / natural.size[i]);
+        let foot = natural.foot;
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        move |spot: Spot| {
+            let [x, y, z]: Spot = std::array::from_fn(|i| (spot[i] - foot[i]) * k[i]);
+            let x = x * side;
+            [x * cos - y * sin, x * sin + y * cos, z]
+        }
+    }
+
+    fn seen(&self) -> Look {
+        let (mut lines, pieces) = if self.kind == Kind::Door && self.view == View::Above {
+            let natural = natural(self.kind, self.number);
+            let place = self.place(&natural);
+            let mut lines = furniture::door_above();
+            for p in lines.iter_mut().flatten() {
+                let foot = natural.foot;
+                let [x, y, _] = place([foot[0] + p.x, foot[1] + p.y, 0.0]);
+                *p = pt(x, y);
+            }
+            // As deep as it's wide open, however thin the door is.
+            let k = self.size[0] / natural.size[0] / (self.size[1] / natural.size[1]);
+            let (sin, cos) = self.yaw.to_radians().sin_cos();
+            for p in lines.iter_mut().flatten() {
+                let aside = (p.y * cos - p.x * sin) * (k - 1.0);
+                *p = *p + pt(-sin * aside, cos * aside);
+            }
+            (lines, Vec::new())
+        } else if let Some(cutout) = furniture::cutout(self.kind, self.number) {
+            self.seen_cutout(cutout)
+        } else {
+            let natural = natural(self.kind, self.number);
+            let turn = if self.mirrored { -self.yaw } else { self.yaw };
+            let mut mesh = Mesh::new(turn);
+            let state = match self.kind {
+                Kind::Fan => self.blades,
+                _ => self.lift,
+            };
+            furniture::build(&mut mesh, self.kind, state, self.number);
+            // Kept in centimetres, as what's near and what's the same is told in those.
+            let place = self.place(&natural);
+            mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);
+            let (mut lines, mut pieces) = mesh.seen(self.view);
+            for p in lines.iter_mut().chain(&mut pieces).flatten() {
+                *p = *p * CM;
+            }
+            (lines, pieces)
+        };
+        lines.retain(|l| l.len() > 1);
+        let bounds = Bounds::around(lines.iter().flatten().copied());
+        Look {
+            bounds: bounds.unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
+            lines,
+            pieces,
+        }
+    }
+
+    fn seen_cutout(&self, cutout: Cutout) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
+        let natural = natural(self.kind, self.number);
+        let k: [f64; 3] = std::array::from_fn(|i| self.size[i] / natural.size[i]);
+        let mut grown = match self.view {
+            View::Front => cutout.front,
+            View::Above => cutout.above,
+        };
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        let (to, is_swapped): (Box<dyn Fn(Pt) -> Pt>, bool) = match self.view {
+            View::Front => {
+                // As wide as something round of its width and depth is from there.
+                let [w, d, _] = self.size;
+                let wide = (w * cos).hypot(d * sin) / w * k[0];
+                let is_swapped = self.is_other_way();
+                let wide = if is_swapped { -wide } else { wide };
+                (Box::new(move |p| pt(p.x * wide, p.y * k[2])), is_swapped)
+            }
+            View::Above => {
+                let side = if self.mirrored { -1.0 } else { 1.0 };
+                let to = move |p: Pt| {
+                    let p = pt(p.x * k[0] * side, p.y * k[1]);
+                    pt(p.x * cos - p.y * sin, p.x * sin + p.y * cos)
+                };
+                (Box::new(to), self.mirrored)
+            }
+        };
+        for p in grown.lines.iter_mut().chain(&mut grown.pieces).flatten() {
+            *p = to(*p);
+        }
+        if is_swapped {
+            grown.pieces.iter_mut().for_each(|p| p.reverse());
+        }
+        (grown.lines, grown.pieces)
+    }
+
+    /// Where what it shows is seen, if it's a monitor that's turned this way.
+    pub fn glass(&self) -> Option<Glass> {
+        /// Seen narrower than this, of 1, there's nothing to read.
+        const NARROWEST: f64 = 0.05;
+        let is_seen = self.view == View::Front && self.yaw.to_radians().cos() > NARROWEST;
+        if self.kind != Kind::Monitor || !is_seen {
+            return None;
+        }
+        let natural = natural(self.kind, self.number);
+        let place = self.place(&natural);
+        let (foot, middle) = (self.foot(), self.frame().center());
+        let mut corners = furniture::glass(self.lift)
+            .map(|spot| (foot + self.view.see(place(spot)).0).turned(self.tilt(), middle));
+        if self.mirrored {
+            // What it shows isn't seen in a mirror.
+            corners = [corners[1], corners[0], corners[3], corners[2]];
+        }
+        let [corner, right, _, low] = corners;
+        let wide = self.size[0] / natural.size[0] * (furniture::glass(0.0)[1][0] * 2.0);
+        let size = pt(wide, corner.dist(low));
+        Some(Glass {
+            corner,
+            across: (right - corner) * (1.0 / size.x),
+            down: (low - corner) * (1.0 / size.y),
+            size,
+        })
+    }
+
+    /// What it's for as it's turned now, and the line in the drawing where that's done.
+    pub fn role(&self) -> Option<Role> {
+        let natural = natural(self.kind, self.number);
+        let place = self.place(&natural);
+        let foot = self.foot();
+        let see = |spot: Spot| {
+            let p = foot + self.view.see(place(spot)).0;
+            match self.tilt() {
+                0.0 => p,
+                tilt => p.turned(tilt, self.frame().center()),
+            }
+        };
+        let role = |what: Use, from: Spot, to: Spot| {
+            Some(Role {
+                what,
+                from: see(from),
+                to: see(to),
+            })
+        };
+        let whole = |what: Use| role(what, natural.foot, natural.foot);
+        if self.view == View::Above {
+            return match self.kind {
+                // Its line only says that it's seen from above.
+                Kind::Tree => role(Use::Tree, [0.0; 3], [10.0, 0.0, 0.0]),
+                Kind::Person => role(Use::Walk, [0.0; 3], [0.0, 20.0, 0.0]),
+                _ => None,
+            };
+        }
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        let is_from_side = cos.abs() >= FROM_SIDE;
+        let along = |what: Use, from: Spot, to: Spot| {
+            if is_from_side {
+                role(what, from, to)
+            } else {
+                whole(Use::Behind)
+            }
+        };
+        match self.kind {
+            Kind::Tree => whole(Use::Tree),
+            Kind::Wall => whole(Use::Push),
+            Kind::Fan => whole(Use::Blow),
+            // Only from before it is there anything to see on it.
+            Kind::Easel if cos >= FROM_SIDE => {
+                let [low, high] = furniture::CANVAS;
+                let side = if self.mirrored { -1.0 } else { 1.0 };
+                let [a, b] = [-side, side].map(|k| k * furniture::HALF_CANVAS);
+                role(Use::Paint, [a, 0.0, low], [b, 0.0, high])
+            }
+            Kind::Easel => whole(Use::Behind),
+            Kind::Monitor => whole(Use::Lift),
+            Kind::Sitting | Kind::Child | Kind::Shelf | Kind::Strelitzia | Kind::Monstera => {
+                whole(Use::Behind)
+            }
+            Kind::Cat | Kind::Dog => whole(Use::Stroke),
+            Kind::Door => {
+                let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
+                along(Use::Open, [hinge, 0.0, 0.0], [lock, 0.0, 0.0])
+            }
+            Kind::Table | Kind::Riser => {
+                let [w, d, h] = self.size;
+                let half = ((w * cos).abs() + (d * sin).abs()) / 2.0;
+                let top = foot - pt(0.0, h);
+                let tilted = |p: Pt| p.turned(self.tilt, self.frame().center());
+                Some(Role {
+                    what: Use::Stand,
+                    from: tilted(top - pt(half, 0.0)),
+                    to: tilted(top + pt(half, 0.0)),
+                })
+            }
+            // On the mattress, which is as high as the boards.
+            Kind::Bed => along(Use::Lie, [30.0, 0.0, 30.0], [198.0, 0.0, 30.0]),
+            Kind::Car => along(Use::Drive, [182.0, 0.0, 90.0], [142.0, 0.0, 90.0]),
+            Kind::Bicycle => along(Use::Ride, [58.0, 0.0, 96.0], [106.0, 0.0, 103.0]),
+            Kind::Stool => {
+                // From left to right, however it's turned.
+                let half = self.size[0] * 0.375;
+                let top = foot - pt(0.0, self.size[2]);
+                let tilted = |p: Pt| p.turned(self.tilt, self.frame().center());
+                Some(Role {
+                    what: Use::Perch,
+                    from: tilted(top - pt(half, 0.0)),
+                    to: tilted(top + pt(half, 0.0)),
+                })
+            }
+            // From its back to its front, and as wide as one can sit.
+            Kind::Chair => self.seat(&see, [5.0, 0.0, 44.3], [52.0, 0.0, 47.0], 20.0),
+            Kind::Lounge => self.seat(&see, [0.0, -13.0, 38.5], [0.0, 31.0, 40.5], 20.0),
+            Kind::Sofa => {
+                let z = 49.0;
+                self.seat(&see, [105.0, -19.0, z], [105.0, 35.0, z], 80.0)
+            }
+            Kind::Person | Kind::Ball | Kind::Balloon | Kind::Rocket => None,
+        }
+    }
+
+    /// How it can be sat on: from the side, or else from the front or behind along its width.
+    fn seat(&self, see: &impl Fn(Spot) -> Pt, back: Spot, front: Spot, half: f64) -> Option<Role> {
+        let (a, b) = (see(back), see(front));
+        // Which way it looks, seen from above.
+        let is_along_x = (front[0] - back[0]).abs() > (front[1] - back[1]).abs();
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let (aside, near) = if is_along_x {
+            (cos * side, sin * side)
+        } else {
+            (-sin, cos)
+        };
+        if aside.abs() >= FROM_SIDE {
+            return Some(Role {
+                what: Use::Sit,
+                from: a,
+                to: b,
+            });
+        }
+        let middle: Spot = std::array::from_fn(|i| f64::midpoint(back[i], front[i]));
+        let end = |by: f64| {
+            let [x, y, z] = middle;
+            see(if is_along_x {
+                [x, y + by, z]
+            } else {
+                [x + by, y, z]
+            })
+        };
+        let (p, q) = (end(-half), end(half));
+        let (from, to) = if p.x <= q.x { (p, q) } else { (q, p) };
+        let what = if near > 0.0 {
+            Use::SitFront
+        } else {
+            Use::Perch
+        };
+        Some(Role { what, from, to })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(kind: Kind, view: View) -> Model {
+        Model::new(kind, view, pt(1000.0, 0.0), 0)
+    }
+
+    fn near(a: Bounds, b: Bounds, slack: f64) -> bool {
+        a.min.dist(b.min) < slack && a.max.dist(b.max) < slack
+    }
+
+    #[test]
+    fn people_are_as_wide_from_above_as_from_the_front() {
+        for kind in [Kind::Person, Kind::Sitting, Kind::Child] {
+            let [front, above] = [View::Front, View::Above]
+                .map(|view| Model::new(kind, view, Pt::default(), 0).frame());
+            let (left, right) = (front.min.x - above.min.x, front.max.x - above.max.x);
+            assert!(left.abs() < 15.0, "{kind:?} {left}");
+            assert!(right.abs() < 15.0, "{kind:?} {right}");
+        }
+    }
+
+    #[test]
+    fn everything_has_lines_from_everywhere() {
+        for kind in Kind::ALL {
+            for view in [View::Front, View::Above] {
+                for yaw in [0.0, 30.0, 90.0, 180.0, 275.0] {
+                    let m = model(kind, view).spun(yaw);
+                    let lines = m.upright_lines();
+                    assert!(!lines.is_empty(), "{kind:?} {view:?} {yaw}");
+                    assert!(lines.iter().flatten().all(|p| p.is_finite()));
+                    if view == View::Front {
+                        assert!(m.frame().max.y.abs() < 1e-6, "{kind:?} on the floor");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn its_width_and_depth_swap_when_it_is_turned_a_quarter() {
+        let table = model(Kind::Table, View::Front);
+        let (w, d) = (
+            table.frame().width(),
+            table.clone().spun(90.0).frame().width(),
+        );
+        assert!(
+            (w - 2000.0).abs() < 1.0 && (d - 800.0).abs() < 1.0,
+            "{w} {d}"
+        );
+        let above = table.aimed(View::Above);
+        assert!((above.frame().width() - 2000.0).abs() < 1.0);
+        assert!((above.frame().height() - 800.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn stretching_moves_every_point_as_it_should() {
+        for kind in [Kind::Chair, Kind::Person, Kind::Car, Kind::Tree] {
+            for view in [View::Front, View::Above] {
+                for yaw in [0.0, 90.0, 180.0] {
+                    let m = model(kind, view).spun(yaw);
+                    let f = |p: Pt| pt(p.x * 1.5 + 40.0, p.y * 0.8 - 7.0);
+                    let to = Bounds::of(f(m.frame().min), f(m.frame().max));
+                    let is = m.map(f).frame();
+                    assert!(near(is, to, 2.0), "{kind:?} {view:?} {yaw} {is:?} {to:?}");
+                    let back = m.map(f).map(|p| pt((p.x - 40.0) / 1.5, (p.y + 7.0) / 0.8));
+                    assert!(near(back.frame(), m.frame(), 1e-3));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirror_twice_is_as_before() {
+        for view in [View::Front, View::Above] {
+            for vertical in [false, true] {
+                let m = model(Kind::Chair, view).turned(30.0, pt(5.0, 6.0));
+                let about = pt(40.0, 70.0);
+                let back = m.flipped(vertical, about).flipped(vertical, about);
+                assert!(near(back.frame(), m.frame(), 1e-6));
+                assert!((back.yaw() - m.yaw()).abs() < 1e-9);
+                assert!((back.tilt() - m.tilt()).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirror_swaps_every_point() {
+        let m = model(Kind::Lounge, View::Above).spun(25.0);
+        let mirror = m.flipped(true, pt(0.0, 50.0));
+        let has = |p: Pt| {
+            let lines = mirror.upright_lines();
+            lines
+                .iter()
+                .any(|l| crate::geom::polyline_distance(p, l) < 3.0)
+        };
+        let lines = m.upright_lines();
+        let all = lines.iter().flatten().count();
+        let there = lines.iter().flatten().filter(|p| has(pt(p.x, 100.0 - p.y)));
+        assert!(there.count() * 100 > all * 97);
+    }
+
+    #[test]
+    fn a_chair_is_sat_on_from_the_side_and_from_the_front() {
+        let chair = model(Kind::Chair, View::Front);
+        let role = |yaw: f64| chair.clone().spun(yaw).role().unwrap();
+        assert_eq!(role(0.0).what, Use::Sit);
+        assert!(role(0.0).from.x < role(0.0).to.x);
+        assert!(role(180.0).from.x > role(180.0).to.x);
+        // Clockwise from above, right becomes towards the viewer.
+        assert_eq!(role(90.0).what, Use::SitFront);
+        assert_eq!(role(270.0).what, Use::Perch);
+        assert_eq!(chair.aimed(View::Above).role(), None);
+    }
+
+    #[test]
+    fn the_lift_takes_the_screen_up() {
+        let low = model(Kind::Monitor, View::Front);
+        let high = low.clone().lifted(1.0);
+        let by = low.frame().min.y - high.frame().min.y;
+        assert!((by - 980.0).abs() < 1.0, "{by}");
+        assert_eq!(model(Kind::Chair, View::Front).lifted(1.0).lift(), None);
+    }
+
+    #[test]
+    fn it_can_be_saved() {
+        let m = model(Kind::Easel, View::Front).spun(30.0);
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(!text.contains("look") && !text.contains("tilt"));
+        assert_eq!(serde_json::from_str::<Model>(&text).unwrap(), m);
+    }
+
+    #[test]
+    fn a_monitor_shows_something_only_from_the_front() {
+        let monitor = Model::new(Kind::Monitor, View::Front, pt(100.0, 0.0), 0);
+        let glass = monitor.glass().unwrap();
+        assert!((glass.size.x - 1865.0).abs() < 1.0, "{glass:?}");
+        assert!(monitor.frame().contains(&Bounds::of(
+            glass.corner,
+            glass.corner + glass.across * glass.size.x + glass.down * glass.size.y,
+        )));
+        // Turned it's narrower to who looks, but as wide itself.
+        let turned = monitor.clone().spun(60.0).glass().unwrap();
+        assert!((turned.size.x - glass.size.x).abs() < 1e-6);
+        assert!((turned.across.x - 0.5).abs() < 1e-6 && turned.across.y.abs() < 1e-9);
+        let up = monitor.clone().lifted(1.0).glass().unwrap();
+        assert!((glass.corner.y - up.corner.y - 980.0).abs() < 1e-6);
+        assert!(
+            monitor
+                .flipped(false, pt(0.0, 0.0))
+                .glass()
+                .unwrap()
+                .across
+                .x
+                > 0.0
+        );
+        assert_eq!(monitor.clone().spun(180.0).glass(), None);
+        assert_eq!(monitor.aimed(View::Above).glass(), None);
+        let sofa = Model::new(Kind::Sofa, View::Front, pt(0.0, 0.0), 0);
+        assert_eq!(sofa.glass(), None);
+    }
+}

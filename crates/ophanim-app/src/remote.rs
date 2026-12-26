@@ -546,7 +546,7 @@ pub fn act(app: &mut App, ctx: &Context) {
             }
             Act::Undo => Command::Undo,
             Act::Redo => Command::Redo,
-            Act::SwapTool => Command::SwapTool,
+            Act::Aside { left } => Command::Aside { left },
             Act::PreviousVersion => Command::PreviousVersion,
             Act::NextVersion => Command::NextVersion,
             Act::Larger => Command::Larger,

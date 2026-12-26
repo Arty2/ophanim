@@ -77,21 +77,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     if is_full {
         return;
     }
-    let mut top = TOP;
-    // Under the drawing's name, to be clicked, and under that how busy the PC is with it.
-    let mut calibrate = false;
-    if !app.screen.is_calibrated() {
-        let shown = Area::new(Id::unique("not calibrated"))
-            .anchor(Align2::CENTER_TOP, [0.0, top])
-            .show(ctx, |ui| {
-                let text = egui::RichText::new(app.i18n.t("not-calibrated")).color(theme::WARNING);
-                calibrate = ui.add(egui::Button::new(text)).clicked();
-            });
-        top = shown.response.rect.bottom() + BETWEEN;
-    }
+    // Under the drawing's name, how busy the PC is with it.
     app.usage.look();
     let shown = Area::new(Id::unique("usage"))
-        .anchor(Align2::CENTER_TOP, [0.0, top])
+        .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .interactable(false)
         .show(ctx, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -107,9 +96,6 @@ pub fn show(app: &mut App, ctx: &Context) {
     // It's looked at again even if nothing else changes.
     ctx.request_repaint_after(LOOKS);
     app.top = shown.response.rect.bottom() + BETWEEN;
-    if calibrate {
-        app.run(ctx, Command::Calibrate);
-    }
 }
 
 /// How long who came is named, and the end of it in which that fades, seconds.

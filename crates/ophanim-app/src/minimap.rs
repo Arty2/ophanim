@@ -1,0 +1,144 @@
+//! The round map at the top right: the room from above, what's in sight of it, and where the
+//! players are. What's in sight is lighter. A click goes there.
+
+use std::time::Duration;
+
+use egui::{Context, Event, PointerButton, Pos2, Rect, Stroke, Ui, Vec2, vec2};
+use ophanim_core::geom::{Pt, pt};
+use ophanim_core::minimap::{Map, Played};
+
+use crate::app::App;
+use crate::chrome::MARGIN;
+use crate::screen::is_full_screen;
+use crate::{canvas, labels, playing, theme};
+
+/// From its middle to its edge, points.
+const RADIUS: f32 = 76.0;
+/// Every line of it, its edge too, points.
+const WIDTH: f32 = 1.25;
+/// A player, points.
+const DOT: f32 = 3.5;
+/// How long a player's dot is there, and isn't, seconds.
+const BLINKS: f64 = 0.35;
+
+fn center(ctx: &Context, window: Rect) -> Pos2 {
+    let top = if is_full_screen(ctx) {
+        MARGIN
+    } else {
+        labels::TOP
+    };
+    window.right_top() + vec2(-MARGIN - RADIUS, top + RADIUS)
+}
+
+fn is_shown(app: &App) -> bool {
+    app.controls && app.settings.map
+}
+
+/// Goes where the map is clicked; gives whether it has the pointer, which then isn't the
+/// canvas's.
+pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
+    if !is_shown(app) || app.board.is_dragging() || app.board.is_panning() {
+        return false;
+    }
+    let ctx = ui.ctx();
+    let center = center(ctx, window);
+    let is_on = |p: &Pos2| p.distance(center) <= RADIUS;
+    let clicked = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                ..
+            } => Some(*pos).filter(is_on),
+            _ => None,
+        })
+    });
+    if let Some(at) = clicked {
+        let sight = canvas::sight(app, ctx);
+        let (is_plan, now) = (app.board.is_plan(), sight.center());
+        let map = look(app, ctx);
+        let v = (at - center) / RADIUS;
+        let to = map.middle + pt(f64::from(v.x), f64::from(v.y)) * map.reach;
+        // On the wall only aside: the floor stays where it is.
+        let to = if is_plan { to } else { pt(to.x, now.y) };
+        let by = app.view.to_screen(now) - app.view.to_screen(to);
+        app.view.pan(by);
+        return true;
+    }
+    // What began on the canvas, as moving the view, goes on across the map.
+    let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
+    began.is_none_or(|p| is_on(&p)) && ctx.pointer_hover_pos().is_some_and(|p| is_on(&p))
+}
+
+fn look(app: &mut App, ctx: &Context) -> Map {
+    let sight = canvas::sight(app, ctx);
+    let is_plan = app.board.is_plan();
+    let mut minimap = std::mem::take(&mut app.minimap);
+    let played = app
+        .playing
+        .as_ref()
+        .map_or_else(Played::default, |p| Played {
+            room: Some(app.board.drawing()),
+            walker: p.walker(),
+            sitters: p.sitters(),
+        });
+    let map = minimap.look(app.shown_drawing(), &played, is_plan, sight);
+    app.minimap = minimap;
+    map
+}
+
+pub fn show(app: &mut App, ui: &Ui, window: Rect) {
+    if !is_shown(app) {
+        return;
+    }
+    let map = look(app, ui.ctx());
+    let center = center(ui.ctx(), window);
+    let painter = ui.painter();
+    let pos = |p: Pt| {
+        let v = (p - map.middle) * (1.0 / map.reach);
+        center + Vec2::new(v.x as f32, v.y as f32) * RADIUS
+    };
+    let sight = Rect::from_min_max(pos(map.sight.min), pos(map.sight.max));
+    let in_sight = painter.with_clip_rect(painter.clip_rect().intersect(sight));
+    painter.circle_filled(center, RADIUS, theme::PANEL);
+    in_sight.circle_filled(center, RADIUS, theme::HOVER);
+    let wall = map.wall.iter().map(<[Pt; 2]>::as_slice);
+    for line in map.lines.iter().map(Vec::as_slice).chain(wall) {
+        let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
+        painter.line(line.clone(), Stroke::new(WIDTH, theme::OFF));
+        in_sight.line(line, Stroke::new(WIDTH, theme::TEXT));
+    }
+    players(app, painter, &map, pos);
+    painter.circle_stroke(center, RADIUS, Stroke::new(WIDTH, theme::TEXT));
+}
+
+/// The players, blinking.
+fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Pos2) {
+    let Some(playing) = &app.playing else {
+        return;
+    };
+    let ctx = painter.ctx();
+    ctx.request_repaint_after(Duration::from_secs_f64(BLINKS));
+    if playing::now(ctx).rem_euclid(2.0 * BLINKS) > BLINKS {
+        return;
+    }
+    // As far from the wall as the one who walks was.
+    let walker = playing.walker().and_then(|id| app.board.drawing().get(id));
+    let deep = walker.and_then(|o| Some(o.shape.model()?.from_wall()));
+    let deep = deep.unwrap_or(0.0);
+    let colors = [theme::TEXT, theme::ACCENT];
+    for (at, color) in playing.players().into_iter().zip(colors) {
+        let Some(at) = at else {
+            continue;
+        };
+        let at = if app.board.is_plan() {
+            at
+        } else {
+            pt(at.x, deep)
+        };
+        if at.dist(map.middle) < map.reach {
+            painter.circle_filled(pos(at), DOT, color);
+        }
+    }
+}
