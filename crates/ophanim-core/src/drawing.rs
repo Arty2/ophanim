@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::hand::Hand;
+use crate::paint::{self, Paint};
 use crate::picture::PictureId;
 use crate::symbol::Symbol;
 
@@ -284,6 +285,9 @@ pub struct Object {
     pub shape: Shape,
     #[serde(default, skip_serializing_if = "Traits::is_usual")]
     pub traits: Traits,
+    /// What was sprayed on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint: Option<Paint>,
 }
 
 /// Half the length of the strokes across a measurement's ends, millimetres, and at most this
@@ -649,6 +653,11 @@ impl Object {
         }
         self.shape.distance(p) <= slack + self.style.width / 2.0
     }
+
+    /// Its paint once every point of it went where `f` says.
+    pub fn painted(&self, f: impl Fn(Pt) -> Pt) -> Option<Paint> {
+        self.paint.as_ref().map(|p| p.map(f))
+    }
 }
 
 /// Where a point on `was` is once that's become `new`, which has the same kind of shape.
@@ -712,7 +721,10 @@ impl Drawing {
     /// makes no sense (no points, a negative width, a place a thousand kilometres away).
     pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
         let mut seen = std::collections::HashSet::with_capacity(objects.len());
-        let good = |o: &Object| o.shape.is_valid() && o.traits.is_valid() && o.style.is_valid();
+        let good = |o: &Object| {
+            let is_paint = o.paint.as_ref().is_none_or(Paint::is_valid);
+            o.shape.is_valid() && o.traits.is_valid() && o.style.is_valid() && is_paint
+        };
         if !objects.iter().all(|o| good(o) && seen.insert(o.id)) {
             return None;
         }
@@ -747,6 +759,7 @@ impl Drawing {
             style,
             shape,
             traits: Traits::default(),
+            paint: None,
         }));
     }
 
@@ -758,6 +771,7 @@ impl Drawing {
             style,
             shape,
             traits,
+            paint: None,
         }));
         id
     }
@@ -771,8 +785,9 @@ impl Drawing {
         let Some(o) = self.get(id) else {
             return;
         };
-        let traits = o.traits.map(|p| carried(&o.shape, &shape, p));
-        self.repose(|other| (other.id == id).then(|| (shape.clone(), traits)));
+        let f = |p| carried(&o.shape, &shape, p);
+        let (traits, paint) = (o.traits.map(f), o.painted(f));
+        self.repose(|other| (other.id == id).then(|| (shape.clone(), traits, paint.clone())));
     }
 
     /// Changes an object's shape, if it's there; what it turns about stays.
@@ -793,6 +808,28 @@ impl Drawing {
     pub fn set_traits(&mut self, id: ObjectId, traits: Traits) {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             Arc::make_mut(o).traits = traits;
+        }
+    }
+
+    /// Changes the paint on an object, if it's there.
+    pub fn set_paint(&mut self, id: ObjectId, paint: Option<Paint>) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
+            && o.paint != paint
+        {
+            Arc::make_mut(o).paint = paint;
+        }
+    }
+
+    /// The frontmost object that paint sprayed at `p` goes on. Locked ones are looked through.
+    pub fn paintable(&self, p: Pt) -> Option<ObjectId> {
+        self.frontmost(|o| !o.traits.locked && paint::can_paint(&o.shape, p))
+    }
+
+    /// Sprays a puff on an object, `radius` wide each way. `is_new` starts a spray of its own.
+    pub(crate) fn puff(&mut self, id: ObjectId, at: Pt, radius: f64, color: Rgb, is_new: bool) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
+            let paint = Arc::make_mut(o).paint.get_or_insert_default();
+            paint.puff(at, radius, color, is_new);
         }
     }
 
@@ -848,12 +885,12 @@ impl Drawing {
         }
     }
 
-    /// Gives each object the shape and traits `f` has for it; `None` leaves it as it is.
-    pub fn repose(&mut self, mut f: impl FnMut(&Object) -> Option<(Shape, Traits)>) {
+    /// Gives each object the shape, traits and paint `f` has for it; `None` leaves it as it is.
+    pub fn repose(&mut self, mut f: impl FnMut(&Object) -> Option<(Shape, Traits, Option<Paint>)>) {
         for o in &mut self.objects {
-            if let Some((shape, traits)) = f(o) {
+            if let Some((shape, traits, paint)) = f(o) {
                 let o = Arc::make_mut(o);
-                (o.shape, o.traits) = (shape, traits);
+                (o.shape, o.traits, o.paint) = (shape, traits, paint);
             }
         }
     }

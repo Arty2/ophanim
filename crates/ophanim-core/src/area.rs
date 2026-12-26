@@ -36,7 +36,7 @@ pub fn of(shape: &Shape) -> Option<Area> {
             let open = length(points);
             let gap = points.first()?.dist(*points.last()?);
             let is_stroke = matches!(shape, Shape::Stroke { .. });
-            if points.len() < 3 || (is_stroke && gap > open * CLOSED) {
+            if points.len() < 3 || (is_stroke && !is_closed(points)) {
                 return None;
             }
             let around = open + gap;
@@ -55,6 +55,14 @@ pub fn of(shape: &Shape) -> Option<Area> {
         | Shape::Text { .. }
         | Shape::Figure { .. } => None,
     }
+}
+
+/// Whether a line's ends meet, or nearly so.
+pub(crate) fn is_closed(points: &[Pt]) -> bool {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return false;
+    };
+    points.len() > 2 && first.dist(*last) <= length(points) * CLOSED
 }
 
 fn length(points: &[Pt]) -> f64 {

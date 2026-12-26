@@ -13,7 +13,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Export to SVG in millimetres, or PNG, with the background picture, on black or see-through
 - Scales from 1:1 to 1:50, or typed; a floor above the bottom of the window and a ceiling below its top (Settings); metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
 - Text, and measuring lines that keep their size beside them
-- Lines that look drawn by hand, wobbly or jittery, and move while the drawing plays
+- The pen draws freehand, makes shapes of what nearly is one, or sprays paint that stays on the object under it (X, or the dial). Lines can look drawn by hand, wobbly or jittery, and move while the drawing plays
 - Pictures: scale one by a length you know, put it behind everything, lock it or show it faintly to draw over. Animated GIF, WebP and PNG move, and MP4 videos play
 - Rectangles become screens with their diagonal in inches, and step through the usual proportions
 - Screens join Seraphim as devices and show what it shows: timers, messages, pictures, masks and patterns

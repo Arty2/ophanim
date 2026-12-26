@@ -54,11 +54,11 @@ impl About {
 
     /// The object, which does what's said here.
     pub fn applied(&self, mut stamp: Stamp) -> Stamp {
-        let all = stamp.objects.iter().map(|(shape, _, _)| shape.bounds());
+        let all = stamp.objects.iter().map(|(shape, ..)| shape.bounds());
         let Some(all) = all.reduce(Bounds::union) else {
             return stamp;
         };
-        for (_, traits, _) in &mut stamp.objects {
+        for (_, traits, ..) in &mut stamp.objects {
             // About the middle of all of it, so that its parts stay together.
             let middle = all.center();
             let motion = match self.play {

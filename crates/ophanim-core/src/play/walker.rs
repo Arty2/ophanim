@@ -265,6 +265,11 @@ impl Figure {
         self.height
     }
 
+    /// How much taller they are than they're drawn.
+    pub(super) fn grown(&self) -> f64 {
+        self.height / self.drawn
+    }
+
     /// Whether they don't walk where they're told, for what they do.
     fn is_busy(&self) -> bool {
         self.looks.is_busy() || self.carries.is_some_and(|c| !c.is_held())

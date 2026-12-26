@@ -29,6 +29,7 @@ pub mod history;
 pub mod link;
 pub mod outline;
 pub mod pad;
+pub mod paint;
 pub mod pen;
 pub mod picture;
 pub mod play;

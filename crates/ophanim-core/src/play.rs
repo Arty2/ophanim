@@ -14,6 +14,7 @@ use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
 use crate::outline::hull;
+use crate::paint::Paint;
 use crate::symbol::Symbol;
 
 mod animals;
@@ -653,7 +654,10 @@ impl Play {
         let mut figures = self.figures.iter().flatten();
         let is_climbed = figures.any(|f| f.climbs().is_some());
         if !self.doors.is_empty() || !self.animals.is_empty() || is_climbed {
-            drawing.repose(|o| Some((self.changed(o).or_else(|| self.rustled(o))?, o.traits)));
+            drawing.repose(|o| {
+                let shape = self.changed(o).or_else(|| self.rustled(o))?;
+                Some((shape, o.traits, o.paint.clone()))
+            });
         }
         drawing
     }
@@ -673,11 +677,21 @@ impl Play {
                 return posed(o, *home, pose, *is_mirrored);
             }
             if let Some(link) = links.get(&o.id) {
-                return Some((self.linked(link, &o.shape), o.traits));
+                return Some((self.linked(link, &o.shape), o.traits, o.paint.clone()));
             }
             let mut figures = self.figures.iter().flatten();
             let figure = figures.find(|f| f.id == Some(o.id))?;
-            Some((self.drawn(figure)?, o.traits))
+            // Paint goes with their feet, whatever they do.
+            let foot = self.foot(figure)?;
+            let paint = if let Some(above) = &figure.above {
+                let to = foot - pt(0.0, figure.below());
+                o.painted(|p| p.turned(above.turned(), above.home) + to - above.home)
+            } else {
+                let b = o.shape.frame();
+                let from = pt(b.center().x, b.max.y);
+                o.painted(|p| foot + (p - from) * figure.grown())
+            };
+            Some((self.drawn(figure)?, o.traits, paint))
         });
         for figure in self.figures.iter().flatten().filter(|f| f.id.is_none()) {
             if let Some(shape) = self.drawn(figure) {
@@ -703,7 +717,7 @@ impl Play {
                 drawing.repose(|o| {
                     let o = self.before.get(o.id).filter(|o| o.id == id)?;
                     let shape = o.shape.turned(turn, from).map(|p| p + to - from);
-                    Some((shape, o.traits.map(f)))
+                    Some((shape, o.traits.map(f), o.painted(f)))
                 });
                 continue;
             }
@@ -711,7 +725,7 @@ impl Play {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
                 let by = foot - pt(b.center().x, b.max.y);
-                Some((o.shape.map(|p| p + by), o.traits))
+                Some((o.shape.map(|p| p + by), o.traits, o.painted(|p| p + by)))
             });
         }
         drawing
@@ -756,7 +770,12 @@ fn upright(turn: f64) -> f64 {
     }
 }
 
-fn posed(o: &Object, home: Pt, pose: &Pose, is_mirrored: bool) -> Option<(Shape, Traits)> {
+fn posed(
+    o: &Object,
+    home: Pt,
+    pose: &Pose,
+    is_mirrored: bool,
+) -> Option<(Shape, Traits, Option<Paint>)> {
     let at = to_mm(pose.translation);
     let turn = upright(-f64::from(pose.rotation.angle()).to_degrees());
     // What went out of the world stays at its edge.
@@ -779,6 +798,7 @@ fn posed(o: &Object, home: Pt, pose: &Pose, is_mirrored: bool) -> Option<(Shape,
     Some((
         shape.turned(turn, home).map(|p| p + at - home),
         o.traits.map(f),
+        o.painted(f),
     ))
 }
 

@@ -107,9 +107,16 @@ right together also drags. The tools are a pen, a rectangle, text, a measuring l
 pointer for selecting, and two figures for scale: a standing person, 1.83 m tall, and one
 sitting on a chair.
 
-With **Shapes** on, a pen stroke that is nearly a regular shape becomes that shape. Ophanim
-recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
-Undo once to get the stroke back as it was drawn.
+The pen has three modes, which <kbd>X</kbd> and the dial go through:
+
+- **Freehand** keeps the stroke as it was drawn.
+- **Auto shapes** turns a stroke that is nearly a regular shape into that shape. Ophanim
+  recognizes lines, circles, ellipses, squares, rectangles, triangles and other four-sided shapes.
+  Undo once to get the stroke back as it was drawn.
+- **Spray paint** sprays dots of the pen's color on the frontmost object under the pointer. The paint
+  shows only inside the object's outline, and moves, turns and scales with it, also while the drawing
+  plays. Beside objects, and on lines, open strokes and locked objects, it does nothing. An eraser
+  stroke that starts on paint rubs out only paint.
 
 Lines can be solid, dashed, dotted or dot dash, in any width and color. They can also look drawn by
 hand, wobbly or jittery.
@@ -304,7 +311,7 @@ report. It contains no names of people, computers or drawings.
 | Tools | <kbd>V</kbd> select, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
 | Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>1</kbd> to <kbd>6</kbd> scale 1:1 to 1:50, <kbd>0</kbd> type a scale, <kbd>U</kbd> units |
-| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> Shapes on or off |
+| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> next pen mode |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |

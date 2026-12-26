@@ -15,7 +15,7 @@ use crate::picture::{PictureId, Pictures, Videos};
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
 /// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
-/// hand, plans and backgrounds.
+/// hand, plans, backgrounds and paint.
 const SCHEMA_VERSION: u32 = 6;
 
 /// The file name extension, without the dot.

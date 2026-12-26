@@ -2,15 +2,19 @@
 //!
 //! The view works in display pixels, egui in points; [`Map`] goes between them.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
 use ophanim_core::calibrate::Warp;
-use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Style, Use};
+use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style, Use};
 use ophanim_core::export;
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::swaying;
 use ophanim_core::hand;
+use ophanim_core::paint::Dot;
 use ophanim_core::pen;
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
@@ -183,6 +187,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
             picture(&mut app.pictures, &app.board, &painter, &map, o);
+            app.sprays.show(&painter, &map, o, 1.0);
         } else {
             let mut color = shade(o);
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
@@ -219,8 +224,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 color,
                 pen::seed(o, frame),
             );
+            app.sprays.show(&painter, &map, o, seen as f32);
         }
     }
+    app.sprays.tidy();
     app.pictures.tidy();
     app.links.tidy();
     let color = theme::color(app.board.style.color);
@@ -260,6 +267,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         tool if tool == Tool::Eraser || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
+            CursorIcon::None
+        }
+        _ if app.board.is_spraying() => {
+            let around = map.length(app.board.spread(map.view.px_per_mm()));
+            let color = theme::color(app.board.style.color);
+            painter.circle_stroke(pointer, around, Stroke::new(1.0, color));
             CursorIcon::None
         }
         // Over a size it was set already.
@@ -412,13 +425,98 @@ pub fn is_tree(o: &Object) -> bool {
 /// An object's color, dimmed if it's faded: on black that looks the same as seeing through
 /// it, and lines that cross themselves stay even.
 fn shade(o: &Object) -> egui::Color32 {
-    let color = theme::color(o.style.color);
+    dimmed(o, o.style.color)
+}
+
+fn dimmed(o: &Object, color: Rgb) -> egui::Color32 {
+    let color = theme::color(color);
     if o.traits.faded {
         egui::Color32::BLACK.lerp_to_gamma(color, FADED as f32)
     } else {
         color
     }
 }
+
+/// The dots of the paint on objects, kept while those stay as they are.
+#[derive(Debug, Default)]
+pub struct Sprays {
+    made: HashMap<ObjectId, Sprayed>,
+}
+
+#[derive(Debug)]
+struct Sprayed {
+    /// Holding on to it, no other can be in its place in memory.
+    of: Arc<Object>,
+    dots: Vec<Dot>,
+    is_shown: bool,
+}
+
+impl Sprays {
+    /// Paints what was sprayed on an object, which is there by the part `seen`.
+    fn show(&mut self, painter: &egui::Painter, map: &Map, o: &Arc<Object>, seen: f32) {
+        let Some(paint) = &o.paint else {
+            return;
+        };
+        let clip = painter.clip_rect();
+        if !clip.intersects(map.rect(o.shape.bounds())) {
+            return;
+        }
+        let make = || Sprayed {
+            of: Arc::clone(o),
+            dots: paint.dots(&o.shape),
+            is_shown: true,
+        };
+        let sprayed = self.made.entry(o.id).or_insert_with(make);
+        if !Arc::ptr_eq(&sprayed.of, o) {
+            *sprayed = make();
+        }
+        sprayed.is_shown = true;
+        // One mesh: there are thousands.
+        let mut mesh = egui::Mesh::default();
+        let mut last = None;
+        for dot in &sprayed.dots {
+            let at = map.pos(dot.at);
+            if !clip.contains(at) {
+                continue;
+            }
+            let color = match last {
+                Some((of, color)) if of == dot.color => color,
+                _ => dimmed(o, dot.color).gamma_multiply(seen),
+            };
+            last = Some((dot.color, color));
+            add_dot(&mut mesh, at, map.length(dot.radius).max(FINEST), color);
+        }
+        painter.add(mesh);
+    }
+
+    /// Forgets those that weren't shown since the last time.
+    fn tidy(&mut self) {
+        self.made
+            .retain(|_, s| std::mem::replace(&mut s.is_shown, false));
+    }
+}
+
+/// A round dot, or a square where nobody can tell.
+fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
+    if radius < ROUND {
+        let square = Rect::from_center_size(at, egui::Vec2::splat(radius * 2.0));
+        mesh.add_colored_rect(square, color);
+        return;
+    }
+    let sides = if radius < ROUND * 4.0 { 8 } else { 20 };
+    let first = mesh.vertices.len() as u32;
+    for i in 0..sides {
+        let turn = i as f32 / sides as f32 * std::f32::consts::TAU;
+        mesh.colored_vertex(at + egui::Vec2::angled(turn) * radius, color);
+    }
+    for i in 2..sides {
+        mesh.add_triangle(first, first + i - 1, first + i);
+    }
+}
+
+/// The smallest dot of paint, and the smallest that's round, points.
+const FINEST: f32 = 0.5;
+const ROUND: f32 = 1.5;
 
 /// A picture, or its outline until it can be shown.
 fn picture(pictures: &mut Pictures, board: &Board, painter: &egui::Painter, map: &Map, o: &Object) {

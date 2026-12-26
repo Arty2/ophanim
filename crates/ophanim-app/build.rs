@@ -59,6 +59,14 @@ fn generate_icons(assets: &Path) {
         ("diagonal-line--dashed", diagonal("horizontal-line--dashed")),
         ("more", more),
     ];
+    // A pictogram, drawn with thinner lines than the icons it's among.
+    for (_, svg) in files.iter_mut().filter(|(n, _)| n == "resourceful") {
+        *svg = svg.replacen(
+            "<path ",
+            "<path stroke=\"#ffffff\" stroke-width=\"0.8\" ",
+            1,
+        );
+    }
     files.extend(made.map(|(name, svg)| (name.to_owned(), svg)));
     let mut variants = String::new();
     let mut names = String::new();

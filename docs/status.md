@@ -8,6 +8,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Part | Where |
 |---|---|
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
+| The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
 | Size calibration: corners, tape, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |

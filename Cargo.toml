@@ -15,7 +15,8 @@ rust-version = "1.97"
 [workspace.dependencies]
 ophanim-core = { path = "crates/ophanim-core", version = "0.2.0" }
 ophanim-win = { path = "crates/ophanim-win", version = "0.2.0" }
-serde = { version = "1", features = ["derive"] }
+# `rc`: the paint on an object is shared between copies of it.
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
 tracing = "0.1"

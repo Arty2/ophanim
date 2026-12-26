@@ -1,7 +1,10 @@
 # Tools
 tool-select = Select
 tool-pen = Pen
-shapes = Shapes
+pen-mode = Pen draws
+mode-freehand = Freehand
+mode-shapes = Auto shapes
+mode-spray = Spray paint
 tool-line = Line
 tool-rect = Rectangle
 tool-person = Person

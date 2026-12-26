@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, Tool};
+use ophanim_core::board::{Ask, Board, PenMode, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
@@ -71,8 +71,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
-    /// Whether pen strokes become the regular shapes they nearly are.
-    Shapes,
+    /// The next of what the pen makes of a stroke.
+    NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
     /// Moves the selection to the front or back of the others.
@@ -216,6 +216,7 @@ pub struct App {
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    pub sprays: canvas::Sprays,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -305,6 +306,7 @@ impl App {
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            sprays: canvas::Sprays::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
@@ -489,7 +491,7 @@ impl App {
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
-            Command::Shapes => (self.board.shapes, true),
+            Command::NextMode => (self.board.mode != PenMode::Freehand, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -533,7 +535,12 @@ impl App {
             Command::Snap => self.board.snap = !self.board.snap,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
-            Command::Shapes => self.board.shapes = !self.board.shapes,
+            Command::NextMode => {
+                self.board.cancel();
+                self.board.mode = self.board.mode.next();
+                // It's the pen's.
+                self.board.set_tool(Tool::Pen);
+            }
             Command::NextDash => self.board.next_dash(),
             Command::Order(order) => self.board.order(order),
             Command::Lock => self.board.lock_selection(),
@@ -1101,7 +1108,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::G, Command::Grid),
         key(Key::M, Command::Sizes),
         key(Key::Q, Command::Squares),
-        key(Key::X, Command::Shapes),
+        key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
         key(Key::N, Command::Snap),

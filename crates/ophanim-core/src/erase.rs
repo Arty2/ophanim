@@ -1,6 +1,6 @@
 //! Rubbing out: what's left of a line after a round eraser passes over it.
 
-use crate::drawing::{Drawing, Shape};
+use crate::drawing::{Drawing, Object, Shape};
 use crate::geom::Pt;
 
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
@@ -40,6 +40,32 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
                 .collect(),
         )
     });
+}
+
+/// Whether an eraser at `p` is on paint, with nothing drawn over it there.
+pub fn is_on_paint(drawing: &Drawing, p: Pt, r: f64) -> bool {
+    let objects = drawing.objects().iter().filter(|o| !o.traits.locked);
+    let has_paint = |o: &Object| {
+        let left = o.paint.as_ref().and_then(|paint| paint.rubbed(p, p, r));
+        left.is_some()
+    };
+    // The frontmost that it touches, one way or the other.
+    let mut touched = objects.rev().filter_map(|o| {
+        let has_paint = has_paint(o);
+        (has_paint || o.hit(p, r)).then_some(has_paint)
+    });
+    touched.next().unwrap_or(false)
+}
+
+/// Rubs out only paint along `from`–`to`.
+pub fn erase_paint(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
+    let objects = drawing.objects().iter().filter(|o| !o.traits.locked);
+    let rubbed: Vec<_> = objects
+        .filter_map(|o| Some((o.id, o.paint.as_ref()?.rubbed(from, to, r)?)))
+        .collect();
+    for (id, paint) in rubbed {
+        drawing.set_paint(id, Some(paint).filter(|p| !p.is_empty()));
+    }
 }
 
 /// The parts of a line outside the circle at `c`.
