@@ -76,6 +76,37 @@ impl Motion {
     }
 }
 
+/// What someone who's played can do with an object, or how it's among the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Use {
+    /// It's in the background: everyone passes in front of it.
+    Behind,
+    /// So is this, and it sways. Seen from above, its line has a length.
+    Tree,
+    /// Its top is there to stand on, for who jumps onto it.
+    Stand,
+    /// To sit on, looking from its back to its front.
+    Sit,
+    /// To sit on, looking either way.
+    Perch,
+    /// To sit on, seen from the front.
+    SitFront,
+    /// To lie on, with the head at the first end.
+    Lie,
+    /// To drive, seen in its window, and to cycle on: toward the second end.
+    Drive,
+    Ride,
+}
+
+/// What an object is for, and the line on it where that's done: a seat, a table's top.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Role {
+    pub what: Use,
+    pub from: Pt,
+    pub to: Pt,
+}
+
 /// What's true of an object besides its shape and style.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -91,6 +122,8 @@ pub struct Traits {
     pub paused: bool,
     #[serde(skip_serializing_if = "is_fixed")]
     pub motion: Motion,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
 }
 
 impl Traits {
@@ -103,14 +136,19 @@ impl Traits {
         if let Motion::Hinge(at) | Motion::Motor(at) = &mut self.motion {
             *at = f(*at);
         }
+        if let Some(role) = &mut self.role {
+            (role.from, role.to) = (f(role.from), f(role.to));
+        }
         self
     }
 
     fn is_valid(&self) -> bool {
-        match self.motion {
+        let is_motion_valid = match self.motion {
             Motion::Hinge(at) | Motion::Motor(at) => at.is_within(REACH),
             _ => true,
-        }
+        };
+        let is_near = |r: Role| r.from.is_within(REACH) && r.to.is_within(REACH);
+        is_motion_valid && self.role.is_none_or(is_near)
     }
 }
 
@@ -240,6 +278,30 @@ const TICK: f64 = 40.0;
 const TICK_PART: f64 = 0.1;
 
 impl Shape {
+    /// A standing person yawning, so many seconds after they began to. `None` for others, and
+    /// once it's over.
+    pub fn yawning(&self, seconds: f64) -> Option<Self> {
+        let Shape::Symbol {
+            symbol,
+            a,
+            b,
+            turn,
+            mirrored,
+        } = self
+        else {
+            return None;
+        };
+        let frame = Bounds::of(*a, *b);
+        let mut lines = symbol.yawning(seconds, frame)?;
+        for p in lines.iter_mut().flatten() {
+            if *mirrored {
+                p.x = frame.min.x + frame.max.x - p.x;
+            }
+            *p = p.turned(*turn, frame.center());
+        }
+        Some(Shape::Figure { lines })
+    }
+
     /// What's drawn, as lines through points. A closed one ends where it starts.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
         let mut lines = self.upright_lines();
@@ -658,6 +720,16 @@ impl Drawing {
     /// Puts a new object in front of the others.
     pub fn add(&mut self, style: Style, shape: Shape) -> ObjectId {
         self.add_with(style, shape, Traits::default())
+    }
+
+    /// Someone who's only there while it's played.
+    pub(crate) fn add_guest(&mut self, id: ObjectId, style: Style, shape: Shape) {
+        self.objects.push(Arc::new(Object {
+            id,
+            style,
+            shape,
+            traits: Traits::default(),
+        }));
     }
 
     /// As [`Self::add`], with traits of its own.

@@ -7,7 +7,8 @@ use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::UI::Input::XboxController::{
     XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BUTTON_FLAGS,
     XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, XINPUT_GAMEPAD_X, XINPUT_STATE,
+    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE,
+    XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_X, XINPUT_STATE,
 };
 use windows::core::{s, w};
 
@@ -17,6 +18,9 @@ type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
 
 /// The most that can be connected.
 const PADS: u32 = 4;
+
+/// How far down the stick is to crouch, of 1.
+const CROUCHES: f64 = 0.6;
 
 /// The first gamepad that's connected.
 ///
@@ -51,14 +55,17 @@ fn pad(g: &XINPUT_GAMEPAD) -> Pad {
     );
     let down = cross(has(XINPUT_GAMEPAD_DPAD_UP), has(XINPUT_GAMEPAD_DPAD_DOWN));
     let either = |stick: f64, cross: f64| if cross == 0.0 { stick } else { cross };
+    // The stick's up is positive.
+    let steer = [
+        either(stick(g.sThumbLX), across),
+        either(-stick(g.sThumbLY), down),
+    ];
     Pad {
-        // The stick's up is positive.
-        steer: [
-            either(stick(g.sThumbLX), across),
-            either(-stick(g.sThumbLY), down),
-        ],
+        steer,
         jump: has(XINPUT_GAMEPAD_A),
         run: has(XINPUT_GAMEPAD_X),
-        crouch: has(XINPUT_GAMEPAD_B),
+        crouch: has(XINPUT_GAMEPAD_LEFT_SHOULDER) || steer[1] > CROUCHES,
+        act: has(XINPUT_GAMEPAD_B),
+        join: has(XINPUT_GAMEPAD_START),
     }
 }

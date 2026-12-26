@@ -20,6 +20,7 @@ use ophanim_win::pairing::{self, Failed};
 use ophanim_win::remote::Remote as Device;
 
 use crate::app::{App, Command};
+use crate::playing::Playing;
 use crate::{canvas, puck, theme};
 
 /// How often a remote is looked for while there's none.
@@ -209,6 +210,11 @@ impl Remote {
         }
     }
 
+    /// Whether 1 and 2 are held, which call the players.
+    pub fn calls(&self) -> [bool; 2] {
+        [Button::One, Button::Two].map(|b| self.is_connected() && self.input.buttons.has(b))
+    }
+
     fn lose(&mut self) {
         self.battery = None;
         self.input = Input::default();
@@ -229,18 +235,20 @@ fn controls(input: &Input) -> Controls {
         return Controls {
             across: arrows(Button::Up, Button::Down),
             along: arrows(Button::Right, Button::Left),
-            run: b.has(Button::B),
-            jump: b.has(Button::Two),
+            run: false,
+            jump: b.has(Button::A),
             crouch: b.has(Button::Left),
+            act: b.has(Button::B),
         };
     };
     let either = |stick: f64, arrows: f64| if arrows == 0.0 { stick } else { arrows };
     Controls {
         across: either(n.stick.x, arrows(Button::Left, Button::Right)),
         along: either(n.stick.y, arrows(Button::Up, Button::Down)),
-        run: n.stick.len() > RUNS || b.has(Button::B),
-        jump: n.z || b.has(Button::A),
+        run: n.stick.len() > RUNS || n.z,
+        jump: b.has(Button::A),
         crouch: n.c,
+        act: b.has(Button::B),
     }
 }
 
@@ -468,6 +476,8 @@ pub fn act(app: &mut App, ctx: &Context) {
                 puck::close(app);
                 Command::Words
             }
+            // While someone's walked about it's theirs.
+            Act::Play if app.playing.as_ref().is_some_and(Playing::has_figure) => continue,
             Act::Play => Command::Play,
         };
         if !app.is_busy() {
@@ -760,15 +770,17 @@ mod tests {
         // Halfway right; then all the way, with Z; then C alone.
         let walks = controls(&input([0, 0], Some([0x80 + 60, 0x80, 0x03])));
         assert!(walks.across > 0.3 && walks.across < 0.9 && !walks.run && !walks.jump);
+        let acts = controls(&input([0, 0x0c], Some([0x80, 0x80, 0x03])));
+        assert!(acts.jump && acts.act);
         let runs = controls(&input([0, 0], Some([0xff, 0x80, 0x02])));
-        assert!(runs.across > 0.95 && runs.run && runs.jump && !runs.crouch);
+        assert!(runs.across > 0.95 && runs.run && !runs.jump && !runs.crouch);
         assert!(controls(&input([0, 0], Some([0x80, 0x80, 0x01]))).crouch);
     }
 
     #[test]
     fn without_a_nunchuk_the_remote_is_held_sideways() {
-        // Down on it points right, and 2 is under the right thumb.
-        let c = controls(&input([0x04, 0x01], None));
+        // Down on it points right.
+        let c = controls(&input([0x04, 0x08], None));
         assert!(c.across == 1.0 && c.jump && !c.crouch);
         assert_eq!(controls(&input([0x08, 0], None)).across, -1.0);
     }

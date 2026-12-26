@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use egui::{Context, Key};
 use ophanim_core::devices::Pad;
-use ophanim_core::drawing::{Drawing, ObjectId};
+use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::play::{Controls, Play, can_walk};
+use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
 
 use crate::app::App;
-use crate::{canvas, happening, menu, puck};
+use crate::canvas::is_tree;
+use crate::{canvas, happening, menu, puck, theme};
 
 /// How often the gamepad is read, and looked for while there's none: that takes Windows long.
 const PAD_EVERY: Duration = Duration::from_millis(8);
@@ -23,6 +24,53 @@ pub struct Playing {
     walker: Option<ObjectId>,
     drawing: Drawing,
     pads: Pads,
+    calls: [Call; PLAYERS],
+    /// It ends once everyone has left.
+    is_ending: bool,
+    /// Trees that someone passed, and how much they still rustle.
+    rustling: Vec<(ObjectId, f64)>,
+}
+
+/// How long 1 or 2 is held before it's more than a press.
+const HOLDS: f64 = 0.35;
+/// How near a tree's middle someone passes to have it rustle, millimetres, and how quickly
+/// that's over.
+const RUSTLES: f64 = 1100.0;
+const CALMS: f64 = 1.2;
+
+/// A player's button: a press has them come or wave; held, they fill with air.
+struct Call {
+    /// Seconds.
+    held: f64,
+    was_down: bool,
+    /// Not with the press that they came by.
+    may_fill: bool,
+}
+
+impl Call {
+    fn new() -> Self {
+        Self {
+            held: 0.0,
+            // It may still be held from starting to play.
+            was_down: true,
+            may_fill: false,
+        }
+    }
+
+    fn take(&mut self, play: &mut Play, player: usize, is_down: bool, dt: f64, style: Style) {
+        if is_down && !self.was_down {
+            self.held = 0.0;
+            self.may_fill = play.has_figure(player);
+            match (self.may_fill, player) {
+                (true, _) => play.wave(player),
+                (false, 0) => play.come_back(),
+                (false, _) => play.join(style),
+            }
+        }
+        self.was_down = is_down;
+        self.held += dt;
+        play.fill(player, is_down && self.may_fill && self.held > HOLDS);
+    }
 }
 
 impl Playing {
@@ -37,17 +85,57 @@ impl Playing {
     }
 
     pub fn figure_at(&self) -> Option<Pt> {
-        self.play.figure_at()
+        self.play.figure_at(0).or_else(|| self.play.figure_at(1))
     }
 
+    /// Whether there's someone to walk about.
     pub fn has_figure(&self) -> bool {
-        self.play.has_figure()
+        self.play.has_anyone()
+    }
+
+    /// Whether two play.
+    pub fn has_second(&self) -> bool {
+        self.play.has_figure(1)
+    }
+
+    /// How much of an object is seen, from 0 to 1.
+    pub fn presence(&self, id: ObjectId) -> f64 {
+        self.play.presence(id)
+    }
+
+    /// How much a tree rustles from someone passing, from 0 to 1.
+    pub fn rustles(&self, id: ObjectId) -> f64 {
+        let found = self.rustling.iter().find(|(tree, _)| *tree == id);
+        found.map_or(0.0, |(_, much)| *much)
+    }
+
+    fn rustle(&mut self, dt: f64) {
+        for (_, much) in &mut self.rustling {
+            *much *= (-dt * CALMS).exp();
+        }
+        self.rustling.retain(|(_, much)| *much > 0.01);
+        let passing = self.play.passing();
+        let trees = self.drawing.objects().iter().filter(|o| is_tree(o));
+        for tree in trees {
+            let b = tree.shape.bounds();
+            let near = passing.iter().filter(|p| p.y > b.min.y && p.y < b.max.y);
+            let near = near.map(|p| 1.0 - (p.x - b.center().x).abs() / RUSTLES);
+            let much = near.fold(0.0, f64::max);
+            if much <= 0.0 {
+                continue;
+            }
+            match self.rustling.iter_mut().find(|(id, _)| *id == tree.id) {
+                Some((_, was)) => *was = was.max(much),
+                // It starts gently.
+                None => self.rustling.push((tree.id, much.min(0.1))),
+            }
+        }
     }
 }
 
 /// Reads the gamepad on a thread, while it's wanted.
 struct Pads {
-    now: Arc<Mutex<Pad>>,
+    now: Arc<Mutex<Option<Pad>>>,
     over: Arc<AtomicBool>,
 }
 
@@ -61,7 +149,7 @@ impl Pads {
         std::thread::spawn(move || {
             while !over.load(Ordering::Relaxed) {
                 let pad = ophanim_win::gamepad::read();
-                *now.lock().unwrap_or_else(PoisonError::into_inner) = pad.unwrap_or_default();
+                *now.lock().unwrap_or_else(PoisonError::into_inner) = pad;
                 if pad.is_some() {
                     std::thread::sleep(PAD_EVERY);
                 } else {
@@ -72,7 +160,7 @@ impl Pads {
         pads
     }
 
-    fn now(&self) -> Pad {
+    fn now(&self) -> Option<Pad> {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -83,12 +171,19 @@ impl Drop for Pads {
     }
 }
 
-/// Starts, with the selected person to walk about, or else the only one; or ends it.
+/// Starts, with the selected person to walk about, or else one of them; or ends it, once
+/// whoever is there has left.
 pub fn toggle(app: &mut App, ctx: &Context) {
-    if app.playing.take().is_some() {
-        return;
+    match &mut app.playing {
+        Some(playing) if playing.has_figure() && !playing.is_ending => {
+            playing.is_ending = true;
+            for player in 0..PLAYERS {
+                playing.play.leave(player);
+            }
+        }
+        Some(_) => app.playing = None,
+        None => start(app, ctx, None),
     }
-    start(app, ctx, None);
 }
 
 /// Starts with `walker`, or whoever is selected if that's none.
@@ -98,9 +193,12 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     let drawing = app.board.drawing().clone();
     let selected = app.board.only_selected().filter(|o| can_walk(o));
     let walker = walker.or(selected.map(|o| o.id)).or_else(|| {
-        let mut people = drawing.objects().iter().filter(|o| can_walk(o));
-        let first = people.next()?;
-        people.next().is_none().then_some(first.id)
+        // The one nearest to the middle.
+        let middle = canvas::sight(app, ctx).center().x;
+        let far = |o: &Object| (o.shape.bounds().center().x - middle).abs();
+        let people = drawing.objects().iter().filter(|o| can_walk(o));
+        let nearest = people.min_by(|a, b| far(a).total_cmp(&far(b)));
+        nearest.map(|o| o.id)
     });
     menu::close(app);
     let mut play = Play::new(&drawing, app.board.plan, walker);
@@ -110,7 +208,26 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         walker,
         drawing,
         pads: Pads::start(),
+        calls: std::array::from_fn(|_| Call::new()),
+        is_ending: false,
+        rustling: Vec::new(),
     });
+}
+
+/// Has the second player join, beside the first.
+pub fn join(app: &mut App) {
+    if let Some(playing) = &mut app.playing {
+        playing.play.join(guest(app.board.style));
+    }
+}
+
+/// How the second player is drawn: as the pen draws, but in the accent's color.
+fn guest(style: Style) -> Style {
+    let accent = theme::ACCENT;
+    Style {
+        color: Rgb([accent.r(), accent.g(), accent.b()]),
+        ..style
+    }
 }
 
 /// Ends it, and keeps everything where it is now, as one step.
@@ -125,28 +242,68 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let forces = happening::forces(app, canvas::sight(app, ctx));
     let is_walking = app.is_walking();
     let remote = app.remote.controls();
+    let is_remote = app.remote.is_connected();
+    let called = app.remote.calls();
     let typing = ctx.egui_wants_keyboard_input();
+    let style = guest(app.board.style);
     let Some(playing) = &mut app.playing else {
         return;
     };
-    let mut controls = Controls::default();
-    if is_walking {
-        controls = both(remote, pad(playing.pads.now()));
-        if !typing {
-            controls = both(controls, keys(ctx));
+    let dt = f64::from(ctx.input(|i| i.stable_dt));
+    let mut controls = [Controls::default(); PLAYERS];
+    if is_walking && !playing.is_ending {
+        let found = playing.pads.now();
+        let pad = found.map(pad_controls).unwrap_or_default();
+        let keys = |which| {
+            if typing {
+                Controls::default()
+            } else {
+                keys(ctx, which)
+            }
+        };
+        let play = &mut playing.play;
+        controls = match (play.has_figure(0), play.has_figure(1)) {
+            // The second has the gamepad, or else what the first has no need of.
+            (true, true) => match (found.is_some(), is_remote) {
+                (true, _) => [both(remote, keys(Keys::All)), pad],
+                (false, true) => [remote, keys(Keys::All)],
+                (false, false) => [keys(Keys::Letters), keys(Keys::Arrows)],
+            },
+            _ => [both(both(remote, pad), keys(Keys::All)); PLAYERS],
+        };
+        let numbers = ctx.input(|i| [Key::Num1, Key::Num2].map(|k| i.key_down(k) && !typing));
+        let start = found.is_some_and(|p| p.join);
+        for (player, call) in playing.calls.iter_mut().enumerate() {
+            let is_down = called[player] || numbers[player] || player == 1 && start;
+            call.take(play, player, is_down, dt, style);
         }
     }
-    controls.across = controls.across.clamp(-1.0, 1.0);
-    controls.along = controls.along.clamp(-1.0, 1.0);
-    if app.board.plan {
-        // As it looks, however the view is turned.
-        let way = app.view.way(pt(controls.across, controls.along));
-        (controls.across, controls.along) = (way.x, way.y);
+    for controls in &mut controls {
+        controls.across = controls.across.clamp(-1.0, 1.0);
+        controls.along = controls.along.clamp(-1.0, 1.0);
+        if app.board.plan {
+            // As it looks, however the view is turned.
+            let way = app.view.way(pt(controls.across, controls.along));
+            (controls.across, controls.along) = (way.x, way.y);
+        }
     }
-    let dt = f64::from(ctx.input(|i| i.stable_dt));
+    let was_there = playing.play.has_anyone();
     playing.play.advance(dt, controls, &forces);
     playing.drawing = playing.play.posed();
+    playing.rustle(dt);
+    if was_there && !playing.play.has_anyone() {
+        // Everyone has left.
+        app.returning = app
+            .playing
+            .take()
+            .and_then(|p| p.walker)
+            .map(|id| (id, now(ctx)));
+    }
     ctx.request_repaint();
+}
+
+pub fn now(ctx: &Context) -> f64 {
+    ctx.input(|i| i.time)
 }
 
 fn both(a: Controls, b: Controls) -> Controls {
@@ -156,10 +313,11 @@ fn both(a: Controls, b: Controls) -> Controls {
         run: a.run || b.run,
         jump: a.jump || b.jump,
         crouch: a.crouch || b.crouch,
+        act: a.act || b.act,
     }
 }
 
-fn pad(pad: Pad) -> Controls {
+fn pad_controls(pad: Pad) -> Controls {
     let [across, along] = pad.steer;
     Controls {
         across,
@@ -167,19 +325,36 @@ fn pad(pad: Pad) -> Controls {
         run: pad.run,
         jump: pad.jump,
         crouch: pad.crouch,
+        act: pad.act,
     }
 }
 
-fn keys(ctx: &Context) -> Controls {
+/// Which of the keys: two share a keyboard by its letters and its arrows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    All,
+    Letters,
+    Arrows,
+}
+
+fn keys(ctx: &Context, which: Keys) -> Controls {
     ctx.input(|i| {
-        let down = |keys: [Key; 2]| keys.iter().any(|k| i.key_down(*k));
-        let way = |less, more| f64::from(i8::from(down(more)) - i8::from(down(less)));
+        let letter = |k: Key| which != Keys::Arrows && i.key_down(k);
+        let arrow = |k: Key| which != Keys::Letters && i.key_down(k);
+        let way = |less: bool, more: bool| f64::from(i8::from(more) - i8::from(less));
+        let up = letter(Key::W) || arrow(Key::ArrowUp);
+        let down = letter(Key::S) || arrow(Key::ArrowDown);
+        let is_first = which != Keys::Arrows;
         Controls {
-            across: way([Key::A, Key::ArrowLeft], [Key::D, Key::ArrowRight]),
-            along: way([Key::W, Key::ArrowUp], [Key::S, Key::ArrowDown]),
-            run: i.modifiers.shift,
-            jump: i.key_down(Key::Space) || down([Key::W, Key::ArrowUp]),
-            crouch: i.modifiers.command || down([Key::S, Key::ArrowDown]),
+            across: way(
+                letter(Key::A) || arrow(Key::ArrowLeft),
+                letter(Key::D) || arrow(Key::ArrowRight),
+            ),
+            along: way(up, down),
+            run: is_first && i.modifiers.shift,
+            jump: up || letter(Key::Space),
+            crouch: down || is_first && i.modifiers.command,
+            act: letter(Key::E) || arrow(Key::Enter),
         }
     })
 }

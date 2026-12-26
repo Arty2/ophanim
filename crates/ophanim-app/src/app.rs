@@ -205,6 +205,12 @@ pub struct App {
     pub events: Vec<Event>,
     /// While the drawing plays.
     pub playing: Option<Playing>,
+    /// Who fades in again after playing, and since when.
+    pub returning: Option<(ObjectId, f64)>,
+    /// Since when the people yawn, once it's opened.
+    pub yawn: canvas::Yawn,
+    /// Down to where the lines at the top in the middle go, points.
+    pub top: f32,
     /// The size of the projection is being set.
     pub calibrating: Option<Calibrating>,
     /// Where the remote points is being set.
@@ -286,6 +292,9 @@ impl App {
             laser: Laser::default(),
             events: Vec::new(),
             playing: None,
+            returning: None,
+            yawn: canvas::Yawn::default(),
+            top: 0.0,
             calibrating: None,
             aiming: None,
             card: false,
@@ -1156,6 +1165,7 @@ impl eframe::App for App {
             self.after(&ctx);
             return;
         }
+        self.top = labels::TOP;
         happening::advance(self, &ctx);
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.

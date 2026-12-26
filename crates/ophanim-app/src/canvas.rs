@@ -5,10 +5,11 @@
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use ophanim_core::board::{Board, Button, ERASER_PX, GRID_MIN_PX, Pointer, Tool};
 use ophanim_core::calibrate::Warp;
-use ophanim_core::drawing::{self, FADED, Motion, Object, Style};
+use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Style, Use};
 use ophanim_core::export;
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::grown::swaying;
 use ophanim_core::hand;
 use ophanim_core::pen;
 use ophanim_core::size;
@@ -162,15 +163,48 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         0
     };
     let drawing = playing.as_ref().unwrap_or(app.board.drawing());
+    let time = ui.input(|i| i.time);
+    let sleepy = app.yawn.sleepy(
+        drawing,
+        time,
+        // Only who was there when it opened.
+        playing.is_some() || app.board.can_undo(),
+    );
+    let returns = app.returning.filter(|(_, since)| time - since < RETURNS);
+    if !sleepy.is_empty() || returns.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let (wind, quake) = happening::sways(app);
     for o in drawing.objects() {
         if let drawing::Shape::Picture { .. } = o.shape {
             picture(&mut app.pictures, &app.board, &painter, &map, o);
         } else {
-            let color = shade(o);
+            let mut color = shade(o);
+            let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
+            if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
+                seen = (time - since) / RETURNS;
+            }
+            if seen <= 0.0 {
+                continue;
+            }
+            if seen < 1.0 {
+                color = color.gamma_multiply(seen as f32);
+            }
+            let yawns = sleepy.iter().find(|(id, _)| *id == o.id);
+            let moved = if let Some((_, since)) = yawns {
+                o.shape.yawning(*since)
+            } else if is_tree(o) {
+                let passed = app.playing.as_ref().map_or(0.0, |p| p.rustles(o.id));
+                let wind = wind + 0.7 * passed;
+                let is_above = o.traits.role.is_some_and(|r| r.from != r.to);
+                (wind + quake > 0.0).then(|| swaying(&o.shape, is_above, wind, quake, time))
+            } else {
+                None
+            };
             object(
                 &painter,
                 &map,
-                &o.shape,
+                moved.as_ref().unwrap_or(&o.shape),
                 o.style,
                 color,
                 pen::seed(o, frame),
@@ -319,6 +353,50 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
 
 /// An object's color, dimmed if it's faded: on black that looks the same as seeing through
 /// it, and lines that cross themselves stay even.
+/// How long someone takes to be back after playing, seconds.
+const RETURNS: f64 = 0.5;
+
+/// The people yawn when Ophanim is opened with them on the canvas, one after the other.
+#[derive(Debug, Default)]
+pub struct Yawn {
+    since: Option<f64>,
+    is_over: bool,
+}
+
+impl Yawn {
+    /// How long a drawing may take to open, seconds.
+    const WAITS: f64 = 5.0;
+    /// Between one and the next.
+    const CATCHES: f64 = 0.6;
+
+    /// Who yawns now, and since how many seconds.
+    fn sleepy(&mut self, drawing: &Drawing, time: f64, is_busy: bool) -> Vec<(ObjectId, f64)> {
+        if self.is_over {
+            return Vec::new();
+        }
+        let is_person = |o: &&std::sync::Arc<Object>| o.shape.yawning(0.0).is_some();
+        let mut people: Vec<_> = drawing.objects().iter().filter(is_person).collect();
+        if people.is_empty() || is_busy {
+            self.is_over = is_busy || time > Self::WAITS || self.since.is_some();
+            return Vec::new();
+        }
+        people.sort_by(|a, b| a.shape.frame().min.x.total_cmp(&b.shape.frame().min.x));
+        // The window is there first.
+        let since = time - *self.since.get_or_insert(time + 0.4);
+        let last = Self::CATCHES * (people.len() - 1) as f64;
+        self.is_over = since > last + ophanim_core::symbol::YAWN;
+        let turns = people.iter().enumerate();
+        turns
+            .map(|(i, o)| (o.id, since - Self::CATCHES * i as f64))
+            .collect()
+    }
+}
+
+/// Whether it's a tree, which sways.
+pub fn is_tree(o: &Object) -> bool {
+    o.traits.role.is_some_and(|r| r.what == Use::Tree)
+}
+
 fn shade(o: &Object) -> egui::Color32 {
     let color = theme::color(o.style.color);
     if o.traits.faded {

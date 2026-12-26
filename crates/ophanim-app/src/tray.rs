@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Label, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
 use ophanim_core::board::{Stamp, Tool};
 use ophanim_core::catalog::{Group, THINGS, Thing};
-use ophanim_core::drawing::{Shape, Traits};
+use ophanim_core::drawing::Shape;
 use ophanim_core::file;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::picture::Pictures;
@@ -294,10 +294,7 @@ pub fn take_picture(app: &mut App, ctx: &Context, path: &Path, read: Read) -> Op
         mirrored: false,
         inverted: read.about.inverted,
     };
-    let stamp = Stamp {
-        objects: vec![(shape, Traits::default(), None)],
-        pictures,
-    };
+    let stamp = Stamp::of_picture(shape, pictures);
     hold(app, ctx, stamp, &fetch);
     None
 }
@@ -387,6 +384,12 @@ pub fn open_folder(app: &mut App) {
     }
 }
 
+/// A number that's another each time, to begin with.
+pub fn any_number() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap_or_default().subsec_nanos().into()
+}
+
 /// What's in the panel.
 pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let ctx = ui.ctx().clone();
@@ -401,17 +404,24 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             app.panel = None;
         }
     });
-    let [front, top, toys] = [Group::Wall, Group::Plan, Group::Play].map(|group| {
+    let [front, toys] = [Group::Wall, Group::Play].map(|group| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
         things.sort_by_cached_key(|t| t.longest().round() as u64);
-        cells(app, ui, &things)
+        things
     });
+    // The same things from above are at the same places in the row.
+    let above = |things: &[&'static Thing]| -> Vec<_> {
+        things.iter().filter_map(|t| t.from_above()).collect()
+    };
+    let (top, toys_above) = (above(&front), above(&toys));
+    let [front, toys, top, toys_above] =
+        [front, toys, top, toys_above].map(|things| cells(app, ui, &things));
     // Of both views, so that the box keeps its size.
-    let highest = front.iter().chain(&top).chain(&toys);
+    let highest = front.iter().chain(&top).chain(&toys).chain(&toys_above);
     let highest = highest.map(|c| c.high).fold(0.0, f32::max);
     let shelves = if is_top {
-        vec![(None, top)]
+        vec![(None, top), (Some("group-play"), toys_above)]
     } else {
         vec![(None, front), (Some("group-play"), toys)]
     };
@@ -439,12 +449,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         ui.add_space(12.0);
     });
     if let Some(thing) = thing {
-        let objects = thing.placed(Pt::default(), None);
         app.tray.choose_another();
-        app.board.stamp = Stamp {
-            objects: objects.into_iter().map(|(s, t)| (s, t, None)).collect(),
-            ..Stamp::default()
-        };
+        app.board.stamp = Stamp::of_thing(thing, None, None, any_number());
         app.board.set_tool(Tool::Stamp);
         app.panel = None;
     }

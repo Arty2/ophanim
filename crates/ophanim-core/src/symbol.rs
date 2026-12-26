@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::front::YAWN;
+use crate::front::{self, Gesture};
 use crate::geom::{Bounds, Pt, pt};
 
 /// Which thing.
@@ -23,7 +25,7 @@ pub enum Symbol {
 }
 
 /// The standing person: weight on one leg, the other stepping out.
-const STANDING: &[(f64, f64)] = &[
+pub(crate) const STANDING: &[(f64, f64)] = &[
     (4.0, 87.0),
     (1.0, 64.0),
     (-3.0, 49.0),
@@ -241,7 +243,25 @@ impl Symbol {
 
     /// Its lines, filling `into`. A closed one ends where it starts.
     pub fn lines(self, into: Bounds) -> Vec<Vec<Pt>> {
-        let Figure { lines, bounds } = self.natural();
+        self.fitted(&self.natural().lines, into)
+    }
+
+    /// The person yawning, so many seconds after they began: as they're drawn before and
+    /// after. `None` once it's over, or for one who doesn't.
+    pub fn yawning(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
+        if self != Self::Person || !(0.0..front::YAWN).contains(&seconds) {
+            return None;
+        }
+        let mut lines = front::lines(Gesture::yawning(seconds));
+        for p in lines.iter_mut().flatten() {
+            *p = pt(p.x * 10.0, p.y * -10.0);
+        }
+        Some(self.fitted(&lines, into))
+    }
+
+    /// Lines in its millimetres, where it fills `into`.
+    fn fitted(self, lines: &[Vec<Pt>], into: Bounds) -> Vec<Vec<Pt>> {
+        let bounds = self.natural().bounds;
         let place = |p: &Pt| {
             pt(
                 into.min.x + (p.x - bounds.min.x) / bounds.width() * into.width(),

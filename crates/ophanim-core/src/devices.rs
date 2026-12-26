@@ -79,6 +79,10 @@ pub struct Pad {
     pub jump: bool,
     pub run: bool,
     pub crouch: bool,
+    /// Sit down, get in, and up or out again.
+    pub act: bool,
+    /// Join, or wave; held, leave.
+    pub join: bool,
 }
 
 /// Nintendo's Wii Remote, and the later Remote Plus.

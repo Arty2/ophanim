@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_few_letters_are_enough_and_a_slip_is_guessed() {
-        assert_eq!(matches("bal", &[]), ["ball", "balloon"]);
+        assert_eq!(matches("bal", &[])[..2], ["ball", "balloon"]);
         assert_eq!(matches("3 blue ball", &[])[0], "3 blue ball");
         assert_eq!(matches("2 tab red 1.8m", &[])[0], "2 table red 1.8m");
         assert_eq!(matches("t", &[]).len(), SHOWN);

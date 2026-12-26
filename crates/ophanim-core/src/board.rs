@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::catalog::{Size, Thing};
 use crate::dash::Dash;
 use crate::drawing::{
     Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits,
@@ -119,9 +120,57 @@ pub struct Stamp {
     pub objects: Vec<(Shape, Traits, Option<Style>)>,
     /// The pictures they show.
     pub pictures: Pictures,
+    /// For things of which no two are the same: which this is.
+    another: Option<Another>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Another {
+    thing: &'static Thing,
+    size: Size,
+    number: u64,
 }
 
 impl Stamp {
+    /// A thing from the catalog, for the pen's color or one of its own. The number tells
+    /// which one it is, of a thing that's always another.
+    pub fn of_thing(thing: &'static Thing, size: Size, style: Option<Style>, number: u64) -> Self {
+        let objects = thing.placed_as(Pt::default(), size, number);
+        let another = Another {
+            thing,
+            size,
+            number,
+        };
+        Self {
+            objects: objects.into_iter().map(|(s, t)| (s, t, style)).collect(),
+            pictures: Pictures::default(),
+            another: thing.varies().then_some(another),
+        }
+    }
+
+    /// The next one to place, once one was.
+    fn change(&mut self) {
+        let Some(Another {
+            thing,
+            size,
+            number,
+        }) = self.another
+        else {
+            return;
+        };
+        let style = self.objects.first().and_then(|o| o.2);
+        *self = Self::of_thing(thing, size, style, number.wrapping_add(1));
+    }
+
+    /// A picture.
+    pub fn of_picture(shape: Shape, pictures: Pictures) -> Self {
+        Self {
+            objects: vec![(shape, Traits::default(), None)],
+            pictures,
+            another: None,
+        }
+    }
+
     /// The objects of a drawing's first version, standing at the middle of their bottom edge.
     pub fn of(document: Document) -> Self {
         let first = document.versions.first();
@@ -138,6 +187,7 @@ impl Stamp {
                 })
                 .collect(),
             pictures: document.pictures,
+            another: None,
         }
     }
 
@@ -153,6 +203,7 @@ impl Stamp {
 
     /// The same this wide, and this high or in proportion, about its foot.
     pub fn sized(mut self, width: f64, height: Option<f64>) -> Self {
+        self.another = None;
         let Some(b) = self.bounds() else {
             return self;
         };
@@ -1237,6 +1288,7 @@ impl Board {
             self.pictures.add(Arc::clone(data));
         }
         self.selection = ids;
+        self.stamp.change();
     }
 
     /// Puts ready-made objects with their foot at each of these points, as one step, and

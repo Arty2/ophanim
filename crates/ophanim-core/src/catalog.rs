@@ -1,7 +1,8 @@
 //! The things that come with Ophanim, as line drawings at their real size.
 
-use crate::drawing::{Motion, Shape, Traits};
+use crate::drawing::{Motion, Role, Shape, Traits, Use};
 use crate::geom::{Bounds, Pt, pt};
+use crate::grown;
 use crate::symbol::{CHAIR, Symbol};
 
 /// Where a thing belongs, and how the tray groups it.
@@ -33,6 +34,8 @@ use Part::{Arc, Frame, Line, Round};
 #[derive(Debug, Clone, Copy)]
 enum Made {
     Parts(&'static [Part]),
+    /// Made by rule, in centimetres and up as the parts are; by the number a tree is another.
+    Drawn(fn(u64) -> Vec<Vec<Pt>>),
     Person(Symbol),
     /// One true shape of so many centimetres, which physics likes better than lines.
     Circle(f64),
@@ -87,11 +90,47 @@ const fn toy(id: &'static str, words: &'static [&'static str], made: Made, moves
     }
 }
 
-const fn person(id: &'static str, words: &'static [&'static str], symbol: Symbol) -> Thing {
+const fn drawn(
+    id: &'static str,
+    words: &'static [&'static str],
+    group: Group,
+    draw: fn(u64) -> Vec<Vec<Pt>>,
+) -> Thing {
     Thing {
         id,
         words,
-        group: Group::Wall,
+        group,
+        made: Made::Drawn(draw),
+        moves: Moves::No,
+    }
+}
+
+/// Something to play with, seen from above.
+const fn above(
+    id: &'static str,
+    words: &'static [&'static str],
+    made: Made,
+    moves: Moves,
+) -> Thing {
+    Thing {
+        id,
+        words,
+        group: Group::Plan,
+        made,
+        moves,
+    }
+}
+
+const fn person(
+    id: &'static str,
+    words: &'static [&'static str],
+    symbol: Symbol,
+    group: Group,
+) -> Thing {
+    Thing {
+        id,
+        words,
+        group,
         made: Made::Person(symbol),
         moves: Moves::No,
     }
@@ -114,11 +153,13 @@ pub const THINGS: &[Thing] = &[
         "thing-person",
         &["person", "human", "man", "woman"],
         Symbol::Person,
+        Group::Wall,
     ),
     person(
         "thing-sitting",
         &["sitting person", "sitter", "sitting"],
         Symbol::Sitting,
+        Group::Wall,
     ),
     still(
         "thing-child",
@@ -142,11 +183,41 @@ pub const THINGS: &[Thing] = &[
             Line(&[(16.0, 0.0), (16.0, 48.0)]),
         ],
     ),
+    still("thing-chair", &["chair", "seat"], Group::Wall, CHAIR_PARTS),
     still(
-        "thing-chair",
-        &["chair", "seat", "stool"],
+        "thing-stool",
+        &["stool"],
         Group::Wall,
-        CHAIR_PARTS,
+        // As large as IKEA's MARIUS, by Ola Wihlborg.
+        &[
+            Line(&[
+                (4.0, 43.2),
+                (5.0, 45.0),
+                (35.0, 45.0),
+                (36.0, 43.2),
+                (34.0, 41.5),
+                (6.0, 41.5),
+                (4.0, 43.2),
+            ]),
+            Line(&[
+                (7.0, 41.5),
+                (1.0, 1.5),
+                (0.0, 0.0),
+                (3.0, 0.0),
+                (3.4, 1.5),
+                (9.5, 41.5),
+            ]),
+            Line(&[
+                (33.0, 41.5),
+                (39.0, 1.5),
+                (40.0, 0.0),
+                (37.0, 0.0),
+                (36.6, 1.5),
+                (30.5, 41.5),
+            ]),
+            Line(&[(14.0, 41.5), (11.0, 0.0), (13.6, 0.0), (16.5, 41.5)]),
+            Line(&[(26.0, 41.5), (29.0, 0.0), (26.4, 0.0), (23.5, 41.5)]),
+        ],
     ),
     still(
         "thing-table",
@@ -175,27 +246,54 @@ pub const THINGS: &[Thing] = &[
         "thing-sofa",
         &["sofa", "couch", "settee"],
         Group::Wall,
+        // Of the same planks and strips as the chair and the table.
         &[
-            Line(&[(22.0, 60.0), (22.0, 82.0), (188.0, 82.0), (188.0, 60.0)]),
-            Frame(0.0, 8.0, 22.0, 52.0),
-            Frame(188.0, 8.0, 22.0, 52.0),
-            Frame(22.0, 24.0, 83.0, 20.0),
-            Frame(105.0, 24.0, 83.0, 20.0),
-            Line(&[(22.0, 8.0), (188.0, 8.0)]),
-            Line(&[(8.0, 8.0), (8.0, 0.0)]),
-            Line(&[(202.0, 8.0), (202.0, 0.0)]),
+            Frame(0.0, 57.5, 20.0, 2.5),
+            Frame(190.0, 57.5, 20.0, 2.5),
+            Frame(5.0, 0.0, 5.0, 57.5),
+            Frame(200.0, 0.0, 5.0, 57.5),
+            Frame(10.0, 15.0, 190.0, 20.0),
+            Frame(10.0, 35.0, 95.0, 14.0),
+            Frame(105.0, 35.0, 95.0, 14.0),
+            Frame(10.0, 49.0, 190.0, 13.0),
+            Frame(10.0, 65.0, 190.0, 20.0),
+            Frame(30.0, 62.0, 5.0, 3.0),
+            Frame(102.5, 62.0, 5.0, 3.0),
+            Frame(175.0, 62.0, 5.0, 3.0),
+            Frame(102.5, 0.0, 5.0, 15.0),
+            Line(&[(10.0, 3.0), (22.0, 15.0)]),
+            Line(&[(10.0, 9.0), (16.0, 15.0)]),
+            Line(&[(200.0, 3.0), (188.0, 15.0)]),
+            Line(&[(200.0, 9.0), (194.0, 15.0)]),
         ],
     ),
     still(
         "thing-bed",
         &["bed"],
         Group::Wall,
+        // Of planks and strips too, seen from its side.
         &[
-            Frame(0.0, 0.0, 5.0, 100.0),
-            Frame(5.0, 18.0, 200.0, 14.0),
-            Frame(5.0, 32.0, 200.0, 20.0),
-            Frame(12.0, 52.0, 48.0, 12.0),
-            Line(&[(200.0, 0.0), (200.0, 18.0)]),
+            Frame(0.0, 0.0, 5.0, 90.0),
+            Frame(5.0, 42.0, 2.5, 20.0),
+            Frame(5.0, 66.0, 2.5, 20.0),
+            Frame(200.0, 0.0, 5.0, 42.0),
+            Frame(5.0, 18.0, 195.0, 20.0),
+            Frame(100.0, 0.0, 5.0, 18.0),
+            Line(&[(7.5, 52.0), (200.0, 52.0)]),
+            Line(&[(5.0, 4.0), (19.0, 18.0)]),
+            Line(&[(5.0, 11.0), (12.0, 18.0)]),
+            Line(&[(200.0, 4.0), (186.0, 18.0)]),
+            Line(&[(200.0, 11.0), (193.0, 18.0)]),
+            Line(&[(100.0, 6.0), (88.0, 18.0)]),
+            Line(&[(105.0, 6.0), (117.0, 18.0)]),
+            Line(&[
+                (12.0, 52.0),
+                (10.0, 57.0),
+                (15.0, 63.0),
+                (48.0, 63.0),
+                (53.0, 57.0),
+                (51.0, 52.0),
+            ]),
         ],
     ),
     still(
@@ -236,96 +334,97 @@ pub const THINGS: &[Thing] = &[
     ),
     still(
         "thing-car",
-        &["car", "auto"],
+        &["car", "auto", "alfasud"],
         Group::Wall,
-        // As long, high and far between its wheels as an Alfa Romeo 2000 GT Veloce of 1971.
+        // As long, high and far between its wheels as an Alfa Romeo Alfasud ti of 1983.
         &[
             // Nose, bonnet, windscreen, roof, tail.
+            Line(&[(42.0, 22.0), (12.0, 24.0), (5.0, 33.0)]),
             Line(&[
-                (40.0, 24.0),
-                (10.0, 27.0),
-                (5.0, 38.0),
-                (4.0, 58.0),
-                (8.0, 69.0),
-                (30.0, 76.0),
-                (80.0, 83.0),
-                (124.0, 87.5),
-                (150.0, 109.0),
-                (172.0, 124.0),
-                (196.0, 130.5),
-                (226.0, 131.5),
-                (256.0, 127.5),
-                (288.0, 113.0),
-                (322.0, 93.5),
-                (360.0, 89.0),
-                (397.0, 82.0),
-                (404.0, 74.0),
-                (405.0, 58.0),
-                (401.0, 38.0),
-                (392.0, 28.0),
-                (344.0, 24.0),
+                (3.0, 47.0),
+                (5.0, 60.0),
+                (13.0, 68.0),
+                (50.0, 78.0),
+                (100.0, 87.0),
+                (108.0, 90.0),
+                (136.0, 113.0),
+                (160.0, 130.0),
+                (182.0, 136.0),
+                (206.0, 137.0),
+                (238.0, 135.0),
+                (268.0, 128.0),
+                (312.0, 109.0),
+                (350.0, 94.0),
+                (368.0, 90.0),
+                (374.0, 91.0),
+                (376.0, 86.0),
+                (385.0, 72.0),
+                (388.0, 56.0),
+                (389.0, 50.0),
             ]),
-            Line(&[(109.0, 24.0), (275.0, 24.0)]),
-            // The wheels in their arches, 235 apart.
-            Arc(74.5, 31.0, 35.5, -11.0, 191.0),
-            Arc(309.5, 31.0, 35.5, -11.0, 191.0),
-            Round(74.5, 31.0, 31.0),
-            Round(74.5, 31.0, 19.0),
-            Round(74.5, 31.0, 6.0),
-            Round(309.5, 31.0, 31.0),
-            Round(309.5, 31.0, 19.0),
-            Round(309.5, 31.0, 6.0),
-            // The windows, with the small one in front that swings open.
+            Line(&[(388.0, 36.0), (380.0, 26.0), (354.0, 22.0)]),
+            Line(&[(110.0, 22.0), (288.0, 22.0)]),
+            // The wheels in their arches, 245.5 apart.
+            Arc(74.0, 28.0, 32.5, -11.0, 191.0),
+            Round(74.0, 28.0, 28.0),
+            Round(74.0, 28.0, 17.5),
+            Round(74.0, 28.0, 5.0),
+            Arc(319.5, 28.0, 32.5, -11.0, 191.0),
+            Round(319.5, 28.0, 28.0),
+            Round(319.5, 28.0, 17.5),
+            Round(319.5, 28.0, 5.0),
+            // The windows.
             Line(&[
-                (135.0, 89.0),
-                (157.0, 107.5),
-                (178.0, 121.0),
-                (198.0, 126.0),
-                (226.0, 127.0),
-                (226.0, 89.0),
-                (135.0, 89.0),
+                (119.0, 90.0),
+                (141.0, 109.0),
+                (164.0, 126.0),
+                (184.0, 131.0),
+                (204.0, 132.0),
+                (204.0, 90.0),
+                (119.0, 90.0),
             ]),
-            Line(&[(160.0, 89.0), (160.0, 109.5)]),
+            Line(&[(139.0, 90.0), (139.0, 107.5)]),
             Line(&[
-                (231.0, 89.0),
-                (231.0, 126.5),
-                (253.0, 123.0),
-                (274.0, 112.5),
-                (285.0, 100.0),
-                (283.0, 89.0),
-                (231.0, 89.0),
+                (210.0, 90.0),
+                (210.0, 132.0),
+                (236.0, 130.5),
+                (263.0, 123.0),
+                (298.0, 108.0),
+                (318.0, 98.0),
+                (312.0, 90.0),
+                (210.0, 90.0),
             ]),
             // The door and its handle.
             Line(&[
-                (133.0, 87.0),
-                (131.0, 60.0),
-                (134.0, 29.0),
-                (222.0, 29.0),
-                (229.0, 45.0),
-                (229.0, 87.0),
+                (118.0, 88.0),
+                (114.0, 60.0),
+                (118.0, 26.0),
+                (199.0, 26.0),
+                (207.0, 42.0),
+                (207.0, 88.0),
             ]),
-            Line(&[(211.0, 78.0), (223.0, 78.0)]),
-            // The crease along its side, the step over its nose.
-            Line(&[(9.0, 66.0), (120.0, 74.0), (260.0, 76.0), (403.0, 70.0)]),
-            Line(&[(24.0, 74.0), (22.0, 70.0), (9.0, 65.0)]),
-            // Lamps and bumpers.
-            Line(&[(5.0, 53.0), (11.0, 53.0), (11.0, 65.0), (7.0, 65.0)]),
-            Line(&[(405.0, 55.0), (398.0, 55.0), (398.0, 68.0), (404.5, 68.0)]),
+            Line(&[(190.0, 79.0), (202.0, 79.0)]),
+            // Crease, sill, lamps, spoiler and the thick bumpers.
+            Line(&[(6.0, 62.0), (120.0, 71.0), (270.0, 73.0), (387.0, 66.0)]),
+            Line(&[(110.0, 33.0), (288.0, 33.0)]),
+            Line(&[(5.0, 52.0), (16.0, 52.0), (16.0, 63.0), (7.0, 63.0)]),
+            Line(&[(388.0, 54.0), (379.0, 54.0), (379.0, 69.0), (386.0, 69.0)]),
+            Line(&[(330.0, 104.0), (360.0, 97.5), (374.0, 97.0), (374.0, 91.0)]),
             Line(&[
-                (36.0, 43.0),
-                (3.0, 43.0),
+                (41.0, 35.0),
+                (3.0, 35.0),
+                (0.0, 38.0),
                 (0.0, 45.0),
-                (0.0, 49.0),
-                (3.0, 50.0),
-                (36.0, 50.0),
+                (3.0, 48.0),
+                (44.0, 48.0),
             ]),
             Line(&[
-                (366.0, 45.0),
-                (407.0, 45.0),
-                (410.0, 47.0),
-                (410.0, 51.0),
-                (407.0, 52.0),
-                (366.0, 52.0),
+                (352.0, 37.0),
+                (394.0, 37.0),
+                (397.8, 40.0),
+                (397.8, 47.0),
+                (394.0, 50.0),
+                (355.0, 50.0),
             ]),
         ],
     ),
@@ -349,33 +448,7 @@ pub const THINGS: &[Thing] = &[
             Round(80.0, 30.0, 8.0),
         ],
     ),
-    still(
-        "thing-tree",
-        &["tree"],
-        Group::Wall,
-        &[
-            Line(&[(130.0, 0.0), (138.0, 130.0)]),
-            Line(&[(170.0, 0.0), (162.0, 130.0)]),
-            Line(&[
-                (150.0, 100.0),
-                (70.0, 105.0),
-                (15.0, 160.0),
-                (0.0, 240.0),
-                (35.0, 310.0),
-                (60.0, 370.0),
-                (150.0, 400.0),
-                (240.0, 370.0),
-                (265.0, 310.0),
-                (300.0, 240.0),
-                (285.0, 160.0),
-                (230.0, 105.0),
-                (150.0, 100.0),
-            ]),
-            Line(&[(150.0, 130.0), (150.0, 260.0)]),
-            Line(&[(150.0, 190.0), (105.0, 240.0)]),
-            Line(&[(150.0, 220.0), (195.0, 270.0)]),
-        ],
-    ),
+    drawn("thing-tree", &["tree"], Group::Wall, grown::tree),
     still(
         "thing-cat",
         &["cat", "kitten"],
@@ -484,9 +557,15 @@ pub const THINGS: &[Thing] = &[
         &["sofa from above"],
         Group::Plan,
         &[
-            Frame(0.0, 0.0, 210.0, 90.0),
-            Frame(20.0, 0.0, 85.0, 68.0),
-            Frame(105.0, 0.0, 85.0, 68.0),
+            Frame(0.0, 0.0, 20.0, 80.0),
+            Frame(190.0, 0.0, 20.0, 80.0),
+            Frame(20.0, 2.5, 85.0, 66.0),
+            Frame(105.0, 2.5, 85.0, 66.0),
+            Frame(20.0, 0.0, 170.0, 2.5),
+            Frame(10.0, 80.0, 190.0, 2.5),
+            Line(&[(20.0, 68.5), (20.0, 80.0)]),
+            Line(&[(190.0, 68.5), (190.0, 80.0)]),
+            Line(&[(20.0, 74.0), (190.0, 74.0)]),
         ],
     ),
     still(
@@ -494,10 +573,15 @@ pub const THINGS: &[Thing] = &[
         &["bed from above", "double bed"],
         Group::Plan,
         &[
-            Frame(0.0, 0.0, 160.0, 205.0),
-            Frame(8.0, 160.0, 66.0, 38.0),
-            Frame(86.0, 160.0, 66.0, 38.0),
-            Line(&[(0.0, 145.0), (160.0, 145.0)]),
+            Frame(0.0, 0.0, 2.5, 202.5),
+            Frame(157.5, 0.0, 2.5, 202.5),
+            Frame(2.5, 0.0, 155.0, 2.5),
+            Frame(0.0, 202.5, 160.0, 2.5),
+            Frame(6.0, 6.0, 148.0, 192.0),
+            Frame(12.0, 156.0, 62.0, 36.0),
+            Frame(86.0, 156.0, 62.0, 36.0),
+            Line(&[(6.0, 146.0), (154.0, 146.0)]),
+            Line(&[(6.0, 132.0), (154.0, 132.0)]),
         ],
     ),
     still(
@@ -506,67 +590,259 @@ pub const THINGS: &[Thing] = &[
         Group::Plan,
         &[
             Line(&[
-                (0.0, 40.0),
-                (3.0, 16.0),
-                (14.0, 5.0),
-                (50.0, 1.0),
-                (120.0, 0.0),
-                (330.0, 0.0),
-                (385.0, 4.0),
-                (404.0, 12.0),
-                (410.0, 34.0),
-                (410.0, 124.0),
-                (404.0, 146.0),
-                (385.0, 154.0),
-                (330.0, 158.0),
-                (120.0, 158.0),
-                (50.0, 157.0),
-                (14.0, 153.0),
-                (3.0, 142.0),
-                (0.0, 118.0),
-                (0.0, 40.0),
-            ]),
-            // The windscreen, the roof, the rear window.
-            Line(&[
-                (128.0, 14.0),
-                (118.0, 50.0),
-                (116.0, 79.0),
-                (118.0, 108.0),
-                (128.0, 144.0),
-                (178.0, 131.0),
-                (172.0, 79.0),
-                (178.0, 27.0),
-                (128.0, 14.0),
-            ]),
-            Line(&[(178.0, 27.0), (262.0, 28.0)]),
-            Line(&[(178.0, 131.0), (262.0, 130.0)]),
-            Line(&[
-                (262.0, 28.0),
-                (320.0, 16.0),
-                (328.0, 50.0),
-                (330.0, 79.0),
-                (328.0, 108.0),
-                (320.0, 142.0),
-                (262.0, 130.0),
-                (266.0, 79.0),
-                (262.0, 28.0),
-            ]),
-            // Bonnet and boot.
-            Line(&[
-                (118.0, 22.0),
-                (20.0, 28.0),
-                (16.0, 79.0),
-                (20.0, 130.0),
-                (118.0, 136.0),
-            ]),
-            Line(&[
-                (328.0, 24.0),
+                (0.0, 52.0),
+                (4.0, 18.0),
+                (14.0, 7.0),
+                (48.0, 2.0),
+                (74.0, 0.0),
+                (320.0, 0.0),
+                (366.0, 4.0),
+                (390.0, 12.0),
                 (396.0, 28.0),
-                (398.0, 79.0),
-                (396.0, 130.0),
-                (328.0, 134.0),
+                (397.8, 52.0),
+                (397.8, 109.6),
+                (396.0, 133.6),
+                (390.0, 149.6),
+                (366.0, 157.6),
+                (320.0, 161.6),
+                (74.0, 161.6),
+                (48.0, 159.6),
+                (14.0, 154.6),
+                (4.0, 143.6),
+                (0.0, 109.6),
+                (0.0, 52.0),
+            ]),
+            // The windscreen, the roof, the window at the back.
+            Line(&[
+                (108.0, 16.0),
+                (99.0, 48.0),
+                (97.0, 80.8),
+                (99.0, 113.6),
+                (108.0, 145.6),
+                (162.0, 131.0),
+                (156.0, 80.8),
+                (162.0, 30.6),
+                (108.0, 16.0),
+            ]),
+            Line(&[(162.0, 30.6), (262.0, 31.0)]),
+            Line(&[(162.0, 131.0), (262.0, 130.6)]),
+            Line(&[
+                (262.0, 31.0),
+                (346.0, 20.0),
+                (354.0, 50.0),
+                (355.0, 80.8),
+                (354.0, 111.6),
+                (346.0, 141.6),
+                (262.0, 130.6),
+                (267.0, 80.8),
+                (262.0, 31.0),
+            ]),
+            // Bonnet, spoiler, mirrors.
+            Line(&[
+                (100.0, 21.0),
+                (22.0, 27.0),
+                (15.0, 80.8),
+                (22.0, 134.6),
+                (100.0, 140.6),
+            ]),
+            Line(&[
+                (362.0, 18.0),
+                (370.0, 20.0),
+                (372.0, 80.8),
+                (370.0, 141.6),
+                (362.0, 143.6),
+            ]),
+            Line(&[(122.0, 2.0), (124.0, -6.0), (131.0, -6.0), (132.0, 0.0)]),
+            Line(&[
+                (122.0, 159.6),
+                (124.0, 167.6),
+                (131.0, 167.6),
+                (132.0, 161.6),
             ]),
         ],
+    ),
+    drawn(
+        "thing-person-plan",
+        &["person from above"],
+        Group::Plan,
+        grown::person_above,
+    ),
+    drawn(
+        "thing-sitting-plan",
+        &["sitting person from above"],
+        Group::Plan,
+        grown::sitting_above,
+    ),
+    drawn(
+        "thing-child-plan",
+        &["child from above"],
+        Group::Plan,
+        grown::child_above,
+    ),
+    still(
+        "thing-stool-plan",
+        &["stool from above"],
+        Group::Plan,
+        &[
+            Round(20.0, 20.0, 16.0),
+            Round(20.0, 20.0, 1.0),
+            Round(28.0, 20.0, 1.0),
+            Round(24.0, 26.9, 1.0),
+            Round(16.0, 26.9, 1.0),
+            Round(12.0, 20.0, 1.0),
+            Round(16.0, 13.1, 1.0),
+            Round(24.0, 13.1, 1.0),
+            Line(&[(8.7, 8.7), (2.0, 2.0)]),
+            Round(1.5, 1.5, 1.5),
+            Line(&[(8.7, 31.3), (2.0, 38.0)]),
+            Round(1.5, 38.5, 1.5),
+            Line(&[(31.3, 8.7), (38.0, 2.0)]),
+            Round(38.5, 1.5, 1.5),
+            Line(&[(31.3, 31.3), (38.0, 38.0)]),
+            Round(38.5, 38.5, 1.5),
+        ],
+    ),
+    still(
+        "thing-shelf-plan",
+        &["shelf from above"],
+        Group::Plan,
+        &[
+            Frame(0.0, 0.0, 80.0, 30.0),
+            Frame(0.0, 0.0, 2.5, 30.0),
+            Frame(77.5, 0.0, 2.5, 30.0),
+            Line(&[(2.5, 28.0), (77.5, 28.0)]),
+        ],
+    ),
+    still(
+        "thing-bicycle-plan",
+        &["bicycle from above"],
+        Group::Plan,
+        &[
+            Frame(0.0, 26.0, 70.0, 4.0),
+            Frame(105.0, 26.0, 70.0, 4.0),
+            Line(&[(70.0, 28.0), (105.0, 28.0)]),
+            Line(&[
+                (128.0, 0.0),
+                (138.0, 3.0),
+                (140.0, 28.0),
+                (138.0, 53.0),
+                (128.0, 56.0),
+            ]),
+            Line(&[
+                (44.0, 28.0),
+                (46.0, 35.0),
+                (54.0, 36.0),
+                (62.0, 30.5),
+                (74.0, 29.5),
+                (74.0, 26.5),
+                (62.0, 25.5),
+                (54.0, 20.0),
+                (46.0, 21.0),
+                (44.0, 28.0),
+            ]),
+            Line(&[(80.0, 26.0), (80.0, 12.0)]),
+            Frame(75.0, 8.0, 10.0, 4.0),
+            Line(&[(80.0, 30.0), (80.0, 44.0)]),
+            Frame(75.0, 44.0, 10.0, 4.0),
+        ],
+    ),
+    drawn(
+        "thing-tree-plan",
+        &["tree from above"],
+        Group::Plan,
+        grown::tree_above,
+    ),
+    drawn(
+        "thing-cat-plan",
+        &["cat from above"],
+        Group::Plan,
+        grown::cat_above,
+    ),
+    drawn(
+        "thing-dog-plan",
+        &["dog from above"],
+        Group::Plan,
+        grown::dog_above,
+    ),
+    above(
+        "thing-ball-plan",
+        &["ball from above"],
+        Made::Circle(22.0),
+        Moves::Loose,
+    ),
+    above(
+        "thing-box-plan",
+        &["box from above"],
+        Made::Rect(50.0, 50.0),
+        Moves::Loose,
+    ),
+    above(
+        "thing-domino-plan",
+        &["domino from above"],
+        Made::Rect(8.0, 30.0),
+        Moves::Loose,
+    ),
+    above(
+        "thing-ramp-plan",
+        &["ramp from above"],
+        Made::Parts(&[
+            Frame(0.0, 0.0, 200.0, 60.0),
+            Line(&[(40.0, 30.0), (160.0, 30.0)]),
+            Line(&[(145.0, 20.0), (160.0, 30.0), (145.0, 40.0)]),
+        ]),
+        Moves::No,
+    ),
+    above(
+        "thing-seesaw-plan",
+        &["seesaw from above"],
+        Made::Parts(&[
+            Frame(0.0, 0.0, 300.0, 30.0),
+            Frame(135.0, -5.0, 30.0, 40.0),
+            Line(&[(150.0, -5.0), (150.0, 35.0)]),
+        ]),
+        Moves::No,
+    ),
+    above(
+        "thing-balloon-plan",
+        &["balloon from above"],
+        Made::Parts(&[
+            Round(15.0, 15.0, 15.0),
+            Round(15.0, 15.0, 2.0),
+            Line(&[(6.0, 17.0), (9.0, 23.0), (15.0, 25.0)]),
+        ]),
+        Moves::No,
+    ),
+    above(
+        "thing-spring-plan",
+        &["spring from above"],
+        Made::Parts(&[Round(12.0, 12.0, 12.0), Round(12.0, 12.0, 9.0)]),
+        Moves::No,
+    ),
+    above(
+        "thing-fan-plan",
+        &["fan from above"],
+        Made::Parts(&[
+            Frame(0.0, 0.0, 60.0, 60.0),
+            Round(30.0, 30.0, 28.0),
+            Round(30.0, 30.0, 5.0),
+            Line(&[(35.0, 30.0), (55.2, 23.6), (55.2, 36.4), (34.4, 32.4)]),
+            Line(&[(27.5, 34.3), (23.0, 55.0), (11.8, 48.6), (25.7, 32.6)]),
+            Line(&[(27.5, 25.7), (11.8, 11.4), (23.0, 5.0), (29.9, 25.0)]),
+        ]),
+        Moves::No,
+    ),
+    above(
+        "thing-rocket-plan",
+        &["rocket from above"],
+        Made::Parts(&[
+            Round(30.0, 30.0, 15.0),
+            Round(30.0, 30.0, 4.0),
+            Frame(0.0, 28.5, 15.0, 3.0),
+            Frame(45.0, 28.5, 15.0, 3.0),
+            Frame(28.5, 0.0, 3.0, 15.0),
+            Frame(28.5, 45.0, 3.0, 15.0),
+        ]),
+        Moves::No,
     ),
     toy(
         "thing-ball",
@@ -696,12 +972,34 @@ impl Part {
     }
 }
 
+/// The number of the tree that's shown in the gallery.
+const SHOWN: u64 = 3;
+
+/// A width and maybe a height, millimetres, or its own size.
+pub type Size = Option<(f64, Option<f64>)>;
+
 impl Thing {
+    /// Whether no two of it are the same.
+    pub fn varies(&self) -> bool {
+        matches!(self.id, "thing-tree" | "thing-tree-plan")
+    }
+
+    /// The same thing seen from above.
+    pub fn from_above(&self) -> Option<&'static Self> {
+        let is_it = |t: &&Self| t.id.strip_suffix("-plan") == Some(self.id);
+        THINGS.iter().find(is_it)
+    }
+
     /// Its shapes with their traits, standing at `at`: the middle of their bottom edge, or of
     /// all of it for one seen from above. A `size` in millimetres stretches it; without a
     /// height the proportions stay.
-    pub fn placed(&self, at: Pt, size: Option<(f64, Option<f64>)>) -> Vec<(Shape, Traits)> {
-        let mut shapes = self.shapes();
+    pub fn placed(&self, at: Pt, size: Size) -> Vec<(Shape, Traits)> {
+        self.placed_as(at, size, 0)
+    }
+
+    /// The one with this number, of a thing that [is always another](Self::varies).
+    pub fn placed_as(&self, at: Pt, size: Size, number: u64) -> Vec<(Shape, Traits)> {
+        let mut shapes = self.shapes(number);
         let all = shapes.iter().map(|(s, _)| s.frame()).reduce(Bounds::union);
         let Some(all) = all else {
             return shapes;
@@ -723,7 +1021,7 @@ impl Thing {
         shapes
     }
 
-    fn shapes(&self) -> Vec<(Shape, Traits)> {
+    fn shapes(&self, number: u64) -> Vec<(Shape, Traits)> {
         let mm = |p: Pt| pt(p.x * 10.0, p.y * -10.0);
         let shape = match self.made {
             Made::Parts(parts) => Shape::Figure {
@@ -732,6 +1030,13 @@ impl Thing {
                     .map(|p| p.line().into_iter().map(mm).collect())
                     .collect(),
             },
+            Made::Drawn(draw) => {
+                let mut lines = draw(number);
+                for p in lines.iter_mut().flatten() {
+                    *p = mm(*p);
+                }
+                Shape::Figure { lines }
+            }
             Made::Person(symbol) => {
                 let frame = symbol.standing_at(0.0);
                 Shape::Symbol {
@@ -778,9 +1083,35 @@ impl Thing {
         };
         let traits = Traits {
             motion,
+            role: self.role(),
             ..Traits::default()
         };
         vec![(shape, traits)]
+    }
+
+    /// What it's for, and the line on it where that's done, as the parts are given.
+    fn role(&self) -> Option<Role> {
+        let (what, from, to) = match self.id {
+            "thing-tree" => (Use::Tree, (0.0, 0.0), (0.0, 0.0)),
+            // Its line only says that it's seen from above.
+            "thing-tree-plan" => (Use::Tree, (0.0, 0.0), (10.0, 0.0)),
+            "thing-sitting" | "thing-child" | "thing-cat" | "thing-dog" | "thing-shelf"
+            | "thing-door" | "thing-wall" => (Use::Behind, (0.0, 0.0), (0.0, 0.0)),
+            "thing-table" => (Use::Stand, (0.0, 74.5), (200.0, 74.5)),
+            "thing-chair" => (Use::Sit, (5.0, 44.5), (52.0, 46.5)),
+            "thing-stool" => (Use::Perch, (5.0, 45.0), (35.0, 45.0)),
+            "thing-sofa" => (Use::SitFront, (25.0, 49.0), (185.0, 49.0)),
+            "thing-bed" => (Use::Lie, (32.0, 52.0), (200.0, 52.0)),
+            "thing-car" => (Use::Drive, (182.0, 90.0), (142.0, 90.0)),
+            "thing-bicycle" => (Use::Ride, (58.0, 96.0), (106.0, 103.0)),
+            _ => return None,
+        };
+        let mm = |(x, y): (f64, f64)| pt(x * 10.0, y * -10.0);
+        Some(Role {
+            what,
+            from: mm(from),
+            to: mm(to),
+        })
     }
 
     /// The longer of its sides, millimetres: how large it is among the others.
@@ -791,7 +1122,10 @@ impl Thing {
 
     /// Its lines, for a small picture of it.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
-        self.shapes().iter().flat_map(|(s, _)| s.lines()).collect()
+        self.shapes(SHOWN)
+            .iter()
+            .flat_map(|(s, _)| s.lines())
+            .collect()
     }
 }
 
@@ -830,6 +1164,16 @@ mod tests {
                 all.max.y
             };
             assert!(foot.abs() < 1e-6, "{}", thing.id);
+        }
+    }
+
+    #[test]
+    fn everything_is_there_from_the_front_and_from_above() {
+        let is_above = |t: &&Thing| t.group == Group::Plan;
+        let front: Vec<_> = THINGS.iter().filter(|t| !is_above(t)).collect();
+        assert_eq!(THINGS.iter().filter(is_above).count(), front.len());
+        for thing in front {
+            assert!(thing.from_above().is_some(), "{}", thing.id);
         }
     }
 

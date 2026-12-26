@@ -81,6 +81,23 @@ pub fn forces(app: &App, sight: Bounds) -> Forces {
     forces
 }
 
+/// How much the wind moves the trees, and how much the ground.
+pub fn sways(app: &App) -> (f64, f64) {
+    let (mut wind, mut quake) = (0.0, 0.0);
+    for e in &app.events {
+        let strength = e.strength * e.presence();
+        match e.kind {
+            Kind::Wind => wind += 1.6 * strength,
+            Kind::Thunderstorm => wind += 1.2 * strength,
+            Kind::Rain => wind += 0.4 * strength,
+            Kind::Snow | Kind::Flood => wind += 0.25 * strength,
+            Kind::Earthquake if !app.settings.calm => quake += strength,
+            _ => {}
+        }
+    }
+    (wind, quake)
+}
+
 pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
     if app.events.is_empty() {
         return;

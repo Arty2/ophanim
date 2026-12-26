@@ -166,7 +166,7 @@ mouse ────────────────────────�
 | Order, duplicate or delete an object | A and B held still on it | The middle button held still on it |
 | Line thicker, thinner | ↑, ↓ | W, S |
 | Laser pointer, while it's held | 2, or the Nunchuk's stick when the bar isn't seen | Z |
-| Play, or stop | 1 | F5 |
+| Play, or stop | 1; while playing, 1 and 2 are the players' | F5 |
 | The Command Palette | Home twice | Ctrl with Shift and P |
 | Walk, run, jump, crouch while playing | The Nunchuk's stick, Z and C; or the remote held sideways: arrows, B, 2 | A and D, Shift, Space, Ctrl |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
@@ -213,7 +213,8 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 2. Video, and lightning that kicks things while the drawing plays.
 3. A clean canvas on the projector, with controls on the laptop.
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
-5. PDF plans and patterns at real size, layers, DXF.
+5. While playing, − and + change the figure: a few people who are taller or shorter, heavier or lighter, women and men.
+6. PDF plans and patterns at real size, layers, DXF.
 
 The larger ideas in [`docs/proposals/`](docs/proposals/README.md) are built as far as its table says.
 

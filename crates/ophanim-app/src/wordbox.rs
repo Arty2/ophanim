@@ -432,7 +432,6 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
             let Some(thing) = THINGS.get(i) else {
                 return;
             };
-            let objects = thing.placed(Pt::default(), size);
             // On a wall they stand on the floor, but for what's to play with: that can fall.
             let stands = match thing.group {
                 Group::Wall => true,
@@ -448,11 +447,8 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 color,
                 ..app.board.style
             });
-            let objects = objects.into_iter().map(|(s, t)| (s, t, style)).collect();
-            let stamp = ophanim_core::board::Stamp {
-                objects,
-                ..Default::default()
-            };
+            let number = tray::any_number();
+            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number);
             put(app, ctx, stamp, at, count);
         }
         What::Own(i) => tray::appear(app, ctx, i, tray::Wanted { at, count, size }),
@@ -474,5 +470,8 @@ pub fn put(app: &mut App, ctx: &Context, stamp: ophanim_core::board::Stamp, at: 
     app.board.insert(stamp, &places);
     if let Some(was) = was {
         playing::start(app, ctx, was.walker());
+        if was.has_second() {
+            playing::join(app);
+        }
     }
 }

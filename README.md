@@ -72,8 +72,8 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
 | <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
-| <kbd>1</kbd> | Play, or stop |
-| <kbd>2</kbd> held | Laser pointer |
+| <kbd>1</kbd> | Play |
+| <kbd>2</kbd> held | Laser pointer. While playing, the second player |
 | <kbd>Home</kbd> | The dial. Twice, the Command Palette |
 
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
@@ -117,8 +117,8 @@ you know, and type that length. **Use as background**, beside it, makes it the b
 
 ### Place objects
 
-<kbd>O</kbd> opens the tray, with about thirty ready-made objects at usual sizes, seen from the front
-or from above. **Add to objects** in the menu of an object adds it. You can also put files in the
+<kbd>O</kbd> opens the tray, with 25 ready-made objects at usual sizes, each seen from the front
+or from above. Every tree that is placed looks different, and trees sway in wind, rain and earthquakes. **Add to objects** in the menu of an object adds it. You can also put files in the
 folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
@@ -137,15 +137,24 @@ runs on the computer, and nothing that is said is sent or stored.
 ### Play
 
 <kbd>F5</kbd> plays the drawing. What each object does is set in its menu: it stays, falls, swings,
-turns, slides or flies, and lines can be springs or ropes. The selected person, or the only one in the
-drawing, walks:
+turns, slides or flies, and lines can be springs or ropes. The selected person walks, or else
+the one nearest to the middle:
 
-| | Walk | Run | Jump | Crouch |
-| --- | --- | --- | --- | --- |
-| Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> |
-| Nunchuk | Stick | Stick pushed fully | <kbd>Z</kbd> | <kbd>C</kbd> |
-| Remote held sideways | Arrows | <kbd>B</kbd> | <kbd>2</kbd> | Down |
-| Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | <kbd>B</kbd> |
+| | Walk | Run | Jump | Crouch | Sit, ride |
+| --- | --- | --- | --- | --- | --- |
+| Keyboard | <kbd>A</kbd> <kbd>D</kbd>, arrows | <kbd>Shift</kbd> | <kbd>Space</kbd> | <kbd>Ctrl</kbd> | <kbd>E</kbd> |
+| Remote with a Nunchuk | Stick | Stick pushed fully, <kbd>Z</kbd> | <kbd>A</kbd> | <kbd>C</kbd> | <kbd>B</kbd> |
+| Remote held sideways | Arrows | | <kbd>A</kbd> | Down | <kbd>B</kbd> |
+| Xbox gamepad | Left stick, arrows | <kbd>X</kbd> | <kbd>A</kbd> | Stick down, <kbd>LB</kbd> | <kbd>B</kbd> |
+
+People pass in front of trees, doors, walls and furniture, and can jump onto furniture. The last
+column sits on a chair, a stool or a sofa, lies on a bed, drives the car or rides the bicycle, and
+gets up or out again. Lines, ramps and rooms that you draw stay in the way.
+
+<kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
+player. They have the gamepad. Without one, they have the keyboard if the first has the remote, or
+else the arrow keys and <kbd>Enter</kbd>. Pressing <kbd>1</kbd> or <kbd>2</kbd> again makes that
+player wave. Held, it fills the player with air until they burst and are gone.
 
 Stopping puts everything back where it was. **Keep** keeps the new places, as one step
 that can be undone.
