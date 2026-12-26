@@ -112,19 +112,19 @@ pub fn keep(app: &mut App) {
 pub fn advance(app: &mut App, ctx: &Context) {
     let height = f64::from(app.screen.canvas()[1]) * app.view.to_mm(1.0);
     let forces = happening::forces(app, height);
+    let is_walking = app.is_walking();
     let remote = app.remote.controls();
     let typing = ctx.egui_wants_keyboard_input();
     let Some(playing) = &mut app.playing else {
         return;
     };
-    let mut controls = [remote, pad(playing.pads.now())].into_iter().fold(
-        if typing {
-            Controls::default()
-        } else {
-            keys(ctx)
-        },
-        both,
-    );
+    let mut controls = Controls::default();
+    if is_walking {
+        controls = both(remote, pad(playing.pads.now()));
+        if !typing {
+            controls = both(controls, keys(ctx));
+        }
+    }
     controls.across = controls.across.clamp(-1.0, 1.0);
     controls.along = controls.along.clamp(-1.0, 1.0);
     let dt = f64::from(ctx.input(|i| i.stable_dt));

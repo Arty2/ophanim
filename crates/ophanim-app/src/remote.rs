@@ -303,7 +303,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
     let window = app.window;
     let area = app.screen.area();
     let warp = app.settings.aim(app.screen.key()).and_then(|a| a.warp());
-    let is_playing = app.playing.is_some();
+    let is_playing = app.is_walking();
     let is_aiming = app.aiming.is_some();
     let remote = &mut app.remote;
     let dt = remote
@@ -386,7 +386,8 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant) {
     }
     for act in remote.gestures.next(input.buttons, at) {
         // The rest is the figure's while it's played.
-        let is_free = !is_playing || matches!(act, Act::Play | Act::Words | Act::Laser(false));
+        let is_free =
+            app.playing.is_none() || matches!(act, Act::Play | Act::Words | Act::Laser(false));
         if is_free && !is_aiming {
             remote.asked.push(Asked::Act(act));
         }

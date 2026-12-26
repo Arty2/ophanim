@@ -110,15 +110,19 @@ impl Map {
 
     /// All of the drawing that shows in `rect`.
     pub fn sight(&self, rect: Rect) -> Bounds {
-        let corners = [
-            rect.left_top(),
-            rect.right_top(),
-            rect.right_bottom(),
-            rect.left_bottom(),
-        ]
-        .map(|p| self.world(p));
-        Bounds::of(corners[0], corners[1]).union(Bounds::of(corners[2], corners[3]))
+        around(rect, |p| self.world(p))
     }
+
+    /// The pixels of the view that show in `rect`: more than it has where it's bent.
+    fn view_of(&self, rect: Rect) -> Bounds {
+        around(rect, |p| self.screen(p))
+    }
+}
+
+/// What holds the corners of `rect` once `to` took them elsewhere.
+fn around(rect: Rect, to: impl Fn(Pos2) -> Pt) -> Bounds {
+    let sides = |a, b| Bounds::of(to(a), to(b));
+    sides(rect.left_top(), rect.right_bottom()).union(sides(rect.right_top(), rect.left_bottom()))
 }
 
 /// Shows the canvas, and gives where things are on it. When the pointer is `taken` by the
@@ -138,7 +142,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     painter.rect_filled(rect, 0.0, theme::CANVAS);
     let still = map;
     let map = map.shaken(happening::shake(app, rect));
-    background(app, &painter, rect, &map);
+    background(app, &painter, still.view_of(rect), &map);
     if app.board.grid {
         grid(&painter, rect, &map);
     }
@@ -394,15 +398,15 @@ fn paste(
 }
 
 /// The picture behind the drawing. It fills the projection however the view is moved; only
-/// tiles have a size of their own.
-fn background(app: &mut App, painter: &egui::Painter, rect: Rect, map: &Map) {
+/// tiles have a size of their own. `all` is the canvas in the view's pixels.
+fn background(app: &mut App, painter: &egui::Painter, all: Bounds, map: &Map) {
     let Some(b) = app.board.background else {
         return;
     };
     let Some(data) = app.board.pictures().get(b.picture) else {
         return;
     };
-    let size = pt(f64::from(rect.width()), f64::from(rect.height())) * map.ppp;
+    let size = pt(all.width(), all.height());
     let tile = b.tile_mm * map.view.px_per_mm();
     let px = match b.fit {
         Fit::Tile => tile,
@@ -417,8 +421,7 @@ fn background(app: &mut App, painter: &egui::Painter, rect: Rect, map: &Map) {
     let (across, down) = (size.x / w, size.y / h);
     let mut mesh = egui::Mesh::with_texture(texture.id());
     let tint = egui::Color32::WHITE.gamma_multiply(b.brightness as f32);
-    // In pixels from the bottom left, as the view has them.
-    let middle = pt(size.x / 2.0, -size.y / 2.0);
+    let middle = all.center();
     let mut put = |center: Pt, half: Pt| {
         let at = |u: f64, v: f64| center + pt(half.x * (2.0 * u - 1.0), half.y * (2.0 * v - 1.0));
         paste(&mut mesh, map, at, |u, v| (u, v), tint);

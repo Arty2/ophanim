@@ -175,6 +175,8 @@ struct Read {
     core: Vec<String>,
     /// The words before `core`, as they were typed.
     before: Vec<String>,
+    /// Those after it began.
+    after: Vec<String>,
     count: Option<usize>,
     color: Option<Rgb>,
     size: Option<(f64, Option<f64>)>,
@@ -212,28 +214,38 @@ fn read(text: &str) -> Read {
                 }
             }
         }
-        if read.core.is_empty() {
-            read.before.push((*part).to_owned());
-        }
+        let side = if read.core.is_empty() {
+            &mut read.before
+        } else {
+            &mut read.after
+        };
+        side.push((*part).to_owned());
     }
     read
 }
 
-/// `80x210` in centimetres, `800x2100` in millimetres, or either with its unit.
+/// `80x210` in centimetres, `800x2100` in millimetres, or with a unit, which counts for a side
+/// that has none: `2x3m`.
 fn size_of(text: &str) -> Option<(f64, Option<f64>)> {
     if !text.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
     let sides: Vec<&str> = text.split(['x', '×', '*']).collect();
     let bare: Vec<f64> = sides.iter().filter_map(|s| s.parse().ok()).collect();
+    let is_unit = |c: char| !c.is_ascii_digit() && !['.', ','].contains(&c);
+    let named = sides.iter().find_map(|s| s.find(is_unit).map(|i| &s[i..]));
     let unit = if bare.len() == sides.len() && bare.iter().all(|v| *v <= CM_UP_TO) {
         Unit::Cm
     } else {
         Unit::Mm
     };
+    let parse = |side: &str| match named {
+        Some(named) if !side.contains(is_unit) => unit.parse(&format!("{side}{named}")),
+        _ => unit.parse(side),
+    };
     match sides.as_slice() {
-        [w] => Some((unit.parse(w)?, None)),
-        [w, h] => Some((unit.parse(w)?, Some(unit.parse(h)?))),
+        [w] => Some((parse(w)?, None)),
+        [w, h] => Some((parse(w)?, Some(parse(h)?))),
         _ => None,
     }
 }
@@ -284,7 +296,7 @@ pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
     })
 }
 
-/// The words that a text could become, best first, with what was typed before them.
+/// The words that a text could become, best first, with the number, color and size typed with them.
 pub fn matches(text: &str, own: &[String]) -> Vec<String> {
     let read = read(text);
     let core = read.core.join(" ");
@@ -310,7 +322,7 @@ pub fn matches(text: &str, own: &[String]) -> Vec<String> {
     found
         .iter()
         .take(SHOWN)
-        .map(|(_, word, _)| with_before(&read.before, word))
+        .map(|(_, word, _)| read.with(word))
         .collect()
 }
 
@@ -323,12 +335,16 @@ pub fn nearest(text: &str, own: &[String]) -> Option<String> {
         .iter()
         .map(|(word, _)| (edits(&core, word), word))
         .min_by_key(|(far, _)| *far)?;
-    (far * 2 <= core.chars().count().max(2)).then(|| with_before(&read.before, word))
+    (far * 2 <= core.chars().count().max(2)).then(|| read.with(word))
 }
 
-fn with_before(before: &[String], word: &str) -> String {
-    let words = before.iter().map(String::as_str).chain([word]);
-    words.collect::<Vec<_>>().join(" ")
+impl Read {
+    /// The same text about `word`.
+    fn with(&self, word: &str) -> String {
+        let of = |words: &'_ [String]| words.join(" ");
+        let all = [of(&self.before), word.to_owned(), of(&self.after)];
+        all.join(" ").trim().to_owned()
+    }
 }
 
 /// How many letters must change to make one word of the other (Levenshtein).
@@ -393,6 +409,8 @@ mod tests {
         let size = |w, h| Some((w, h));
         assert_eq!(of("door 80x210").3, size(800.0, Some(2100.0)));
         assert_eq!(of("door 800x2100").3, size(800.0, Some(2100.0)));
+        assert_eq!(of("door 80x210cm").3, size(800.0, Some(2100.0)));
+        assert_eq!(of("table 1.5x2m").3, size(1500.0, Some(2000.0)));
         assert_eq!(
             of("99999 red balls 1m"),
             ("ball".into(), MOST, red, size(1000.0, None))
@@ -436,6 +454,7 @@ mod tests {
     fn a_few_letters_are_enough_and_a_slip_is_guessed() {
         assert_eq!(matches("bal", &[]), ["ball", "balloon"]);
         assert_eq!(matches("3 blue ball", &[])[0], "3 blue ball");
+        assert_eq!(matches("2 tab red 1.8m", &[])[0], "2 table red 1.8m");
         assert_eq!(matches("t", &[]).len(), SHOWN);
         assert!(matches("", &[]).is_empty());
         assert_eq!(nearest("earthqake", &[]).as_deref(), Some("earthquake"));

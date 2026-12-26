@@ -755,6 +755,12 @@ impl App {
         }
     }
 
+    /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
+    /// and nothing over it waits for an answer.
+    pub fn is_walking(&self) -> bool {
+        self.playing.is_some() && self.words.is_none() && self.asking.is_none()
+    }
+
     /// Whether something that floats is over the drawing where a button was just pressed.
     fn is_under_panel(&self, ctx: &Context) -> bool {
         let at = ctx.input(|i| {

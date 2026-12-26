@@ -118,7 +118,12 @@ fn parse_feet(text: &str) -> Option<f64> {
         None => (0.0, text.as_str()),
     };
     let mut sum = 0.0;
-    for part in inches.trim().trim_end_matches('"').split_whitespace() {
+    // `5'-3"` is how it's often written.
+    let inches = inches.trim().trim_start_matches(['-', '–']);
+    if feet < 0.0 || inches.contains('-') {
+        return None;
+    }
+    for part in inches.trim_end_matches('"').split_whitespace() {
         sum += match part.split_once('/') {
             Some((a, b)) => a.parse::<f64>().ok()? / b.parse::<f64>().ok()?,
             None => part.parse::<f64>().ok()?,
@@ -155,6 +160,18 @@ mod tests {
         assert_eq!(metric(125.0), "12.5 cm");
         assert_eq!(metric(999.8), "1.00 m");
         assert_eq!(metric(11_130.0), "11.13 m");
+    }
+
+    #[test]
+    fn feet_and_inches_may_have_a_dash_between_them() {
+        let inches = |text| {
+            Unit::Mm
+                .parse(text)
+                .map(|mm| (mm / MM_PER_INCH * 1e6).round() / 1e6)
+        };
+        assert_eq!(inches("5'-3\""), Some(63.0));
+        assert_eq!(inches("7'-10 1/2\""), Some(94.5));
+        assert_eq!(inches("5' -3 -2\""), None);
     }
 
     #[test]

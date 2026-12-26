@@ -163,7 +163,19 @@ impl Stamp {
         let up = height.map_or(across, |h| h / b.height());
         let f = |p: Pt| pt(p.x * across, p.y * up);
         for (shape, traits, _) in &mut self.objects {
-            *shape = shape.map(f);
+            // One that's turned has sides of its own: those nearest to across and up count.
+            let turn = shape.turn();
+            let (wide, high) = if (45.0..135.0).contains(&turn.rem_euclid(180.0)) {
+                (up, across)
+            } else {
+                (across, up)
+            };
+            let c = shape.frame().center();
+            *shape = if turn == 0.0 {
+                shape.map(f)
+            } else {
+                shape.map(|p| f(c) + pt((p.x - c.x) * wide, (p.y - c.y) * high))
+            };
             *traits = traits.map(f);
         }
         self
@@ -418,7 +430,8 @@ impl Board {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.cancel();
-        if tool != self.tool {
+        // Measuring in a picture is done once: there's no going back to it.
+        if tool != self.tool && !matches!(self.tool, Tool::Known(_)) {
             self.last_tool = self.tool;
         }
         self.tool = tool;
@@ -1306,7 +1319,7 @@ impl Board {
         let k = real / drawn;
         let b = shape.bounds();
         let size = b.width().max(b.height()) * k;
-        if !k.is_finite() || !SCALED.contains(&size) {
+        if !is_picture(&before, picture) || !k.is_finite() || !SCALED.contains(&size) {
             return;
         }
         let foot = pt(b.center().x, b.max.y);
@@ -2076,6 +2089,8 @@ mod tests {
             panic!()
         };
         assert_eq!((picture, b.tool()), (id, Tool::Select));
+        b.swap_tool();
+        assert!(!matches!(b.tool(), Tool::Known(_)));
         assert!((drawn - 200.0).abs() < 1e-9);
         b.scale_known(picture, drawn, 800.0);
         let now = b.drawing().get(id).unwrap().shape.frame();
@@ -2115,6 +2130,24 @@ mod tests {
         assert_eq!(placed.shape.frame().max.x, 5500.0);
         b.undo();
         assert_eq!(b.drawing().objects().len(), 1);
+    }
+
+    #[test]
+    fn a_turned_one_is_stamped_as_large_as_asked() {
+        let rect = Shape::Picture {
+            picture: crate::picture::PictureId::of(b""),
+            a: pt(-50.0, -150.0),
+            b: pt(50.0, 50.0),
+            turn: 90.0,
+            mirrored: false,
+            inverted: false,
+        };
+        let stamp = Stamp {
+            objects: vec![(rect, Traits::default(), None)],
+            ..Stamp::default()
+        };
+        let b = stamp.sized(400.0, Some(100.0)).bounds().unwrap();
+        assert!((b.width() - 400.0).abs() < 1e-6 && (b.height() - 100.0).abs() < 1e-6);
     }
 
     #[test]
