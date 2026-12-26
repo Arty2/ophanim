@@ -13,6 +13,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
 | Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs`, `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
+| Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
@@ -30,11 +31,13 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players.
+- Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
+  dial, the laser, playing, joining, walking. Two at once only in unit tests.
 - Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
   Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
 - Windows: lints pass for the Windows target.
-- **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, gamepads, file dialogs, dropping files, resizing by the
+- **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
 
 ## To check with hardware (M0b)
@@ -46,6 +49,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 5. Say `three red balls` in the Command Palette: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?
+8. An Xbox gamepad while drawing: is the pointer's speed right, and exact enough with LT?
+9. A Logitech Spotlight, which acts as a mouse: does holding its pointer button move the pointer, can a line be drawn, and what do Next
+   and Back do?
 
 ## Left out
 

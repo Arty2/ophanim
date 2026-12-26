@@ -71,22 +71,6 @@ impl std::fmt::Display for Display {
     }
 }
 
-/// What a gamepad's sticks and buttons say.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Pad {
-    /// The left stick or the cross, right and down, -1 to 1.
-    pub steer: [f64; 2],
-    pub jump: bool,
-    pub run: bool,
-    pub crouch: bool,
-    /// Sit down, get in, and up or out again.
-    pub act: bool,
-    /// Join, or wave; held, leave.
-    pub join: bool,
-    /// Become the one before or after.
-    pub change: [bool; 2],
-}
-
 /// Nintendo's Wii Remote, and the later Remote Plus.
 const WII_REMOTE: (u16, u16) = (0x057e, 0x0306);
 const WII_REMOTE_PLUS: (u16, u16) = (0x057e, 0x0330);

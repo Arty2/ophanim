@@ -28,6 +28,7 @@ pub mod hand;
 pub mod history;
 pub mod link;
 pub mod outline;
+pub mod pad;
 pub mod pen;
 pub mod picture;
 pub mod play;

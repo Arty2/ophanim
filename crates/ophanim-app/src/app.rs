@@ -27,10 +27,11 @@ use crate::i18n::I18n;
 use crate::keeper::Keeper;
 use crate::laser::Laser;
 use crate::link::Links;
+use crate::pad::Pads;
 use crate::panels::Panel;
 use crate::pictures::Pictures;
 use crate::playing::Playing;
-use crate::remote::Remote;
+use crate::remote::{Asked, Remote};
 use crate::screen::{Screen, is_full_screen, is_spread};
 use crate::sizes::{Editing, What};
 use crate::tray::Tray;
@@ -38,7 +39,7 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
-use crate::{menu, panels, pictures, playing, puck, remote, screen, sizes, theme, tray};
+use crate::{menu, pad, panels, pictures, playing, puck, remote, screen, sizes, theme, tray};
 use crate::{typing, wordbox};
 
 /// How far a duplicate lands from its original, pixels.
@@ -203,6 +204,9 @@ pub struct App {
     pub updates: Updates,
     pub screen: Screen,
     pub remote: Remote,
+    pub pads: Pads,
+    /// What the remote and the gamepads asked for since the last frame.
+    pub asked: Vec<Asked>,
     pub laser: Laser,
     /// What words made happen, while it does.
     pub events: Vec<Event>,
@@ -294,6 +298,8 @@ impl App {
             updates: Updates::new(settings.check_updates),
             screen: Screen::default(),
             remote: Remote::new(ctx),
+            pads: Pads::new(ctx),
+            asked: Vec::new(),
             laser: Laser::default(),
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
@@ -916,7 +922,7 @@ impl App {
         }
     }
 
-    /// What shows over everything, and what the remote asked for.
+    /// What shows over everything, and what the remote and the gamepads asked for.
     fn after(&mut self, ctx: &Context) {
         labels::message(self, ctx);
         debug::show(self, ctx);
@@ -924,6 +930,7 @@ impl App {
         remote::act(self, ctx);
         laser::show(self, ctx);
         remote::pointer(self, ctx);
+        pad::pointer(self, ctx);
         if !std::mem::replace(&mut self.is_up, true) {
             self.updates.confirm();
         }
@@ -1109,7 +1116,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
 }
 
 impl eframe::App for App {
-    fn raw_input_hook(&mut self, _ctx: &Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        pad::feed(self, ctx, raw);
         remote::feed(self, raw);
     }
 

@@ -2,23 +2,17 @@
 
 use std::sync::OnceLock;
 
-use ophanim_core::devices::Pad;
+use ophanim_core::geom::pt;
+use ophanim_core::pad::{Button, Buttons, Pad};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::UI::Input::XboxController::{
-    XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BUTTON_FLAGS,
-    XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE,
-    XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_TRIGGER_THRESHOLD,
-    XINPUT_GAMEPAD_X, XINPUT_STATE,
+    XINPUT_GAMEPAD, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, XINPUT_STATE,
 };
 use windows::core::{s, w};
 
 use crate::library::Library;
 
 type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
-
-/// How far down the stick is to crouch, of 1.
-const CROUCHES: f64 = 0.6;
 
 /// One of the [`PADS`](ophanim_core::seats::PADS) gamepads, if it's connected.
 ///
@@ -38,32 +32,14 @@ pub fn read(which: usize) -> Option<Pad> {
 }
 
 fn pad(g: &XINPUT_GAMEPAD) -> Pad {
-    let has = |b: XINPUT_GAMEPAD_BUTTON_FLAGS| g.wButtons.0 & b.0 != 0;
-    let stick = |v: i16| {
-        let dead = f64::from(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE.0);
-        let v = f64::from(v);
-        let past = (v.abs() - dead).max(0.0) / (f64::from(i16::MAX) - dead);
-        past.min(1.0).copysign(v)
-    };
-    let cross = |less: bool, more: bool| f64::from(i8::from(more) - i8::from(less));
-    let across = cross(
-        has(XINPUT_GAMEPAD_DPAD_LEFT),
-        has(XINPUT_GAMEPAD_DPAD_RIGHT),
-    );
-    let down = cross(has(XINPUT_GAMEPAD_DPAD_UP), has(XINPUT_GAMEPAD_DPAD_DOWN));
-    let either = |stick: f64, cross: f64| if cross == 0.0 { stick } else { cross };
-    // The stick's up is positive.
-    let steer = [
-        either(stick(g.sThumbLX), across),
-        either(-stick(g.sThumbLY), down),
-    ];
+    let part = |v: i16| f64::from(v) / f64::from(i16::MAX);
+    let is_pulled = |v: u8| u16::from(v) > XINPUT_GAMEPAD_TRIGGER_THRESHOLD.0;
+    // A stick's up is positive.
     Pad {
-        steer,
-        jump: has(XINPUT_GAMEPAD_A),
-        run: has(XINPUT_GAMEPAD_X),
-        crouch: g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD.0 as u8 || steer[1] > CROUCHES,
-        act: has(XINPUT_GAMEPAD_B),
-        join: has(XINPUT_GAMEPAD_START),
-        change: [XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER].map(has),
+        buttons: Buttons(g.wButtons.0)
+            .with(Button::LeftTrigger, is_pulled(g.bLeftTrigger))
+            .with(Button::RightTrigger, is_pulled(g.bRightTrigger)),
+        left: pt(part(g.sThumbLX), -part(g.sThumbLY)),
+        right: pt(part(g.sThumbRX), -part(g.sThumbRY)),
     }
 }

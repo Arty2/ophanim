@@ -172,6 +172,9 @@ mouse ────────────────────────�
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
 
+An Xbox gamepad has the same (the owner's choice, 2026-12-26): its left stick points, slower with LT; A and B as on the remote; X
+drags and the right stick turns; Y is Home; LB and RB undo and redo; the cross is the arrows; RT is the laser; Menu plays.
+
 B held with an arrow doesn't erase. The hand's roll comes from the
 remote's accelerometer.
 A and B together only count at the start of a press, so a slip on B doesn't lose a line half drawn.

@@ -22,6 +22,7 @@ mod labels;
 mod laser;
 mod link;
 mod menu;
+mod pad;
 mod panels;
 mod pictures;
 mod playing;

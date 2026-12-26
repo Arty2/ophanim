@@ -79,6 +79,25 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
 shows as a red laser dot. The mouse keeps working: the pointer follows whichever moved last.
 
+## Use a gamepad
+
+An Xbox gamepad moves the pointer too. It needs no sensor bar and no aligning, but freehand lines are
+rougher than with the mouse. It is only read while Ophanim is the window in front, or plays.
+
+| Gamepad | |
+| --- | --- |
+| Left stick | Moves the pointer. With <kbd>LT</kbd> held, slowly |
+| <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
+| <kbd>X</kbd> held | Drag. The right stick turns the object. Held still, opens the object's menu or the dial |
+| <kbd>Y</kbd> | The dial. Twice, the Command Palette |
+| <kbd>LB</kbd>, <kbd>RB</kbd> | Undo, redo |
+| <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
+| <kbd>RT</kbd> held | Laser pointer |
+| <kbd>Menu</kbd> | Play |
+
+While the drawing plays, the gamepads move the players instead.
+
 ## What it does
 
 ### Draw
