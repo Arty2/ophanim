@@ -27,6 +27,10 @@ const CAMERA_PART: f32 = 0.25;
 pub enum Press {
     Close,
     OpenFolder,
+    /// The objects from the top, or from the front.
+    View {
+        is_top: bool,
+    },
     Pair,
     Align,
     Record,
@@ -62,6 +66,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         None => {}
         Some(Press::Close) => close(app),
         Some(Press::OpenFolder) => tray::open_folder(app),
+        Some(Press::View { is_top }) => app.tray.is_top = Some(is_top),
         Some(Press::Pair) => app.remote.pair(),
         Some(Press::Align) => aiming::start(app, ctx),
         Some(Press::Record) => {

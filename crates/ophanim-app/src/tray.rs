@@ -19,6 +19,7 @@ use ophanim_core::units::Unit;
 use crate::app::App;
 use crate::dialog::{self, Buttons};
 use crate::files::stem;
+use crate::icons::Icon;
 use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
 use crate::{theme, wordbox};
@@ -393,12 +394,13 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ctx.request_repaint_after(EVERY);
     let mut thing = None;
     let mut own = None;
-    let mut is_top = app.tray.is_top.unwrap_or(app.board.plan);
+    let is_top = app.tray.is_top.unwrap_or(app.board.plan);
     dialog::corner(ui, |ui| {
-        dialog::pick(ui, &mut is_top, true, app.i18n.t("group-plan"));
-        dialog::pick(ui, &mut is_top, false, app.i18n.t("group-wall"));
+        let size = egui::Vec2::splat(dialog::CLOSE);
+        if dialog::icon(ui, size, Icon::Close, theme::TEXT, &app.i18n.t("close")) {
+            app.panel = None;
+        }
     });
-    app.tray.is_top = Some(is_top);
     let [front, top, toys] = [Group::Wall, Group::Plan, Group::Play].map(|group| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
@@ -452,7 +454,16 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     }
     Buttons::new()
         .apart(app.i18n.t("open-objects-folder"), Press::OpenFolder)
-        .then(app.i18n.t("close"), Press::Close)
+        .pick(
+            app.i18n.t("group-wall"),
+            Press::View { is_top: false },
+            !is_top,
+        )
+        .pick(
+            app.i18n.t("group-plan"),
+            Press::View { is_top: true },
+            is_top,
+        )
 }
 
 /// The names of the user's own objects, in columns. Gives the one clicked.

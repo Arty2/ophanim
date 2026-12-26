@@ -156,7 +156,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     let mut said = None;
     let mut is_closed = false;
     // As wide as the microphone, which is under it.
-    let close = egui::vec2(high(ctx), 36.0);
+    let close = egui::vec2(high(ctx), dialog::CLOSE);
     let area = Area::new(Id::unique("words"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, [by, 0.0])
@@ -165,7 +165,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                 dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
                     dialog::corner(ui, |ui| {
                         is_closed =
-                            button(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
+                            dialog::icon(ui, close, Icon::Close, theme::TEXT, &app.i18n.t("close"));
                     });
                     write(app, ui, &mut b, &own);
                     // Only now: what was typed just before Enter is in it too.
@@ -236,7 +236,7 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
         } else {
             (Icon::Microphone, theme::TEXT)
         };
-        if button(ui, size, icon, color, &app.i18n.t("voice")) {
+        if dialog::icon(ui, size, icon, color, &app.i18n.t("voice")) {
             b.trouble = None;
             b.hearing = if b.hearing.is_some() {
                 None
@@ -247,22 +247,6 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
             };
         }
     });
-}
-
-/// An icon to click. Whether it was.
-fn button(ui: &mut Ui, size: egui::Vec2, icon: Icon, color: egui::Color32, name: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
-    let part = egui::Vec2::splat(size.y * 0.56);
-    icon.paint(
-        ui.painter(),
-        egui::Rect::from_center_size(rect.center(), part),
-        color,
-    );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    resp.on_hover_text(name).clicked()
 }
 
 /// The matches, the nearest word to an unknown one, or the words used last.

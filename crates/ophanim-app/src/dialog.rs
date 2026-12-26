@@ -3,10 +3,11 @@
 //! leaves comes last. Buttons at the bottom left don't close it.
 
 use egui::{
-    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, Rect, RichText, Stroke, TextStyle,
-    Ui, UiBuilder, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Frame, Id, Key, Layout, Order, Rect, RichText, Stroke,
+    TextStyle, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+use crate::icons::Icon;
 use crate::theme;
 
 /// For a question or a line of text.
@@ -22,6 +23,8 @@ const TITLE: f32 = 20.0;
 /// As narrow as a button gets, so that they look alike.
 const BUTTON: f32 = 80.0;
 const GAP: f32 = 8.0;
+/// The height of the × at the top right, points.
+pub const CLOSE: f32 = 36.0;
 /// Room for the names of choices.
 const NAMES: f32 = 96.0;
 /// How far a low one is from the bottom, of the window's height.
@@ -39,6 +42,8 @@ struct Button<T> {
     is_on: bool,
     /// Enter presses it.
     is_main: bool,
+    /// The one that's picked, of several.
+    is_picked: bool,
 }
 
 impl<T> Buttons<T> {
@@ -56,6 +61,7 @@ impl<T> Buttons<T> {
             answer,
             is_on,
             is_main: true,
+            is_picked: false,
         });
         self
     }
@@ -67,6 +73,19 @@ impl<T> Buttons<T> {
             answer,
             is_on: true,
             is_main: false,
+            is_picked: false,
+        });
+        self
+    }
+
+    /// One of several to pick from, at the right.
+    pub fn pick(mut self, text: String, answer: T, is_picked: bool) -> Self {
+        self.right.push(Button {
+            text,
+            answer,
+            is_on: true,
+            is_main: false,
+            is_picked,
         });
         self
     }
@@ -78,6 +97,7 @@ impl<T> Buttons<T> {
             answer,
             is_on: true,
             is_main: false,
+            is_picked: false,
         });
         self
     }
@@ -250,8 +270,24 @@ pub fn check(ui: &mut Ui, value: &mut bool, text: String) -> bool {
     .inner
 }
 
+/// An icon to click. Whether it was.
+pub fn icon(ui: &mut Ui, size: Vec2, icon: Icon, color: Color32, name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
+    }
+    let part = Vec2::splat(size.y * 0.56);
+    icon.paint(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), part),
+        color,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    resp.on_hover_text(name).clicked()
+}
+
 fn press<T>(ui: &mut Ui, button: Button<T>, enter: bool) -> Option<T> {
-    let is_lit = button.is_main && button.is_on;
+    let is_lit = button.is_picked || (button.is_main && button.is_on);
     let text = RichText::new(button.text);
     let mut shown = if is_lit {
         egui::Button::new(text.color(theme::ACCENT)).stroke(Stroke::new(1.0, theme::ACCENT))
