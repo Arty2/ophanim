@@ -2,7 +2,7 @@
 
 use crate::drawing::{Motion, Shape, Traits};
 use crate::geom::{Bounds, Pt, pt};
-use crate::symbol::Symbol;
+use crate::symbol::{CHAIR, Symbol};
 
 /// Where a thing belongs, and how the tray groups it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +97,18 @@ const fn person(id: &'static str, words: &'static [&'static str], symbol: Symbol
     }
 }
 
+const CHAIR_PARTS: &[Part] = &[
+    Line(CHAIR[0]),
+    Line(CHAIR[1]),
+    Line(CHAIR[2]),
+    Line(CHAIR[3]),
+    Line(CHAIR[4]),
+    Line(CHAIR[5]),
+    Line(CHAIR[6]),
+    Line(CHAIR[7]),
+    Line(CHAIR[8]),
+];
+
 /// Everything there is.
 pub const THINGS: &[Thing] = &[
     person(
@@ -135,18 +147,7 @@ pub const THINGS: &[Thing] = &[
         "thing-chair",
         &["chair", "seat", "stool"],
         Group::Wall,
-        // Of plain planks, in the manner of Enzo Mari's Autoprogettazione (1974).
-        &[
-            Line(&[(9.6, 34.0), (7.0, 0.0), (12.0, 0.0), (14.6, 34.0)]),
-            Line(&[(10.3, 43.0), (13.5, 85.0), (8.5, 85.0), (5.3, 43.0)]),
-            Frame(43.0, 0.0, 5.0, 34.0),
-            Frame(5.0, 34.0, 47.0, 9.0),
-            Line(&[(11.0, 43.0), (52.0, 45.0), (52.0, 47.5), (11.0, 45.5)]),
-            Line(&[(12.3, 60.0), (14.8, 60.0), (15.7, 71.0), (13.0, 71.0)]),
-            Line(&[(13.2, 74.0), (15.9, 74.0), (16.7, 84.0), (13.9, 84.0)]),
-            Line(&[(13.0, 12.0), (43.0, 12.0)]),
-            Line(&[(13.4, 17.0), (43.0, 17.0)]),
-        ],
+        CHAIR_PARTS,
     ),
     still(
         "thing-table",

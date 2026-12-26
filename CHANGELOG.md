@@ -9,7 +9,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Wii Remote: pair it inside Ophanim, align the pointer once, and draw from anywhere in the room. A draws, B erases, both together drag, Home opens the dial. With a Nunchuk, its stick moves a laser pointer while the remote doesn't see the sensor bar
 - Play (F5, or 1 on the remote): loose things fall and roll, doors swing, wheels turn, and a person walks with the Nunchuk, the remote held sideways, a gamepad or the keys. Stopping puts everything back, or keep it as it is
 - Words (Ctrl+Shift+P, or Home twice on the remote): write `chair`, `3 red balls`, `rain` or `night`, and it appears or happens
-- Objects (O): thirty ready-made ones to place, shown at one scale in a row from small to large, and a folder for your own drawings, SVGs and pictures
+- Objects (O): thirty ready-made ones to place, seen from the front or the top, in a row from small to large, and a folder for your own drawings, SVGs and pictures
 - Export to SVG in millimetres, or PNG
 - Scales from 1:1 to 1:50, or typed; metres, centimetres, millimetres, feet and inches; areas; a view from above that turns
 - Text, and measuring lines that keep their size beside them

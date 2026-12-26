@@ -538,6 +538,7 @@ impl App {
             Command::Panel(panel) => {
                 let was = self.panel;
                 panels::close(self);
+                self.tray.is_top = None;
                 self.panel = (was != Some(panel)).then_some(panel);
             }
             Command::Words => wordbox::toggle(self, ctx),

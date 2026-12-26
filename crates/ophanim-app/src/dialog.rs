@@ -3,7 +3,8 @@
 //! leaves comes last. Buttons at the bottom left don't close it.
 
 use egui::{
-    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, RichText, TextStyle, Ui, vec2,
+    Align, Align2, Area, Context, Frame, Id, Key, Layout, Order, Rect, RichText, TextStyle, Ui,
+    UiBuilder, pos2, vec2,
 };
 
 use crate::theme;
@@ -157,6 +158,19 @@ pub fn inside<T>(
         });
     });
     answer
+}
+
+/// What goes at the right of the title. To be called before anything else in the box.
+pub fn corner(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    // As high above the title's middle as below it.
+    let below = GAP + ui.spacing().item_spacing.y;
+    let title = Rect::from_min_max(
+        ui.min_rect().min,
+        pos2(ui.max_rect().right(), ui.cursor().top() - below),
+    )
+    .expand2(vec2(0.0, below));
+    let layout = Layout::right_to_left(Align::Center);
+    add(&mut ui.new_child(UiBuilder::new().max_rect(title).layout(layout)));
 }
 
 /// Two columns, as wide as each other, all across.

@@ -15,8 +15,8 @@ pub enum Symbol {
     /// 1.83 m tall and 2.26 m to the raised hand, the heights of Le Corbusier's Modulor.
     /// The figure is Ophanim's own drawing: his is under copyright.
     Person,
-    /// Someone sitting, seen from the side, without the seat: 1.35 m tall and 0.73 m deep,
-    /// on a seat 0.465 m high.
+    /// Someone sitting on the catalog's chair, seen from the side: 1.35 m tall and 0.84 m
+    /// deep.
     // Earlier drawings have a desk or a table here.
     #[serde(alias = "desk", alias = "table")]
     Sitting,
@@ -91,7 +91,7 @@ const STANDING: &[(f64, f64)] = &[
     (4.0, 87.0),
 ];
 
-/// The sitting person, facing right as the catalog's chair does, hands on the knees.
+/// The sitting person, facing right as the chair does, hands on the knees.
 const SITTING: &[(f64, f64)] = &[
     (24.0, 113.0),
     (27.0, 118.0),
@@ -106,8 +106,8 @@ const SITTING: &[(f64, f64)] = &[
     (0.0, 84.0),
     (4.0, 66.0),
     (3.0, 54.0),
-    (5.0, 46.5),
-    (36.0, 46.5),
+    (5.0, 46.0),
+    (36.0, 47.5),
     (42.0, 41.0),
     (40.0, 28.0),
     (43.0, 10.0),
@@ -148,6 +148,36 @@ const ARM: &[(f64, f64)] = &[
     (11.0, 97.0),
 ];
 
+/// The chair, on its own and under the sitting person: plain planks, in the manner of Enzo
+/// Mari's Autoprogettazione (1974).
+pub(crate) const CHAIR: &[&[(f64, f64)]] = &[
+    &[(9.6, 34.0), (7.0, 0.0), (12.0, 0.0), (14.6, 34.0)],
+    &[(10.3, 43.0), (13.5, 85.0), (8.5, 85.0), (5.3, 43.0)],
+    &[
+        (43.0, 0.0),
+        (48.0, 0.0),
+        (48.0, 34.0),
+        (43.0, 34.0),
+        (43.0, 0.0),
+    ],
+    &[
+        (5.0, 34.0),
+        (52.0, 34.0),
+        (52.0, 43.0),
+        (5.0, 43.0),
+        (5.0, 34.0),
+    ],
+    &[(11.0, 43.0), (52.0, 45.0), (52.0, 47.5), (11.0, 45.5)],
+    &[(12.3, 60.0), (14.8, 60.0), (15.7, 71.0), (13.0, 71.0)],
+    &[(13.2, 74.0), (15.9, 74.0), (16.7, 84.0), (13.9, 84.0)],
+    &[(13.0, 12.0), (43.0, 12.0)],
+    &[(13.4, 17.0), (43.0, 17.0)],
+];
+
+/// How far left of the sitting person's zero the chair's is: their back is at its planks and
+/// their knees are at the edge of the seat.
+const CHAIR_LEFT: f64 = 16.0;
+
 /// A symbol's lines, millimetres, and the rectangle around them.
 struct Figure {
     lines: Vec<Vec<Pt>>,
@@ -166,7 +196,16 @@ impl Figure {
 }
 
 static PERSON_FIGURE: LazyLock<Figure> = LazyLock::new(|| Figure::new(&[STANDING]));
-static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| Figure::new(&[SITTING, ARM]));
+static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
+    let chair = CHAIR.iter().map(|line| {
+        let line = line.iter().map(|(x, y)| (x - CHAIR_LEFT, *y));
+        line.collect::<Vec<_>>()
+    });
+    let chair: Vec<_> = chair.collect();
+    let mut lines = vec![SITTING, ARM];
+    lines.extend(chair.iter().map(Vec::as_slice));
+    Figure::new(&lines)
+});
 
 impl Symbol {
     fn natural(self) -> &'static Figure {
@@ -217,7 +256,7 @@ mod tests {
             assert!((b.height() - height).abs() < 1e-6, "{symbol:?}");
             assert!((b.center().x - 500.0).abs() < 1e-6, "{symbol:?}");
         }
-        assert!((Symbol::Sitting.size().x - 730.0).abs() < 1e-6);
+        assert!((Symbol::Sitting.size().x - 840.0).abs() < 1e-6);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use ophanim_core::picture::Pictures;
 use ophanim_core::units::Unit;
 
 use crate::app::App;
-use crate::dialog::Buttons;
+use crate::dialog::{self, Buttons};
 use crate::files::stem;
 use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
@@ -77,6 +77,8 @@ pub struct Fetch {
 
 #[derive(Debug, Default)]
 pub struct Tray {
+    /// Whether it shows things from above; as the drawing does, until it's said.
+    pub is_top: Option<bool>,
     own: Vec<Own>,
     job: Option<Receiver<Vec<Own>>>,
     looked: Option<Instant>,
@@ -391,27 +393,29 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     ctx.request_repaint_after(EVERY);
     let mut thing = None;
     let mut own = None;
-    let mut all = [
-        ("group-wall", Group::Wall),
-        ("group-plan", Group::Plan),
-        ("group-play", Group::Play),
-    ]
-    .map(|(id, group)| {
+    let mut is_top = app.tray.is_top.unwrap_or(app.board.plan);
+    dialog::corner(ui, |ui| {
+        ui.selectable_value(&mut is_top, true, app.i18n.t("group-plan"));
+        ui.selectable_value(&mut is_top, false, app.i18n.t("group-wall"));
+    });
+    app.tray.is_top = Some(is_top);
+    let [front, top, toys] = [Group::Wall, Group::Plan, Group::Play].map(|group| {
         let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
         // From the smallest to the largest.
         things.sort_by_cached_key(|t| t.longest().round() as u64);
-        (id, things)
+        cells(app, ui, &things)
     });
-    if app.board.plan {
-        // First what's seen from the same side.
-        all.swap(0, 1);
-    }
-    let shelves = all.map(|(id, things)| (id, cells(app, ui, &things)));
-    let highest = shelves.iter().flat_map(|(_, cells)| cells);
+    // Of both views, so that the box keeps its size.
+    let highest = front.iter().chain(&top).chain(&toys);
     let highest = highest.map(|c| c.high).fold(0.0, f32::max);
+    let shelves = if is_top {
+        vec![(None, top)]
+    } else {
+        vec![(None, front), (Some("group-play"), toys)]
+    };
     // The wheel goes along it, without Shift too.
     ui.style_mut().always_scroll_the_only_direction = true;
-    ScrollArea::horizontal().show(ui, |ui| {
+    ScrollArea::horizontal().id_salt(is_top).show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = BETWEEN;
             if !app.tray.own.is_empty() {
@@ -423,7 +427,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             for (id, cells) in &shelves {
                 ui.vertical(|ui| {
                     // On one line, also where it starts beyond the edge.
-                    ui.add(Label::new(app.i18n.t(id)).extend());
+                    let name = id.map_or_else(|| " ".to_owned(), |id| app.i18n.t(id));
+                    ui.add(Label::new(name).extend());
                     thing = shelf(ui, cells, highest).or(thing);
                 });
             }
