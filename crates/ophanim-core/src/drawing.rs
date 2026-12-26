@@ -97,6 +97,8 @@ pub enum Use {
     /// To drive, seen in its window, and to cycle on: toward the second end.
     Drive,
     Ride,
+    /// It's someone seen from above, who looks towards the second end.
+    Walk,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.

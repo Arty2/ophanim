@@ -107,13 +107,16 @@ pub fn tree(number: u64) -> Vec<Vec<Pt>> {
         inner.push(arc_below(&round, at));
     }
     let mut lines = outline(&[wood.clone(), leaves]);
-    // Specks where two clumps nearly meet.
-    let long = |l: &Vec<Pt>| l.windows(2).map(|w| (w[1] - w[0]).len()).sum::<f64>();
-    lines.retain(|l| long(l) > 9.0);
+    lines.retain(|l| !is_speck(l, 9.0));
     lines.extend(inner);
     // Branches seen through the leaves, as single lines.
     lines.extend(twigs.iter().step_by(3).map(|t| spine(t)));
     settled(lines)
+}
+
+/// Whether a line is no longer than `most`: what's left where clumps nearly meet.
+fn is_speck(line: &[Pt], most: f64) -> bool {
+    line.windows(2).map(|w| (w[1] - w[0]).len()).sum::<f64>() <= most
 }
 
 /// The boughs in the middle reach the top; those at the sides are shorter.
@@ -161,7 +164,9 @@ pub fn tree_above(number: u64) -> Vec<Vec<Pt>> {
         lines.push(vec![elbow, end]);
     }
     lines.push(ring(pt(0.0, 0.0), pt(trunk, trunk), 10));
-    lines.extend(outline(&[leaves]));
+    let mut crown = outline(&[leaves]);
+    crown.retain(|l| !is_speck(l, 60.0));
+    lines.extend(crown);
     settled(lines)
 }
 

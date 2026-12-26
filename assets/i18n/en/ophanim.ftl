@@ -107,6 +107,7 @@ voice-failed = Speech recognition failed.
 
 # Playing
 play-walk = Walk: A D. Jump: Space. Sit, ride: E. Second player: 2.
+play-walk-plan = Walk: W A S D. Run: Shift. Second player: 2.
 play-two = Press 1 or 2 to see who you are. Hold it to leave.
 play-watch = Add a person to walk, or press 2.
 play-stop = Stop

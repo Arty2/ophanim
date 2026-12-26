@@ -194,12 +194,18 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
     app.board.cancel();
     let drawing = app.board.drawing().clone();
-    let selected = app.board.only_selected().filter(|o| can_walk(o));
+    let selected = app
+        .board
+        .only_selected()
+        .filter(|o| can_walk(o, app.board.plan));
     let walker = walker.or(selected.map(|o| o.id)).or_else(|| {
         // The one nearest to the middle.
         let middle = canvas::sight(app, ctx).center().x;
         let far = |o: &Object| (o.shape.bounds().center().x - middle).abs();
-        let people = drawing.objects().iter().filter(|o| can_walk(o));
+        let people = drawing
+            .objects()
+            .iter()
+            .filter(|o| can_walk(o, app.board.plan));
         let nearest = people.min_by(|a, b| far(a).total_cmp(&far(b)));
         nearest.map(|o| o.id)
     });

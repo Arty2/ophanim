@@ -177,6 +177,11 @@ fn real(v: f64) -> f32 {
     v as f32
 }
 
+/// Whether something is of no use to who walks past it.
+fn is_only_seen(what: Use) -> bool {
+    matches!(what, Use::Behind | Use::Tree | Use::Walk)
+}
+
 fn to_metres(p: Pt) -> Vector {
     Vector::new(real(p.x / 1000.0), real(-p.y / 1000.0))
 }
@@ -215,7 +220,7 @@ impl Play {
         let mut room = MOST_PIECES;
         let mut walks = None;
         for o in drawing.objects() {
-            if Some(o.id) == walker && can_walk(o) {
+            if Some(o.id) == walker && can_walk(o, is_plan) {
                 walks = Some(&**o);
             } else if let Some(body) = play.add_body(o, &mut room) {
                 bodies.push((&**o, body));
@@ -284,9 +289,11 @@ impl Play {
         let role = o.traits.role.filter(|_| !self.is_plan);
         let is_symbol = matches!(o.shape, Shape::Symbol { .. });
         let is_still = o.traits.motion == Motion::Fixed && !self.is_plan;
-        let is_behind = is_still && (role.is_some() || is_symbol);
+        // From above, a tree's crown is over everyone's head.
+        let is_crown = o.traits.role.is_some_and(|r| r.what == Use::Tree) && self.is_plan;
+        let is_behind = is_still && (role.is_some() || is_symbol) || is_crown;
         let is_background =
-            is_still && role.map_or(is_symbol, |r| matches!(r.what, Use::Behind | Use::Tree));
+            is_crown || is_still && role.map_or(is_symbol, |r| is_only_seen(r.what));
         let is_round = matches!(o.shape, Shape::Ellipse { .. });
         let collider = ColliderBuilder::new(shape)
             .density(real(DENSITY))
@@ -299,7 +306,7 @@ impl Play {
                 InteractionGroups::all()
             });
         let (body, _) = self.world.insert(body, collider);
-        if let Some(role) = role.filter(|r| !matches!(r.what, Use::Behind | Use::Tree)) {
+        if let Some(role) = role.filter(|r| !is_only_seen(r.what)) {
             self.uses.push((o.id, body, role, o.shape.bounds()));
             if is_still {
                 self.add_top(o, body, role, home);
@@ -577,6 +584,17 @@ impl Play {
             let Some((id, foot)) = figure.id.zip(self.foot(figure)) else {
                 continue;
             };
+            if let Some(above) = &figure.above {
+                let (from, turn) = (above.home, above.turned());
+                let to = foot - pt(0.0, figure.below());
+                let f = |p: Pt| p.turned(turn, from) + to - from;
+                drawing.repose(|o| {
+                    let o = self.before.get(o.id).filter(|o| o.id == id)?;
+                    let shape = o.shape.turned(turn, from).map(|p| p + to - from);
+                    Some((shape, o.traits.map(f)))
+                });
+                continue;
+            }
             drawing.repose(|o| {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
@@ -905,7 +923,7 @@ mod tests {
         let up = at.y - play.figure_at(0).unwrap().y;
         assert!((400.0..600.0).contains(&up), "{up}");
         let kept = play.kept();
-        assert!(can_walk(kept.get(id).unwrap()));
+        assert!(can_walk(kept.get(id).unwrap(), false));
     }
 
     #[test]
@@ -984,6 +1002,37 @@ mod tests {
         let mut play = Play::new(&d, false, None);
         run(&mut play, 3.0, Controls::default());
         assert_eq!(play.kept().get(id).unwrap().shape.turn(), 0.0);
+    }
+
+    #[test]
+    fn the_catalogs_person_from_above_walks_and_passes_under_trees() {
+        let thing = |id: &str| crate::catalog::THINGS.iter().find(|t| t.id == id).unwrap();
+        let mut d = Drawing::default();
+        let mut add = |id: &str, at: Pt| {
+            let (shape, traits) = thing(id).placed(at, None).remove(0);
+            d.add_with(STYLE, shape, traits)
+        };
+        let id = add("thing-person-plan", pt(0.0, 0.0));
+        add("thing-tree-plan", pt(2500.0, 0.0));
+        assert!(!can_walk(d.get(id).unwrap(), false));
+        let mut play = Play::new(&d, true, Some(id));
+        let right = Controls {
+            across: 1.0,
+            ..Controls::default()
+        };
+        run(&mut play, 4.0, right);
+        let at = play.figure_at(0).unwrap();
+        assert!(at.x > 5000.0 && at.y.abs() < 1.0, "{at:?}");
+        // They look the way they went: higher than wide.
+        for now in [play.posed(), play.kept()] {
+            let b = now.get(id).unwrap().shape.bounds();
+            assert!(b.height() > 1.5 * b.width(), "{b:?}");
+            assert!(b.center().dist(at) < 120.0, "{b:?} {at:?}");
+        }
+        play.join(STYLE);
+        run(&mut play, 1.0, Controls::default());
+        let guest = play.posed().get(GUEST).unwrap().shape.bounds();
+        assert!(guest.width() < 900.0 && guest.height() < 900.0, "{guest:?}");
     }
 
     #[test]

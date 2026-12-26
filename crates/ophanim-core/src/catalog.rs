@@ -1095,6 +1095,8 @@ impl Thing {
             "thing-tree" => (Use::Tree, (0.0, 0.0), (0.0, 0.0)),
             // Its line only says that it's seen from above.
             "thing-tree-plan" => (Use::Tree, (0.0, 0.0), (10.0, 0.0)),
+            // Of 72 by 27, looking down.
+            "thing-person-plan" => (Use::Walk, (36.0, 20.0), (36.0, 0.0)),
             "thing-sitting" | "thing-child" | "thing-cat" | "thing-dog" | "thing-shelf"
             | "thing-door" | "thing-wall" => (Use::Behind, (0.0, 0.0), (0.0, 0.0)),
             "thing-table" => (Use::Stand, (0.0, 74.5), (200.0, 74.5)),

@@ -5,7 +5,7 @@ use rapier2d::control::{CharacterAutostep, CharacterLength, KinematicCharacterCo
 use rapier2d::prelude::{Collider, QueryFilter};
 
 use super::*;
-use crate::body::{Body, Doing, How, Rest, eased, mix};
+use crate::body::{Body, Doing, How, Rest, during, eased, mix};
 use crate::drawing::Style;
 
 /// How fast someone walks, metres a second, and how much faster they run.
@@ -48,6 +48,78 @@ const BELOW_WINDOW: f64 = 0.27;
 const TO_BAR: Pt = pt(48.0, 7.0);
 const TO_PEDALS: Pt = pt(22.0, -66.0);
 
+/// Someone seen from above.
+#[derive(Debug, Clone)]
+pub(super) struct Above {
+    /// Where they were, millimetres.
+    pub(super) home: Pt,
+    /// About their middle, in parts of their height, y up.
+    lines: Vec<Vec<Pt>>,
+    /// Which way they looked as they're drawn, and look now, degrees.
+    from: f64,
+    way: f64,
+    /// Seconds since they began to turn from side to side, to show who they are.
+    shown: f64,
+}
+
+/// How long that takes, how far they turn, and how quickly they turn otherwise.
+const SHOWS: f64 = 1.6;
+const SHAKES: f64 = 35.0;
+const TURNS: f64 = 12.0;
+
+impl Above {
+    fn new(home: Pt, lines: &[Vec<Pt>], role: Role, height: f64) -> Self {
+        let k = 1.0 / (height * 1000.0);
+        let lines = lines.iter().map(|l| l.iter());
+        let lines = lines.map(|l| l.map(|p| pt((p.x - home.x) * k, (home.y - p.y) * k)));
+        let looks = role.to - role.from;
+        let from = looks.y.atan2(looks.x).to_degrees();
+        Self {
+            home,
+            lines: lines.map(Iterator::collect).collect(),
+            from,
+            way: from,
+            shown: 0.0,
+        }
+    }
+
+    /// Someone as the catalog has them.
+    fn someone() -> Option<Self> {
+        let mut things = crate::catalog::THINGS.iter();
+        let thing = things.find(|t| t.id == "thing-person-plan")?;
+        let (shape, traits) = thing.placed(Pt::default(), None).pop()?;
+        Some(Self::new(Pt::default(), &shape.lines(), traits.role?, TALL))
+    }
+
+    /// How far they turned since they were drawn, degrees.
+    pub(super) fn turned(&self) -> f64 {
+        self.way - self.from
+    }
+
+    fn advance(&mut self, dt: f64, gone: Vector) {
+        self.shown += dt;
+        if gone.length() > real(dt * 0.05) {
+            let to = f64::from(-gone.y).atan2(f64::from(gone.x)).to_degrees();
+            // The short way around.
+            let off = (to - self.way + 180.0).rem_euclid(360.0) - 180.0;
+            self.way += off * (1.0 - (-dt * TURNS).exp());
+        }
+    }
+
+    /// As it looks now, about [`MIDDLE`].
+    fn seen(&self) -> Vec<Vec<Pt>> {
+        let shows = during(self.shown, 0.0, 0.2, SHOWS - 0.3, SHOWS);
+        let shakes = SHAKES * shows * (self.shown * std::f64::consts::TAU * 1.6).sin();
+        // With y up it's the other way round.
+        let turn = -(self.turned() + shakes);
+        let place = |p: &Pt| p.turned(turn, Pt::default()) + MIDDLE;
+        self.lines
+            .iter()
+            .map(|l| l.iter().map(place).collect())
+            .collect()
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Figure {
     /// `None` for a guest, who isn't in the drawing.
@@ -64,6 +136,8 @@ pub(super) struct Figure {
     pub(super) is_moving: bool,
     /// How they hold themselves.
     looks: Body,
+    /// Who's seen from above has no pose of their own.
+    pub(super) above: Option<Above>,
     /// What they're on.
     using: Option<Using>,
     /// Whether the button for that is still held from before.
@@ -107,6 +181,20 @@ impl Using {
 impl Figure {
     pub(super) fn is_gone(&self) -> bool {
         self.leaving.is_some_and(|t| t >= LEAVES)
+    }
+
+    /// How far below their middle their feet are, millimetres.
+    pub(super) fn below(&self) -> f64 {
+        self.tall() * 1000.0 * if self.above.is_some() { MIDDLE.y } else { 0.5 }
+    }
+
+    /// Their shape for the physics, this much of it.
+    fn shape(&self, part: f64) -> SharedShape {
+        if self.above.is_some() {
+            SharedShape::ball(real(ROUND * self.height * part))
+        } else {
+            person_shape(self.height * part, self.is_crouched)
+        }
     }
 
     fn tall(&self) -> f64 {
@@ -169,6 +257,9 @@ impl Play {
             && f.using.is_none()
         {
             f.looks.wave();
+            if let Some(above) = &mut f.above {
+                above.shown = 0.0;
+            }
         }
     }
 
@@ -228,7 +319,20 @@ impl Play {
         } else {
             0.0
         });
-        let up = real(height / 2.0 + THIN * 2.0);
+        // Seen from above if the first is, or if nobody's there to tell.
+        let above = match &self.figures[0] {
+            Some(f) => f.above.clone(),
+            None => self.is_plan.then(Above::someone).flatten(),
+        };
+        let up = match &above {
+            Some(_) => MIDDLE.y * height,
+            None => height / 2.0 + THIN * 2.0,
+        };
+        let up = real(if first.is_none() && above.is_some() {
+            0.0
+        } else {
+            up
+        });
         // To the right, or to the left where there's a wall, or else in the same place.
         let places = [apart, -apart, 0.0].map(|x| beside + Vector::new(x, up));
         let is_free = |at: &&Vector| {
@@ -241,11 +345,25 @@ impl Play {
             met.all(|(_, c)| c.parent().is_some())
         };
         let middle = places.iter().find(is_free).unwrap_or(&places[2]);
-        self.figures[1] = Some(self.figure_with(None, style, *middle, height, false));
+        let middle = *middle;
+        let above = above.map(|a| Above { shown: 0.0, ..a });
+        self.figures[1] = Some(self.figure_with(None, style, middle, height, false, above));
     }
 
     pub(super) fn figure(&mut self, o: &Object) -> Option<Figure> {
         let b = o.shape.frame();
+        if let Some(role) = o.traits.role.filter(|r| r.what == Use::Walk) {
+            // As tall as someone who's that wide, whichever way they're turned.
+            let lines = o.shape.lines();
+            let far = lines.iter().flatten().map(|p| p.dist(b.center()));
+            let height = far.fold(0.0, f64::max) / 1000.0 * TALL / ABOVE;
+            if !(0.05..100.0).contains(&height) {
+                return None;
+            }
+            let above = Above::new(b.center(), &lines, role, height);
+            let at = to_metres(b.center());
+            return Some(self.figure_with(Some(o.id), o.style, at, height, false, Some(above)));
+        }
         let height = b.height() / 1000.0 * TO_HEAD;
         if !(0.05..100.0).contains(&height) {
             return None;
@@ -254,7 +372,7 @@ impl Play {
         // A little above the line they stand on, as inside it they couldn't walk.
         let middle = to_metres(foot) + Vector::new(0.0, real(height / 2.0 + THIN * 2.0));
         let is_mirrored = matches!(o.shape, Shape::Symbol { mirrored: true, .. });
-        Some(self.figure_with(Some(o.id), o.style, middle, height, is_mirrored))
+        Some(self.figure_with(Some(o.id), o.style, middle, height, is_mirrored, None))
     }
 
     fn figure_with(
@@ -264,15 +382,20 @@ impl Play {
         middle: Vector,
         height: f64,
         is_mirrored: bool,
+        above: Option<Above>,
     ) -> Figure {
         let body = RigidBodyBuilder::kinematic_position_based().translation(middle);
         // Players pass through each other.
-        let collider = ColliderBuilder::new(person_shape(height, false))
+        let shape = |part: f64| match &above {
+            Some(_) => SharedShape::ball(real(ROUND * height * part)),
+            None => person_shape(height * part, false),
+        };
+        let collider = ColliderBuilder::new(shape(1.0))
             .friction(0.0)
             .user_data(BEHIND);
         let (body, _) = self.world.insert(body, collider);
         // Smaller, so that what they stand on or beside still counts.
-        let shape = person_shape(height * 0.9, false);
+        let shape = shape(0.9);
         let pipeline = self
             .world
             .query_pipeline_with_filter(QueryFilter::only_fixed());
@@ -299,6 +422,7 @@ impl Play {
             looks_left: false,
             is_moving: false,
             looks: Body::new(is_mirrored),
+            above,
             using: None,
             acted: true,
             apart: Vector::ZERO,
@@ -518,7 +642,7 @@ impl Play {
     fn is_among(&self, figure: &Figure, at: Vector) -> bool {
         let filter = QueryFilter::only_dynamic().exclude_rigid_body(figure.body);
         let pipeline = self.world.query_pipeline_with_filter(filter);
-        let shape = person_shape(figure.height, figure.is_crouched);
+        let shape = figure.shape(1.0);
         let there = Pose::from_translation(at);
         pipeline.intersect_shape(there, &*shape).next().is_some()
     }
@@ -664,7 +788,7 @@ impl Play {
             return Some(to_mm(self.place(figure, using).0));
         }
         let at = to_mm(self.world.bodies.get(figure.body)?.translation());
-        Some(pt(at.x, at.y + figure.tall() * 500.0))
+        Some(pt(at.x, at.y + figure.below()))
     }
 
     /// The figure as it moves.
@@ -677,7 +801,10 @@ impl Play {
         };
         let foot = self.foot(figure)? + to_mm(figure.apart * real(left));
         let size = figure.height * 1000.0;
-        let mut lines = figure.looks.lines();
+        let mut lines = match &figure.above {
+            Some(above) => above.seen(),
+            None => figure.looks.lines(),
+        };
         if part > 0.6
             && let Some(using) = figure.using
             && using.role.what == Use::Drive
@@ -688,10 +815,10 @@ impl Play {
         let t = figure.leaving.unwrap_or(0.0);
         let air = figure.air.max(eased(t / SWELLS));
         if air > 0.0 {
-            lines = blown(lines, air, figure.here);
+            lines = blown(lines, air, figure.here, figure.above.is_some());
         }
         if t > SWELLS {
-            lines = burst(&lines, t - SWELLS);
+            lines = burst(&lines, t - SWELLS, figure.above.is_some());
         }
         for p in lines.iter_mut().flatten() {
             *p = pt(foot.x + p.x * size, foot.y - p.y * size);
@@ -832,7 +959,7 @@ impl Play {
             }
             wanted.y = real(figure.rising * dt);
         }
-        let shape = person_shape(figure.height, figure.is_crouched);
+        let shape = figure.shape(1.0);
         let moved = self.slide(figure, &shape, wanted, WEIGHT, None);
         // Seen from above, they're always on the ground, and walk any way.
         let gone = if self.is_plan {
@@ -843,6 +970,9 @@ impl Play {
         figure.is_moving = gone > speed * dt * 0.05;
         if across != 0.0 {
             figure.looks_left = across < 0.0;
+        }
+        if let Some(above) = &mut figure.above {
+            above.advance(dt, moved);
         }
         figure.looks.advance(
             dt,
@@ -879,11 +1009,18 @@ impl Play {
 
 /// The middle of someone, in parts of their height.
 const MIDDLE: Pt = pt(0.0, 0.52);
+/// How large someone is seen from above: to the farthest of it, metres, and what's in the way
+/// of others, in parts of their height.
+const ABOVE: f64 = 0.34;
+const ROUND: f64 = 0.14;
 
-/// Whether it's someone who can be walked about.
-pub fn can_walk(o: &Object) -> bool {
-    let person = Symbol::Person;
-    !o.traits.locked && matches!(o.shape, Shape::Symbol { symbol, .. } if symbol == person)
+/// Whether it's someone who can be walked about, in a drawing seen from above or not.
+pub fn can_walk(o: &Object, is_plan: bool) -> bool {
+    let is_person = match o.shape {
+        Shape::Symbol { symbol, .. } => symbol == Symbol::Person,
+        _ => is_plan && o.traits.role.is_some_and(|r| r.what == Use::Walk),
+    };
+    !o.traits.locked && is_person
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -936,7 +1073,7 @@ fn above(lines: Vec<Vec<Pt>>, height: f64) -> Vec<Vec<Pt>> {
 }
 
 /// Someone filled with so much air, from 0 to 1.
-fn blown(mut lines: Vec<Vec<Pt>>, air: f64, seconds: f64) -> Vec<Vec<Pt>> {
+fn blown(mut lines: Vec<Vec<Pt>>, air: f64, seconds: f64, is_above: bool) -> Vec<Vec<Pt>> {
     // More and more unsteady.
     let shakes = 0.014 * air.powi(3) * (seconds * 75.0).sin();
     for p in lines.iter_mut().flatten() {
@@ -944,13 +1081,14 @@ fn blown(mut lines: Vec<Vec<Pt>>, air: f64, seconds: f64) -> Vec<Vec<Pt>> {
         let up = p.y - MIDDLE.y;
         let round = 1.0 - (up / 0.75).powi(2).min(1.0);
         let wide = 1.0 + air * mix(0.15, 1.1, round);
-        *p = pt(p.x * wide + shakes, MIDDLE.y + up * (1.0 + 0.1 * air));
+        let high = if is_above { wide } else { 1.0 + 0.1 * air };
+        *p = pt(p.x * wide + shakes, MIDDLE.y + up * high);
     }
     lines
 }
 
 /// Someone so many seconds after they burst: in pieces that fly off.
-fn burst(lines: &[Vec<Pt>], since: f64) -> Vec<Vec<Pt>> {
+fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt>> {
     let slows = 1.0 - (-since * 4.0).exp();
     let small = 1.0 - 0.5 * eased(since / 0.8);
     let pieces = lines.iter().flat_map(|l| l.windows(2)).enumerate();
@@ -960,7 +1098,8 @@ fn burst(lines: &[Vec<Pt>], since: f64) -> Vec<Vec<Pt>> {
             let at = w[0].lerp(w[1], 0.5);
             let out = at - MIDDLE;
             let away = out * (1.0 / out.len().max(0.05)) * mix(0.15, 0.5, random(1)) * slows;
-            let falls = pt(0.0, -0.55 * since * since);
+            let falls = if is_above { 0.0 } else { -0.55 };
+            let falls = pt(0.0, falls * since * since);
             let turn = (random(2) - 0.5) * 900.0 * since;
             let moved = |p: &Pt| (at + (*p - at) * small).turned(turn, at) + away + falls;
             w.iter().map(moved).collect()
@@ -1166,5 +1305,16 @@ mod tests {
         play.leave(0);
         run(&mut play, 2.0, NONE);
         assert!(low(&play) > -30.0, "{}", low(&play));
+    }
+
+    #[test]
+    fn someone_from_above_is_as_tall_as_from_the_front() {
+        let mut play = Play::new(&Drawing::default(), true, None);
+        let thing = THINGS.iter().find(|t| t.id == "thing-person-plan").unwrap();
+        let (shape, traits) = thing.placed(pt(0.0, 0.0), None).remove(0);
+        let mut d = Drawing::default();
+        let id = d.add_with(STYLE, shape, traits);
+        let figure = play.figure(d.get(id).unwrap()).unwrap();
+        assert!((figure.height - TALL).abs() < 0.15, "{}", figure.height);
     }
 }

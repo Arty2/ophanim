@@ -94,6 +94,8 @@ pub fn playing(app: &mut App, ctx: &Context) {
     };
     let hint = if playing.has_second() {
         "play-two"
+    } else if playing.has_figure() && app.board.plan {
+        "play-walk-plan"
     } else if playing.has_figure() {
         "play-walk"
     } else {
