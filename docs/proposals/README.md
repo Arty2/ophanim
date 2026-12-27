@@ -18,3 +18,4 @@ the drafts stay as the reasons behind them.
 | [Three shaders, and perspective](shaders.md) | Things as lines, like an anime or as clay, on black; with perspective or without | Large | 0.3.0. The speed on a real graphics card isn't measured yet |
 | [The first scene, animals, an easel, steps](scene-and-steps.md) | Animals that sit, Steps on castors, furniture pushed by holding a button, cars with windows, another shape for a plant | Large | 0.3.0 |
 | [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | 0.3.0 |
+| [The dial, shapes, and Post-its](dial.md) | One dial with fans, more shapes, an L-shaped square to check sizes, true-size notes with a list, 3D text | Large | Not yet: the plan for the next session |

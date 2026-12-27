@@ -25,7 +25,22 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .tl{left:4px}.tr{right:4px;top:4px}
 .tr #map{width:104px;height:104px;border:1.25px solid #fff;border-radius:50%;background:#000}
 .tr #map svg{width:80px;height:80px;fill:none;stroke:#fff;stroke-width:1.25}
-#card{position:absolute;z-index:2;left:20px;top:64px;width:clamp(48px,9vw,92px);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}#card.off{display:none}#plan{transition:opacity .4s}#plan.idle{opacity:0}
+#stage{--mm:clamp(.2286px,.0395vw,.438px)}
+.real{position:absolute;z-index:2;display:block;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.real.off{display:none}
+#card{left:20px;top:64px;width:calc(210*var(--mm))}
+#square{left:20px;top:calc(80px + 300*var(--mm));width:calc(500*var(--mm));pointer-events:none}#square path{pointer-events:auto}
+#stool{left:calc(44px + 210*var(--mm));top:64px;width:calc(300*var(--mm))}
+.note{width:calc(76*var(--mm));height:calc(76*var(--mm));padding:calc(5*var(--mm));background:#f1c21b;color:#000;font-size:calc(15*var(--mm));line-height:1.1;overflow:hidden;overflow-wrap:break-word}
+.note.on{outline:2px solid var(--accent);outline-offset:2px}
+#notes{position:absolute;z-index:3;inset:0 0 0 auto;width:min(320px,100%);background:#000;border-left:1px solid var(--line);padding:4px 12px 56px;overflow-y:auto}#notes[hidden]{display:none}
+#notes header{display:flex;align-items:center;min-height:52px}#notes header b{flex:1;font-weight:400;font-size:18px}
+#notes button{white-space:nowrap}#notes header button{display:flex;align-items:center;gap:8px}
+#notes section{padding:12px 0;border-top:1px solid var(--line)}
+#notes textarea{display:block;width:100%;min-height:72px;resize:vertical;font:inherit;color:#000;background:#f1c21b;border:0;border-radius:0;padding:8px}#notes textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#notes section button{border:0;padding:0;font-size:14px;color:var(--dim);width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}
+#side{position:absolute;z-index:4;right:4px;bottom:4px;width:44px;padding:0;border:0;display:grid;place-items:center;color:var(--dim)}#side[hidden]{display:none}
+@media(max-width:899px){#stage{padding-top:152px!important;padding-bottom:250px}#square{top:auto;bottom:12px}}
+#plan{transition:opacity .4s}#plan.idle{opacity:0}
 #hint{position:absolute;top:14px;left:0;right:0;text-align:center;color:var(--dim);font-size:14px;pointer-events:none}
 @media(min-width:900px){#stage{margin-inline:0}}
 @media(max-width:899px){#hint{display:none}}
@@ -52,6 +67,8 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <symbol id="i-lasso" viewBox="0 0 32 32"><path d="M20,2H12A9.9842,9.9842,0,0,0,7.0349,20.6553C7.0249,20.7705,7,20.8818,7,21a3.9929,3.9929,0,0,0,2.9106,3.83A4.0049,4.0049,0,0,1,6,28H4v2H6a6.0044,6.0044,0,0,0,5.928-5.12,3.9966,3.9966,0,0,0,2.93-2.88H20A10,10,0,0,0,20,2ZM11,23a2,2,0,1,1,2-2A2.0025,2.0025,0,0,1,11,23Zm9-3H14.8579a3.9841,3.9841,0,0,0-7.15-1.2637A7.99,7.99,0,0,1,12,4h8a8,8,0,0,1,0,16Z"/></symbol>
 <symbol id="i-select--01" viewBox="0 0 32 32"><path d="M12 6 8 6 8 2 6 2 6 6 2 6 2 8 6 8 6 12 8 12 8 8 12 8 12 6z"/><path d="M16 6H20V8H16z"/><path d="M24,6V8h4v4h2V8a2,2,0,0,0-2-2Z"/><path d="M6 16H8V20H6z"/><path d="M8,28V24H6v4a2,2,0,0,0,2,2h4V28Z"/><path d="M28 16H30V20H28z"/><path d="M16 28H20V30H16z"/><path d="M28,24v4H24v2h4a2,2,0,0,0,2-2V24Z"/></symbol>
 <symbol id="i-text--creation" viewBox="0 0 32 32"><path d="M27,22.14V9.86A4,4,0,1,0,22.14,5H9.86A4,4,0,1,0,5,9.86V22.14A4,4,0,1,0,9.86,27H22.14A4,4,0,1,0,27,22.14ZM26,4a2,2,0,1,1-2,2A2,2,0,0,1,26,4ZM4,6A2,2,0,1,1,6,8,2,2,0,0,1,4,6ZM6,28a2,2,0,1,1,2-2A2,2,0,0,1,6,28Zm16.14-3H9.86A4,4,0,0,0,7,22.14V9.86A4,4,0,0,0,9.86,7H22.14A4,4,0,0,0,25,9.86V22.14A4,4,0,0,0,22.14,25ZM26,28a2,2,0,1,1,2-2A2,2,0,0,1,26,28Z"/><path d="M21 11 11 11 11 13 15 13 15 22 17 22 17 13 21 13 21 11z"/></symbol>
+<symbol id="i-3D-software" viewBox="0 0 32 32"><path d="M21.49,13.1151l-9-5a1,1,0,0,0-1,0l-9,5A1.0078,1.0078,0,0,0,2,14v9.9951a1,1,0,0,0,.52.87l9,5A1.0045,1.0045,0,0,0,12,30a1.0559,1.0559,0,0,0,.49-.1349l9-5A.9923.9923,0,0,0,22,24V14A1.0079,1.0079,0,0,0,21.49,13.1151ZM11,27.2951l-7-3.89v-7.72l7,3.89Zm1-9.45L5.06,14,12,10.1351l6.94,3.86Zm8,5.56-7,3.89v-7.72l7-3.89Z"/><path d="M30 6 26 6 26 2 24 2 24 6 20 6 20 8 24 8 24 12 26 12 26 8 30 8 30 6z"/></symbol>
+<symbol id="i-stickies" viewBox="0 0 32 32"><path d="M30,22v-12c0-1.1-.9-2-2-2H12c-1.1,0-2,.9-2,2v18c0,1.1.9,2,2,2h10c.3,0,.5-.1.7-.3l7-7c.2-.2.3-.4.3-.7ZM22,22h5.6s-5.6,5.6-5.6,5.6v-5.6ZM28,20h-6c-1.1,0-2,.9-2,2v6h-8V10h16v10Z"/><path d="M4,22V4h16v2h2v-2c0-1.1001-.8999-2-2-2H4c-1.1001,0-2,.8999-2,2v18c0,1.1001.8999,2,2,2h4v-2H4Z"/></symbol>
 <symbol id="i-terminal" viewBox="0 0 32 32"><path d="M26,4H6A2,2,0,0,0,4,6V26a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V6A2,2,0,0,0,26,4Zm0,2v4H6V6ZM6,26V12H26V26Z" transform="translate(0 .01)"/><path d="M10.76 16.18 13.58 19.01 10.76 21.84 12.17 23.25 16.41 19.01 12.17 14.77 10.76 16.18z"/></symbol>
 <symbol id="i-maximize" viewBox="0 0 32 32"><path d="M20 2 20 4 26.586 4 18 12.582 19.414 14 28 5.414 28 12 30 12 30 2 20 2z"/><path d="M14 19.416 12.592 18 4 26.586 4 20 2 20 2 30 12 30 12 28 5.414 28 14 19.416z"/></symbol>
 <symbol id="i-debug" viewBox="0 0 32 32"><path d="M29.83,20l.34-2L25,17.15V13c0-.08,0-.15,0-.23l5.06-1.36-.51-1.93-4.83,1.29A9,9,0,0,0,20,5V2H18V4.23a8.81,8.81,0,0,0-4,0V2H12V5a9,9,0,0,0-4.71,5.82L2.46,9.48,2,11.41,7,12.77c0,.08,0,.15,0,.23v4.15L1.84,18l.32,2L7,19.18a8.9,8.9,0,0,0,.82,3.57L3.29,27.29l1.42,1.42,4.19-4.2a9,9,0,0,0,14.2,0l4.19,4.2,1.42-1.42-4.54-4.54A8.9,8.9,0,0,0,25,19.18ZM15,25.92A7,7,0,0,1,9,19V13h6ZM9.29,11a7,7,0,0,1,13.42,0ZM23,19a7,7,0,0,1-6,6.92V13h6Z"/></symbol>
@@ -86,6 +103,8 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <symbol id="i-undo" viewBox="0 0 32 32"><path d="M20,10H7.8149l3.5874-3.5859L10,5,4,11,10,17l1.4023-1.4146L7.8179,12H20a6,6,0,0,1,0,12H12v2h8a8,8,0,0,0,0-16Z"/></symbol>
 <symbol id="i-redo" viewBox="0 0 32 32"><path d="M12,10H24.1851L20.5977,6.4141,22,5,28,11,22,17l-1.4023-1.4146L24.1821,12H12a6,6,0,0,0,0,12h8v2H12a8,8,0,0,1,0-16Z"/></symbol>
 <symbol id="i-renew" viewBox="0 0 32 32"><path d="M12,10H6.78A11,11,0,0,1,27,16h2A13,13,0,0,0,6,7.68V4H4v8h8Z"/><path d="M20,22h5.22A11,11,0,0,1,5,16H3a13,13,0,0,0,23,8.32V28h2V20H20Z"/></symbol>
+<symbol id="i-right-panel--close" viewBox="0 0 32 32"><path stroke-width="0" d="m2,6v20c0,1.1045.8955,2,2,2h24c1.1045,0,2-.8955,2-2V6c0-1.1045-.8955-2-2-2H4c-1.1045,0-2,.8955-2,2Zm20,0h6v20h-6V6Zm-18,0h16v20H4v-9h10.1699s-3.5801,3.5898-3.5801,3.5898l1.4102,1.4102,6-6-6-6-1.4102,1.4102,3.5801,3.5898H4V6Z"/></symbol>
+<symbol id="i-right-panel--open" viewBox="0 0 32 32"><path stroke-width="0" d="m2,6v20c0,1.1045.8955,2,2,2h24c1.1045,0,2-.8955,2-2V6c0-1.1045-.8955-2-2-2H4c-1.1045,0-2,.8955-2,2Zm20,0h6v20h-6V6Zm-18,0h16v9h-10.1699s3.5798-3.5898,3.5798-3.5898l-1.4099-1.4102-6,6,6,6,1.4099-1.4102-3.5798-3.5898h10.1699v9H4V6Z"/></symbol>
 <symbol id="i-corner" viewBox="0 0 32 32"><path d="M28,9H14V6H6v8H9V28h2V14h3V11H28ZM12,12H8V8h4Z"/></symbol>
 <symbol id="i-floorplan" viewBox="0 0 32 32"><path d="M28,2H4C2.9,2,2,2.9,2,4v24c0,1.1,0.9,2,2,2h15v-2c0-2.8,2.2-5,5-5v-2c-3.9,0-7,3.1-7,7h-3v-4h-2v4H4V4h8v14h2v-5h4v-2h-4V4	h14v7h-4v2h4v15h-4v2h4c1.1,0,2-0.9,2-2V4C30,2.9,29.1,2,28,2z"/></symbol>
 <symbol id="i-plan" viewBox="0 0 32 32"><path d="M31,8c0-0.4-0.2-0.7-0.5-0.9l-7-4C23.3,3,23.2,3,23,3s-0.3,0-0.5,0.1L16,6.8L9.5,3.1C9.3,3,9.2,3,9,3S8.7,3,8.5,3.1l-7,4	C1.2,7.3,1,7.6,1,8v20c0,0.6,0.4,1,1,1c0.2,0,0.3-0.1,0.5-0.1l0,0L9,25.2l6.5,3.7C15.7,29,15.8,29,16,29s0.3,0,0.5-0.1l6.5-3.7	l6.5,3.7l0,0c0.1,0.1,0.3,0.1,0.5,0.1c0.6,0,1-0.4,1-1V8z M3,8.6l5-2.9v17.7l-5,2.9V8.6z M15,26.3l-5-2.9V5.7l5,2.9V26.3z M22,23.4	l-5,2.9V8.6l5-2.9V23.4z M24,23.4V5.7l5,2.9l0,17.7L24,23.4z"/></symbol>
@@ -117,8 +136,11 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <p>Point at an icon, or tap it. Those with more to choose fan out. In the middle, click the line at the top to change its style, and drag along it to change its weight.</p>
 <div id="stage">
 <div class="bar tl" id="top"></div><div id="hint">Untitled</div><div class="bar tr" id="corner"></div>
-<svg id="card" viewBox="0 0 210 297" role="img" aria-label="Card, an A4 sheet to drag"><path d="M3 3H157L207 53V294H3z" fill="#000" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M157 3V53H207" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><text x="105" y="172" text-anchor="middle" font-size="64" fill="#fff">A4</text></svg>
+<svg id="stool" class="real" viewBox="0 0 300 450" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round" role="img" aria-label="Stool"><path pointer-events="all" d="M4 4H296V34H4zM30 34L10 446H34L60 34M270 34L290 446H266L240 34M46 250H254V272H46"/></svg>
+<svg id="square" class="real" viewBox="0 0 500 1000" role="img" aria-label="L-shaped square, 0.5 by 1 metre, to drag"><path d="M3 3H57V943H497V997H3z" fill="#000" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M100 1000v-26M200 1000v-26M300 1000v-26M400 1000v-26M0 900h26M0 800h26M0 700h26M0 600h26M0 500h26M0 400h26M0 300h26M0 200h26M0 100h26" stroke="#fff" stroke-width="4"/><g fill="#fff" font-size="44"><text x="76" y="44">1 m</text><text x="494" y="925" text-anchor="end">0.5 m</text></g></svg>
+<svg id="card" class="real" viewBox="0 0 210 297" role="img" aria-label="Card, an A4 sheet to drag"><path d="M3 3H157L207 53V294H3z" fill="#000" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M157 3V53H207" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><text x="105" y="172" text-anchor="middle" font-size="64" fill="#fff">A4</text></svg>
 <svg id="dial" viewBox="-316 -222 632 472" role="img" aria-label="The dial"></svg>
+<aside id="notes" aria-label="Post-its" hidden></aside><button id="side"></button>
 </div>
 <h2>Menu of an object</h2>
 <p>Holding the drag button still on an object opens it. Arrange, Transform, Picture and Motion open their own rows. Pivot turns furniture about its upright axis, and only furniture has it.</p>
@@ -129,7 +151,9 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <li><b>Next proportions</b> steps a screen through the usual shapes, such as 16 : 9 and 4 : 3. The one in use is beside it.</li>
 <li><b>Top view</b> is the map at the top right. With the map hidden, the plan icon takes its place. The icon hides after 10 seconds without the pointer moving. Click it to see the map.</li>
 <li><b>Settings, Calibrate, Controls, Debug and Full screen</b> fan out of Dictionary. The first four are at the top left too.</li>
-<li><b>Dimensions, Areas and Card</b> fan out of Measure. Card is an A4 sheet to drag: try the one above.</li>
+<li><b>Dimensions, Areas and Card</b> fan out of Measure. Card shows an A4 sheet and an L-shaped square of 0.5 by 1 m, both to drag. The square also takes the place of the bars in Calibrate.</li>
+<li><b>3D text and Post-it</b> fan out of Text. A Post-it is 76 mm, its true size. Dropped on an object, it goes with it. Gravity leaves it alone; fire, a tsunami and a tornado don't.</li>
+<li><b>The Post-its' list</b> opens at the right, from the icon at the bottom right. Texts can be edited there, and Export saves them with where each one is. In full screen both are hidden.</li>
 <li><b>Units and Remote</b> are only in Settings.</li>
 <li><b>Squares</b> covers the wall in large squares named A1, B2 and so on, to copy a drawing by hand.</li>
 <li><b>Person and Sitting person</b> are in Stencil, with the other objects.</li>
@@ -151,7 +175,7 @@ const words={hand:['Jittery','Wobbly','Clean'],style:['Clay','Cell','Line']};
 const main=[
  tool('square--outline','Rectangle',{kids:[tool('circle--outline','Circle'),tool('hexagon--outline','Hexagon'),tool('triangle--outline','Triangle')]}),
  tool('cursor--1','Select',{kids:[tool('lasso','Lasso'),T('select--01','Select all')]}),
- tool('text--creation','Text'),
+ tool('text--creation','Text',{kids:[tool('3D-software','3D text'),tool('stickies','Post-it')]}),
  T('terminal','Dictionary',{kids:[flip('maximize','Full screen'),T('debug','Debug'),T('help','Controls'),T('calibrate','Calibrate'),T('settings','Settings')]}),
  T('person','Stencil'),
  tool('ruler--alt','Measure',{kids:[flip('document--blank','Card'),flip('area','Areas'),flip('ruler','Dimensions')]}),
@@ -162,7 +186,11 @@ const main=[
  tool('erase','Eraser',{kids:[T('undo','Undo'),T('redo','Redo')]}),
  tool('draw','Pen',{kids:[...pen.map(([i,n],k)=>T(i,n,{mode:k})),T('renew','Last tool',{swap:1})]})];
 const R=105,SIZE=35,FAN=162,step=n=>n>9?18.5:20.5,SUB=206,DISC=SIZE*.68+SIZE/32,PICK=66,LOW=19,TILT=30;
-const el=document.getElementById('dial'),card=document.getElementById('card'),stage=document.getElementById('stage');
+const el=document.getElementById('dial'),card=document.getElementById('card'),stage=document.getElementById('stage'),square=document.getElementById('square'),stool=document.getElementById('stool'),panel=document.getElementById('notes'),side=document.getElementById('side');
+const svg=n=>`<svg class="ic" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+let open=false;
+// The sidebar and its button are away in full screen.
+const sides=()=>{const full=s.flips.has('Full screen');panel.hidden=full||!open;side.hidden=full;const n=open?'Hide the Post-its':'Show the Post-its';side.innerHTML=svg(open?'right-panel--close':'right-panel--open');side.title=n;side.setAttribute('aria-label',n)};
 const s={tool:'Pen',was:'Rectangle',mode:0,dash:1,hand:'Clean',style:'Line',flips:new Set(['Dimensions','Grid','Snap objects','Card']),now:'#fa4d56',alt:'#ffffff',w:5,hot:{k:'out',i:3},fan:6,sub:false};
 const hue=d=>{const c=o=>{const k=(o+d/30)%12;return Math.round((.65-.35*Math.max(-1,Math.min(1,Math.min(k-3,9-k))))*255)};return `rgb(${c(0)},${c(8)},${c(4)})`};
 const rgb=c=>'RGB '+(c[0]==='#'?[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)):c.match(/\d+/g)).join(' ');
@@ -205,7 +233,7 @@ const draw=()=>{
  if(ring)o+=label(main[h.i].name,value(main[h.i]),at(h.i),edge);
  else if(h&&h.k==='out'&&f[h.i])o+=label(f[h.i].t.name,b.length?'':value(f[h.i].t),f[h.i].a,edge);
  else if(h&&h.k!=='sub'&&h.k!=='out'){const l={line:[d[0],s.w+' mm',0],pick:['Any color',rgb(pick||s.now),180],alt:['Other color','',180],now:['Color in use','',0]}[h.k];o+=label(l[0],l[1],l[2],edge)}
- el.innerHTML=o;card.classList.toggle('off',!s.flips.has('Card'));
+ el.innerHTML=o;for(const e of[card,square])e.classList.toggle('off',!s.flips.has('Card'));sides();
 };
 const where=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(el.getScreenCTM().inverse());return{x:p.x,y:p.y,r:Math.hypot(p.x,p.y),a:(Math.atan2(p.x,-p.y)*180/Math.PI+360)%360}};
 const near=(l,a,w)=>{let b=-1;l.forEach((q,i)=>{const z=Math.abs((q.a-a+540)%360-180);if(z<w){w=z;b=i}});return b};
@@ -232,7 +260,7 @@ const act=()=>{
  if(t.swap)take(s.was);
  else if(t.flip)s.flips.has(t.flip)?s.flips.delete(t.flip):s.flips.add(t.flip);
  else if(t.mode!=null){s.mode=t.mode;take('Pen')}
- else if(t.tool)take(t.tool);
+ else if(t.tool){take(t.tool);if(t.tool==='Post-it'){open=true;addNote();s.hot=null;s.fan=null}}
 };
 const widths=[.5,1,2,3,5,7,10,15,20,30];let grab=null;
 const wider=n=>{s.w=widths[Math.max(0,Math.min(widths.length-1,widths.indexOf(s.w)+n))]};
@@ -258,10 +286,30 @@ corner.addEventListener('click',()=>{map=!map;showMap();wake()});showMap();
 const REST=10000;let rest;
 const wake=()=>{clearTimeout(rest);const idle=on=>{const b=document.getElementById('plan');if(b)b.classList.toggle('idle',on)};idle(false);rest=setTimeout(()=>idle(true),REST)};
 for(const n of['pointermove','pointerdown','keydown','focusin'])addEventListener(n,wake);wake();
-let held=null;
-card.addEventListener('pointerdown',e=>{const c=getComputedStyle(card);held=[e.clientX-parseFloat(c.left),e.clientY-parseFloat(c.top)];card.setPointerCapture(e.pointerId)});
-card.addEventListener('pointermove',e=>{if(!held)return;const b=stage.getBoundingClientRect(),c=card.getBoundingClientRect(),keep=(v,most)=>Math.max(0,Math.min(most,v));card.style.left=keep(e.clientX-held[0],b.width-c.width)+'px';card.style.top=keep(e.clientY-held[1],b.height-c.height)+'px'});
-for(const n of['pointerup','pointercancel'])card.addEventListener(n,()=>{held=null});
+// Post-its at true size. On an object they go with it; elsewhere they stay by themselves.
+let notes=[],last=0,held=null;
+const mm=()=>parseFloat(getComputedStyle(square).width)/500||stool.getBoundingClientRect().width/300;
+const spot=e=>{const c=getComputedStyle(e);return[parseFloat(c.left),parseFloat(c.top)]};
+const put=(e,x,y)=>{const b=stage.getBoundingClientRect(),c=e.getBoundingClientRect();e.style.left=Math.max(0,Math.min(b.width-c.width,x))+'px';e.style.top=Math.max(0,Math.min(b.height-c.height,y))+'px';e.style.bottom='auto'};
+const over=n=>{const a=n.el.getBoundingClientRect(),b=stool.getBoundingClientRect(),x=a.x+a.width/2,y=a.y+a.height/2;return x>b.left&&x<b.right&&y>b.top&&y<b.bottom};
+const place=n=>{if(n.on)return'On Stool 12';const a=n.el.getBoundingClientRect(),b=stage.getBoundingClientRect(),m=v=>(v/mm()/1000).toFixed(2)+' m';return`${m(a.x-b.x)} across, ${m(b.bottom-a.bottom)} up`};
+const mark=n=>notes.forEach(q=>q.el.classList.toggle('on',q===n));
+const list0=()=>{panel.innerHTML=`<header><b>Post-its</b><button id="out">${svg('export')}Export</button></header>`+notes.map(n=>`<section data-id="${n.id}"><textarea aria-label="Text of Post-it ${n.id}"></textarea><button title="Show it on the canvas"></button></section>`).join('');notes.forEach(n=>{panel.querySelector(`[data-id="${n.id}"] textarea`).value=n.text});places()};
+const places=()=>notes.forEach(n=>{const b=panel.querySelector(`[data-id="${n.id}"] button`);if(b)b.textContent=place(n)});
+const make=(text,x,y)=>{const n={id:++last,text,el:document.createElement('div')};n.el.className='real note';n.el.textContent=text;n.el.dataset.note=n.id;stage.append(n.el);put(n.el,x,y);n.on=over(n);notes.push(n);return n};
+function addNote(){const k=notes.length,n=make('',stage.clientWidth*.3+k*10,stage.clientHeight*.8);list0();mark(n);sides();const t=panel.querySelector(`[data-id="${n.id}"] textarea`);t.placeholder='Write here';t.focus({preventScroll:true})}
+const byId=e=>notes.find(n=>n.id===+e.closest('[data-id]').dataset.id);
+panel.addEventListener('input',e=>{const n=byId(e.target);n.text=e.target.value;n.el.textContent=n.text});
+panel.addEventListener('focusin',e=>{if(e.target.closest('[data-id]'))mark(byId(e.target))});
+panel.addEventListener('click',e=>{if(!e.target.closest('#out'))return;
+ const q=v=>`"${String(v).replace(/"/g,'""')}"`,rows=[['Post-it','Text','Where'],...notes.map(n=>[n.id,n.text,place(n)])].map(l=>l.map(q).join(',')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows],{type:'text/csv'}));a.download='Untitled Post-its.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+side.addEventListener('click',()=>{open=!open;sides()});
+{const[x,y]=spot(stool),k=mm();make('Sand the seat',x+112*k,y+90*k);make('Socket behind here',x+430*k,y+130*k);list0()}
+stage.addEventListener('pointerdown',e=>{const t=e.target.closest('.real');if(!t)return;const n=notes.find(n=>n.el===t),[x,y]=spot(t);held={t,n,dx:e.clientX-x,dy:e.clientY-y};if(n)mark(n);t.setPointerCapture(e.pointerId)});
+stage.addEventListener('pointermove',e=>{if(!held)return;const{t,n}=held,[x,y]=spot(t);put(t,e.clientX-held.dx,e.clientY-held.dy);if(n)n.on=over(n);if(t===stool){const[a,b]=spot(t);notes.filter(q=>q.on).forEach(q=>{const[u,v]=spot(q.el);put(q.el,u+a-x,v+b-y)})}places()});
+for(const n of['pointerup','pointercancel'])stage.addEventListener(n,()=>{held=null});
+sides();
 
 const arrange=[['bring-to-front','Bring to front'],['bring-forward','Bring forward'],['send-backward','Send backward'],['send-to-back','Send to back']];
 const transform=[['reflect--horizontal','Flip horizontally'],['reflect--vertical','Flip vertically'],['scale','Scale'],['rotate--clockwise','Rotate']],pivot=['rotate','Pivot'];
