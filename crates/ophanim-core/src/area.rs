@@ -54,6 +54,7 @@ pub fn of(shape: &Shape) -> Option<Area> {
         | Shape::Symbol { .. }
         | Shape::Text { .. }
         | Shape::Figure { .. }
+        | Shape::Note { .. }
         | Shape::Model(_) => None,
     }
 }

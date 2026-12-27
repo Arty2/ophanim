@@ -78,6 +78,7 @@ pub fn advance(
 /// [`seen`].
 pub fn moved(sweeping: &Sweeping, drawing: &Drawing, (map, canvas): (&Map, Rect)) -> Drawing {
     let mut moved = drawing.clone();
+    let mut gone = Vec::new();
     moved.repose(|o| {
         let Swept { by, turn, .. } = sweeping.sweep.swept(o.id)?;
         let middle = o.shape.bounds().center();
@@ -87,8 +88,12 @@ pub fn moved(sweeping: &Sweeping, drawing: &Drawing, (map, canvas): (&Map, Rect)
         let by = map.world(to) - middle;
         let shape = o.shape.turned(turn, middle).map(|p| p + by);
         let paint = o.painted(|p| p.turned(turn, middle) + by);
+        gone.push((o.id, turn, middle, by));
         Some((shape, o.traits, paint))
     });
+    for (id, turn, middle, by) in gone {
+        moved.lead_notes(drawing, id, |p| p.turned(turn, middle) + by);
+    }
     moved
 }
 

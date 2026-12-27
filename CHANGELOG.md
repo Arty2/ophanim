@@ -5,8 +5,8 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.3.1 · unreleased
 
 ### New
-- One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines
-- Circle, Hexagon and Triangle fan out of Rectangle, and are drawn the same way: hold Shift for equal sides
+- One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines. New shapes fan out of Rectangle: Circle, Hexagon and Triangle; hold Shift for equal sides
+- Notes: Annotate, in the fan of Text, sticks yellow notes of 76 mm on the drawing or on an object, which they then go along with. A list at the right has them all to edit, and exports them as a spreadsheet
 - One room: what stands on the wall is the same thing on the floor. Shift+G looks at it from above, and turning a chair there turns it on the wall too. People look the same from both sides
 - Turn furniture, cars, people and plants about their upright axis: press left or right on the D-pad while dragging them, or the arrow keys, or turn the wheel, the hand or the right stick
 - What's in front hides what's behind it, on the wall, on the floor and in exported SVGs. Hidden parts of people, and of what's selected, show as dashed lines

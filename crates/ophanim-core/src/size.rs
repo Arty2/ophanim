@@ -167,7 +167,7 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
     let b = shape.frame();
     let turn = shape.turn();
     match shape {
-        Shape::Stroke { .. } => None,
+        Shape::Stroke { .. } | Shape::Note { .. } => None,
         Shape::Line { a, b } => Some(Shape::Line {
             a: *a,
             b: line_end(*a, *b, text, unit)?,

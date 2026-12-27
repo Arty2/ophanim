@@ -119,10 +119,10 @@ fn rows(app: &App, section: Option<Section>) -> Vec<Row> {
 }
 
 fn outer_rows(app: &App) -> Vec<Row> {
-    let mut rows = vec![
-        opens(Icon::BringToFront, "arrange", Section::Arrange),
-        opens(Icon::AreaCustom, "transform", Section::Transform),
-    ];
+    let mut rows = vec![opens(Icon::BringToFront, "arrange", Section::Arrange)];
+    if app.board.can_scale() {
+        rows.push(opens(Icon::AreaCustom, "transform", Section::Transform));
+    }
     if app.board.has_picture_selected() {
         rows.push(opens(Icon::Image, "picture", Section::Picture));
     }
@@ -130,6 +130,13 @@ fn outer_rows(app: &App) -> Vec<Row> {
         match o.shape {
             Shape::Text { .. } => {
                 rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
+            }
+            Shape::Note { .. } => {
+                rows.push(row(
+                    Icon::TextCreation,
+                    "edit-text",
+                    Command::WriteNote(o.id),
+                ));
             }
             Shape::Rect { .. } => {
                 rows.push(row(Icon::Screen, "make-screen", Command::Screen));

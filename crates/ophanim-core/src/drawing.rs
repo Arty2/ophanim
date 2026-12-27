@@ -11,6 +11,7 @@ use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::hand::Hand;
 use crate::mesh::View;
 use crate::model::{Glass, Model};
+use crate::notes::{self, Side};
 use crate::outline::is_in;
 use crate::paint::{self, Paint};
 use crate::picture::{PictureId, Pictures};
@@ -265,6 +266,15 @@ pub enum Shape {
     Measure { a: Pt, b: Pt },
     /// Something that stands in the room, seen from the front or from above.
     Model(Model),
+    /// A note with its middle here, always upright, and what it's on: see [`crate::notes`].
+    Note {
+        text: String,
+        at: Pt,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<ObjectId>,
+        #[serde(skip)]
+        side: Side,
+    },
 }
 
 #[expect(
@@ -332,6 +342,14 @@ impl Shape {
             } => Some((*symbol, *mirrored)),
             Shape::Model(model) => model.person(),
             _ => None,
+        }
+    }
+
+    /// Whether its left and right are swapped, where that's kept apart from its points.
+    fn is_mirrored(&self) -> bool {
+        match self {
+            Shape::Symbol { mirrored, .. } | Shape::Picture { mirrored, .. } => *mirrored,
+            _ => false,
         }
     }
 
@@ -427,6 +445,10 @@ impl Shape {
             | Shape::Text { a, b, .. }
             | Shape::Screen { a, b, .. } => {
                 let [p, q, r, s] = Bounds::of(*a, *b).corners();
+                vec![vec![p, q, r, s, p]]
+            }
+            Shape::Note { .. } => {
+                let [p, q, r, s] = self.frame().corners();
                 vec![vec![p, q, r, s, p]]
             }
             Shape::Figure { lines } => lines.clone(),
@@ -534,6 +556,7 @@ impl Shape {
             | Shape::Line { .. }
             | Shape::Measure { .. }
             | Shape::Figure { .. }
+            | Shape::Note { .. }
             | Shape::Polygon { .. } => 0.0,
         }
     }
@@ -567,6 +590,10 @@ impl Shape {
             Shape::Figure { lines } => Bounds::around(lines.iter().flatten().copied())
                 .unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
             Shape::Model(model) => model.frame(),
+            Shape::Note { at, side, .. } => {
+                let half = pt(side.0, side.0) * 0.5;
+                Bounds::of(*at - half, *at + half)
+            }
             Shape::Line { a, b }
             | Shape::Measure { a, b }
             | Shape::Rect { a, b, .. }
@@ -589,6 +616,7 @@ impl Shape {
             | Shape::Line { .. }
             | Shape::Measure { .. }
             | Shape::Figure { .. }
+            | Shape::Note { .. }
             | Shape::Polygon { .. } => {
                 return self.map(|p| p.turned(by, about));
             }
@@ -636,6 +664,7 @@ impl Shape {
             | Shape::Measure { .. }
             | Shape::Figure { .. }
             | Shape::Model(_)
+            | Shape::Note { .. }
             | Shape::Polygon { .. } => {}
             // The same upside down.
             Shape::Rect { turn, .. } | Shape::Ellipse { turn, .. } => {
@@ -665,6 +694,12 @@ impl Shape {
             Shape::Line { a, b } => Shape::Line { a: f(*a), b: f(*b) },
             Shape::Measure { a, b } => Shape::Measure { a: f(*a), b: f(*b) },
             Shape::Model(model) => Shape::Model(model.map(f)),
+            Shape::Note { text, at, on, side } => Shape::Note {
+                text: text.clone(),
+                at: f(*at),
+                on: *on,
+                side: *side,
+            },
             Shape::Figure { lines } => Shape::Figure {
                 lines: lines
                     .iter()
@@ -744,6 +779,7 @@ impl Shape {
                     && !text.is_empty()
                     && text.chars().count() <= LONGEST_TEXT
             }
+            Shape::Note { text, at, .. } => good(at) && text.chars().count() <= notes::LONGEST,
             Shape::Line { a, b } | Shape::Measure { a, b } => good(a) && good(b),
             Shape::Rect { a, b, turn }
             | Shape::Ellipse { a, b, turn }
@@ -785,11 +821,11 @@ impl Object {
     fn is_filled(&self) -> bool {
         matches!(
             self.shape,
-            Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. }
+            Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. } | Shape::Note { .. }
         )
     }
 
-    /// Whether `p` is on the outline, or anywhere on a picture, text or screen, give or take
+    /// Whether `p` is on the outline, or anywhere on a picture, text, note or screen, give or take
     /// `slack`.
     pub fn hit(&self, p: Pt, slack: f64) -> bool {
         if self.is_filled() {
@@ -849,6 +885,60 @@ pub(crate) fn carried(was: &Shape, new: &Shape, p: Pt) -> Pt {
     (to.center() + p).turned(new.turn(), to.center())
 }
 
+/// Where a note at `p` on something is once that's gone from `was` to `new`.
+fn gone_along(was: &Shape, new: &Shape, p: Pt) -> Pt {
+    match (was, new) {
+        // What's made of points is turned and mirrored with them.
+        (Shape::Figure { .. }, Shape::Figure { .. })
+        | (Shape::Stroke { .. }, Shape::Stroke { .. })
+        | (Shape::Polygon { .. }, Shape::Polygon { .. }) => {
+            let (from, to) = (was.lines().concat(), new.lines().concat());
+            fitted(&from, &to, p).unwrap_or_else(|| carried(was, new, p))
+        }
+        _ => {
+            let c = was.frame().center();
+            let is_mirrored = was.is_mirrored() != new.is_mirrored();
+            let back = p.turned(-was.turn(), c);
+            let p = if is_mirrored {
+                pt(2.0 * c.x - back.x, back.y).turned(was.turn(), c)
+            } else {
+                p
+            };
+            carried(was, new, p)
+        }
+    }
+}
+
+/// Where `p` goes if what takes the points of `from` to those of `to`, as nearly as can be,
+/// moves, turns, stretches and mirrors all. `None` if they aren't the same points, or on a line.
+fn fitted(from: &[Pt], to: &[Pt], p: Pt) -> Option<Pt> {
+    if from.len() != to.len() || from.is_empty() {
+        return None;
+    }
+    let middle = |all: &[Pt]| {
+        let sum = all.iter().fold(Pt::default(), |sum, p| sum + *p);
+        sum * (1.0 / all.len() as f64)
+    };
+    let (a, b) = (middle(from), middle(to));
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    let (mut along, mut down) = (Pt::default(), Pt::default());
+    for (p, q) in from.iter().zip(to) {
+        let (p, q) = (*p - a, *q - b);
+        xx += p.x * p.x;
+        xy += p.x * p.y;
+        yy += p.y * p.y;
+        along = along + q * p.x;
+        down = down + q * p.y;
+    }
+    let det = xx * yy - xy * xy;
+    if det <= 1e-9 * (xx + yy) * (xx + yy) {
+        return None;
+    }
+    let d = p - a;
+    let (u, v) = ((d.x * yy - d.y * xy) / det, (d.y * xx - d.x * xy) / det);
+    Some(b + along * u + down * v)
+}
+
 /// Whether `p` is inside a closed line of any form: a ray from there crosses it an odd number of
 /// times.
 fn is_around(line: &[Pt], p: Pt) -> bool {
@@ -897,6 +987,99 @@ impl PartialEq for Drawing {
 }
 
 impl Drawing {
+    /// How far notes reach at a view's scale: they're as large as real ones at each.
+    pub fn size_notes(&mut self, side: f64) {
+        for o in &mut self.objects {
+            if let Shape::Note { side: was, .. } = &o.shape
+                && was.0 != side
+                && let Shape::Note { side: was, .. } = &mut Arc::make_mut(o).shape
+            {
+                *was = Side(side);
+            }
+        }
+    }
+
+    /// Whether it's a note on one of these, which goes where they go.
+    pub fn is_on(&self, note: &Object, ids: &[ObjectId]) -> bool {
+        matches!(note.shape, Shape::Note { on: Some(on), .. } if ids.contains(&on))
+    }
+
+    /// Has a note be on something, or on nothing.
+    pub fn put_on(&mut self, note: ObjectId, what: Option<ObjectId>) {
+        let o = self.objects.iter_mut().find(|o| o.id == note);
+        if let Some(o) = o
+            && let Shape::Note { on, .. } = &o.shape
+            && *on != what
+            && let Shape::Note { on, .. } = &mut Arc::make_mut(o).shape
+        {
+            *on = what;
+        }
+    }
+
+    /// Has the notes that were on something `before`, and still are, go where that went. Those
+    /// that were moved themselves only if it `wins`.
+    pub fn take_notes_along(&mut self, before: &Self, wins: bool) {
+        let mut moved = Vec::new();
+        for o in &self.objects {
+            let Shape::Note {
+                on: Some(on),
+                at: now,
+                ..
+            } = o.shape
+            else {
+                continue;
+            };
+            if let Some(Shape::Note { on: was, at, .. }) = before.get(o.id).map(|o| &o.shape)
+                && *was == Some(on)
+                && (wins || now == *at)
+                && let (Some(from), Some(to)) = (before.get(on), self.get(on))
+                // Where it's seen from is no change to a model.
+                && (from.shape != to.shape || from.shape.view() != to.shape.view())
+            {
+                moved.push((o.id, gone_along(&from.shape, &to.shape, *at)));
+            }
+        }
+        for (id, to) in moved {
+            self.move_note(id, to);
+        }
+    }
+
+    /// Has the notes that were on `host` `before` be where `f` takes them: a rectangle that's
+    /// turned by half doesn't tell.
+    pub fn lead_notes(&mut self, before: &Self, host: ObjectId, f: impl Fn(Pt) -> Pt) {
+        if !before.has_notes() {
+            return;
+        }
+        for o in before.objects.iter().filter(|o| before.is_on(o, &[host])) {
+            if let Shape::Note { at, .. } = o.shape {
+                self.move_note(o.id, f(at));
+            }
+        }
+    }
+
+    fn move_note(&mut self, id: ObjectId, to: Pt) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
+            && let Shape::Note { at, .. } = &mut Arc::make_mut(o).shape
+        {
+            // There and back again it's where it was.
+            *at = pt(rounded(to.x), rounded(to.y));
+        }
+    }
+
+    fn has_notes(&self) -> bool {
+        // They're the last.
+        let last = self.objects.last();
+        last.is_some_and(|o| matches!(o.shape, Shape::Note { .. }))
+    }
+
+    /// Notes are in front of all else, in the order they have.
+    fn notes_last(&mut self) {
+        let is_note = |o: &Arc<Object>| matches!(o.shape, Shape::Note { .. });
+        if !self.objects.is_sorted_by_key(is_note) {
+            self.objects.sort_by_key(is_note);
+        }
+    }
+
     /// A drawing of objects from a file. `None` if two share an id, or a number in one
     /// makes no sense (no points, a negative width, a place a thousand kilometres away).
     pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
@@ -912,11 +1095,14 @@ impl Drawing {
         if last.is_some_and(|n| n > HIGHEST) {
             return None;
         }
-        Some(Self {
+        let mut drawing = Self {
             // With room for any more, and none is a guest's while it's played.
             next_id: last.map_or(0, |n| n.saturating_add(1)),
             objects: objects.into_iter().map(Arc::new).collect(),
-        })
+        };
+        drawing.notes_last();
+        drawing.tidy_notes();
+        Some(drawing)
     }
 
     pub fn objects(&self) -> &[Arc<Object>] {
@@ -941,6 +1127,7 @@ impl Drawing {
             shape,
             paint: None,
         }));
+        self.notes_last();
     }
 
     /// Puts one right in front of another.
@@ -952,6 +1139,7 @@ impl Drawing {
         if let Some(o) = at(id, &self.objects).map(|i| self.objects.remove(i)) {
             let after = at(behind, &self.objects).map_or(self.objects.len(), |i| i + 1);
             self.objects.insert(after, o);
+            self.notes_last();
         }
     }
 
@@ -966,6 +1154,7 @@ impl Drawing {
             traits,
             paint: None,
         }));
+        self.notes_last();
         id
     }
 
@@ -1037,8 +1226,28 @@ impl Drawing {
         ids
     }
 
+    /// Takes these away, with the notes on them.
     pub fn remove(&mut self, ids: &[ObjectId]) {
-        self.objects.retain(|o| !ids.contains(&o.id));
+        self.objects.retain(|o| {
+            let is_on = matches!(o.shape, Shape::Note { on: Some(on), .. } if ids.contains(&on));
+            !is_on && !ids.contains(&o.id)
+        });
+    }
+
+    /// Has the notes on what isn't there be on nothing.
+    fn tidy_notes(&mut self) {
+        let all = self.objects.iter();
+        let hosts: HashSet<_> = all
+            .filter(|o| !matches!(o.shape, Shape::Note { .. }))
+            .map(|o| o.id)
+            .collect();
+        let lost = self.objects.iter().filter(
+            |o| matches!(o.shape, Shape::Note { on: Some(on), .. } if !hosts.contains(&on)),
+        );
+        let lost: Vec<_> = lost.map(|o| o.id).collect();
+        for id in lost {
+            self.put_on(id, None);
+        }
     }
 
     /// Gives an object a new size; what it turns about goes to the same place on it.
@@ -1279,12 +1488,15 @@ impl Drawing {
         if behind {
             self.objects.reverse();
         }
+        self.notes_last();
     }
 
     /// Replaces each object by the shapes `f` gives for it, in the same place in the
     /// order; `None` leaves it as it is.
     pub fn replace_with(&mut self, mut f: impl FnMut(&Object) -> Option<Vec<Shape>>) {
         let old = std::mem::take(&mut self.objects);
+        // What each became that's no longer there, for the notes on it.
+        let mut became = HashMap::new();
         for o in old {
             match f(&o) {
                 None => self.objects.push(o),
@@ -1293,23 +1505,43 @@ impl Drawing {
                     // leg, and leaves don't sway on their own.
                     let size = |s: &Shape| s.frame().width() + s.frame().height();
                     let largest = shapes.iter().map(size).fold(0.0, f64::max);
+                    became.insert(o.id, None);
                     for shape in shapes {
-                        let role = o.traits.role.filter(|_| size(&shape) >= largest);
+                        let is_largest = size(&shape) >= largest;
+                        let role = o.traits.role.filter(|_| is_largest);
                         let traits = Traits { role, ..o.traits };
-                        self.add_with(o.style, shape, traits);
+                        let id = self.add_with(o.style, shape, traits);
+                        if is_largest {
+                            became.insert(o.id, Some(id));
+                        }
                     }
                 }
+            }
+        }
+        if !became.is_empty() && self.has_notes() {
+            let gone = became.iter().filter(|(_, to)| to.is_none());
+            let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
+            self.remove(&gone);
+            for (was, new) in became {
+                let on = self.objects.iter().filter(|o| self.is_on(o, &[was]));
+                let on: Vec<_> = on.map(|o| o.id).collect();
+                on.into_iter().for_each(|note| self.put_on(note, new));
             }
         }
     }
 
     /// Gives each object the shape, traits and paint `f` has for it; `None` leaves it as it is.
+    /// The notes on what moves go along, wherever `f` would have them.
     pub fn repose(&mut self, mut f: impl FnMut(&Object) -> Option<(Shape, Traits, Option<Paint>)>) {
+        let before = self.has_notes().then(|| self.clone());
         for o in &mut self.objects {
             if let Some((shape, traits, paint)) = f(o) {
                 let o = Arc::make_mut(o);
                 (o.traits, o.shape, o.paint) = (traits.of(&shape), shape, paint);
             }
+        }
+        if let Some(before) = before {
+            self.take_notes_along(&before, true);
         }
     }
 

@@ -27,6 +27,7 @@ mod link;
 mod lit;
 mod menu;
 mod minimap;
+mod notes;
 mod outlines;
 mod pad;
 mod panels;

@@ -17,6 +17,7 @@ use crate::hand::Hand;
 use crate::history::History;
 use crate::mesh::View;
 use crate::model::{Kind, Model};
+use crate::notes;
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
@@ -144,6 +145,8 @@ pub enum Tool {
     Eraser,
     /// Asks for a text where it's pressed: see [`Board::take_ask`].
     Text,
+    /// Puts down a note, which is then to be written: see [`Ask::Note`].
+    Annotate,
     /// A line that keeps its size beside it.
     Measure,
     /// Drags along something in this picture whose real length is known.
@@ -323,15 +326,30 @@ impl Stamp {
         }
         let first = document.versions.first();
         let objects = first.map(Drawing::objects).unwrap_or_default();
-        let all = objects.iter().map(|o| o.shape.bounds());
-        let foot = all.reduce(Bounds::union).map(|b| foot(b, View::Front));
+        let all = objects.iter().map(|o| &o.shape);
+        let foot = around(all).map(|b| foot(b, View::Front));
         let foot = foot.unwrap_or_default();
+        // Notes know their object by its place here.
+        let place = |id: ObjectId| {
+            let i = objects.iter().position(|o| o.id == id)?;
+            Some(ObjectId(i as u64))
+        };
+        let placed = |shape: Shape| match shape {
+            Shape::Note { text, at, on, side } => Shape::Note {
+                text,
+                at,
+                on: on.and_then(place),
+                side,
+            },
+            shape => shape,
+        };
         Self {
             objects: objects
                 .iter()
                 .map(|o| {
                     let f = |p: Pt| p - foot;
-                    (o.shape.map(f), o.traits.map(f), Some(o.style), o.painted(f))
+                    let shape = placed(o.shape.map(f));
+                    (shape, o.traits.map(f), Some(o.style), o.painted(f))
                 })
                 .collect(),
             pictures: document.pictures,
@@ -404,9 +422,16 @@ impl Stamp {
     }
 
     fn bounds(&self) -> Option<Bounds> {
-        let all = self.objects.iter().map(|(shape, ..)| shape.bounds());
-        all.reduce(Bounds::union)
+        around(self.objects.iter().map(|(shape, ..)| shape))
     }
+}
+
+/// The rectangle around these, without the notes unless there's nothing else.
+fn around<'a>(shapes: impl Iterator<Item = &'a Shape> + Clone) -> Option<Bounds> {
+    let is_note = |s: &&Shape| matches!(s, Shape::Note { .. });
+    let all = shapes.clone().filter(|s| !is_note(s)).map(Shape::bounds);
+    let all = all.reduce(Bounds::union);
+    all.or_else(|| shapes.map(Shape::bounds).reduce(Bounds::union))
 }
 
 /// Something the board needs typed before it goes on.
@@ -414,6 +439,8 @@ impl Stamp {
 pub enum Ask {
     /// A text to put here: [`Board::add_text`].
     Text(Pt),
+    /// What this note says: [`Board::write_note`].
+    Note(ObjectId),
     /// The real length of what measures `drawn` millimetres in a picture:
     /// [`Board::scale_known`].
     Known { picture: ObjectId, drawn: f64 },
@@ -557,11 +584,15 @@ pub struct Board {
     /// What [`Tool::Stamp`] places.
     pub stamp: Stamp,
     ask: Option<Ask>,
+    /// How long a note's side is at the view's scale, millimetres.
+    note_side: f64,
     drag: Option<(Drag, Drawing)>,
     held: Vec<Button>,
     press: Option<Press>,
     /// The last change was a restyle that may still be going on (a slider being dragged).
     restyling: bool,
+    /// The note whose text was changed last, which may still be going on.
+    writing: Option<ObjectId>,
     guides: Vec<Guide>,
 }
 
@@ -618,10 +649,12 @@ impl Board {
             background: None,
             stamp: Stamp::default(),
             ask: None,
+            note_side: notes::SIDE,
             drag: None,
             held: Vec::new(),
             press: None,
             restyling: false,
+            writing: None,
             guides: Vec::new(),
         }
     }
@@ -900,6 +933,7 @@ impl Board {
                 let f = |p| mirrored(p, vertical, bounds.center());
                 self.drawing.set_traits(*id, o.traits.map(f));
                 self.drawing.set_paint(*id, o.painted(f));
+                self.drawing.lead_notes(&before, *id, f);
             }
         }
         self.keep(before);
@@ -963,7 +997,7 @@ impl Board {
     }
 
     fn show_version(&mut self, i: usize) {
-        self.restyling = false;
+        self.end_restyle();
         self.selection.clear();
         let drawing = std::mem::take(&mut self.versions[i].0);
         let history = std::mem::take(&mut self.versions[i].1);
@@ -1162,7 +1196,14 @@ impl Board {
             o.is_some_and(|o| o.shape.model().is_some())
         };
         let free = self.free_selected();
-        !free.is_empty() && (way != Way::Pivot || free.iter().any(is_model))
+        self.can_scale() && !free.is_empty() && (way != Way::Pivot || free.iter().any(is_model))
+    }
+
+    /// Whether something else than notes is selected: those are always as large as real ones,
+    /// and upright.
+    pub fn can_scale(&self) -> bool {
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected.any(|o| !matches!(o.shape, Shape::Note { .. }))
     }
 
     /// What the next press does to what's selected.
@@ -1212,6 +1253,7 @@ impl Board {
             self.drawing.set_shape(*id, o.shape.turned(turn, about));
             self.drawing.set_traits(*id, o.traits.map(f));
             self.drawing.set_paint(*id, o.painted(f));
+            self.drawing.lead_notes(before, *id, f);
         }
         if way == Way::Pivot && axis.is_some() {
             // Some may be in front now that weren't.
@@ -1227,7 +1269,8 @@ impl Board {
             let hit = p.and_then(|p| self.drawing.hit(p.at, p.mm(PICK_PX)));
             self.selection = self.drawing.with_groups(hit.into_iter().collect());
         }
-        let Some(b) = self.selection_bounds() else {
+        let Some(b) = self.selection_bounds().filter(|_| self.can_scale()) else {
+            self.leave_selection();
             return;
         };
         let fixed = pt(b.center().x, b.max.y);
@@ -1387,7 +1430,7 @@ impl Board {
                 on: self.puff(p.at, self.spread(p.px_per_mm), None),
             },
             Tool::Pen => Drag::Stroke(vec![p.at]),
-            Tool::Text => Drag::Spot,
+            Tool::Text | Tool::Annotate => Drag::Spot,
             Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
             Tool::Line
             | Tool::Rect
@@ -1412,7 +1455,7 @@ impl Board {
     }
 
     fn press_select(&mut self, p: Pointer) -> Drag {
-        if let Some(b) = self.selection_bounds() {
+        if let Some(b) = self.selection_bounds().filter(|_| self.can_scale()) {
             let c = b.corners();
             if let Some(i) = (0..4).find(|i| c[*i].dist(p.at) <= p.mm(PICK_PX)) {
                 return Drag::Scale {
@@ -1529,6 +1572,7 @@ impl Board {
                             let f = |q: Pt| q.turned(turn, *from);
                             turned.set_traits(*id, o.traits.map(f));
                             turned.set_paint(*id, o.painted(f));
+                            turned.lead_notes(&before, *id, f);
                         }
                     }
                     let from = if *moved { *from } else { p.at };
@@ -1638,7 +1682,9 @@ impl Board {
                 ..
             } => self.tap(p),
             Drag::Stamp(at) => self.put_stamp(at),
+            Drag::Spot if self.tool == Tool::Annotate => self.put_note(p),
             Drag::Spot => self.ask = Some(Ask::Text(p.at)),
+            Drag::Move { moved: true, .. } => self.drop_notes(),
             Drag::Shape { from, to, .. }
                 if from.dist(to) > p.mm(CLICK_PX)
                     && let Tool::Known(picture) = self.tool =>
@@ -1730,7 +1776,7 @@ impl Board {
         self.cancel();
         let before = self.drawing.clone();
         self.drawing.reorder(&self.selection, order);
-        self.restyling = false;
+        self.end_restyle();
         if self.plan {
             self.drawing.stand_apart(&[], &self.selection);
         } else if matches!(order, Order::Back | Order::Backward) {
@@ -1763,22 +1809,108 @@ impl Board {
         let copies: Vec<_> = before
             .objects()
             .iter()
-            .filter(|o| self.selection.contains(&o.id))
+            .filter(|o| self.selection.contains(&o.id) || before.is_on(o, &self.selection))
             .map(|o| {
                 let f = |p| p + by;
-                (o.style, o.shape.map(f), o.traits.map(f), o.painted(f))
+                (o.id, o.style, o.shape.map(f), o.traits.map(f), o.painted(f))
             })
             .collect();
-        self.selection = copies
+        let copied: Vec<_> = copies
             .into_iter()
-            .map(|(style, shape, traits, paint)| {
+            .map(|(was, style, shape, traits, paint)| {
                 let id = self.drawing.add_with(style, shape, traits);
                 self.drawing.set_paint(id, paint);
-                id
+                (was, id)
             })
             .collect();
-        self.drawing.regroup(&self.selection);
+        let is_selected = |(was, _): &&(ObjectId, ObjectId)| self.selection.contains(was);
+        let selection = copied.iter().filter(is_selected).map(|(_, id)| *id);
+        self.selection = selection.collect();
+        for (_, id) in &copied {
+            // On the copy of what it was on, or else on what's there.
+            let on = self.note_on(*id);
+            match copied.iter().find(|(was, _)| on == Some(*was)) {
+                Some((_, host)) => self.drawing.put_on(*id, Some(*host)),
+                None => self.drop_note(*id),
+            }
+        }
+        let copied: Vec<_> = copied.into_iter().map(|(_, id)| id).collect();
+        self.drawing.regroup(&copied);
         self.keep(before);
+    }
+
+    fn note_on(&self, note: ObjectId) -> Option<ObjectId> {
+        match self.drawing.get(note)?.shape {
+            Shape::Note { on, .. } => on,
+            _ => None,
+        }
+    }
+
+    /// Has a note be on what its middle is over.
+    fn drop_note(&mut self, id: ObjectId) {
+        if let Some(Shape::Note { at, .. }) = self.drawing.get(id).map(|o| &o.shape) {
+            let on = notes::under(&self.drawing, *at);
+            self.drawing.put_on(id, on);
+        }
+    }
+
+    /// The notes that were dragged are on what they were dropped on, but for those whose object
+    /// came along.
+    fn drop_notes(&mut self) {
+        for id in self.selection.clone() {
+            let on = self.note_on(id);
+            if on.is_none_or(|on| !self.selection.contains(&on)) {
+                self.drop_note(id);
+            }
+        }
+    }
+
+    /// Puts a note here, or takes the one that's here, to be written.
+    fn put_note(&mut self, p: Pointer) {
+        let there = self.drawing.hit(p.at, 0.0).filter(|id| {
+            let o = self.drawing.get(*id);
+            o.is_some_and(|o| matches!(o.shape, Shape::Note { .. }))
+        });
+        let id = there.unwrap_or_else(|| {
+            let shape = Shape::Note {
+                text: String::new(),
+                at: p.at,
+                on: None,
+                side: notes::Side(self.note_side),
+            };
+            let id = self.drawing.add(self.style, shape);
+            self.drop_note(id);
+            id
+        });
+        self.ask = Some(Ask::Note(id));
+    }
+
+    /// Changes what a note says. Until something else is changed, or [`Self::end_restyle`],
+    /// further changes of it are part of the same step.
+    pub fn write_note(&mut self, id: ObjectId, text: &str) {
+        self.cancel();
+        let mut shape = match self.drawing.get(id).map(|o| &o.shape) {
+            Some(shape @ Shape::Note { .. }) => shape.clone(),
+            _ => return,
+        };
+        let new = notes::tidy(text);
+        match &mut shape {
+            Shape::Note { text, .. } if *text != new => *text = new,
+            _ => return,
+        }
+        let before = self.drawing.clone();
+        self.drawing.set_shape(id, shape);
+        if self.writing != Some(id) {
+            self.restyling = false;
+            self.history.push(before);
+            self.writing = Some(id);
+        }
+    }
+
+    /// Has notes be as large as real ones where the drawing is seen at one to `scale`.
+    pub fn size_notes(&mut self, scale: f64) {
+        self.note_side = notes::SIDE * scale;
+        self.drawing.size_notes(self.note_side);
     }
 
     /// Whether what's selected is grouped, so that it can only be ungrouped.
@@ -1825,6 +1957,7 @@ impl Board {
                 self.drawing.set_style(*id, style);
             }
         }
+        self.writing = None;
         if !self.restyling && self.drawing != before {
             self.history.push(before);
             self.restyling = true;
@@ -1866,13 +1999,15 @@ impl Board {
     /// Ends a run of restyles: the next one is an undo step of its own.
     pub fn end_restyle(&mut self) {
         self.restyling = false;
+        self.writing = None;
     }
 
     fn keep(&mut self, before: Drawing) {
-        self.restyling = false;
+        self.end_restyle();
         if self.drawing == before {
             return;
         }
+        self.drawing.take_notes_along(&before, false);
         let objects = self.drawing.objects().iter();
         let is_changed = |o: &&Arc<Object>| before.get(o.id).is_none_or(|b| b.shape != o.shape);
         let changed: Vec<_> = objects.filter(is_changed).map(|o| o.id).collect();
@@ -1888,6 +2023,7 @@ impl Board {
 
     fn forget_gone(&mut self) {
         self.restyling = false;
+        self.writing = None;
         let drawing = &self.drawing;
         self.selection.retain(|id| drawing.get(*id).is_some());
     }
@@ -2068,6 +2204,11 @@ impl Board {
             })
             .collect();
         self.drawing.regroup(&ids);
+        for id in &ids {
+            // It knows its object by its place among them.
+            let host = self.note_on(*id).and_then(|on| ids.get(on.0 as usize));
+            self.drawing.put_on(*id, host.copied());
+        }
         if self.plan {
             self.drawing.sort_by_nearness();
         } else if let [id] = ids[..] {
@@ -2164,6 +2305,13 @@ impl Board {
         self.keep(before);
     }
 
+    /// Selects only this.
+    pub fn select(&mut self, id: ObjectId) {
+        self.set_tool(Tool::Select);
+        self.selection = vec![id];
+        self.forget_gone();
+    }
+
     /// The one object that's selected; `None` for none or several.
     pub fn only_selected(&self) -> Option<&Object> {
         match self.selection.as_slice() {
@@ -2214,8 +2362,12 @@ impl Board {
     }
 
     /// What the first selected object does while the drawing plays, and what else it could.
+    /// `None` for a note, which gravity leaves alone.
     pub fn motions(&self) -> Option<(Motion, Vec<Motion>)> {
         let first = self.drawing.get(*self.selection.first()?)?;
+        if let Shape::Note { .. } = first.shape {
+            return None;
+        }
         let at = Pt::default();
         let mut all = vec![
             Motion::Fixed,
@@ -2401,7 +2553,8 @@ impl Board {
             };
         }
         if let (Some(how), Some(b), false) = (
-            self.snapping(p),
+            // Notes are put down anywhere.
+            self.snapping(p).filter(|_| self.can_scale()),
             before.bounds_of(&self.selection),
             p.constrain,
         ) {
@@ -2479,6 +2632,7 @@ impl Board {
                 self.drawing.set_shape(*id, o.shape.map(&f));
                 self.drawing.set_traits(*id, o.traits.map(&f));
                 self.drawing.set_paint(*id, o.painted(&f));
+                self.drawing.lead_notes(before, *id, &f);
             }
         }
     }
@@ -3763,5 +3917,183 @@ mod tests {
         b.selection = vec![ids[0]];
         b.lift_selection();
         assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
+    }
+
+    fn note(b: &Board, id: ObjectId) -> (Pt, Option<ObjectId>, String) {
+        match b.drawing().get(id).map(|o| &o.shape) {
+            Some(Shape::Note { text, at, on, .. }) => (*at, *on, text.clone()),
+            other => panic!("no note but {other:?}"),
+        }
+    }
+
+    /// Presses here with the tool, and gives the note that's then to be written.
+    fn put_down(b: &mut Board, x: f64, y: f64) -> ObjectId {
+        b.set_tool(Tool::Annotate);
+        drag(b, at(x, y), at(x, y));
+        match b.take_ask() {
+            Some(Ask::Note(id)) => id,
+            other => panic!("asked for {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_note_belongs_to_what_it_is_dropped_on() {
+        let (mut b, rect) = rect_board();
+        let middle = b.drawing().get(rect).unwrap().shape.bounds().center();
+        let id = put_down(&mut b, middle.x, middle.y);
+        assert_eq!(note(&b, id), (middle, Some(rect), String::new()));
+        // Pressing it again writes the same one.
+        assert_eq!(put_down(&mut b, middle.x + 10.0, middle.y), id);
+        // Dropped elsewhere it's by itself, and there's no snapping.
+        b.set_tool(Tool::Select);
+        b.snap_objects = true;
+        drag(&mut b, at(middle.x, middle.y), at(-3003.0, -3007.0));
+        assert_eq!(note(&b, id).1, None);
+        assert_eq!(note(&b, id).0, pt(-3003.0, -3007.0));
+        b.undo();
+        assert_eq!(note(&b, id).0, middle);
+        assert_eq!(note(&b, id).1, Some(rect));
+    }
+
+    #[test]
+    fn a_note_goes_and_is_copied_and_deleted_with_its_object() {
+        let (mut b, rect) = rect_board();
+        let was = b.drawing().get(rect).unwrap().shape.bounds();
+        let from = was.center() + pt(was.width() / 4.0, 0.0);
+        let id = put_down(&mut b, from.x, from.y);
+        b.set_tool(Tool::Select);
+        // By its edge, away from the note, and back while it's still held.
+        let edge = at(was.min.x, was.center().y);
+        b.button(Button::Draw, true, edge);
+        b.moved(at(edge.at.x + 500.0, edge.at.y));
+        assert_eq!(note(&b, id).0, from + pt(500.0, 0.0));
+        b.moved(edge);
+        assert_eq!(note(&b, id).0, from);
+        b.moved(at(edge.at.x, edge.at.y + 300.0));
+        b.button(Button::Draw, false, at(edge.at.x, edge.at.y + 300.0));
+        assert_eq!(note(&b, id).0, from + pt(0.0, 300.0));
+        b.undo();
+        assert_eq!(note(&b, id).0, from);
+        // Both held at once go as far.
+        b.select_all();
+        assert_eq!(b.selection().len(), 2);
+        drag(&mut b, edge, at(edge.at.x + 200.0, edge.at.y));
+        assert_eq!(note(&b, id).0, from + pt(200.0, 0.0));
+        assert_eq!(note(&b, id).1, Some(rect));
+        b.undo();
+        // Turned by a quarter about its middle.
+        b.selection = vec![rect];
+        b.handle(Way::Rotate);
+        let c = was.center();
+        drag(&mut b, at(c.x + 1000.0, c.y), at(c.x, c.y + 1000.0));
+        assert!(note(&b, id).0.dist(from.turned(90.0, c)) < 0.01);
+        b.undo();
+        b.selection = vec![rect];
+        b.flip_selection(false);
+        // A copy has a note of its own.
+        b.duplicate_selection(pt(50.0, 0.0));
+        let copy = b.selection()[0];
+        let notes = notes::all(b.drawing());
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[1].on, Some(copy));
+        assert_eq!(notes[1].at, notes[0].at + pt(50.0, 0.0));
+        b.delete_selection();
+        assert_eq!(notes::all(b.drawing()).len(), 1);
+        b.undo();
+        assert_eq!(notes::all(b.drawing()).len(), 2);
+    }
+
+    #[test]
+    fn a_note_on_what_is_mirrored_goes_to_the_other_side() {
+        let mut b = board();
+        let lines = vec![vec![
+            pt(0.0, 0.0),
+            pt(400.0, 0.0),
+            pt(400.0, -200.0),
+            pt(0.0, 0.0),
+        ]];
+        let id = b.drawing.add(b.style, Shape::Figure { lines });
+        let note_id = put_down(&mut b, 350.0, -50.0);
+        assert_eq!(note(&b, note_id).1, Some(id));
+        b.selection = vec![id];
+        b.flip_selection(false);
+        assert_eq!(note(&b, note_id).0, pt(50.0, -50.0));
+    }
+
+    #[test]
+    fn what_is_written_is_one_step_and_zooming_none() {
+        let mut b = board();
+        let id = put_down(&mut b, 100.0, -100.0);
+        b.write_note(id, "H");
+        b.write_note(id, "Hi\nyou ");
+        assert_eq!(note(&b, id).2, "Hi\nyou ");
+        b.undo();
+        assert_eq!(note(&b, id).2, "");
+        b.redo();
+        b.write_note(id, "Hi");
+        b.end_restyle();
+        b.write_note(id, "Ho");
+        b.undo();
+        assert_eq!(note(&b, id).2, "Hi");
+        let document = b.document();
+        b.mark_saved(document);
+        b.size_notes(10.0);
+        let around = b.drawing().get(id).unwrap().shape.bounds();
+        assert_eq!(around.width(), 760.0);
+        assert!(!b.is_unsaved());
+        // Always as large as a real one, and upright.
+        b.selection = vec![id];
+        assert!(!b.can_handle(Way::Scale) && !b.can_handle(Way::Rotate));
+        b.scale_by_step(true, None);
+        assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn a_note_goes_with_a_thing_seen_from_elsewhere_and_back() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 1500.0, 0.0)]);
+        let c = b.drawing().get(ids[1]).unwrap().shape.bounds().center();
+        let id = put_down(&mut b, c.x + 100.0, c.y + 20.0);
+        assert_eq!(note(&b, id).1, Some(ids[1]));
+        let was = note(&b, id).0;
+        b.set_plan(true);
+        let above = b.drawing().get(ids[1]).unwrap().shape.bounds();
+        let now = note(&b, id).0;
+        assert!(
+            above.contains(&Bounds::of(now, now)),
+            "{now:?} {above:?} {was:?} {c:?}"
+        );
+        b.set_plan(false);
+        assert!(note(&b, id).0.dist(was) < 0.001);
+        assert!(b.can_undo());
+    }
+
+    #[test]
+    fn a_stamp_brings_its_notes_on_its_own_objects() {
+        let (mut b, rect) = rect_board();
+        let c = b.drawing().get(rect).unwrap().shape.bounds().center();
+        put_down(&mut b, c.x, c.y);
+        let stamp = Stamp::of(b.document());
+        let mut other = with_rect();
+        other.insert(stamp, &[pt(9000.0, 0.0)]);
+        let placed = notes::all(other.drawing());
+        let on = other.drawing().get(placed[0].on.unwrap()).unwrap();
+        assert_eq!(on.shape.bounds().center(), placed[0].at);
+    }
+
+    #[test]
+    fn notes_stay_in_front_and_what_is_left_of_a_line_keeps_its_own() {
+        let mut b = board();
+        b.set_tool(Tool::Line);
+        drag(&mut b, at(0.0, -500.0), at(1000.0, -500.0));
+        let id = put_down(&mut b, 800.0, -500.0);
+        assert!(note(&b, id).1.is_some());
+        b.set_tool(Tool::Rect);
+        drag(&mut b, at(0.0, 0.0), at(300.0, -300.0));
+        assert_eq!(b.drawing().objects().last().unwrap().id, id);
+        b.set_tool(Tool::Eraser);
+        drag(&mut b, at(200.0, -520.0), at(200.0, -480.0));
+        // The longer piece is the right one.
+        let on = b.drawing().get(note(&b, id).1.unwrap()).unwrap();
+        assert!(on.shape.bounds().min.x > 200.0);
     }
 }

@@ -149,6 +149,17 @@ click changes its dashes, and dragging along it, or turning the wheel, changes i
 Holding the middle button still on an empty spot, or pressing <kbd>Home</kbd> anywhere, opens the
 dial at the pointer.
 
+### Put down notes
+
+**Annotate**, in the fan of **Text** on the dial, puts a yellow note where you press, 76 mm wide and high at any scale. Type its
+text in the list at the right. The more you write, the smaller the text on the note.
+
+Drag a note onto an object, and it moves, turns, is copied and is deleted with it. In Play nothing pushes it, but it can burn.
+
+The icon at the bottom right opens and closes the list. Under each note is where it is: press that to see it in the drawing.
+**Export** saves them all as a CSV file, which spreadsheets open. In full screen there is no list: type on the note itself,
+and press beside it when done.
+
 ### Place pictures
 
 Drop pictures on the window to place them. Ophanim takes SVG, PNG, JPEG, GIF, WebP and BMP. An SVG

@@ -30,6 +30,12 @@ enum Part {
 
 use Part::{Frame, Line, Round};
 
+/// The text id of what things of this kind are called; `None` for one from a file.
+pub fn name_of(kind: Kind) -> Option<&'static str> {
+    let mut things = THINGS.iter();
+    things.find(|t| t.kind() == Some(kind)).map(|t| t.id)
+}
+
 /// What it's made of.
 #[derive(Debug, Clone, Copy)]
 enum Made {

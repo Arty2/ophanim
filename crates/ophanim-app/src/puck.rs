@@ -80,6 +80,8 @@ pub struct Puck {
     at: Option<Vec2>,
     /// What's above its place while nobody has moved it: the map's lower edge, points.
     pub below: f32,
+    /// How much of the window's right side is covered then, by the notes, points.
+    pub beside: f32,
     /// The dial, while it's open.
     open: Option<Dial>,
     /// What's held down on it.
@@ -126,6 +128,7 @@ impl Default for Puck {
         Self {
             at: None,
             below: 0.0,
+            beside: 0.0,
             open: None,
             held: None,
             grab: None,
@@ -180,7 +183,7 @@ impl Puck {
         let inside = window.shrink2(room);
         let parked = || {
             let down = self.below + (PUCK + BELOW) * scale(window);
-            pos2(window.left() + PARKED * window.width(), down)
+            pos2(window.left() + PARKED * window.width() - self.beside, down)
         };
         let at = self
             .at
@@ -561,7 +564,11 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
             run(Icon::Select01, "select-all", Command::SelectAll),
         ]),
-        tool(Icon::TextCreation, "tool-text", Tool::Text),
+        tool(Icon::TextCreation, "tool-text", Tool::Text).with(vec![tool(
+            Icon::Stickies,
+            "tool-annotate",
+            Tool::Annotate,
+        )]),
         run(Icon::Terminal, "words", Command::Words).with(vec![
             run(full, "full-screen", Command::FullScreen),
             run(Icon::Debug, "debug", Command::Debug),
@@ -692,6 +699,7 @@ fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
         Tool::Symbol(Symbol::Sitting) => (Icon::Sitting, "tool-sitting"),
         Tool::Eraser => (Icon::Erase, "tool-eraser"),
         Tool::Text => (Icon::TextCreation, "tool-text"),
+        Tool::Annotate => (Icon::Stickies, "tool-annotate"),
         Tool::Measure => (Icon::RulerAlt, "tool-measure"),
         Tool::Known(_) => (Icon::Target, "type-known"),
         Tool::Stamp => (Icon::Person, "tray"),

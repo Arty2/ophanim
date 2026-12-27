@@ -26,6 +26,9 @@ pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
 pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xdb, 0xd9);
 /// The dark lines on what has a body, a little lighter than nothing at all.
 pub const OUTLINE: Rgb = ophanim_core::export::OUTLINE;
+/// What to write on a note, and what's chosen of its text: on its yellow.
+pub const NOTE_HINT: Color32 = Color32::from_rgb(0x5e, 0x4a, 0x05);
+pub const NOTE_CHOSEN: Color32 = Color32::from_rgb(0xff, 0xf0, 0xb3);
 /// Not calibrated, or something's wrong (Carbon Orange 40): apart from the accent.
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 

@@ -225,7 +225,7 @@ fn around(model: &Model) -> Vec<Vec<Pt>> {
 /// Whether it's something in the room, and not laid under the drawing or written on it.
 fn is_there(o: &Object) -> bool {
     match o.shape {
-        Shape::Measure { .. } | Shape::Text { .. } => false,
+        Shape::Measure { .. } | Shape::Text { .. } | Shape::Note { .. } => false,
         Shape::Picture { .. } => !o.traits.locked,
         _ => true,
     }

@@ -16,8 +16,8 @@ use crate::solid::Shader;
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
 /// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
-/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room.
-const SCHEMA_VERSION: u32 = 7;
+/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room; 8 adds notes.
+const SCHEMA_VERSION: u32 = 8;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -402,5 +402,29 @@ mod tests {
         background.tile_mm = 0.0;
         document.background = Some(background);
         from_json(&to_json(&document).unwrap()).unwrap_err();
+    }
+
+    #[test]
+    fn notes_are_saved_with_what_they_are_on() {
+        let mut d = sample();
+        let host = d.objects()[1].id;
+        let note = |on| Shape::Note {
+            text: "a\n\"b\"".to_owned(),
+            at: pt(0.1, 0.2),
+            on,
+            side: crate::notes::Side(500.0),
+        };
+        let style = d.objects()[0].style;
+        d.add(style, note(Some(host)));
+        d.add(style, note(None));
+        let text = to_json(&document(vec![d.clone()])).unwrap();
+        assert!(!text.contains("side"));
+        assert_eq!(from_json(&text).unwrap().versions[0], d);
+        // What's gone from a file is nothing to be on.
+        let lost = text.replace(&format!("\"on\":{}", host.0), "\"on\":4000");
+        assert_ne!(lost, text);
+        let opened = from_json(&lost).unwrap();
+        let notes = crate::notes::all(&opened.versions[0]);
+        assert_eq!((notes.len(), notes[0].on), (2, None));
     }
 }

@@ -1,6 +1,6 @@
 # The dial, shapes, and notes
 
-Asked for on 2026-12-26 and 27. Built so far: 1 to 5. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
+Asked for on 2026-12-26 and 27. Built so far: 1 to 6. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
 [mockup](../../design/mockups/dial.html) is what was agreed, and shows how each part looks and moves; this says what the
 mockup can't. Where they differ, the mockup is right about looks, and this about what things do.
 

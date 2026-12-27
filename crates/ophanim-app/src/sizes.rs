@@ -42,7 +42,10 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
-        // What lives shows none.
+        // Notes are all as large, and what lives shows none.
+        if let Shape::Note { .. } = o.shape {
+            return false;
+        }
         let is_alive = match o.shape.model() {
             Some(model) => model.kind().is_known_by_height(),
             None => o.shape.person().is_some(),

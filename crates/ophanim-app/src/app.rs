@@ -46,6 +46,7 @@ use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
     aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
+    notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -144,6 +145,10 @@ pub enum Command {
     KeepPlay,
     /// Set the real size of the projection.
     Calibrate,
+    /// Open or close the list of notes.
+    Notes,
+    /// Write this note.
+    WriteNote(ObjectId),
     /// Show or hide the sheet of A4 and the square.
     Card,
     Units,
@@ -275,6 +280,7 @@ pub struct App {
     /// The sheet of A4 and the square show.
     pub card: bool,
     pub real: real::Real,
+    pub notes: notes::Notes,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
     pub before: Option<panels::Before>,
@@ -376,6 +382,7 @@ impl App {
             aiming: None,
             card: false,
             real: real::Real::default(),
+            notes: notes::Notes::default(),
             panel: None,
             before: None,
             typing: None,
@@ -658,6 +665,7 @@ impl App {
             }
             Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
             Command::Card => (self.card, true),
+            Command::Notes => (self.notes.is_open, true),
             Command::Hand(hand) => (self.board.hand() == *hand, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
@@ -787,6 +795,8 @@ impl App {
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
             Command::Card => self.card = !self.card,
+            Command::Notes => self.notes.is_open = !self.notes.is_open,
+            Command::WriteNote(id) => notes::write(self, ctx, id),
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
             Command::Plan => self.tip(ctx),
@@ -1194,7 +1204,7 @@ impl App {
             || self.words.is_some()
             || self.links.is_asking()
             || self.plans.is_open();
-        if has_box || ctx.egui_wants_keyboard_input() {
+        if has_box || ctx.egui_wants_keyboard_input() || self.notes.is_writing {
             return;
         }
         if self.board.typed().is_some() {
@@ -1452,12 +1462,14 @@ impl eframe::App for App {
         if std::mem::take(&mut self.has_new_texts) {
             self.board.fit_texts(|text| canvas::text_ratio(&ctx, text));
         }
+        self.board.size_notes(self.view.scale());
         self.top = labels::TOP;
         happening::advance(self, &ctx);
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         self.puck.below = minimap::bottom(self, &ctx, window);
+        self.puck.beside = notes::covers(self, &ctx, window);
         let taken = self.asking.is_some()
             || is_tipping
             || self.words.is_some()
@@ -1465,13 +1477,15 @@ impl eframe::App for App {
             || self.links.is_asking()
             || self.plans.is_open()
             || chrome::input(self, ui, window)
-            || self.puck.is_idle() && self.is_under_panel(&ctx)
+            || self.puck.is_idle()
+                && (self.is_under_panel(&ctx) || notes::has_pointer(self, &ctx, window))
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
             || minimap::input(self, ui, window)
             || real::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
+            Some(Ask::Note(id)) => notes::write(self, &ctx, id),
             Some(Ask::Known { picture, drawn }) => {
                 typing::start(self, TypedWhat::Known { picture, drawn });
             }
@@ -1492,6 +1506,7 @@ impl eframe::App for App {
         }
         sizes::field(self, &ctx, &map, ui.painter());
         labels::playing(self, &ctx);
+        notes::show(self, &ctx, window);
         panels::show(self, &ctx);
         typing::show(self, &ctx);
         plans::show(self, &ctx);
