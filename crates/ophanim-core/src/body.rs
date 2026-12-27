@@ -7,7 +7,7 @@
 use crate::build::{Build, DRAWN};
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
-use crate::outline::{between, hull, limb, outline, triangles};
+use crate::outline::{between, hull, limb, outline};
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -473,7 +473,15 @@ impl Pose {
                 (0.02, 0.012),
                 (-0.026, 0.012),
             ];
-            let foot = foot.map(|(x, y)| (x * cos - y * sin, x * sin + y * cos));
+            // Who sits lifts their toes with the heel on the floor.
+            let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
+            let (x, y) = foot[0];
+            let part = sits.map_or(0.0, |(_, part)| part);
+            let heel = (x * part, y * part);
+            let foot = foot.map(|(x, y)| {
+                let (x, y) = (x - heel.0, y - heel.1);
+                (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
+            });
             let foot: Vec<Pt> = foot
                 .iter()
                 .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
@@ -835,9 +843,18 @@ fn reach(ankle: Pt) -> [f64; 2] {
     ]
 }
 
-/// The letters that rise from someone who's slept so many seconds, with their head there. They
-/// can be read in a mirror too.
-fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+/// A word that's heard, to be written over the drawing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Said {
+    pub text: &'static str,
+    /// The middle of the line it stands on.
+    pub at: Pt,
+    /// How high a tall letter is.
+    pub size: f64,
+}
+
+/// The letters that rise from someone who's slept so many seconds, with their head there.
+fn sleeping(seconds: f64, head: Pt) -> Vec<Said> {
     const EVERY: f64 = 1.1;
     const RISES: f64 = 3.3;
     let letters = (0..3).filter_map(|i| {
@@ -846,87 +863,14 @@ fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
             return None;
         }
         let part = since.rem_euclid(RISES) / RISES;
-        let size = 0.075 * during(part, 0.0, 0.45, 0.8, 1.0);
+        let size = 0.115 * during(part, 0.0, 0.45, 0.8, 1.0);
         let sways = 0.03 * (part * 9.0).sin();
-        let at = head + pt(sways + 0.05 * part, 0.06 + 0.32 * part);
-        let corners = [(-0.5, 0.5), (0.5, 0.5), (-0.5, -0.5), (0.5, -0.5)];
-        Some(corners.map(|(x, y)| at + pt(x * mirror, y) * size).to_vec())
-    });
-    letters.collect()
-}
-
-/// A letter: the points of its one line, a small letter being 0.6 high and 0.5 wide.
-fn letter(c: char) -> &'static [(f64, f64)] {
-    match c {
-        'a' => &[
-            (0.0, 0.6),
-            (0.5, 0.6),
-            (0.5, 0.0),
-            (0.0, 0.0),
-            (0.0, 0.32),
-            (0.5, 0.32),
-        ],
-        'b' => &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
-        'f' => &[
-            (0.4, 1.0),
-            (0.15, 1.0),
-            (0.15, 0.0),
-            (0.15, 0.6),
-            (0.4, 0.6),
-        ],
-        'g' => &[
-            (0.5, 0.0),
-            (0.0, 0.0),
-            (0.0, 0.6),
-            (0.5, 0.6),
-            (0.5, -0.35),
-            (0.0, -0.35),
-        ],
-        'h' => &[(0.0, 1.0), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
-        'i' => &[(0.0, 0.6), (0.0, 0.0)],
-        'k' => &[
-            (0.0, 1.0),
-            (0.0, 0.0),
-            (0.0, 0.25),
-            (0.45, 0.6),
-            (0.15, 0.36),
-            (0.5, 0.0),
-        ],
-        'l' => &[(0.0, 1.0), (0.0, 0.0)],
-        'n' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
-        'o' => &[(0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0), (0.0, 0.0)],
-        'r' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.45), (0.15, 0.6), (0.4, 0.6)],
-        's' => &[
-            (0.45, 0.6),
-            (0.0, 0.6),
-            (0.0, 0.32),
-            (0.45, 0.32),
-            (0.45, 0.0),
-            (0.0, 0.0),
-        ],
-        'w' => &[
-            (0.0, 0.6),
-            (0.17, 0.0),
-            (0.35, 0.5),
-            (0.53, 0.0),
-            (0.7, 0.6),
-        ],
-        _ => &[],
-    }
-}
-
-/// A word about `at`, `size` high, to be read from left to right in a mirror too.
-pub(crate) fn word(text: &str, at: Pt, size: f64, mirror: f64) -> Vec<Vec<Pt>> {
-    /// Between two letters.
-    const GAP: f64 = 0.3;
-    let wide = |c| letter(c).iter().map(|p| p.0).fold(0.0, f64::max);
-    let all: f64 = text.chars().map(|c| wide(c) + GAP).sum::<f64>() - GAP;
-    let mut x = -all / 2.0;
-    let letters = text.chars().map(|c| {
-        let place = |(px, py): &(f64, f64)| at + pt((x + px) * mirror, *py) * size;
-        let line = letter(c).iter().map(place).collect();
-        x += wide(c) + GAP;
-        line
+        let at = head + pt(sways + 0.05 * part, 0.02 + 0.32 * part);
+        (size > 0.001).then_some(Said {
+            text: "z",
+            at,
+            size,
+        })
     });
     letters.collect()
 }
@@ -942,7 +886,7 @@ pub enum Horn {
 const HONKS: f64 = 1.1;
 
 /// What a horn says, rising above the head: twice, one after the other.
-fn honking(horn: Horn, since: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+fn honking(horn: Horn, since: f64, head: Pt) -> Vec<Said> {
     let (text, up) = match horn {
         // Above the car's roof.
         Horn::Car => ("honk", 0.13),
@@ -953,23 +897,24 @@ fn honking(horn: Horn, since: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
         let size = 0.14 * during(part, 0.0, 0.12, 0.7, 1.0);
         // It shakes as it sounds.
         let shakes = 0.012 * (since * 70.0).sin() * (1.0 - part).max(0.0);
-        let at = head + pt((aside + shakes) * mirror, up + 0.3 * part + 0.6 * from);
-        (size > 0.001).then(|| word(text, at, size, mirror))
+        let at = head + pt(aside + shakes, up + 0.3 * part + 0.6 * from);
+        (size > 0.001).then_some(Said { text, at, size })
     });
-    words.into_iter().flatten().flatten().collect()
+    words.into_iter().flatten().collect()
 }
 
 /// What someone says, rising from their head since some seconds.
-fn saying(since: f64, head: Pt, mirror: f64, much: f64) -> Vec<Vec<Pt>> {
+fn saying(since: f64, head: Pt, much: f64) -> Vec<Said> {
     let words = SAID.iter().zip([-0.05, 0.05]).filter_map(|(from, aside)| {
         let part = (since - from) / HEARD;
         let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
-        (size > 0.001).then(|| {
-            let at = head + pt(aside * mirror, 0.05 + 0.24 * part);
-            word("blah", at, size, mirror)
+        (size > 0.001).then_some(Said {
+            text: "blah",
+            at: head + pt(aside, 0.05 + 0.24 * part),
+            size,
         })
     });
-    words.flatten().collect()
+    words.collect()
 }
 
 /// What the figure does at one moment.
@@ -998,6 +943,9 @@ const TRUNK: usize = 4;
 
 /// The pieces of someone who looks at us, a part of the way to the person as it's drawn.
 fn nearly_drawn(body: &[Vec<Pt>], gesture: Gesture, build: &Build, part: f64) -> Vec<Vec<Pt>> {
+    /// All but there, what's lost in rounding would open the seams between the pieces.
+    const MOST: f64 = 0.995;
+    let part = part.min(MOST);
     let scaled = |piece: Vec<Pt>| -> Vec<Pt> {
         let piece = piece.into_iter();
         piece.map(|p| p * (1.0 / front::TALL)).collect()
@@ -1480,15 +1428,14 @@ impl Body {
         lines
     }
 
-    /// The lines of itself, and those of what it says and has in its hand.
+    /// The lines of itself, and those of what it has in its hand.
     pub(crate) fn own_lines(&self) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
         let mirror = self.mirror();
         let Some(Layers {
             parts,
-            angle,
-            rest,
             brush,
             shoulder,
+            ..
         }) = self.layers()
         else {
             return (self.facing_us(), Vec::new());
@@ -1499,31 +1446,41 @@ impl Body {
         }
         let own = lines.len();
         lines.extend(brush);
-        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
-            let side = angle.to_radians().sin().signum();
-            lines.extend(sleeping(
-                self.settled - SLEEPS,
-                pt(-0.4 * side, rest.up + 0.1),
-                mirror,
-            ));
-        }
-        if let Some(since) = self.talks().filter(|_| self.chats > 0.01) {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(saying(since, head, mirror, self.chats));
-            }
-        }
-        if let Some((horn, since)) = self.horn {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(honking(horn, since, head, mirror));
-            }
-        }
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;
         }
         let beside = lines.split_off(own);
         (lines, beside)
+    }
+
+    /// What it says, asleep too, or its horn does: above its head.
+    pub(crate) fn says(&self) -> Vec<Said> {
+        let talks = self.talks().filter(|_| self.chats > 0.01);
+        let sleeps = self.settled > SLEEPS;
+        if talks.is_none() && self.horn.is_none() && !sleeps {
+            return Vec::new();
+        }
+        let Some(Layers { angle, rest, .. }) = self.layers() else {
+            return Vec::new();
+        };
+        let mut said = Vec::new();
+        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
+            let side = angle.to_radians().sin().signum() * self.mirror();
+            let head = pt(-0.4 * side, rest.up + 0.1);
+            said.extend(sleeping(self.settled - SLEEPS, head));
+        }
+        let lines = self.lines();
+        let points = lines.iter().flatten().copied();
+        let Some(head) = points.max_by(|a, b| a.y.total_cmp(&b.y)) else {
+            return said;
+        };
+        if let Some(since) = talks {
+            said.extend(saying(since, head, self.chats));
+        }
+        if let Some((horn, since)) = self.horn {
+            said.extend(honking(horn, since, head));
+        }
+        said
     }
 
     /// Its parts for the shaders, each with how near its middle is and how thick it's at
@@ -1555,8 +1512,16 @@ impl Body {
     /// What it hides, in pieces without hollows, where its lines are.
     pub fn pieces(&self) -> Vec<Vec<Pt>> {
         let Some(Layers { parts, .. }) = self.layers() else {
-            let lines = self.facing_us();
-            return lines.first().map(|l| triangles(l)).unwrap_or_default();
+            // The same pieces however they move: with a hand on the hip the outline crosses
+            // itself.
+            let (drawn, bun) = front::pieces(self.gesture(), &self.build);
+            let mirror = self.mirror();
+            let place = |p: &Pt| pt(p.x * mirror, p.y) * (1.0 / front::TALL);
+            let pieces = drawn.iter().map(|(_, piece)| piece).chain(&bun);
+            return pieces
+                .map(|piece| hull(&piece.iter().map(place).collect::<Vec<_>>()))
+                .filter(|piece| piece.len() > 2)
+                .collect();
         };
         let mirror = self.mirror();
         let mut pieces: Vec<_> = parts.into_iter().flatten().collect();
@@ -1786,6 +1751,33 @@ mod tests {
     }
 
     #[test]
+    fn who_taps_a_foot_moves_nothing_else() {
+        let rest = Rest {
+            how: How::Sits,
+            up: 0.25,
+            pedals: Pt::default(),
+            bar: Pt::default(),
+            sits: 0.0,
+        };
+        let mut pose = Pose::resting(rest, 0.0);
+        let [still, tapping] = [0.0, 9.0].map(|toes| {
+            pose.legs[1][2] = toes;
+            pose.layers(90.0, 0.0, Some((rest, 1.0)), &DRAWN).0
+        });
+        let mut moved = 0;
+        for (a, b) in still.iter().flatten().zip(tapping.iter().flatten()) {
+            let far = a.iter().zip(b).map(|(a, b)| a.dist(*b));
+            moved += usize::from(far.fold(0.0, f64::max) > 1e-9);
+        }
+        assert_eq!(moved, 1);
+        let low = |parts: &[Vec<Vec<Pt>>]| {
+            let points = parts.iter().flatten().flatten();
+            points.map(|p| p.y).fold(f64::MAX, f64::min)
+        };
+        assert!((low(&still) - low(&tapping)).abs() < 1e-9);
+    }
+
+    #[test]
     fn who_sits_has_their_hands_on_their_legs() {
         for up in [0.2, 0.25, 0.3] {
             let rest = Rest {
@@ -2004,5 +1996,50 @@ mod tests {
             body.advance(1.0 / 60.0, stands);
         }
         assert_eq!(body.front, 1.0);
+    }
+
+    #[test]
+    fn whoever_turns_and_waits_has_no_holes_and_no_seams() {
+        let mut body = Body::default();
+        let walks = Doing {
+            gone: 0.01,
+            is_moving: true,
+            is_grounded: true,
+            ..Doing::default()
+        };
+        for _ in 0..60 {
+            body.advance(1.0 / 60.0, walks);
+        }
+        let stands = Doing {
+            is_grounded: true,
+            ..Doing::default()
+        };
+        let long = |lines: &[Vec<Pt>]| -> f64 {
+            let all = lines.iter().flat_map(|l| l.windows(2));
+            all.map(|w| w[0].dist(w[1])).sum()
+        };
+        // How much of a grid is covered.
+        let covers = |pieces: &[Vec<Pt>]| {
+            let spots = (0..60).flat_map(|x| (0..110).map(move |y| (x, y)));
+            let spots = spots.map(|(x, y)| pt(f64::from(x) - 30.0, f64::from(y)) * 0.0125);
+            let is_covered = |p: &Pt| pieces.iter().any(|a| crate::outline::is_in(a, *p));
+            spots.filter(is_covered).count() as f64
+        };
+        let mut had: Option<(f64, f64)> = None;
+        for frame in 0..60 * 19 {
+            body.advance(1.0 / 60.0, stands);
+            // Every frame while they turn, and some after that.
+            if body.front == 0.0 || body.front >= 1.0 && frame % 6 != 0 {
+                continue;
+            }
+            let (lines, _) = body.own_lines();
+            let now = (long(&lines), covers(&body.pieces()));
+            if let Some(had) = had {
+                let at = f64::from(frame) / 60.0;
+                assert!((now.0 / had.0 - 1.0).abs() < 0.25, "{at}: {now:?} {had:?}");
+                assert!((now.1 / had.1 - 1.0).abs() < 0.12, "{at}: {now:?} {had:?}");
+            }
+            had = Some(now);
+        }
     }
 }

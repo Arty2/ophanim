@@ -441,6 +441,6 @@ for people and coding agents alike.
 
 Copyright © 2026 Heracles Papatheodorou. Ophanim is free software: you can redistribute
 it and/or modify it under the terms of the [GNU General Public License, version 3](LICENSE).
-It comes with no warranty. Bundled icons: IBM Carbon (Apache-2.0).
+It comes with no warranty. Bundled icons: IBM Carbon (Apache-2.0). Bundled font: IBM Plex Mono (OFL-1.1).
 
 *Dialectic Acheiropoieton of Heracles Papatheodorou and Claude.*

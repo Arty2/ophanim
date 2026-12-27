@@ -17,7 +17,7 @@ const MIDDLE: f64 = 0.836;
 /// How it pushes what floats, and what's small, metres a second each second, and how large
 /// that is at most, metres.
 const FLOATING: f64 = 4.0;
-const SMALL: f64 = 2.4;
+const SMALL: f64 = 0.2;
 const SMALLEST: f32 = 0.45;
 
 #[derive(Debug)]
@@ -165,7 +165,8 @@ mod tests {
             far = far.max(bounds(&play, ids[2]).center().x - ball.x);
         }
         assert!(left < -0.3 && right > 0.3, "{left} {right}");
-        assert!(far > 200.0, "{far}");
+        // A ball is heavy: it only rolls a little.
+        assert!((60.0..350.0).contains(&far), "{far}");
         assert_ne!(play.posed().get(ids[1]).unwrap().shape.lines(), still);
         assert_eq!(
             play.kept().get(ids[1]).unwrap().shape,

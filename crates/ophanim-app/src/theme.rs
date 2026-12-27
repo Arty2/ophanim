@@ -41,6 +41,9 @@ pub const RADIUS: u8 = 6;
 /// Between a panel's edge and what's in it.
 pub const PAD: egui::Margin = egui::Margin::same(16);
 
+/// The font of what's written in letters that are all as wide.
+const MONOSPACED: &str = "IBM Plex Mono";
+
 /// The font of the wordmark.
 pub fn light() -> FontFamily {
     FontFamily::Name("light".into())
@@ -64,6 +67,16 @@ pub fn apply(ctx: &egui::Context) {
         .cloned()
         .unwrap_or_default();
     fonts.families.insert(light(), usual);
+    fonts.font_data.insert(
+        MONOSPACED.to_owned(),
+        FontData::from_static(include_bytes!(
+            "../../../assets/fonts/IBMPlexMono-Regular.ttf"
+        ))
+        .into(),
+    );
+    let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    // What it lacks is taken from egui's own.
+    monospace.insert(0, MONOSPACED.to_owned());
     for (family, file) in [
         (FontFamily::Proportional, "segoeui.ttf"),
         (light(), "segoeuisl.ttf"),

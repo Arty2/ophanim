@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
 use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
+use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
@@ -455,6 +456,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             app.sprays.show(&painter, &map, o, hidden, seen as f32);
         }
+    }
+    for (id, word) in app.playing.iter().flat_map(|p| p.words()) {
+        let color = drawing.get(id).map_or(theme::TEXT, shade);
+        said(&painter, &map, &word, color);
     }
     if let Some(burning) = &mut app.burning {
         burning.show(&painter, rect);
@@ -1455,6 +1460,27 @@ fn object(
             thin,
         ));
     }
+}
+
+/// A word that's heard, as large as it is now.
+fn said(painter: &egui::Painter, map: &Map, said: &Said, color: egui::Color32) {
+    /// How high a tall letter of the font is, in parts of the font's size.
+    const TALL: f32 = 0.78;
+    let high = map.length(said.size) / TALL;
+    if high < 1.0 {
+        return;
+    }
+    // It swells: the letters are laid out in one size.
+    let font = high.log2().ceil().exp2().clamp(8.0, LARGEST_FONT);
+    let galley = painter.layout_no_wrap(said.text.to_owned(), theme::written(font), color);
+    // How far down the line is that the letters stand on.
+    let first = galley.rows.first().and_then(|r| r.glyphs.first());
+    let down = first.map_or(galley.size().y, |g| g.pos.y);
+    let k = high / font;
+    let corner = map.pos(said.at) - egui::vec2(galley.size().x / 2.0, down) * k;
+    let mut shape = Shape::Text(egui::epaint::TextShape::new(Pos2::ZERO, galley, color));
+    shape.transform(egui::emath::TSTransform::new(corner.to_vec2(), k));
+    painter.add(shape);
 }
 
 /// A text's width for its height.

@@ -2810,10 +2810,13 @@ mod tests {
             // Held, it sounds once.
             run(&mut play, 0.5, Controls { jump: true, ..NONE });
             assert_eq!(play.call(), (1, Call::Horn(horn)));
-            assert!(top(&play) > head + 200.0, "{name}");
+            let words = play.words();
+            assert!(!words.is_empty(), "{name}");
+            for (_, said) in words {
+                assert!(-said.at.y > head && said.size > 20.0, "{name}: {said:?}");
+            }
             run(&mut play, 1.0, NONE);
-            let now = top(&play);
-            assert!((now - head).abs() < 30.0, "{name}: {now} {head}");
+            assert_eq!(play.words(), [], "{name}");
         }
     }
 

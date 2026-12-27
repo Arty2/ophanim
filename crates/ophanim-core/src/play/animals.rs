@@ -5,7 +5,7 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
 use crate::beast::{self, LANDS, Leap, STEP, Seen, Stance, TAKES_OFF};
-use crate::body::{eased, mix, word};
+use crate::body::{eased, mix};
 use crate::solid::{Layer, Solid};
 
 /// How long an animal is glad, seconds.
@@ -482,30 +482,24 @@ impl Animal {
         self.facing
     }
 
-    /// What it says, rising from its head at the end of its body.
-    fn saying(&self, b: Bounds) -> Vec<Vec<Pt>> {
+    /// What it says, rising from its head at the end of its body: `shape` is where it is.
+    pub(super) fn says(&self, shape: &Shape) -> Option<Said> {
         let part = self.said / SAYS;
         if part >= 1.0 {
-            return Vec::new();
+            return None;
         }
+        let b = shape.bounds();
         let is_dog = self.kind == Kind::Dog;
         let text = if is_dog { "woof" } else { "hiss" };
         let long = f64::from(self.half.y) * 2000.0;
         // As a thing in the air, it comes quickly and shrinks away.
         let swells = (part / 0.12).min(1.0) * ((1.0 - part) / 0.3).min(1.0);
         let size = long * if is_dog { 0.2 } else { 0.22 } * swells;
-        if size < 1.0 {
-            return Vec::new();
-        }
         let shakes = 0.02 * long * (self.said * 70.0).sin() * (1.0 - part);
         let ahead = f64::from(self.half.x) * 1000.0 * self.facing;
         let up = long * (0.16 + 0.3 * part);
         let at = pt(b.center().x + ahead + shakes, b.min.y - up);
-        let mut lines = word(text, Pt::default(), size, 1.0);
-        for p in lines.iter_mut().flatten() {
-            *p = at + pt(p.x, -p.y);
-        }
-        lines
+        (size > 1.0).then_some(Said { text, at, size })
     }
 
     /// Whether it's drawn the other way round.
@@ -561,7 +555,6 @@ impl Animal {
         for p in lines.iter_mut().flatten() {
             *p = place(*p);
         }
-        lines.extend(self.saying(shape.bounds()));
         Some(Shape::Figure { lines })
     }
 
@@ -597,9 +590,7 @@ impl Animal {
                 .filter(|piece| piece.len() > 2)
                 .collect(),
         });
-        let mut solid = Solid::of_layers(&layers.collect::<Vec<_>>(), lines);
-        solid.beside = self.saying(shape.bounds());
-        Some(solid)
+        Some(Solid::of_layers(&layers.collect::<Vec<_>>(), lines))
     }
 }
 

@@ -12,6 +12,7 @@ use rapier2d::prelude::{
     SharedShape, SpringJointBuilder, Vector,
 };
 
+use crate::body::Said;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use, carried};
 use crate::eye::{Eye, looked_at};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
@@ -285,6 +286,9 @@ fn to_mm(v: Vector) -> Pt {
     pt(f64::from(v.x) * 1000.0, f64::from(v.y) * -1000.0)
 }
 
+/// How much a ball on the floor is held back: it comes to rest, as a heavy one does.
+const ROLLS: f64 = 1.2;
+
 impl Play {
     /// Starts to play `drawing`. Seen from above there's no gravity. The first player walks
     /// `walker` about, if that's a standing person. What's locked takes no part.
@@ -431,6 +435,7 @@ impl Play {
         let damping = match o.traits.motion {
             Motion::Propeller => (AIR, 4.0),
             _ if self.is_plan => (DRAG, DRAG),
+            _ if is_round(&o.shape) => (0.0, ROLLS),
             _ => (0.0, 0.1),
         };
         let kind = match o.traits.motion {
@@ -823,6 +828,33 @@ impl Play {
             // What stands still is then worked out once and not at every step.
             self.before.replace_each(|o| looked_at(o, eye));
         }
+    }
+
+    /// The words that are heard now, each with who or what says it: they're written over the
+    /// drawing.
+    pub fn words(&self) -> Vec<(ObjectId, Said)> {
+        let mut words = Vec::new();
+        for figure in self.figures.iter().flatten() {
+            let is_whole = figure.above.is_none() && figure.air == 0.0 && figure.leaving.is_none();
+            let Some(place) = self.placed(figure).filter(|_| is_whole) else {
+                continue;
+            };
+            let size = figure.height * 1000.0;
+            words.extend(figure.looks.says().into_iter().map(|said| {
+                let said = Said {
+                    at: place(said.at),
+                    size: said.size * size,
+                    ..said
+                };
+                (figure.seen_as, said)
+            }));
+        }
+        for animal in &self.animals {
+            let o = self.one_moved(animal.id);
+            let said = o.and_then(|o| animal.says(&o.shape));
+            words.extend(said.map(|said| (animal.id, said)));
+        }
+        words
     }
 
     /// Puts who's on something right in front of it, and what they carry in front of them.

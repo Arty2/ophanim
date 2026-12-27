@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use egui::{Context, Key};
+use ophanim_core::body::Said;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::eye::Eye;
@@ -155,6 +156,11 @@ impl Playing {
     /// How many horns and bells sounded, and the last of them.
     pub fn call(&self) -> (u32, sound::Call) {
         self.play.call()
+    }
+
+    /// The words that are heard now, and who says them.
+    pub fn words(&self) -> Vec<(ObjectId, Said)> {
+        self.play.words()
     }
 
     /// Whether two play.

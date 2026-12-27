@@ -768,11 +768,12 @@ mod tests {
         run(&mut play, 0.5, NONE);
         run(&mut play, 0.1, ACT);
         run(&mut play, 1.6, NONE);
-        // Words are above the head, which is as high as they are.
         let talks = |play: &Play| {
+            let words = play.words();
+            assert!(words.iter().all(|(_, said)| said.text == "blah"));
             [0, 1].map(|i| {
-                let f = play.figures[i].as_ref().unwrap();
-                play.drawn(f).unwrap().bounds().height() > f.height() * 1040.0
+                let id = play.figures[i].as_ref().unwrap().seen_as;
+                words.iter().any(|(who, _)| *who == id)
             })
         };
         assert_eq!(talks(&play), [false; 2]);
