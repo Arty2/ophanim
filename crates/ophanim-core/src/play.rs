@@ -144,6 +144,10 @@ pub struct Forces {
     pub strike: Option<(u64, f64)>,
     /// How fast the figure gets on, of the usual.
     pub pace: f64,
+    /// It's so terrible that people and animals are scared.
+    pub is_scary: bool,
+    /// They don't tremble then: motion is reduced.
+    pub is_calm: bool,
 }
 
 impl Default for Forces {
@@ -156,6 +160,8 @@ impl Default for Forces {
             is_slippery: false,
             strike: None,
             pace: 1.0,
+            is_scary: false,
+            is_calm: false,
         }
     }
 }
@@ -235,6 +241,9 @@ pub struct Play {
     left: f64,
     steps: u64,
     was_slippery: bool,
+    /// Whether people and animals are scared, and don't tremble.
+    is_scary: bool,
+    is_calm: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
     /// How many times something called out, and the last of that.
@@ -337,6 +346,8 @@ impl Play {
             left: 0.0,
             steps: 0,
             was_slippery: false,
+            is_scary: false,
+            is_calm: false,
             struck: None,
             calls: (0, Call::Bark),
             antic: None,
@@ -686,6 +697,7 @@ impl Play {
                 body.wake_up(true);
             }
         }
+        (self.is_scary, self.is_calm) = (forces.is_scary, forces.is_calm);
         self.push(gravity, forces);
         self.strike(forces.strike);
         for (i, controls) in controls.into_iter().enumerate() {
@@ -695,6 +707,7 @@ impl Play {
                 } else {
                     self.idle(&mut figure, true);
                 }
+                self.frighten(&mut figure);
                 self.move_on(&mut figure, controls, gravity, forces);
                 self.figures[i] = (!figure.is_gone()).then_some(figure);
             }

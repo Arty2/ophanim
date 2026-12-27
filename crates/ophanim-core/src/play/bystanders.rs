@@ -113,6 +113,7 @@ impl Play {
         for i in PLAYERS..self.figures.len() {
             if let Some(mut figure) = self.figures[i].take() {
                 self.idle(&mut figure, false);
+                self.frighten(&mut figure);
                 self.go_on(&mut figure, gravity, forces);
                 self.take_note(&mut figure);
                 self.figures[i] = Some(figure);
@@ -139,7 +140,7 @@ impl Play {
             let own = hash(figure.seen_as.0) * GLANCES;
             let at = (figure.here + own).rem_euclid(GLANCES);
             let looks = during(at, 0.0, 0.6, 1.6, 2.2) - during(at, 2.0, 2.8, 3.8, 4.4);
-            above.glance = FAR * looks;
+            above.glance = FAR * looks * (1.0 - above.fear.much());
             above.way = above.from + above.glance;
             return;
         }
@@ -168,7 +169,7 @@ impl Play {
 
     /// Has someone turn to a player who comes near, and wave.
     fn take_note(&self, figure: &mut Figure) {
-        if figure.above.is_some() {
+        if figure.above.is_some() || self.is_scary {
             return;
         }
         let Some(at) = self.foot(figure).map(to_metres) else {
@@ -210,7 +211,8 @@ impl Play {
             .map(|(i, f)| {
                 let f = f.as_ref()?;
                 let is_waving = i >= PLAYERS && f.looks.is_waving();
-                let is_free = f.is_idle() && !is_waving;
+                // Nobody chats while they're scared.
+                let is_free = f.is_idle() && !is_waving && !self.is_scary;
                 is_free.then(|| self.foot(f).map(to_metres))?
             })
             .collect();

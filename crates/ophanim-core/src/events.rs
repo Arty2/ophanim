@@ -20,6 +20,8 @@ const STRUCK: f64 = 0.35;
 const FLASH: f64 = 0.18;
 /// The most of it: a heavy storm on a wide projection is some thousand marks.
 const MOST: f64 = 3.0;
+/// From how strong on rain, snow and wind scare people: the usual ones don't, heavy ones do.
+const SCARES: f64 = 2.0;
 /// How far an earthquake moves the picture, of its height.
 const SHAKE: f64 = 0.012;
 
@@ -138,6 +140,27 @@ impl Event {
     /// Lets it fade from now.
     pub fn stop(&mut self) {
         self.ends = self.ends.min(self.age + FADES);
+    }
+
+    /// Whether people and animals are scared of it now.
+    pub fn is_scary(&self) -> bool {
+        let is_kind = match self.kind {
+            Kind::Earthquake
+            | Kind::Thunderstorm
+            | Kind::Flood
+            | Kind::Fire
+            | Kind::Tsunami
+            | Kind::Tornado => true,
+            Kind::Rain | Kind::Snow | Kind::Wind => self.strength >= SCARES,
+            Kind::Fog
+            | Kind::Night
+            | Kind::Fireworks
+            | Kind::ZeroGravity
+            | Kind::Confetti
+            | Kind::Bubbles
+            | Kind::Stars => false,
+        };
+        is_kind && !self.is_fading()
     }
 
     /// How much of it there is now, of 1: it comes quickly, and fades.
@@ -613,6 +636,21 @@ mod tests {
         assert!((flood.water() - high).abs() < 1e-9);
         flood.age += FADES * 0.99;
         assert!(flood.water() < high * 0.05);
+    }
+
+    #[test]
+    fn only_what_is_terrible_scares_and_only_until_it_fades() {
+        let is_scary = |kind, strength| Event::new(kind, 1, strength, false).is_scary();
+        for kind in [Kind::Fire, Kind::Earthquake, Kind::Tornado] {
+            assert!(is_scary(kind, 1.0), "{kind:?}");
+        }
+        assert!(!is_scary(Kind::Rain, 1.0) && is_scary(Kind::Rain, 2.5));
+        assert!(!is_scary(Kind::Confetti, 3.0));
+        let mut fire = Event::new(Kind::Fire, 1, 1.0, true);
+        fire.age = 60.0;
+        assert!(fire.is_scary());
+        fire.stop();
+        assert!(!fire.is_scary());
     }
 
     #[test]

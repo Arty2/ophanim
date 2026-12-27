@@ -101,7 +101,7 @@ impl Play {
     ) {
         let time = self.steps as f64 / STEPS;
         let Some(mut antic) = self.antic.take() else {
-            if time >= self.antics_at {
+            if !self.is_scary && time >= self.antics_at {
                 self.antic = self.next_antic(animals, places);
                 self.antics_at = time + 2.0;
             }
@@ -109,6 +109,7 @@ impl Play {
         };
         antic.since += 1.0 / STEPS;
         let goes_on = antic.since < LONGEST
+            && !self.is_scary
             && match antic.what {
                 What::Chases { .. } => self.chase(&mut antic, animals, places, taken),
                 What::Greets { .. } => self.greet(&mut antic, animals, places),

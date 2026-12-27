@@ -63,6 +63,8 @@ struct Beast {
     stride: f64,
     /// Before another they can't stand, and how much more of that with each bark.
     angry: Pose,
+    /// Scared: as low as it gets on its four paws, with the tail under it.
+    scared: Pose,
     barks: Pt,
     /// How high they are, and how long their body is when it hangs from someone's hands.
     high: f64,
@@ -284,6 +286,14 @@ const CAT: Beast = Beast {
         apart: [5.4, -5.0],
         arch: 5.6,
         tail: [104.0, 92.0, 84.0],
+        ..CAT_STANDS
+    },
+    scared: Pose {
+        chest: pt(30.4, 13.6),
+        pelvis: pt(14.0, 14.0),
+        head: pt(39.0, 17.4),
+        arch: 3.6,
+        tail: [220.0, 280.0, 350.0],
         ..CAT_STANDS
     },
     barks: pt(0.0, 0.0),
@@ -517,6 +527,14 @@ const DOG: Beast = Beast {
         tail: [140.0, 120.0, 104.0],
         ..DOG_STANDS
     },
+    scared: Pose {
+        chest: pt(50.6, 26.0),
+        pelvis: pt(20.0, 25.0),
+        head: pt(66.0, 33.0),
+        arch: 4.6,
+        tail: [225.0, 285.0, 350.0],
+        ..DOG_STANDS
+    },
     barks: pt(2.6, 6.4),
     high: 66.0,
     trunk: 34.0,
@@ -566,6 +584,9 @@ pub(crate) struct Stance {
     pub(crate) runs: f64,
     pub(crate) angry: f64,
     pub(crate) barks: f64,
+    /// How far they duck for fear, from 0 to 1, and how far off by trembling, from -1 to 1.
+    pub(crate) scared: f64,
+    pub(crate) trembles: f64,
     /// How far they lie, and with the head down too, how glad they are to be stroked, and how
     /// far on they are with a jump, which is where they stand or to somewhere; from 0 to 1.
     pub(crate) lies: [f64; 2],
@@ -592,6 +613,8 @@ impl Stance {
         runs: 0.0,
         angry: 0.0,
         barks: 0.0,
+        scared: 0.0,
+        trembles: 0.0,
         lies: [0.0; 2],
         glad: 0.0,
         leaps: None,
@@ -745,6 +768,14 @@ impl Beast {
         }
         let [lies, naps] = now.lies.map(eased);
         pose = pose.mixed(self.lies[0].mixed(self.lies[1], naps), lies);
+        if now.scared > 0.001 {
+            pose = pose.mixed(self.scared, now.scared);
+            // The paws stay where they are.
+            let off = 0.014 * self.high * now.trembles;
+            pose.head.x += off;
+            pose.chest.x += 0.6 * off;
+            pose.pelvis.x -= 0.4 * off;
+        }
         if let Some((at, how)) = now.leaps {
             pose = self.leaping(pose, at, how);
         }
@@ -923,6 +954,8 @@ impl Beast {
         // A little after the head, which goes up and down once in a stride.
         let flaps = 58.0 + 34.0 * (turn * (now.steps - 0.2)).sin();
         let mut up = 42.0 * eased(now.angry) + 40.0 * now.barks + 16.0 * eased(now.glad);
+        // Laid down for fear.
+        up *= 1.0 - now.scared;
         up = mix(up, flaps, eased(now.runs));
         if let Some((at, _)) = now.leaps {
             // Pressed down on the way up, and up on the way down.
@@ -1076,7 +1109,7 @@ mod tests {
     #[test]
     fn nothing_jumps_while_they_walk_turn_sit_and_wag() {
         let still = Stance::STILL;
-        let ways: [fn(f64) -> Stance; 10] = [
+        let ways: [fn(f64) -> Stance; 12] = [
             |t| Stance {
                 runs: 1.0,
                 steps: t,
@@ -1130,6 +1163,16 @@ mod tests {
                 swing: t * 20.0,
                 ..Stance::STILL
             },
+            |t| Stance {
+                scared: t,
+                ..Stance::STILL
+            },
+            |t| Stance {
+                scared: 1.0,
+                sits: 1.0 - t,
+                trembles: 1.0 - t,
+                ..Stance::STILL
+            },
         ];
         for kind in [Kind::Cat, Kind::Dog] {
             let high = high(kind).unwrap();
@@ -1147,7 +1190,7 @@ mod tests {
                 for i in 0..100 {
                     // On the floor, and not in it.
                     let (now, next) = (points(i), points(i + 1));
-                    if n < 9 {
+                    if n != 9 {
                         assert!(
                             now.iter().all(|b| b.min.y > -0.12 * high / 10.0),
                             "{kind:?} {n} {i} {now:?}"

@@ -2,6 +2,8 @@
 //! something near them, use it, and go back to where they were.
 
 use super::deeds::Spot;
+use super::paintings::stop_painting;
+use super::petting::stop_petting;
 use super::*;
 
 /// How long someone does nothing before they may do something, seconds: at least that, and up
@@ -85,13 +87,16 @@ impl Play {
             return;
         }
         let Some(x) = self.x_of(figure) else { return };
+        if self.is_scary {
+            self.leave_it(figure);
+        }
         if let Some(mut goal) = figure.idles.goal {
             goal.since += dt;
             figure.idles.goal = Some(goal);
             self.go_after(figure, goal, x);
             return;
         }
-        if !figure.is_free() || figure.is_moving || figure.looks.is_waving() {
+        if self.is_scary || !figure.is_free() || figure.is_moving || figure.looks.is_waving() {
             figure.idles.quiet = 0.0;
             return;
         }
@@ -121,6 +126,29 @@ impl Play {
             since: 0.0,
             is_there: false,
         });
+    }
+
+    /// Has someone who's scared leave what they're about, and go back. Who sits stays there.
+    fn leave_it(&self, figure: &mut Figure) {
+        let is_out = figure.idles.goal.is_some_and(|g| g.what != What::Home);
+        if !is_out || figure.using.is_some() || figure.is_busy() {
+            return;
+        }
+        stop_painting(figure);
+        stop_petting(figure);
+        self.go_home(figure);
+    }
+
+    /// Has a figure be scared, or calm down, for one step.
+    pub(super) fn frighten(&self, figure: &mut Figure) {
+        let is_scared = self.is_scary && !figure.leaving_or_full();
+        let own = figure.seen_as.0;
+        figure.looks.scare(is_scared, self.is_calm, own);
+        let may = figure.is_free() && !figure.is_moving;
+        if let Some(above) = &mut figure.above {
+            above.fear.set(is_scared, self.is_calm, own);
+            above.fear.advance(1.0 / STEPS, may);
+        }
     }
 
     /// What's near someone that they could do something with.
@@ -394,5 +422,99 @@ mod tests {
         assert!(!is_about(&play));
         let x = play.figure_at(0).unwrap().x;
         assert!(x < -900.0, "{x}");
+    }
+
+    /// Seconds with something terrible going on, or nothing.
+    fn wait(play: &mut Play, seconds: f64, is_scary: bool) {
+        let forces = Forces {
+            is_scary,
+            ..Forces::default()
+        };
+        for _ in 0..(seconds * STEPS) as u32 {
+            play.step(NONE, &forces);
+        }
+    }
+
+    #[test]
+    fn everyone_covers_themselves_and_trembles_until_it_is_over() {
+        let things = [
+            ("person", 0.0),
+            ("person", 3000.0),
+            ("child", 6000.0),
+            ("sitter", -3000.0),
+            ("cat", 9000.0),
+            ("dog", 12000.0),
+        ];
+        let (mut play, ids) = scene(&things, None);
+        wait(&mut play, 4.0, false);
+        let was = play.posed();
+        wait(&mut play, 1.0, true);
+        // From one step to the next they're never still.
+        let mut before = play.posed();
+        for _ in 0..30 {
+            wait(&mut play, 1.0 / STEPS, true);
+            let now = play.posed();
+            for id in [ids[0], ids[1], ids[2], ids[4], ids[5]] {
+                let lines = |d: &Drawing| d.get(id).unwrap().shape.lines();
+                assert_ne!(lines(&now), lines(&before), "{id:?}");
+                assert_ne!(lines(&now), lines(&was), "{id:?}");
+            }
+            before = now;
+        }
+        // Only children cry.
+        let mut cried = Vec::new();
+        for _ in 0..80 {
+            wait(&mut play, 0.1, true);
+            let words = play.words().into_iter();
+            cried.extend(words.filter(|(_, s)| s.text == "wah").map(|(id, _)| id));
+        }
+        assert!(!cried.is_empty() && cried.iter().all(|id| *id == ids[2]));
+        assert!(play.talks.is_empty() && play.antic.is_none());
+        assert!(!play.figures.iter().flatten().any(|f| f.idles.is_about()));
+        wait(&mut play, 5.0, false);
+        let kept = play.kept();
+        for id in &ids[1..3] {
+            assert_eq!(
+                kept.get(*id).unwrap().shape,
+                play.before.get(*id).unwrap().shape
+            );
+        }
+    }
+
+    #[test]
+    fn who_is_about_something_goes_back_when_scared() {
+        let things = [("person", -9000.0), ("person", 0.0), ("monstera", -1200.0)];
+        let (mut play, ids) = scene(&things, None);
+        let mut steps = 0;
+        while !play.figures[PLAYERS]
+            .as_ref()
+            .is_some_and(|f| f.pets.is_some())
+        {
+            play.step(NONE, &Forces::default());
+            steps += 1;
+            assert!(steps < 60 * 600);
+        }
+        wait(&mut play, 8.0, true);
+        let figure = play.figures[PLAYERS].as_ref().unwrap();
+        assert!(figure.pets.is_none() && !figure.idles.is_about());
+        let shape = |d: &Drawing| d.get(ids[1]).unwrap().shape.clone();
+        assert_eq!(shape(&play.kept()), shape(&play.before));
+    }
+
+    #[test]
+    fn a_scared_player_still_walks_where_they_are_told() {
+        let (mut play, _) = scene(&[("person", 0.0)], None);
+        let forces = Forces {
+            is_scary: true,
+            ..Forces::default()
+        };
+        wait(&mut play, 4.0, true);
+        let mut right = NONE;
+        right[0].across = 1.0;
+        for _ in 0..60 {
+            play.step(right, &forces);
+        }
+        let x = play.figure_at(0).unwrap().x;
+        assert!(x > 900.0, "{x}");
     }
 }

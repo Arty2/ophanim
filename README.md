@@ -294,8 +294,11 @@ In the car, the jump button honks instead, and on the bicycle it rings. The word
 words of people who talk do.
 
 Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A cat now and then jumps onto a chair, a table or something else that is flat and near, stays there for a while and jumps down again. A dog lies down and rests its head on its paws. Sometimes a dog barks at a cat, the cat hisses, and the dog chases it until the cat jumps onto something or both stop. A dog may also jump up and bark in front of a standing person, and a cat may walk in and out between their legs. A player who stops right before someone who sits takes a step aside. People who
-are not played wait, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
-who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
+are not played wait, each in their own way, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
+who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down.
+
+In a fire, a flood, an earthquake, a thunderstorm, a tsunami or a tornado, and in heavy rain, snow or wind, people and animals who have nothing else
+to do are scared until it is over. People tremble, look left and right, duck with their arms over their head, and draw up one leg and then the other. Children stamp their feet, shiver, and cry with their hands at their face. Cats and dogs crouch and shiver. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. If someone sits in the drawing, that is the second player: they get up and wave, and their chair is free. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is
@@ -402,7 +405,7 @@ What is drawn snaps to a ceiling that is lowered. While the drawing plays, what 
 higher than the room, starts above the ceiling or hangs on something.
 
 **Action sounds**
-turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops leaves from stirring, earthquakes from shaking, lightning from
+turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops leaves from stirring, earthquakes from shaking, scared people and animals from trembling, lightning from
 flashing, and hand-drawn lines from moving while the drawing plays. The view from above then comes at once.
 
 The question mark at the top left opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the

@@ -6,6 +6,7 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 use super::*;
 use crate::beast::{self, LANDS, Leap, STEP, Seen, Stance, TAKES_OFF};
 use crate::body::{eased, mix};
+use crate::fear::Fear;
 use crate::solid::{Layer, Solid};
 
 /// How long an animal is glad, seconds.
@@ -59,6 +60,9 @@ const NAPS: f64 = 4.0;
 const SWINGS_BACK: f64 = 34.0;
 const SWINGS_LESS: f64 = 2.6;
 const LAGS: f64 = 190.0;
+
+/// How far a scared one ducks at least, of 1.
+const DUCKS: f64 = 0.45;
 
 #[derive(Debug)]
 pub(super) struct Animal {
@@ -128,6 +132,7 @@ pub(super) struct Animal {
     /// Whether it's angry, and how much, from 0 to 1.
     pub(super) is_angry: bool,
     angry: f64,
+    fear: Fear,
     /// Seconds since it barked or hissed.
     said: f64,
     /// Whose legs it rubs against, and where the middle between them is, millimetres.
@@ -270,6 +275,7 @@ impl Animal {
             runs: 0.0,
             is_angry: false,
             angry: 0.0,
+            fear: Fear::default(),
             said: SAYS,
             rubs: None,
         }
@@ -304,6 +310,11 @@ impl Animal {
 
     /// Where it goes and looks, seeing `met`.
     fn decide(&mut self, x: f64, met: Option<Met>) {
+        if self.fear.is_on() {
+            // It stays where it is.
+            (self.to, self.greets, self.lies_until) = (None, 0.0, 0.0);
+            return;
+        }
         if self.glad < GLAD && met.is_none_or(|m| !m.is_animal) {
             self.to = None;
             return;
@@ -367,12 +378,17 @@ impl Animal {
         }
         // Glad to see someone, it only wags its tail while it sits.
         let is_stroked = self.since < GLAD;
+        // Who strokes it calms it down.
+        let may = self.to.is_none() && self.leap.is_none() && !is_stroked && !self.is_held;
+        self.fear.advance(dt, may);
+        let is_scared = self.fear.is_on() && may;
         self.stood = if self.to.is_some()
             || self.leap.is_some()
             || is_stroked
             || self.greets > 0.0
             || self.is_held
             || self.is_busy
+            || is_scared
         {
             0.0
         } else {
@@ -399,12 +415,12 @@ impl Animal {
         nears(&mut self.hangs, self.is_held, 4.0);
         self.hops += dt;
         // Stroked, a cat puts its back up instead.
-        let is_free = !self.is_held && self.leap.is_none() && !purrs;
+        let is_free = !self.is_held && self.leap.is_none() && !purrs && !is_scared;
         if self.glad < 0.5 && self.hops >= GLAD && self.is_up() && is_free {
             self.hops = 0.0;
         }
         let is_glad = self.glad < GLAD;
-        let wags = is_glad || self.is_content() && self.lies[1] < 0.5;
+        let wags = !is_scared && (is_glad || self.is_content() && self.lies[1] < 0.5);
         nears(&mut self.wags, wags, 5.0);
         // Slowly when it only stands there, and quicker the gladder it is.
         self.wagged += dt * (1.8 + if is_glad { 9.0 } else { 5.5 * self.wags });
@@ -528,6 +544,9 @@ impl Animal {
             treads: self.treads,
             runs: self.runs,
             angry: self.angry,
+            // Some duck lower than others.
+            scared: self.fear.much() * mix(DUCKS, 1.0, self.fear.any(3)),
+            trembles: self.fear.trembles() * self.fear.much(),
             // The head goes up with it.
             barks: (std::f64::consts::PI * (self.said / 0.26).min(1.0)).sin(),
             lies: self.lies,
@@ -648,6 +667,7 @@ impl Play {
                 continue;
             };
             animal.is_held = false;
+            animal.fear.set(self.is_scary, self.is_calm, animal.id.0);
             let x = f64::from(at.x);
             let met = met.or_else(|| self.looked_at(animal, at));
             if animal.leap.is_none() && !animal.is_busy {
@@ -777,7 +797,7 @@ impl Play {
         let is_taken = animal.perch.is_some() && self.is_taken(animal, at);
         let is_due = animal.to.is_none() && animal.time + 1.0 / STEPS > animal.next;
         let is_busy = animal.glad < GLAD || animal.greets > 0.0;
-        if !is_taken && (!is_due || is_busy) {
+        if !is_taken && (!is_due || is_busy || self.is_scary) {
             return;
         }
         let could = if animal.perch.is_some() {
