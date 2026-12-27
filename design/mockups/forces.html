@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Ophanim forces mockup</title>
+<meta name="claude:search" content="Interactive mockup of a force field layer for the Ophanim drawing app: small gray arrows on a grid show how wind, a turning fan and water push, and a crate and a ball carry teal arrows for gravity and friction while they fall and slide. White lines on black. Switch the forces on and off, and drag the things to drop them.">
+<style>
+:root{color-scheme:dark;--ink:#e4e4e4;--dim:#a8a8a8;--line:#444;--accent:#3ddbd9}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#000;color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1160px;margin:auto;padding:24px 16px 56px}
+h1{font-size:32px;font-weight:300;line-height:1.1;margin:0 0 8px}
+h2{font-size:22px;font-weight:400;margin:40px 0 4px}
+p{margin:0;color:var(--dim);max-width:68ch}
+canvas{display:block;width:100%;height:clamp(380px,56vw,600px);margin:20px 0 12px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#bar{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;color:var(--ink);background:none;border:1px solid #8d8d8d;border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer;display:flex;align-items:center;gap:10px}
+button:hover{background:#2c2c2c}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+button svg{width:24px;height:24px;fill:currentColor}
+ul{margin:12px 0 0;padding:0;list-style:none;columns:2 340px;column-gap:40px}
+li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(--dim)}
+li b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Forces mockup</h1>
+<p>Gray arrows show what pushes at each place. Teal ones show gravity and friction, only on things that fall or slide. Drag the crate or the ball and let go.</p>
+<canvas id="wall" role="img" aria-label="A wall seen from the front: a balloon, a fan, a ramp, a crate and a ball, with arrows for the forces"></canvas>
+<div id="bar">
+<button id="forces" aria-pressed="true"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M25,2,23.5859,3.4141,26.1719,6h-5.09a16.93,16.93,0,0,0-6.3139,1.2158L10.4893,8.9272A14.93,14.93,0,0,1,4.9185,10H2v2H4.9185a16.93,16.93,0,0,0,6.3139-1.2158l4.2783-1.7114A14.93,14.93,0,0,1,21.0815,8h5.09l-2.586,2.5859L25,12l5-5Z"/><path d="M21,11l-1.4141,1.4141L22.1719,15H18.9014a16.9422,16.9422,0,0,0-5.9693,1.0825l-2.5664.9624A14.9456,14.9456,0,0,1,5.0986,18H2v2H5.0986a16.9422,16.9422,0,0,0,5.9693-1.0825l2.5664-.9624A14.9456,14.9456,0,0,1,18.9014,17h3.2705l-2.586,2.5859L21,21l5-5Z"/><path d="M17,20l-1.4141,1.4141L18.1719,24H16.5967a16.9879,16.9879,0,0,0-5.3765.8721l-1.0727.3584A14.9852,14.9852,0,0,1,5.4033,26H2v2H5.4033a16.9879,16.9879,0,0,0,5.3765-.8721l1.0727-.3584A14.9852,14.9852,0,0,1,16.5967,26h1.5752l-2.586,2.5859L17,30l5-5Z"/></svg>Forces</button>
+<button id="fan" aria-pressed="true">Fan</button>
+<button id="wind" aria-pressed="false">Wind</button>
+<button id="flood" aria-pressed="false">Flood</button>
+<button id="zero" aria-pressed="false">Zero gravity</button>
+<button id="drop">Drop again</button>
+<button id="pause" aria-pressed="false">Pause</button>
+</div>
+<h2>What it shows</h2>
+<ul>
+<li><b>The field</b> has an arrow every 250 mm, where something pushes. Longer is stronger. Where nothing pushes, there's nothing.</li>
+<li><b>A fan</b> pushes sideways, up to 3.6 m away, less the farther off. It turns from side to side, so its arrows grow and shrink.</li>
+<li><b>Wind</b> pushes the same everywhere, to the right.</li>
+<li><b>Water</b> lifts what's under its surface.</li>
+<li><b>Gravity</b> is a solid teal arrow from the middle of a thing, while it falls or slides. In zero gravity there's none.</li>
+<li><b>Friction</b> is a dashed teal arrow where a thing touches, against the way it slides. At rest, both are gone.</li>
+<li><b>Lengths</b> are evened out: gravity is many times a fan's push, and to scale the fan's wouldn't be seen.</li>
+<li><b>The button</b>, Forces, goes in the dial's Canvas fan. The icon is Carbon's <code>wind-stream</code>.</li>
+<li><b>Seen from above</b> there's no gravity: only the field, and friction on what's pushed.</li>
+<li><b>Not shown:</b> earthquakes, which push each thing at random, and the tsunami and tornado, which are worked out apart.</li>
+</ul>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id),wall=$('wall'),c=wall.getContext('2d');
+const HIGH=2700,FLOOR=2500,STEP=250,G=9.81,REACH=3600,TALL=1500,WATER=900;
+const INK='#fff',FIELD='#a8a8a8',ACCENT='#3ddbd9',DOT='#505050',LINE='#444';
+const on={forces:true,fan:true,wind:false,flood:false,zero:false,pause:matchMedia('(prefers-reduced-motion:reduce)').matches};
+const ease={fan:1,wind:0,flood:0};
+let W=4000,k=.2,time=0,swing=.12,held=null,rest=0;
+const things=[
+ {name:'crate',half:150,rub:.28,x:0,y:0,vx:0,vy:0,turn:0},
+ {name:'ball',half:110,rub:.05,x:0,y:0,vx:0,vy:0,turn:0}];
+const balloon={x:0,v:0};
+const fanAt=()=>({x:W*.32,y:FLOOR-1003});
+const ramp=()=>({from:W*.56,to:W*.56+Math.min(1100,W*.3),high:Math.min(520,W*.16)});
+const surface=()=>HIGH-ease.flood*(HIGH-FLOOR+WATER);
+
+// The ground below x: how high, and how steep.
+function ground(x){
+ const r=ramp();
+ if(x<r.from||x>r.to)return{y:FLOOR,turn:0};
+ return{y:FLOOR-r.high*(1-(x-r.from)/(r.to-r.from)),turn:Math.atan2(r.high,r.to-r.from)};
+}
+// As play/fans.rs has it: to the left if it's less than 0.
+function blown(x,y){
+ const f=fanAt(),across=-Math.sin(62*Math.sin(swing*2*Math.PI)*Math.PI/180),dx=x-f.x;
+ if(dx*across<=0)return 0;
+ return ease.fan*across*Math.max(0,1-Math.abs(dx)/REACH)*Math.max(0,1-Math.abs(y-f.y)/TALL);
+}
+// What pushes at a place, each part of 1.
+const field=(x,y)=>[blown(x,y)+.7*ease.wind,y>surface()?-.8:0];
+
+function reset(){
+ const r=ramp();
+ Object.assign(things[0],{x:r.from+170,y:FLOOR-r.high-1250,vx:0,vy:0,turn:0,falls:true,rubs:0});
+ Object.assign(things[1],{x:W*.47,y:FLOOR-1900,vx:0,vy:0,turn:0,falls:true,rubs:0});
+}
+
+function move(t,dt){
+ t.falls=false;t.rubs=0;
+ if(t===held)return;
+ const under=Math.min(1,Math.max(0,(t.y+t.half-surface())/(2*t.half))),g=on.zero?0:G;
+ let ax=.25*blown(t.x,t.y)+(t.name==='ball'?.9:1.8)*ease.wind-2*under*t.vx,ay=g-2*g*under-2*under*t.vy;
+ const s=ground(t.x),gap=(s.y-t.y)*Math.cos(s.turn)-t.half;
+ const cos=Math.cos(s.turn),sin=Math.sin(s.turn),into=-t.vx*sin+t.vy*cos,press=-ax*sin+ay*cos;
+ if(gap<=2&&into>=-.05&&press>0){
+  // It stands on something: only along it.
+  const pull=ax*cos+ay*sin,most=t.rub*press;
+  let v=t.vx*cos+t.vy*sin;
+  if(Math.abs(v)<.03&&Math.abs(pull)<=most)v=0;
+  else{const was=v,way=Math.sign(v||pull);v+=(pull-way*most)*dt;if(was*v<0&&Math.abs(pull)<=most)v=0;if(v){t.rubs=-way;t.falls=g>0}}
+  t.vx=v*cos;t.vy=v*sin;
+  t.x+=gap*sin;t.y+=gap*cos;
+  if(t.name==='ball')t.turn+=v*1000*dt/t.half;else t.turn+=(s.turn-t.turn)*Math.min(1,dt*14);
+ }else{
+  if(gap<=0&&into>0){const back=into*(t.name==='ball'?1.45:1.1);t.vx+=back*sin;t.vy-=back*cos;t.x+=gap*sin;t.y+=gap*cos}
+  t.vx+=ax*dt;t.vy+=ay*dt;
+  t.falls=g>0&&(under<.05||t.vy>.12);
+ }
+ t.x+=t.vx*1000*dt;t.y+=t.vy*1000*dt;
+ if(t.x<t.half){t.x=t.half;t.vx=Math.abs(t.vx)*.3}
+ if(t.x>W-t.half){t.x=W-t.half;t.vx=-Math.abs(t.vx)*.3}
+ if(t.y<t.half){t.y=t.half;t.vy=Math.abs(t.vy)*.3}
+}
+
+function step(dt){
+ time+=dt;
+ for(const e in ease){const speed=e==='flood'?.5:.7;ease[e]+=Math.max(-dt*speed,Math.min(dt*speed,(on[e]?1:0)-ease[e]))}
+ swing=(swing+ease.fan*dt/9)%1;
+ const push=field(balloon.x+W*.13,FLOOR-1500)[0];
+ balloon.v+=(push*1500-balloon.x*3-balloon.v*1.6)*dt;balloon.x+=balloon.v*dt;
+ things.forEach(t=>move(t,dt));
+}
+
+const px=v=>v*k;
+function path(points,close){c.beginPath();points.forEach(([x,y],i)=>c[i?'lineTo':'moveTo'](px(x),px(y)));if(close)c.closePath()}
+function thing(points,close=true){path(points,close);if(close){c.fillStyle='#000';c.fill()}c.strokeStyle=INK;c.lineWidth=2;c.stroke()}
+function round(x,y,rx,ry=rx){c.beginPath();c.ellipse(px(x),px(y),px(rx),px(ry),0,0,7);c.fillStyle='#000';c.fill();c.strokeStyle=INK;c.lineWidth=2;c.stroke()}
+// In pixels; the head has open lines, as Carbon's arrows do.
+function arrow(x,y,dx,dy,color,width,dash=[]){
+ const long=Math.hypot(dx,dy);if(long<3)return;
+ const a=Math.atan2(dy,dx),h=Math.min(width*4,long*.45),tx=x+dx,ty=y+dy;
+ c.strokeStyle=color;c.lineWidth=width;c.setLineDash(dash);
+ c.beginPath();c.moveTo(x,y);c.lineTo(tx,ty);c.stroke();c.setLineDash([]);
+ c.beginPath();c.moveTo(tx-h*Math.cos(a-.7),ty-h*Math.sin(a-.7));c.lineTo(tx,ty);c.lineTo(tx-h*Math.cos(a+.7),ty-h*Math.sin(a+.7));c.stroke();
+}
+
+function draw(){
+ c.fillStyle='#000';c.fillRect(0,0,px(W),px(HIGH));
+ c.lineJoin='round';c.lineCap='butt';
+ c.fillStyle=DOT;
+ for(let y=0;y<=HIGH;y+=STEP)for(let x=STEP/2;x<W;x+=STEP)c.fillRect(px(x)-1,px(y)-1,2,2);
+ if(on.forces)for(let y=STEP;y<FLOOR;y+=STEP)for(let x=STEP/2;x<W;x+=STEP){
+  const[fx,fy]=field(x,y),much=Math.hypot(fx,fy);if(much<.02)continue;
+  // Evened out, and never into the next one.
+  const long=px(STEP)*.8*Math.min(1,Math.sqrt(much))/much;
+  arrow(px(x)-fx*long/2,px(y)-fy*long/2,fx*long,fy*long,FIELD,1.25);
+ }
+ c.strokeStyle=LINE;c.lineWidth=1;path([[0,FLOOR],[W,FLOOR]]);c.stroke();
+ if(ease.flood>.01){
+  const s=surface();c.beginPath();
+  for(let x=0;x<=W+40;x+=40)c.lineTo(px(x),px(s+14*Math.sin(x/170+time*2)));
+  c.strokeStyle=INK;c.lineWidth=1.5;c.stroke();
+ }
+ // The balloon, on its string.
+ const bx=W*.13,by=FLOOR-1500+Math.abs(balloon.x)*.25;
+ c.beginPath();c.moveTo(px(bx),px(FLOOR));c.quadraticCurveTo(px(bx),px(FLOOR-700),px(bx+balloon.x),px(by+190));c.strokeStyle=INK;c.lineWidth=1.25;c.stroke();
+ round(bx+balloon.x,by,140,180);
+ // The fan: its head narrows as it turns aside.
+ const f=fanAt(),aside=62*Math.sin(swing*2*Math.PI)*Math.PI/180,wide=200*Math.max(.3,Math.cos(aside));
+ thing([[f.x-14,f.y],[f.x+14,f.y],[f.x+14,FLOOR-30],[f.x+150,FLOOR-30],[f.x+150,FLOOR],[f.x-150,FLOOR],[f.x-150,FLOOR-30],[f.x-14,FLOOR-30]]);
+ round(f.x,f.y,wide,200);
+ c.beginPath();
+ for(let i=0;i<3;i++){const a=turned+i*2.094;for(const b of[a,a+.75]){c.moveTo(px(f.x),px(f.y));c.lineTo(px(f.x+Math.cos(b)*wide*.85),px(f.y+Math.sin(b)*170))}}
+ c.lineWidth=1.25;c.stroke();round(f.x,f.y,wide*.2,40);
+ const r=ramp();thing([[r.from,FLOOR],[r.from,FLOOR-r.high],[r.to,FLOOR]]);
+ for(const t of things){
+  if(t.name==='ball'){round(t.x,t.y,t.half);const a=t.turn;path([[t.x-Math.cos(a)*t.half,t.y-Math.sin(a)*t.half],[t.x+Math.cos(a)*t.half,t.y+Math.sin(a)*t.half]]);c.lineWidth=1.25;c.stroke()}
+  else{const at=(u,v)=>[t.x+(u*Math.cos(t.turn)-v*Math.sin(t.turn))*t.half,t.y+(u*Math.sin(t.turn)+v*Math.cos(t.turn))*t.half];
+   thing([at(-1,-1),at(1,-1),at(1,1),at(-1,1)]);path([at(-1,-1),at(1,1)]);c.lineWidth=1.25;c.stroke();path([at(1,-1),at(-1,1)]);c.stroke()}
+ }
+ if(on.forces)for(const t of things){
+  if(t.falls){c.fillStyle=ACCENT;c.beginPath();c.arc(px(t.x),px(t.y),3.5,0,7);c.fill();arrow(px(t.x),px(t.y),0,px(330),ACCENT,2.5)}
+  if(t.rubs){
+   const s=ground(t.x),long=px(t.name==='ball'?200:300)*t.rubs,x=t.x-Math.sin(s.turn)*t.half,y=t.y+Math.cos(s.turn)*t.half;
+   arrow(px(x),px(y),Math.cos(s.turn)*long,Math.sin(s.turn)*long,ACCENT,2.5,[6,4]);
+  }
+ }
+}
+
+function fit(){
+ const box=wall.getBoundingClientRect(),dpr=devicePixelRatio||1,was=W;
+ wall.width=Math.round(box.width*dpr);wall.height=Math.round(box.height*dpr);
+ c.setTransform(dpr,0,0,dpr,0,0);k=box.height/HIGH;W=box.width/k;
+ if(Math.abs(was-W)>1)reset();
+ draw();
+}
+
+let turned=0,last=0,left=0;
+function frame(now){
+ const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(!on.pause){
+  for(left+=dt;left>=1/240;left-=1/240)step(1/240);
+  turned+=ease.fan*dt*10.8;
+  // Once all has come to rest, it starts anew.
+  rest=held||on.zero||things.some(t=>t.falls||t.rubs||Math.abs(t.vy)>.1)?0:rest+dt;
+  if(rest>3){rest=0;reset()}
+ }
+ draw();requestAnimationFrame(frame);
+}
+
+for(const name in on){
+ const b=$(name),say=()=>b.setAttribute('aria-pressed',on[name]);say();
+ b.addEventListener('click',()=>{on[name]=!on[name];say();rest=0});
+}
+$('drop').addEventListener('click',()=>{rest=0;reset()});
+const place=e=>{const b=wall.getBoundingClientRect();return[(e.clientX-b.left)/k,(e.clientY-b.top)/k]};
+const under=e=>{const[x,y]=place(e);return things.find(t=>Math.hypot(t.x-x,t.y-y)<t.half*1.3+12/k)};
+// Not to scroll the page while one is dragged.
+wall.addEventListener('touchstart',e=>{if(under(e.touches[0]))e.preventDefault()},{passive:false});
+wall.addEventListener('pointerdown',e=>{held=under(e)||null;if(held){wall.setPointerCapture(e.pointerId);held.vx=held.vy=0}});
+wall.addEventListener('pointermove',e=>{
+ wall.style.cursor=held?'grabbing':under(e)?'grab':'';
+ if(!held)return;
+ const[x,y]=place(e);held.x=Math.min(W-held.half,Math.max(held.half,x));
+ held.y=Math.max(held.half,Math.min(ground(held.x).y-held.half*1.2,y));held.turn=held.name==='crate'?0:held.turn;
+});
+for(const end of['pointerup','pointercancel'])wall.addEventListener(end,()=>{held=null});
+const sized=new ResizeObserver(fit);sized.observe(wall);
+fit();requestAnimationFrame(t=>{last=t;frame(t)});
+}
+</script>
+</body>
+</html>
