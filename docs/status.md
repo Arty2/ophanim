@@ -50,6 +50,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
 - The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
+- An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
+  motions and pictures only in unit tests or not at all.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, PenMode, Tool};
+use ophanim_core::board::{Ask, Board, PenMode, Tool, Way};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, ObjectId, Order};
+use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
 use ophanim_core::events::Event;
 use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
@@ -110,8 +110,10 @@ pub enum Command {
     Fade,
     /// Stops moving pictures, or lets them move.
     Pause,
-    /// The next thing the selection does while the drawing plays.
-    Motion,
+    /// What the selection does while the drawing plays.
+    Motion(Motion),
+    /// The next drag scales the selection, or turns it.
+    Handle(Way),
     /// Makes a screen of a rectangle, and gives one its next proportions.
     Screen,
     /// Joins Seraphim with the selected screen or rectangle, or leaves.
@@ -625,6 +627,15 @@ impl App {
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
+            Command::Handle(way) => (
+                self.board.handling() == Some(*way),
+                self.board.can_handle(*way),
+            ),
+            Command::Motion(motion) => {
+                let now = self.board.motions().map(|(now, _)| now);
+                let same = std::mem::discriminant::<Motion>;
+                (now.is_some_and(|now| same(&now) == same(motion)), true)
+            }
             Command::Duplicate => (false, !self.board.selection().is_empty()),
             Command::Group => {
                 let is_group = self.board.is_group_selected();
@@ -696,6 +707,7 @@ impl App {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
             }
+            Command::Handle(way) => self.board.handle(way),
             Command::Flip { vertical } => self.board.flip_selection(vertical),
             Command::Invert => self.board.invert_selection(),
             Command::Delete => self.board.delete_selection(),
@@ -724,10 +736,11 @@ impl App {
             Command::Lock => self.board.lock_selection(),
             Command::Fade => self.board.fade_selection(),
             Command::Pause => self.board.pause_selection(),
-            Command::Motion => {
+            Command::Motion(motion) => {
                 // Where the menu was opened, which is where it was held.
                 let at = self.menu.map(|m| canvas::pixel(self, ctx, m.at));
-                self.board.next_motion(at.map(|p| self.view.to_world(p)));
+                self.board
+                    .set_motion(motion, at.map(|p| self.view.to_world(p)));
             }
             Command::Screen => self.board.screen_selection(),
             Command::Link => link::toggle(self, ctx),
@@ -830,7 +843,7 @@ impl App {
                     menu::close(self);
                 } else if self.puck.is_open() {
                     puck::close(self);
-                } else if self.board.is_dragging() {
+                } else if self.board.is_dragging() || self.board.handling().is_some() {
                     self.board.cancel();
                 } else if !self.board.selection().is_empty() {
                     self.board.deselect();

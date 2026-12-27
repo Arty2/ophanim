@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
+use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool, Way};
 use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
@@ -514,7 +514,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     size_label(app, &painter, pointer);
     let cursor = match app.board.tool() {
         _ if app.board.is_panning() => CursorIcon::Grabbing,
-        _ if pan_key => CursorIcon::Grab,
+        _ if pan_key || app.board.handling().is_some() => CursorIcon::Grab,
         tool if tool == Tool::Eraser || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
@@ -625,6 +625,11 @@ pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
 /// The pixel of the view at a place in the window.
 pub fn pixel(app: &App, ctx: &egui::Context, at: Pos2) -> Pt {
     Map::new(app, app.window, ctx.pixels_per_point()).screen(at)
+}
+
+/// Where a part of the drawing is in the window.
+pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
+    Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
 }
 
 /// All of the drawing that shows in the window.
@@ -1559,10 +1564,19 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
 
 /// The size of what's being drawn or scaled, beside the pointer.
 fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
-    if !app.board.is_dragging() {
+    let is_waiting = app.board.handling().filter(|_| app.menu.is_none());
+    if is_waiting.is_none() && !app.board.is_dragging() {
         return;
     }
     let text = match app.board.preview() {
+        None if is_waiting.is_some() => {
+            let way = is_waiting.map(|way| match way {
+                Way::Scale => "drag-scale",
+                Way::Rotate => "drag-rotate",
+                Way::Pivot => "drag-pivot",
+            });
+            way.map(|id| app.i18n.t(id)).unwrap_or_default()
+        }
         Some(drawing::Shape::Line { a, b } | drawing::Shape::Measure { a, b }) => {
             let long = app.board.unit.text(a.dist(b));
             format!("{long} @ {:.0}°", size::angle(a, b))

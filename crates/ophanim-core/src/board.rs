@@ -67,6 +67,10 @@ const BRIGHTNESS: f64 = 0.5;
 /// it, pixels. Past this it's a line being drawn, and a slip on the other button must not
 /// lose it.
 const JOIN_PX: f64 = 20.0;
+/// Scaling by a press closer than this to what stays in place goes as if it was so far, pixels.
+const NEAR_PX: f64 = 60.0;
+/// How far something pivots for each pixel dragged along the wall, degrees.
+const PIVOTS: f64 = 0.5;
 
 /// A button on whatever points: a mouse's left, right and middle, or a remote's A and B.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +162,17 @@ impl Tool {
     fn is_line(self) -> bool {
         matches!(self, Self::Line | Self::Measure | Self::Known(_))
     }
+}
+
+/// How the next press and drag changes what's selected: see [`Board::handle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// Larger away from the middle of its bottom edge, so that it stays on the floor.
+    Scale,
+    /// About its middle.
+    Rotate,
+    /// About the upright axis, for what stands in the room.
+    Pivot,
 }
 
 /// A ready-made object, with its style if it has one of its own, and its paint.
@@ -462,6 +477,15 @@ enum Drag {
         fixed: Pt,
         corner: Pt,
     },
+    /// What's selected, wherever the press was.
+    Handle {
+        way: Way,
+        from: Pt,
+        /// What it's scaled or turned about.
+        about: Pt,
+        /// How far it's turned, degrees clockwise.
+        turn: f64,
+    },
     Marquee {
         from: Pt,
         to: Pt,
@@ -500,6 +524,8 @@ pub struct Board {
     /// Every picture placed since the drawing was opened, for undo to bring back.
     pictures: Pictures,
     selection: Vec<ObjectId>,
+    /// What the next press does to it.
+    way: Option<Way>,
     tool: Tool,
     /// The tool before this one.
     last_tool: Tool,
@@ -568,6 +594,7 @@ impl Board {
             shown: 0,
             pictures: Pictures::default(),
             selection: Vec::new(),
+            way: None,
             tool: Tool::Pen,
             last_tool: Tool::Select,
             style: Style {
@@ -1115,7 +1142,80 @@ impl Board {
     pub fn held_turn(&self) -> Option<f64> {
         match &self.drag.as_ref()?.0 {
             Drag::Move { turn, .. } => Some(snapped_turn(*turn)).filter(|t| *t != 0.0),
+            Drag::Handle { way, turn, .. } if *way != Way::Scale => Some(*turn),
             _ => None,
+        }
+    }
+
+    /// Has the next press and drag, wherever it is, change what's selected this way. Until
+    /// then it stays selected, with any tool.
+    pub fn handle(&mut self, way: Way) {
+        self.cancel();
+        self.selection = self.free_selected();
+        self.way = self.can_handle(way).then_some(way);
+    }
+
+    /// Whether [`Self::handle`] would do something.
+    pub fn can_handle(&self, way: Way) -> bool {
+        let is_model = |id: &ObjectId| {
+            let o = self.drawing.get(*id);
+            o.is_some_and(|o| o.shape.model().is_some())
+        };
+        let free = self.free_selected();
+        !free.is_empty() && (way != Way::Pivot || free.iter().any(is_model))
+    }
+
+    /// What the next press does to what's selected.
+    pub fn handling(&self) -> Option<Way> {
+        self.way
+    }
+
+    /// Makes the selection as much larger as the pointer is farther from `fixed` now.
+    fn scale_about(&mut self, before: &Drawing, fixed: Pt, from: Pt, p: Pointer) {
+        self.drawing = before.clone();
+        let Some(b) = self.selection_bounds() else {
+            return;
+        };
+        let was = from.dist(fixed);
+        // Close to it, any movement would be a lot.
+        let k = 1.0 + (p.at.dist(fixed) - was) / was.max(p.mm(NEAR_PX));
+        let size = b.width().max(b.height()).max(f64::MIN_POSITIVE);
+        let k = k.clamp(
+            (SCALED.start() / size).min(1.0),
+            (SCALED.end() / size).max(1.0),
+        );
+        self.reshape(before, |q| fixed + (q - fixed) * k);
+    }
+
+    /// Turns the selection as it was `before`.
+    fn turn_about(&mut self, before: &Drawing, way: Way, turn: f64, about: Pt) {
+        self.drawing = before.clone();
+        if turn == 0.0 {
+            return;
+        }
+        let axis = common_axis(before, &self.selection);
+        for id in &self.selection {
+            let Some(o) = before.get(*id) else {
+                continue;
+            };
+            if way == Way::Pivot {
+                let Shape::Model(m) = &o.shape else {
+                    continue;
+                };
+                if m.view() == View::Front {
+                    let spun = Shape::Model(turned_in_room(m, turn, axis));
+                    self.drawing.reshape(*id, spun);
+                    continue;
+                }
+            }
+            let f = |q: Pt| q.turned(turn, about);
+            self.drawing.set_shape(*id, o.shape.turned(turn, about));
+            self.drawing.set_traits(*id, o.traits.map(f));
+            self.drawing.set_paint(*id, o.painted(f));
+        }
+        if way == Way::Pivot && axis.is_some() {
+            // Some may be in front now that weren't.
+            self.drawing.sort_by_nearness();
         }
     }
 
@@ -1263,6 +1363,20 @@ impl Board {
     }
 
     fn press(&mut self, p: Pointer) {
+        if let (Some(way), Some(b)) = (self.way.take(), self.selection_bounds()) {
+            let about = match way {
+                Way::Scale => pt(b.center().x, b.max.y),
+                Way::Rotate | Way::Pivot => b.center(),
+            };
+            let held = Drag::Handle {
+                way,
+                from: p.at,
+                about,
+                turn: 0.0,
+            };
+            self.drag = Some((held, self.drawing.clone()));
+            return;
+        }
         self.cancel();
         // It may have been made for the other view.
         self.stamp.aim(View::of(self.plan));
@@ -1430,6 +1544,29 @@ impl Board {
             Drag::Scale { fixed, corner } => {
                 self.scale_selection(&before, *fixed, *corner, p);
             }
+            Drag::Handle {
+                way,
+                from,
+                about,
+                turn,
+            } => match way {
+                Way::Scale => self.scale_about(&before, *about, *from, p),
+                Way::Rotate | Way::Pivot => {
+                    let far = if *way == Way::Rotate || self.plan {
+                        let toward = |p: Pt| (p - *about).y.atan2((p - *about).x);
+                        (toward(p.at) - toward(*from)).to_degrees()
+                    } else {
+                        // Its front follows the pointer.
+                        (from.x - p.at.x) * p.px_per_mm * PIVOTS
+                    };
+                    *turn = if p.constrain {
+                        snapped_turn(far)
+                    } else {
+                        far.round()
+                    };
+                    self.turn_about(&before, *way, *turn, *about);
+                }
+            },
             Drag::Marquee { from, to, keep } => {
                 *to = p.at;
                 let area = Bounds::of(*from, *to);
@@ -1538,15 +1675,18 @@ impl Board {
     /// Drops what the press started, as if it never happened.
     pub fn cancel(&mut self) {
         self.guides.clear();
+        let had_way = self.way.take().is_some();
         if let Some((_, before)) = self.drag.take() {
             self.drawing = before;
+            self.leave_selection();
+        } else if had_way {
             self.leave_selection();
         }
     }
 
     /// Clears a selection that only Select and Lasso would keep.
     pub fn leave_selection(&mut self) {
-        if !self.tool.selects() {
+        if !self.tool.selects() && self.way.is_none() {
             self.selection.clear();
         }
         // A locked one was only held for its menu.
@@ -2073,20 +2213,27 @@ impl Board {
         self.change_traits(|_, t| t.paused = paused);
     }
 
-    /// Gives the selection the next thing to do while the drawing plays. What turns does so
-    /// about `at`, or its own middle.
-    pub fn next_motion(&mut self, at: Option<Pt>) {
-        let first = self.selection.first().and_then(|id| self.drawing.get(*id));
-        let Some(first) = first else {
-            return;
-        };
-        let is_line = |o: &Object| {
-            matches!(
-                o.shape,
-                Shape::Line { .. } | Shape::Stroke { .. } | Shape::Figure { .. }
-            )
-        };
-        let motion = first.traits.motion.next(Pt::default(), is_line(first));
+    /// What the first selected object does while the drawing plays, and what else it could.
+    pub fn motions(&self) -> Option<(Motion, Vec<Motion>)> {
+        let first = self.drawing.get(*self.selection.first()?)?;
+        let at = Pt::default();
+        let mut all = vec![
+            Motion::Fixed,
+            Motion::Loose,
+            Motion::Hinge(at),
+            Motion::Motor(at),
+            Motion::Slider,
+            Motion::Propeller,
+        ];
+        if is_line(&first.shape) {
+            all.extend([Motion::Spring, Motion::Rope]);
+        }
+        Some((first.traits.motion, all))
+    }
+
+    /// Has what's selected do this while the drawing plays, about `at` if that's on it, and
+    /// else about its middle. Only lines can be springs and ropes: the rest stays then.
+    pub fn set_motion(&mut self, motion: Motion, at: Option<Pt>) {
         self.change_traits(|o, t| {
             let b = o.shape.bounds();
             let inside = at.filter(|p| b.meets(&Bounds::of(*p, *p), PIVOT_OUT));
@@ -2094,7 +2241,7 @@ impl Board {
             t.motion = match motion {
                 Motion::Hinge(_) => Motion::Hinge(at),
                 Motion::Motor(_) => Motion::Motor(at),
-                Motion::Spring | Motion::Rope if !is_line(o) => Motion::Fixed,
+                Motion::Spring | Motion::Rope if !is_line(&o.shape) => Motion::Fixed,
                 other => other,
             };
         });
@@ -2368,6 +2515,14 @@ fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
         mirrored: false,
         inverted,
     }
+}
+
+/// Whether it can be a spring or a rope.
+fn is_line(shape: &Shape) -> bool {
+    matches!(
+        shape,
+        Shape::Line { .. } | Shape::Stroke { .. } | Shape::Figure { .. }
+    )
 }
 
 fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
@@ -2988,10 +3143,71 @@ mod tests {
     }
 
     #[test]
+    fn what_the_menu_holds_is_scaled_and_rotated_by_the_next_drag() {
+        let (mut b, id) = rect_board();
+        // With any tool: it stays selected until then.
+        b.set_tool(Tool::Pen);
+        b.selection = vec![id];
+        b.handle(Way::Scale);
+        b.leave_selection();
+        assert_eq!((b.handling(), b.selection()), (Some(Way::Scale), &[id][..]));
+        let bounds = |b: &Board| b.drawing().get(id).unwrap().shape.bounds();
+        let was = bounds(&b);
+        let fixed = pt(was.center().x, was.max.y);
+        let from = fixed + pt(0.0, -400.0);
+        drag(&mut b, at(from.x, from.y), at(from.x, from.y - 400.0));
+        let now = bounds(&b);
+        assert!((now.width() - was.width() * 2.0).abs() < 1e-6);
+        assert!((now.max.y - was.max.y).abs() < 1e-6);
+        // Once, and nothing was drawn.
+        assert!(b.handling().is_none() && b.selection().is_empty());
+        assert_eq!(b.drawing().objects().len(), 1);
+        b.undo();
+        assert_eq!(bounds(&b), was);
+
+        b.selection = vec![id];
+        b.handle(Way::Rotate);
+        let c = was.center();
+        drag(&mut b, at(c.x + 300.0, c.y), at(c.x + 260.0, c.y + 150.0));
+        let turn = b.drawing().get(id).unwrap().shape.turn();
+        assert!((turn - 30.0).abs() < 1e-6, "{turn}");
+        // A rectangle has no upright axis, and what's locked stays.
+        b.selection = vec![id];
+        assert!(!b.can_handle(Way::Pivot));
+        b.lock_selection();
+        b.selection = vec![id];
+        assert!(!b.can_handle(Way::Scale));
+        // Dropped without a drag.
+        b.lock_selection();
+        b.selection = vec![id];
+        b.handle(Way::Rotate);
+        b.cancel();
+        assert!(b.handling().is_none() && b.selection().is_empty());
+    }
+
+    #[test]
+    fn furniture_pivots_where_it_stands() {
+        for view in [View::Front, View::Above] {
+            let mut b = board();
+            b.set_plan(view == View::Above);
+            let chair = Model::new(Kind::Chair, view, pt(0.0, 0.0), 0);
+            let id = b.drawing.add(b.style, Shape::Model(chair));
+            b.selection = vec![id];
+            let model = |b: &Board| b.drawing().get(id).unwrap().shape.model().unwrap().clone();
+            let was = model(&b);
+            b.handle(Way::Pivot);
+            drag(&mut b, at(300.0, 0.0), at(212.0, 212.0));
+            let now = model(&b);
+            assert!((now.yaw() - was.yaw()).abs() > 20.0, "{view:?}");
+            assert_eq!(now.size(), was.size());
+            assert!((now.foot().x - was.foot().x).abs() < 1.0);
+        }
+    }
+
+    #[test]
     fn a_pivot_goes_where_its_object_goes() {
         let (mut b, id) = rect_board();
-        b.next_motion(None);
-        b.next_motion(Some(pt(0.0, -900.0)));
+        b.set_motion(Motion::Hinge(Pt::default()), Some(pt(0.0, -900.0)));
         let pivot = |b: &Board, id| b.drawing().get(id).unwrap().traits.motion;
         assert_eq!(pivot(&b, id), Motion::Hinge(pt(0.0, -900.0)));
         b.flip_selection(false);
@@ -3004,8 +3220,7 @@ mod tests {
     #[test]
     fn a_pivot_stays_at_its_place_when_a_size_is_typed() {
         let (mut b, id) = rect_board();
-        b.next_motion(None);
-        b.next_motion(Some(pt(500.0, -500.0)));
+        b.set_motion(Motion::Hinge(Pt::default()), Some(pt(500.0, -500.0)));
         b.resize(id, "2000 x 1000");
         let pivot = b.drawing().get(id).unwrap().traits.motion;
         assert_eq!(pivot, Motion::Hinge(pt(1000.0, -500.0)));

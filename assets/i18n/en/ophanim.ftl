@@ -85,29 +85,37 @@ words = Dictionary
 
 # The menu of an object
 arrange = Arrange
+transform = Transform
+way-scale = Scale
+way-rotate = Rotate
+way-pivot = Pivot
+# Beside the pointer, once one of those was chosen
+drag-scale = Drag to scale
+drag-rotate = Drag to rotate
+drag-pivot = Drag to pivot
 picture = Picture
 pause = Pause
 let-move = Resume
 known-length = Set real length…
 as-background = Use as background
 edit-text = Edit text…
-make-screen = Turn into a screen
+make-screen = Make a screen
 next-proportions = Next proportions
-link = Show Seraphim…
-unlink = Disconnect
+link = Connect to Seraphim
+unlink = Disconnect from Seraphim
 lock = Lock
 unlock = Unlock
-fade = Fade
 group = Group
 ungroup = Ungroup
-motion-fixed = In play: fixed
-motion-loose = In play: falls
-motion-hinge = In play: swings
-motion-motor = In play: turns
-motion-slider = In play: slides
-motion-propeller = In play: flies
-motion-spring = In play: springs
-motion-rope = In play: rope
+motion = Motion
+motion-fixed = Fixed
+motion-loose = Falls
+motion-hinge = Swings
+motion-motor = Turns
+motion-slider = Slides
+motion-propeller = Flies
+motion-spring = Springs
+motion-rope = Rope
 
 # Around the canvas
 not-calibrated = Calibrate. Sizes are not real yet.

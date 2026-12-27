@@ -65,23 +65,6 @@ pub enum Motion {
     Rope,
 }
 
-impl Motion {
-    /// The next one round, turning about `at` where it turns. Only a line can be a spring or
-    /// a rope.
-    pub fn next(self, at: Pt, is_line: bool) -> Self {
-        match self {
-            Self::Fixed => Self::Loose,
-            Self::Loose => Self::Hinge(at),
-            Self::Hinge(_) => Self::Motor(at),
-            Self::Motor(_) => Self::Slider,
-            Self::Slider => Self::Propeller,
-            Self::Propeller if is_line => Self::Spring,
-            Self::Spring => Self::Rope,
-            Self::Propeller | Self::Rope => Self::Fixed,
-        }
-    }
-}
-
 /// What someone who's played can do with an object, or how it's among the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

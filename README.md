@@ -239,7 +239,7 @@ runs on the computer, and nothing that is said is sent or stored.
 
 ### Play
 
-<kbd>F5</kbd> plays the drawing. What each object does is set in its menu: it stays, falls, swings,
+<kbd>F5</kbd> plays the drawing. What each object does is set under **Motion** in its menu: it stays, falls, swings,
 turns, slides or flies, and lines can be springs or ropes. The selected person walks, or else
 the one nearest to the middle:
 
@@ -306,23 +306,27 @@ The lasso, <kbd>J</kbd> or on the dial, selects everything it is drawn around or
 
 ### Use an object's menu
 
-Holding the middle button still on an object opens a menu for that object. It can be brought
-to the front, sent to the back, or moved one step past the next object it overlaps. It can also
-be flipped horizontally or vertically, locked, shown faintly, duplicated or deleted there. The
-Monitor can be raised and lowered. A
-rectangle can become a screen, with its diagonal in inches. This works with any tool, and on locked
-objects too.
+Holding the middle button still on an object opens a menu for that object. This works with any tool, and on locked objects too. A click on a row with an arrow opens
+more rows under it:
+
+- **Arrange** brings the object to the front, sends it to the back, or moves it one step past the next object it overlaps.
+- **Transform** flips it. **Scale**, **Rotate** and, for furniture and people, **Pivot** wait for a drag: press anywhere, and drag.
+  Pivot turns about the upright axis. With <kbd>Shift</kbd> held, it turns in steps of 15°. <kbd>Esc</kbd> leaves it as it was.
+- **Motion** sets what the object does while the drawing plays.
+
+An object can also be locked, duplicated or deleted there, and the Monitor raised and lowered. A
+rectangle can become a screen, with its diagonal in inches.
 
 ### Show Seraphim in a screen
 
-A rectangle or a Monitor can show what [Seraphim](https://github.com/Arty2/seraphim) shows, on the same PC or on another one in the
-same network. Turn on **Devices** in Seraphim, choose **Show Seraphim** in its menu, and enter
+A screen or a Monitor can show what [Seraphim](https://github.com/Arty2/seraphim) shows, on the same PC or on another one in the
+same network. Turn on **Devices** in Seraphim, select the screen, click the link icon in its middle, and enter
 the address and PIN that Seraphim shows. For another PC, Ophanim also shows the fingerprint of the
 certificate it met, to compare with the one in Seraphim.
 
-A rectangle becomes a screen. Either is listed in Seraphim as a device, where another screen can be chosen for it. It
+To make a screen, draw a rectangle and choose **Make a screen** in its menu. It is listed in Seraphim as a device, where another screen can be chosen for it. It
 shows timers, messages, pictures, masks and patterns. Videos show as a still picture, and a live desktop as a small
-picture, twice a second. It connects again by itself after a restart. **Disconnect** in the menu ends it. Up to 8
+picture, twice a second. It connects again by itself after a restart. A click on the icon again ends it. Up to 8
 can connect.
 
 ### Work with sizes
