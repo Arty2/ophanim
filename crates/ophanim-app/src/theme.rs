@@ -74,10 +74,7 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.insert(light(), usual);
     fonts.font_data.insert(
         MONOSPACED.to_owned(),
-        FontData::from_static(include_bytes!(
-            "../../../assets/fonts/IBMPlexMono-Regular.ttf"
-        ))
-        .into(),
+        FontData::from_static(ophanim_core::letters::WRITTEN).into(),
     );
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     // What it lacks is taken from egui's own.

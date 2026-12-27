@@ -1185,7 +1185,7 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
             hull(&points)
         }
         // A block, or it would be made of thousands of lines.
-        Shape::Model(model) if model.kind() == Kind::Form => {
+        Shape::Model(model) if matches!(model.kind(), Kind::Form | Kind::Text) => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }
@@ -1816,5 +1816,24 @@ mod tests {
         // As it was when it stops, or where it is now if that's kept.
         assert_eq!(note_at(&d), pt(250.0, -2750.0));
         assert!(note_at(&play.kept()).dist(middle) < 0.01);
+    }
+
+    #[test]
+    fn a_3d_text_falls_in_one_piece() {
+        let mut d = Drawing::default();
+        let text = Model::of_text("Hi there", View::Front, pt(0.0, -2000.0), 400.0).unwrap();
+        let id = d.add_with(STYLE, Shape::Model(text), moving(Motion::Loose));
+        let was = d.get(id).unwrap().shape.bounds();
+        let mut play = Play::new(&d, false, None);
+        for _ in 0..180 {
+            play.advance(
+                1.0 / 60.0,
+                [Controls::default(); PLAYERS],
+                &Forces::default(),
+            );
+        }
+        let now = play.posed().get(id).unwrap().shape.bounds();
+        assert!(now.max.y.abs() < 10.0, "{now:?}");
+        assert!((now.width() - was.width()).abs() < 5.0, "{now:?} {was:?}");
     }
 }

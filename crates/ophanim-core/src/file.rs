@@ -427,4 +427,27 @@ mod tests {
         let notes = crate::notes::all(&opened.versions[0]);
         assert_eq!((notes.len(), notes[0].on), (2, None));
     }
+
+    #[test]
+    fn a_3d_text_is_saved_as_what_it_says() {
+        let mut d = sample();
+        let style = d.objects()[0].style;
+        let made =
+            crate::model::Model::of_text("Κουζίνα", crate::mesh::View::Front, pt(0.0, 0.0), 300.0)
+                .unwrap();
+        let id = d.add(style, Shape::Model(made.clone()));
+        let text = to_json(&document(vec![d])).unwrap();
+        assert!(text.contains("\"text\":\"Κουζίνα\"") && !text.contains("spots"));
+        let opened = from_json(&text).unwrap().versions.remove(0);
+        let shape = &opened.get(id).unwrap().shape;
+        let (is, was) = (shape.lines().concat(), Shape::Model(made).lines().concat());
+        assert_eq!(is.len(), was.len());
+        assert!(is.iter().zip(was).all(|(a, b)| a.dist(b) < 1e-6));
+        // One that says nothing or no end of things isn't a text.
+        for wrong in [String::new(), " ".to_owned(), "a".repeat(101)] {
+            let text = text.replace("Κουζίνα", &wrong);
+            let opened = from_json(&text);
+            assert!(opened.is_err() || opened.unwrap().versions[0].get(id).is_none());
+        }
+    }
 }

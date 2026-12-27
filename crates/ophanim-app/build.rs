@@ -80,10 +80,15 @@ fn generate_icons(assets: &Path) {
     .unwrap();
 }
 
-/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`.
+/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`, `3D-software` → `Software3D`.
 fn to_ident(name: &str) -> String {
-    name.split(['-', '_'])
-        .filter(|p| !p.is_empty())
+    let mut parts: Vec<&str> = name.split(['-', '_']).filter(|p| !p.is_empty()).collect();
+    // No name in Rust starts with a digit.
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        parts.rotate_left(1);
+    }
+    parts
+        .into_iter()
         .map(|p| {
             let mut c = p.chars();
             c.next()

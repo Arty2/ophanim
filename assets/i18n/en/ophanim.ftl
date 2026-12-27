@@ -14,6 +14,7 @@ tool-triangle = Triangle
 tool-person = Person
 tool-sitting = Sitting person
 tool-text = Text
+tool-text-3d = 3D text
 tool-annotate = Annotate
 tool-measure = Measure
 tool-eraser = Eraser

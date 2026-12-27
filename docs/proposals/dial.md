@@ -1,6 +1,6 @@
 # The dial, shapes, and notes
 
-Asked for on 2026-12-26 and 27. Built so far: 1 to 6. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
+Asked for on 2026-12-26 and 27. Built so far: 1 to 7. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
 [mockup](../../design/mockups/dial.html) is what was agreed, and shows how each part looks and moves; this says what the
 mockup can't. Where they differ, the mockup is right about looks, and this about what things do.
 
@@ -110,7 +110,7 @@ and both floods take it.
 Text with depth that stands in the room as furniture does: turned about its upright axis, seen from above, in Line, Cell
 and Clay, hiding what's behind it. In Play it's a solid thing that falls.
 
-- Typed as other text is; Edit text in its menu changes it. It's as tall as it's dragged and a fifth of that deep.
+- Typed as other text is; Edit text in its menu changes it. It's as tall as it's dragged and a fifth of that deep. It starts larger than flat text, or its outlines would run into each other.
 - The outlines of the bundled IBM Plex Mono become a solid. `core/form.rs` already holds solids of any shape, from OBJ and
   FBX. Reading outlines takes a font crate; `skrifa` is in `Cargo.lock` already, through others.
 - The text itself is saved, and the solid made from it again.

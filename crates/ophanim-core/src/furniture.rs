@@ -209,7 +209,8 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         | Kind::Cat
         | Kind::Dog
         | Kind::Tree
-        | Kind::Form => {}
+        | Kind::Form
+        | Kind::Text => {}
         Kind::Chair => chair(m),
         Kind::StackingChair => stacking(m),
         Kind::Steps => steps(m),

@@ -127,8 +127,11 @@ fn outer_rows(app: &App) -> Vec<Row> {
         rows.push(opens(Icon::Image, "picture", Section::Picture));
     }
     if let Some(o) = app.board.only_selected() {
-        match o.shape {
+        match &o.shape {
             Shape::Text { .. } => {
+                rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
+            }
+            Shape::Model(model) if model.text().is_some() => {
                 rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
             }
             Shape::Note { .. } => {

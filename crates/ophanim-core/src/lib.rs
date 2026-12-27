@@ -31,6 +31,7 @@ mod greek;
 pub mod grown;
 pub mod hand;
 pub mod history;
+pub mod letters;
 pub mod link;
 pub mod mesh;
 pub mod minimap;

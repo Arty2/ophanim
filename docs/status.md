@@ -25,6 +25,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
@@ -58,6 +59,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
   above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
   save it, and opening it in a spreadsheet, not at all.
+- 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
+  Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the

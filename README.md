@@ -149,6 +149,12 @@ click changes its dashes, and dragging along it, or turning the wheel, changes i
 Holding the middle button still on an empty spot, or pressing <kbd>Home</kbd> anywhere, opens the
 dial at the pointer.
 
+### Write in 3D
+
+**3D text**, in the fan of **Text** on the dial, asks what to write and puts it where you pressed, as solid letters. They are a
+fifth as deep as high. They turn as furniture does, and fall in Play. **Edit text** in the menu changes what they say. One text
+has at most 100 letters.
+
 ### Put down notes
 
 **Annotate**, in the fan of **Text** on the dial, puts a yellow note where you press, 76 mm wide and high at any scale. Type its

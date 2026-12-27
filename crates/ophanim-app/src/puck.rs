@@ -564,11 +564,10 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
             run(Icon::Select01, "select-all", Command::SelectAll),
         ]),
-        tool(Icon::TextCreation, "tool-text", Tool::Text).with(vec![tool(
-            Icon::Stickies,
-            "tool-annotate",
-            Tool::Annotate,
-        )]),
+        tool(Icon::TextCreation, "tool-text", Tool::Text).with(vec![
+            tool(Icon::Software3D, "tool-text-3d", Tool::Text3d),
+            tool(Icon::Stickies, "tool-annotate", Tool::Annotate),
+        ]),
         run(Icon::Terminal, "words", Command::Words).with(vec![
             run(full, "full-screen", Command::FullScreen),
             run(Icon::Debug, "debug", Command::Debug),
@@ -699,6 +698,7 @@ fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
         Tool::Symbol(Symbol::Sitting) => (Icon::Sitting, "tool-sitting"),
         Tool::Eraser => (Icon::Erase, "tool-eraser"),
         Tool::Text => (Icon::TextCreation, "tool-text"),
+        Tool::Text3d => (Icon::Software3D, "tool-text-3d"),
         Tool::Annotate => (Icon::Stickies, "tool-annotate"),
         Tool::Measure => (Icon::RulerAlt, "tool-measure"),
         Tool::Known(_) => (Icon::Target, "type-known"),

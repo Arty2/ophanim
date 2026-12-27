@@ -15,6 +15,7 @@ use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
+use crate::letters;
 use crate::mesh::View;
 use crate::model::{Kind, Model};
 use crate::notes;
@@ -147,6 +148,8 @@ pub enum Tool {
     Text,
     /// Puts down a note, which is then to be written: see [`Ask::Note`].
     Annotate,
+    /// Letters that stand in the room.
+    Text3d,
     /// A line that keeps its size beside it.
     Measure,
     /// Drags along something in this picture whose real length is known.
@@ -437,8 +440,8 @@ fn around<'a>(shapes: impl Iterator<Item = &'a Shape> + Clone) -> Option<Bounds>
 /// Something the board needs typed before it goes on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ask {
-    /// A text to put here: [`Board::add_text`].
-    Text(Pt),
+    /// A text to put here: [`Board::add_text`], or [`Board::add_text_3d`].
+    Text { at: Pt, is_3d: bool },
     /// What this note says: [`Board::write_note`].
     Note(ObjectId),
     /// The real length of what measures `drawn` millimetres in a picture:
@@ -1430,7 +1433,7 @@ impl Board {
                 on: self.puff(p.at, self.spread(p.px_per_mm), None),
             },
             Tool::Pen => Drag::Stroke(vec![p.at]),
-            Tool::Text | Tool::Annotate => Drag::Spot,
+            Tool::Text | Tool::Text3d | Tool::Annotate => Drag::Spot,
             Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
             Tool::Line
             | Tool::Rect
@@ -1683,7 +1686,10 @@ impl Board {
             } => self.tap(p),
             Drag::Stamp(at) => self.put_stamp(at),
             Drag::Spot if self.tool == Tool::Annotate => self.put_note(p),
-            Drag::Spot => self.ask = Some(Ask::Text(p.at)),
+            Drag::Spot => {
+                let is_3d = self.tool == Tool::Text3d;
+                self.ask = Some(Ask::Text { at: p.at, is_3d });
+            }
             Drag::Move { moved: true, .. } => self.drop_notes(),
             Drag::Shape { from, to, .. }
                 if from.dist(to) > p.mm(CLICK_PX)
@@ -2269,7 +2275,27 @@ impl Board {
         self.keep(before);
     }
 
-    /// Changes what a text says; its height and start stay.
+    /// Puts a 3D text with letters as large as in a flat one this high, with its bottom left at
+    /// `at`. It falls when it's played.
+    pub fn add_text_3d(&mut self, text: &str, at: Pt, high: f64) {
+        self.cancel();
+        let text = tidy_text(text).map(|t| shortened(&t));
+        let view = View::of(self.plan);
+        let model = text.and_then(|t| Model::of_text(&t, view, at, high));
+        let Some(model) = model else {
+            return;
+        };
+        let before = self.drawing.clone();
+        let traits = Traits {
+            motion: Motion::Loose,
+            ..Traits::default()
+        };
+        let shape = Shape::Model(model);
+        self.drawing.add_with(self.style, shape, traits);
+        self.keep(before);
+    }
+
+    /// Changes what a text says, flat or not; its height and start stay.
     pub fn set_text(&mut self, id: ObjectId, new: &str, ratio: f64) {
         self.cancel();
         let Some(new) = tidy_text(new) else {
@@ -2277,7 +2303,11 @@ impl Board {
         };
         let before = self.drawing.clone();
         let shape = before.get(id).map(|o| &o.shape);
-        let Some(shape) = shape.and_then(|s| s.with_text(new, ratio)) else {
+        let changed = shape.and_then(|s| match s {
+            Shape::Model(model) => model.reworded(&shortened(&new)).map(Shape::Model),
+            _ => s.with_text(new, ratio),
+        });
+        let Some(shape) = changed else {
             return;
         };
         self.drawing.set_shape(id, shape);
@@ -2607,6 +2637,7 @@ impl Board {
             before.get(*id).is_some_and(|o| {
                 o.shape.is_slanted()
                     || matches!(o.shape, Shape::Picture { .. } | Shape::Text { .. })
+                    || o.shape.model().is_some_and(|m| m.text().is_some())
             })
         };
         if p.constrain || self.selection.iter().any(keeps) {
@@ -2694,6 +2725,12 @@ fn tidy_text(text: &str) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let text: String = text.chars().take(LONGEST_TEXT).collect();
     (!text.is_empty()).then_some(text)
+}
+
+/// As much of a text as a 3D one can say.
+fn shortened(text: &str) -> String {
+    let text: String = text.chars().take(letters::LONGEST).collect();
+    text.trim_end().to_owned()
 }
 
 fn mirrored(p: Pt, vertical: bool, about: Pt) -> Pt {
@@ -3537,7 +3574,13 @@ mod tests {
         b.set_tool(Tool::Text);
         b.button(Button::Draw, true, at(10.0, 20.0));
         b.button(Button::Draw, false, at(10.0, 20.0));
-        assert_eq!(b.take_ask(), Some(Ask::Text(pt(10.0, 20.0))));
+        assert_eq!(
+            b.take_ask(),
+            Some(Ask::Text {
+                at: pt(10.0, 20.0),
+                is_3d: false
+            })
+        );
         b.add_text("  \n ", pt(0.0, 0.0), 100.0, 3.0);
         assert!(b.drawing().objects().is_empty());
         b.add_text("two\nlines", pt(0.0, 0.0), 100.0, 3.0);
@@ -4065,6 +4108,58 @@ mod tests {
         b.set_plan(false);
         assert!(note(&b, id).0.dist(was) < 0.001);
         assert!(b.can_undo());
+    }
+
+    #[test]
+    fn a_3d_text_is_typed_scaled_turned_and_said_otherwise() {
+        let mut b = Board::default();
+        b.set_tool(Tool::Text3d);
+        b.press(at(100.0, -200.0));
+        b.release(at(100.0, -200.0));
+        let asked = Ask::Text {
+            at: pt(100.0, -200.0),
+            is_3d: true,
+        };
+        assert_eq!(b.take_ask(), Some(asked));
+        b.add_text_3d("  Kitchen ", pt(100.0, -200.0), 1300.0);
+        b.add_text_3d(" ", Pt::default(), 1300.0);
+        let [o] = b.drawing().objects() else {
+            panic!("one text");
+        };
+        let (id, o) = (o.id, Object::clone(o));
+        let model = o.shape.model().unwrap();
+        assert_eq!(model.text(), Some("Kitchen"));
+        assert_eq!(o.traits.motion, Motion::Loose);
+        let around = o.shape.bounds();
+        assert!((around.min.x - 100.0).abs() < 1.0 && (around.max.y + 200.0).abs() < 1.0);
+        // The font is 1000 high, and its k a bit more than the capitals.
+        let [wide, deep, high] = model.size();
+        assert!((700.0..800.0).contains(&high), "{high}");
+        assert!((deep - high / 5.0).abs() < 1.0, "{deep}");
+        assert!((3900.0..4300.0).contains(&wide), "{wide}");
+
+        // Letters as large, from the same start, also when it's turned.
+        b.set_text(id, "Kitchens", 1.0);
+        let now = b.drawing().get(id).unwrap().shape.clone();
+        assert!((now.bounds().min.x - around.min.x).abs() < 30.0);
+        let [w, d, h] = now.model().unwrap().size();
+        assert!((w - wide - 600.0).abs() < 60.0 && (h - high).abs() < 20.0);
+        assert!((d - deep).abs() < 5.0);
+
+        // Dragged by a corner it keeps its proportions.
+        b.select(id);
+        let c = now.bounds();
+        let (from, to) = (pt(c.max.x, c.min.y), pt(c.max.x + w, c.min.y));
+        b.press(at(from.x, from.y));
+        b.moved(at(to.x, to.y));
+        b.release(at(to.x, to.y));
+        let is = b.drawing().get(id).unwrap().shape.model().unwrap().size();
+        assert!((is[0] / w - 2.0).abs() < 0.01, "{is:?} {w}");
+        assert!((is[1] / d - 2.0).abs() < 0.01 && (is[2] / h - 2.0).abs() < 0.01);
+        b.undo();
+        b.undo();
+        assert_eq!(b.drawing().get(id).unwrap().shape, o.shape);
+        assert!(b.drawing().get(id).unwrap().shape.model().is_some());
     }
 
     #[test]

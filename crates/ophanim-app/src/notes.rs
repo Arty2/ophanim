@@ -262,6 +262,7 @@ fn on(app: &App, o: &Object) -> String {
 /// What an object is called.
 fn name(o: &Object) -> &'static str {
     match &o.shape {
+        Shape::Model(model) if model.text().is_some() => "tool-text-3d",
         Shape::Model(model) => catalog::name_of(model.kind()).unwrap_or("object"),
         Shape::Symbol { .. } => "tool-person",
         Shape::Line { .. } | Shape::Stroke { .. } => "tool-line",

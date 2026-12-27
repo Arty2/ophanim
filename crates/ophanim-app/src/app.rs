@@ -1484,7 +1484,9 @@ impl eframe::App for App {
             || real::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
-            Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
+            Some(Ask::Text { at, is_3d }) => {
+                typing::start(self, TypedWhat::Text { at, is_3d });
+            }
             Some(Ask::Note(id)) => notes::write(self, &ctx, id),
             Some(Ask::Known { picture, drawn }) => {
                 typing::start(self, TypedWhat::Known { picture, drawn });
