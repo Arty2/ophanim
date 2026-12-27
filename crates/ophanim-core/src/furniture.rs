@@ -756,28 +756,25 @@ type Leaf = (f64, f64, f64, f64);
 type Bend = [f64; 2];
 
 /// A leaf on its stem: `edge` tells how wide it is at a part of its length, how far ahead of
-/// its midrib that is, and how much it bends over, all of its length. The stem comes out of
-/// the earth `from` beside the middle, right and near.
+/// its midrib that is, and how much it bends over, all of its length.
+/// All stems come out of the earth at about the same spot.
 fn leaf(
     m: &mut Mesh,
     i: usize,
     (way, out, high, long): Leaf,
     edge: &[(f64, f64, f64)],
     bend: Bend,
-    from: [f64; 2],
 ) {
     let (sin, cos) = way.to_radians().sin_cos();
-    let foot = 4.0 + ((i * 5) % 7) as f64;
+    let foot = 1.0 + ((i * 5) % 7) as f64 * 0.4;
     let at = |far: f64, aside: f64, z: f64| [cos * far - sin * aside, sin * far + cos * aside, z];
     m.wire((0..=6).map(|k| {
         let part = f64::from(k) / 6.0;
-        let [x, y, z] = at(
+        at(
             foot + (out - foot) * part * part,
             0.0,
             45.0 + (high - 45.0) * part,
-        );
-        let left = (1.0 - part).powi(2);
-        [x + from[0] * left, y + from[1] * left, z]
+        )
     }));
     let mut rows = Vec::new();
     let (mut far, mut z, mut was) = (out, high, 0.0);
@@ -871,18 +868,6 @@ fn strelitzia(m: &mut Mesh, number: u64) {
         ((205.0, 15.0, 106.0, 52.0), STANDS),
         ((290.0, 5.0, 168.0, 74.0), STANDS),
     ];
-    // Where their stems come out of the earth: each by itself, all over the pot.
-    const FEET: [[f64; 2]; 9] = [
-        [11.0, 6.0],
-        [-15.0, 3.0],
-        [3.0, 14.0],
-        [-6.0, -11.0],
-        [14.0, -5.0],
-        [-9.0, 12.0],
-        [6.0, -3.0],
-        [-13.0, -6.0],
-        [-2.0, 2.0],
-    ];
     const EDGE: [(f64, f64, f64); 9] = [
         (0.0, 0.01, 0.0),
         (0.08, 0.12, 0.0),
@@ -898,8 +883,7 @@ fn strelitzia(m: &mut Mesh, number: u64) {
     let mut own = Own::new(number, 20.0, [0.68, 1.2]);
     for (i, (of, bend)) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 2, of) {
-            let [x, y] = FEET[(i + number as usize % FEET.len()) % FEET.len()];
-            leaf(m, i, of, &EDGE, bend, [x, y]);
+            leaf(m, i, of, &EDGE, bend);
         }
     }
     // A flower looks like a bird's head: a beak, and what stands up on it.
@@ -912,7 +896,7 @@ fn strelitzia(m: &mut Mesh, number: u64) {
         };
         let (sin, cos) = f64::to_radians(way).sin_cos();
         let at = |far: f64, z: f64| [cos * far, sin * far, z];
-        m.wire([at(5.0, 45.0), at(out * 0.5, high * 0.7), at(out, high)]);
+        m.wire([at(2.0, 45.0), at(out * 0.5, high * 0.7), at(out, high)]);
         m.wire([
             at(out, high),
             at(out + 19.0, high + 4.0),
@@ -961,7 +945,7 @@ fn monstera(m: &mut Mesh, number: u64) {
     let mut own = Own::new(number, 180.0, [0.86, 1.12]);
     for (i, of) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 3, of) {
-            leaf(m, i, of, &EDGE, [-0.5, 0.5], [0.0; 2]);
+            leaf(m, i, of, &EDGE, [-0.5, 0.5]);
         }
     }
 }

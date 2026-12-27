@@ -116,6 +116,9 @@ pub(super) struct Animal {
     /// second.
     swing: f64,
     swings: f64,
+    /// How much it wags its tail, from 0 to 1, and how far on it is with that, radians.
+    wags: f64,
+    wagged: f64,
 }
 
 /// Someone it looks at.
@@ -160,6 +163,8 @@ impl Animal {
             is_held: false,
             swing: 0.0,
             swings: 0.0,
+            wags: 0.0,
+            wagged: 0.0,
         }
     }
 
@@ -253,6 +258,11 @@ impl Animal {
         };
         nears(&mut self.sits, self.stood > SITS_AFTER, 6.0);
         nears(&mut self.hangs, self.is_held, 4.0);
+        let is_glad = self.glad < GLAD;
+        let wags = is_glad || self.is_content();
+        nears(&mut self.wags, wags, 5.0);
+        // Slowly when it only stands there, and quicker the gladder it is.
+        self.wagged += dt * (1.8 + if is_glad { 9.0 } else { 5.5 * self.wags });
         self.swings += (-self.swing * SWINGS_BACK - self.swings * SWINGS_LESS) * dt;
         self.swing = (self.swing + self.swings * dt).clamp(-40.0, 40.0);
         let faces = if self.looks_right { 1.0 } else { -1.0 };
@@ -261,6 +271,16 @@ impl Animal {
         self.moves += (walks - self.moves) * (1.0 - (-dt * 10.0).exp());
         self.steps += gone.abs() / (2.0 * f64::from(self.half.y) * STEP);
         gone
+    }
+
+    /// Whether it wags its tail by itself: a while now and then.
+    fn is_content(&self) -> bool {
+        /// Each so many seconds it may, for so long, and this often it does, of 1.
+        const EACH: f64 = 4.5;
+        const LONG: f64 = 2.0;
+        const OFTEN: f64 = 0.95;
+        let turn = self.time / EACH + hash(self.id.0 ^ 3);
+        turn.fract() * EACH < LONG && hash(self.id.0 ^ turn as u64 ^ 0x7a11) < OFTEN
     }
 
     fn stays(&mut self) {
@@ -322,7 +342,9 @@ impl Animal {
         let short = mix(1.0, (hip.y / pelvis.y).clamp(0.2, 1.0), sits);
         let legs = (24.0 - self.swing * 1.2) * hangs;
         let paws = 38.0 * hangs + 5.0 * sits;
-        let behind = 82.0 * sits + (166.0 - self.swing * 1.7) * hangs;
+        // On the floor it only goes up and down again.
+        let beats = 48.0 * self.wags * self.wagged.sin().abs() * sits;
+        let behind = 82.0 * sits - beats + (166.0 - self.swing * 1.7) * hangs;
         let ends = [
             (shoulder, pelvis),
             (neck, nose),
@@ -405,7 +427,7 @@ impl Animal {
         let way = self.facing.signum();
         let middle = b.center().x;
         let narrow = self.facing.abs().max(0.1);
-        let wags = ((2.0 + 9.0 * glad) * self.time).sin() * (0.03 + 0.05 * glad);
+        let wags = self.wagged.sin() * (0.03 + 0.08 * self.wags);
         let (moves, poses) = (self.moves, self.poses(shape));
         move |p| {
             let p = poses.as_ref().map_or(p, |to| to(p));
@@ -695,6 +717,17 @@ mod tests {
         run(&mut play, 3.0);
         assert!((0.5..1.1).contains(&at(&play, 0)), "{}", at(&play, 0));
         assert!(play.animals[0].facing < -0.9, "it looks at them");
+    }
+
+    #[test]
+    fn an_animal_wags_its_tail_now_and_then_by_itself() {
+        let (mut play, _) = scene(&[("dog", 0.0)], None);
+        let mut much = 0;
+        for _ in 0..600 {
+            run(&mut play, 0.1);
+            much += u32::from(play.animals[0].wags > 0.5);
+        }
+        assert!((60..480).contains(&much), "{much}");
     }
 
     #[test]
