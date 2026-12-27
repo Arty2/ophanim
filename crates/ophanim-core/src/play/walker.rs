@@ -2,6 +2,7 @@
 //! driving, and how they come and go.
 
 use crate::body::Horn;
+use crate::fear::Fear;
 use rapier2d::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
@@ -116,11 +117,18 @@ pub(super) struct Above {
     pub(super) reaches: Option<Pt>,
     /// Seconds since they began to turn from side to side, to show who they are.
     shown: f64,
+    pub(super) fear: Fear,
 }
 
 /// How long that takes, how far they turn, and how quickly they turn otherwise.
 const SHOWS: f64 = 1.6;
 const SHAKES: f64 = 35.0;
+/// How far to each side who's scared looks, degrees.
+const LOOKS_ABOUT: f64 = 42.0;
+/// How far their arms turn to be before their face, degrees, and how far from their middle an
+/// arm begins and is all arm, in parts of their height.
+const COVERS: f64 = 85.0;
+const SHOULDERS: [f64; 2] = [0.12, 0.17];
 const TURNS: f64 = 12.0;
 
 /// How wide something is that two can sit on, as a sofa, millimetres.
@@ -150,6 +158,7 @@ impl Above {
             glance: 0.0,
             reaches: None,
             shown: 0.0,
+            fear: Fear::default(),
         }
     }
 
@@ -189,14 +198,21 @@ impl Above {
         let (ahead, aside) = (pt(cos, sin), pt(-sin, cos));
         let deep = mix(1.0, build.waist, 0.4);
         let wide = build.shoulders.max(build.hips * 0.95);
+        let fear = self.fear.much();
         let built = |p: Pt| {
             let (x, y) = (p.x * cos + p.y * sin, p.y * cos - p.x * sin);
-            ahead * (x * deep) + aside * (y * wide)
+            // The arms go before the face of who's scared, from the shoulders on.
+            let shoulder = SHOULDERS[0].copysign(y);
+            let is_arm = eased((y.abs() - SHOULDERS[0]) / (SHOULDERS[1] - SHOULDERS[0]));
+            let covers = -COVERS * y.signum() * is_arm * fear;
+            let p = pt(x, y - shoulder).turned(covers, Pt::default()) + pt(0.0, shoulder);
+            ahead * (p.x * deep) + aside * (p.y * wide)
         };
         let shows = during(self.shown, 0.0, 0.2, SHOWS - 0.3, SHOWS);
         let shakes = SHAKES * shows * (self.shown * std::f64::consts::TAU * 1.6).sin();
         // With y up it's the other way round.
-        let turn = -(self.turned() + shakes);
+        let scared = LOOKS_ABOUT * self.fear.looks() + 2.5 * self.fear.trembles();
+        let turn = -(self.turned() + shakes + scared * fear);
         let place = |p: &Pt| built(*p).turned(turn, Pt::default()) + MIDDLE;
         let [mut lines, mut pieces] = [&self.lines, &self.pieces].map(|all| {
             let all = all.iter().map(|l| l.iter().map(place).collect());

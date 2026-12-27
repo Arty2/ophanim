@@ -5,6 +5,7 @@
 //! around as people do. Angles are in degrees.
 
 use crate::build::{Build, DRAWN};
+use crate::fear::Fear;
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
 use crate::outline::{between, hull, limb, outline};
@@ -130,6 +131,12 @@ const LANDED: Pose = Pose {
 
 /// Carrying something before them, with both arms.
 const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
+/// How far to each side someone who's scared looks, degrees: who stands, and who sits there
+/// seen from the front.
+const LOOKS_ABOUT: [f64; 2] = [62.0, 18.0];
+/// Their arms before their face, and how far aside the upper arms and the forearms are.
+const COVERING: [[f64; 2]; 2] = [[112.0, 62.0], [98.0, 80.0]];
+const INWARDS: [f64; 2] = [0.0, 24.0];
 /// Pushing something that's in the way.
 const PUSHING: [[f64; 2]; 2] = [[78.0, 12.0], [88.0, 8.0]];
 /// How long someone takes to bend down and come up again, when their hands are down there, and
@@ -348,6 +355,20 @@ impl Pose {
             ..STANDING
         };
         reaches.mixed(down, low)
+    }
+
+    /// Hunched, with the knees bent and the arms up before the face, and so far off by
+    /// trembling, from -1 to 1.
+    fn scared(trembles: f64) -> Self {
+        let arms = [1.0, -0.8].map(|way| 3.0 * trembles * way);
+        Self {
+            lean: 13.0 + 1.2 * trembles,
+            nod: 12.0 - 2.0 * trembles,
+            legs: [[14.0, 27.0, 0.0], [24.0, 33.0, 0.0]],
+            arms: std::array::from_fn(|i| [COVERING[i][0] + arms[i], COVERING[i][1] - arms[i]]),
+            aside: [[[0.0; 2]; 2], [INWARDS; 2]],
+            ..STANDING
+        }
     }
 
     /// Down to someone so much of their height: on one knee, or leaning on their thighs.
@@ -1053,6 +1074,7 @@ pub struct Body {
     horn: Option<(Horn, f64)>,
     /// Seconds they've been on what they use.
     settled: f64,
+    fear: Fear,
     /// How they're built.
     pub build: Build,
 }
@@ -1103,6 +1125,7 @@ impl Default for Body {
             reaches: 0.0,
             horn: None,
             settled: 0.0,
+            fear: Fear::default(),
             build: DRAWN,
         }
     }
@@ -1220,6 +1243,25 @@ impl Body {
         self.gazes = is_shorter.map_or(0.0, |is| if is { DOWN } else { UP });
     }
 
+    /// Something terrible goes on, or it doesn't any more: while they've nothing to do they
+    /// hold their arms before them, look about and tremble, unless `is_calm`.
+    pub(crate) fn scare(&mut self, is_on: bool, is_calm: bool, own: u64) {
+        self.fear.set(is_on, is_calm, own);
+    }
+
+    /// Whether their hands are free and they go nowhere.
+    fn has_nothing_to_do(&self, doing: &Doing) -> bool {
+        let is_at_rest = doing
+            .rest
+            .is_none_or(|r| matches!(r.how, How::Sits | How::SitsFront | How::Lies));
+        let has_done = self.threw >= THROWS && self.kicked >= KICKS && self.opened >= OPENS;
+        is_at_rest
+            && has_done
+            && doing.is_grounded
+            && !(doing.is_moving || doing.is_crouched || doing.is_carrying || doing.is_pushing)
+            && !(self.is_busy() || self.is_waving() || self.is_painting)
+    }
+
     /// How long they've had the book, seconds, if they do.
     fn read(&self) -> Option<f64> {
         let since = (self.quiet - QUIET).rem_euclid(READS + PAUSES);
@@ -1329,7 +1371,11 @@ impl Body {
         let sits = doing
             .rest
             .is_some_and(|r| matches!(r.how, How::Sits | How::SitsFront));
-        let is_quiet = sits && self.rests >= 1.0 && !self.is_waving() && !self.is_chatting;
+        let is_free = self.has_nothing_to_do(&doing);
+        self.fear.advance(dt, is_free);
+        let is_scared = self.fear.is_on();
+        let is_quiet =
+            sits && self.rests >= 1.0 && !self.is_waving() && !self.is_chatting && !is_scared;
         if is_quiet {
             self.quiet += dt;
         } else if self.reads < 0.01 {
@@ -1337,7 +1383,12 @@ impl Body {
         }
         let has_book = is_quiet && self.read().is_some();
         to(&mut self.reads, has_book, 7.0);
-        if self.is_busy() || self.is_chatting || self.is_painting || doing.is_carrying {
+        if self.is_busy()
+            || self.is_chatting
+            || self.is_painting
+            || doing.is_carrying
+            || is_scared && is_free
+        {
             // Turned to what they do.
             self.still = 0.0;
         }
@@ -1456,7 +1507,7 @@ impl Body {
     /// What it says, asleep too, or its horn does: above its head.
     pub(crate) fn says(&self) -> Vec<Said> {
         let talks = self.talks().filter(|_| self.chats > 0.01);
-        let sleeps = self.settled > SLEEPS;
+        let sleeps = self.settled > SLEEPS && !self.fear.is_on();
         if talks.is_none() && self.horn.is_none() && !sleeps {
             return Vec::new();
         }
@@ -1660,8 +1711,14 @@ impl Body {
                 mix(pose.arms[1][1], bent, self.paints),
             ];
         }
+        let (fear, trembles) = (self.fear.much(), self.fear.trembles());
+        if fear > 0.0 {
+            pose = pose.mixed(Pose::scared(trembles), fear);
+        }
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
-        let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
+        let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
+        let about = self.fear.looks() * mirror;
+        let mut angle = mix(ahead, LOOKS_ABOUT[0] * about, fear);
         let part = self.rests();
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
@@ -1707,10 +1764,18 @@ impl Body {
                 ];
                 rests.nod += 17.0 * self.reads * up;
             }
-            pose = pose.mixed(rests, part);
-            if rest.how == How::SitsFront {
-                angle *= 1.0 - part;
+            if fear > 0.0 {
+                let covers = rests.mixed(Pose::scared(trembles), fear);
+                (rests.arms, rests.aside[1]) = (covers.arms, covers.aside[1]);
+                rests.nod += (6.0 + 3.0 * trembles) * fear;
             }
+            pose = pose.mixed(rests, part);
+            // What they're on doesn't turn with them.
+            let on_it = match rest.how {
+                How::SitsFront => LOOKS_ABOUT[1] * about * fear,
+                _ => ahead,
+            };
+            angle = mix(angle, on_it, part);
         }
         pose.nod += self.gaze * (1.0 - eased(self.front));
         let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;

@@ -132,7 +132,11 @@ pub fn shake(app: &App, canvas: Rect) -> Vec2 {
 
 /// What it does to things that play. `sight` is what the canvas shows, millimetres.
 pub fn forces(app: &App, sight: Bounds) -> Forces {
-    let mut forces = Forces::default();
+    let mut forces = Forces {
+        is_scary: app.events.iter().any(Event::is_scary),
+        is_calm: app.settings.calm,
+        ..Forces::default()
+    };
     for e in &app.events {
         let strength = e.strength * e.presence();
         match e.kind {
