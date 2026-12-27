@@ -347,6 +347,7 @@ to a view from above and back, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a q
 The map at the top right shows the whole drawing from the other side: from above, or from the front while the drawing is
 seen from above. Click on the map to switch between the two; the room tips over, or changes at once with **Reduce motion**. If the drawing
 plays, this stops it. **Map** in Settings makes the map smaller or larger, and 0 hides it. <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
+While it's hidden, an icon in its place brings it back. The icon fades after 10 seconds without the pointer moving.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing
 onto the wall by hand.
@@ -380,7 +381,7 @@ higher than the room, starts above the ceiling or hangs on something.
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops leaves from stirring, earthquakes from shaking, lightning from
 flashing, and hand-drawn lines from moving while the drawing plays. The view from above then comes at once.
 
-The keyboard icon beside the gear opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
+The question mark at the top left opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
 Nunchuk and a gamepad does: white while drawing, and in the accent color while the drawing plays.
 
 Under the drawing's name is how much of the processor and memory Ophanim uses.

@@ -1,4 +1,5 @@
 //! The map at the top right: the whole room, seen from the other side, and where the players are. A click has the drawing be seen from there.
+//! While it's hidden an icon in its place brings it back, which fades when nobody points.
 
 use std::time::Duration;
 
@@ -10,7 +11,8 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::minimap::{Map, Played};
 
 use crate::app::{App, Command};
-use crate::chrome::MARGIN;
+use crate::chrome::{ICON, MARGIN, ROW};
+use crate::icons::Icon;
 use crate::screen::is_full_screen;
 use crate::{canvas, labels, playing, theme};
 
@@ -26,20 +28,62 @@ const WIDTH: f32 = 1.25;
 const DOT: f32 = 3.5;
 /// How high the middle of a player is, seen from the front, millimetres.
 const MIDDLE: f64 = 900.0;
+/// The icon fades once the pointer has kept still for so long, and takes so long, seconds.
+const STILL: f64 = 10.0;
+const FADES: f64 = 0.4;
 /// How long a player's dot is there, and isn't, seconds.
 const BLINKS: f64 = 0.35;
 
-/// Where it is in the window, in the proportion of what's on it.
-fn place(app: &App, ctx: &Context, window: Rect) -> Rect {
-    let top = if is_full_screen(ctx) {
+/// Whether somebody points, with whatever it is: the mouse, the remote, a gamepad or a finger.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Waking {
+    /// When they did last, in egui's seconds.
+    since: f64,
+    /// Whether the icon was there before this frame's events, so that it can be pressed.
+    was_there: bool,
+}
+
+impl Waking {
+    /// Goes on with a frame's `events`.
+    pub fn follow(&mut self, events: &[Event], now: f64) {
+        self.was_there = self.part(now) > 0.0;
+        let points = |e: &Event| {
+            matches!(
+                e,
+                Event::PointerMoved(_) | Event::PointerButton { .. } | Event::Touch { .. }
+            )
+        };
+        if events.iter().any(points) {
+            self.since = now;
+        }
+    }
+
+    /// How much of the icon there is, from 1 to nothing.
+    fn part(self, now: f64) -> f32 {
+        (1.0 - (now - self.since - STILL) / FADES).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Where the icon is that stands in for the map.
+fn icon_place(ctx: &Context, window: Rect) -> Rect {
+    let corner = window.right_top() + vec2(-MARGIN, top(ctx));
+    Rect::from_min_max(corner - vec2(ROW, 0.0), corner + vec2(0.0, ROW))
+}
+
+fn top(ctx: &Context) -> f32 {
+    if is_full_screen(ctx) {
         MARGIN
     } else {
         labels::TOP
-    };
+    }
+}
+
+/// Where it is in the window, in the proportion of what's on it.
+fn place(app: &App, ctx: &Context, window: Rect) -> Rect {
     let wide = app.minimap.proportion().map_or(PROPORTION, |v| v as f32);
     let most = window.size().min_elem() * MOST;
     let size = size(wide, app.settings.map_size as f32 / 100.0, most);
-    Rect::from_min_size(window.right_top() + vec2(-MARGIN - size.x, top), size)
+    Rect::from_min_size(window.right_top() + vec2(-MARGIN - size.x, top(ctx)), size)
 }
 
 /// How large it is if it's so `wide`, of its height, enlarged `by`, and with no side longer
@@ -57,7 +101,7 @@ fn is_shown(app: &App) -> bool {
 /// How far down the window it goes.
 pub fn bottom(app: &App, ctx: &Context, window: Rect) -> f32 {
     if !is_shown(app) {
-        return window.top() + labels::TOP;
+        return icon_place(ctx, window).bottom();
     }
     place(app, ctx, window).bottom()
 }
@@ -65,11 +109,17 @@ pub fn bottom(app: &App, ctx: &Context, window: Rect) -> f32 {
 /// Looks from the other side when the map is clicked; gives whether it has the pointer, which
 /// then isn't the canvas's.
 pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
-    if !is_shown(app) || app.board.is_dragging() || app.board.is_panning() {
+    if !app.controls || app.board.is_dragging() || app.board.is_panning() {
         return false;
     }
     let ctx = ui.ctx();
-    let place = place(app, ctx, window);
+    let place = if app.settings.map {
+        place(app, ctx, window)
+    } else if app.waking.was_there {
+        icon_place(ctx, window)
+    } else {
+        return false;
+    };
     let clicked = ui.input(|i| {
         i.events.iter().find_map(|e| match e {
             Event::PointerButton {
@@ -82,7 +132,14 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         })
     });
     if clicked.is_some() {
-        app.run(ctx, Command::Plan);
+        app.run(
+            ctx,
+            if app.settings.map {
+                Command::Plan
+            } else {
+                Command::Map
+            },
+        );
         return true;
     }
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
@@ -116,8 +173,37 @@ fn look(app: &mut App, ctx: &Context) -> Map {
     map
 }
 
+/// The icon in place of the map.
+fn stand_in(app: &App, ui: &Ui, window: Rect) {
+    let ctx = ui.ctx();
+    let part = app.waking.part(ui.input(|i| i.time));
+    if part <= 0.0 {
+        return;
+    }
+    let place = icon_place(ctx, window);
+    let resp = ui.interact(place, Id::unique("map icon"), Sense::hover());
+    let is_free = !app.board.is_dragging() && !app.board.is_panning();
+    let mut color = theme::TEXT2;
+    if resp.hovered() && is_free {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+        ui.painter()
+            .rect_filled(place, theme::RADIUS, theme::HOVER.gamma_multiply(part));
+        color = theme::TEXT;
+        resp.on_hover_text(app.i18n.t("map"));
+    }
+    let at = Rect::from_center_size(place.center(), Vec2::splat(ICON));
+    Icon::Floorplan.paint(ui.painter(), at, color.gamma_multiply(part));
+    // Until it begins to fade, and then all along.
+    let left = app.waking.since + STILL - ui.input(|i| i.time);
+    ctx.request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
+}
+
 pub fn show(app: &mut App, ui: &Ui, window: Rect) {
-    if !is_shown(app) {
+    if !app.controls {
+        return;
+    }
+    if !app.settings.map {
+        stand_in(app, ui, window);
         return;
     }
     let map = look(app, ui.ctx());
@@ -208,6 +294,25 @@ mod tests {
         assert!(!takes(place, Some(off), Some(on)));
         assert!(!takes(place, None, Some(off)));
         assert!(!takes(place, None, None));
+    }
+
+    #[test]
+    fn its_icon_fades_when_nobody_points_and_cant_be_pressed_then() {
+        let moved = [Event::PointerMoved(pos2(1.0, 1.0))];
+        let mut waking = Waking::default();
+        waking.follow(&moved, 100.0);
+        waking.follow(&[], 100.0 + STILL - 0.1);
+        assert!(waking.was_there && waking.part(100.0 + STILL) == 1.0);
+        assert!((waking.part(100.0 + STILL + FADES / 2.0) - 0.5).abs() < 1e-3);
+        // What brings it back doesn't press it yet.
+        waking.follow(&moved, 120.0);
+        assert!(!waking.was_there && waking.part(120.0) == 1.0);
+        waking.follow(&moved, 120.1);
+        assert!(waking.was_there);
+        // Keys are no pointer.
+        waking.follow(&[Event::Copy], 125.0);
+        waking.follow(&[Event::Copy], 131.0);
+        assert!(!waking.was_there);
     }
 
     #[test]

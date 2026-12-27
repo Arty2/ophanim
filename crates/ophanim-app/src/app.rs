@@ -207,6 +207,8 @@ pub struct App {
     /// The room tips over to be seen from there.
     pub tipping: Option<Tipping>,
     pub minimap: Minimap,
+    /// Whether the icon that brings the map back is there.
+    pub waking: minimap::Waking,
     /// Whether the texts of a drawing that was just opened are still to be measured.
     has_new_texts: bool,
     pub path: Option<PathBuf>,
@@ -327,6 +329,7 @@ impl App {
             other_height: None,
             tipping: None,
             minimap: Minimap::default(),
+            waking: minimap::Waking::default(),
             has_new_texts: true,
             path: None,
             controls: true,
@@ -1415,6 +1418,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
         self.window = window;
+        ui.input(|i| self.waking.follow(&i.events, i.time));
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
