@@ -338,6 +338,26 @@ fn before_version_6_the_first_take_says_where_things_are() {
     assert!((is[2] - 2000.0).abs() < 1.0, "{is:?}");
 }
 
+#[test]
+fn a_mark_of_the_encoding_is_no_trouble() {
+    let marked = |text: &str| size(&format!("\u{feff}{text}"), "obj");
+    let chair = chair(1.0);
+    assert_eq!(marked(&chair), size(&chair, "obj"));
+    // The first corner counts, too.
+    let sheet = "v 0 0 0\nv 50 0 0\nv 50 100 0\nv 0 100 0\nf 1 2 3 4\n";
+    assert_eq!(marked(sheet), size(sheet, "obj"));
+    assert_eq!(size(&format!("\u{feff}{TEXT}"), "fbx"), size(TEXT, "fbx"));
+}
+
+#[test]
+fn a_long_text_without_quotes_takes_no_longer_than_others() {
+    let long = "; FBX\n".to_owned() + &"A: 1\n".repeat(400_000);
+    let since = std::time::Instant::now();
+    Form::read(long.as_bytes(), "fbx").unwrap_err();
+    // Looking through all the rest at each would take minutes.
+    assert!(since.elapsed().as_secs() < 10);
+}
+
 /// The same as a binary file, packed as programs do.
 fn binary(version: u32) -> Vec<u8> {
     let is_long = version >= 7500;

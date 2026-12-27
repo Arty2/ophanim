@@ -297,12 +297,10 @@ impl Text<'_> {
             }
             self.nodes = self.nodes.checked_sub(1).ok_or(Wrong::TooLarge)?;
             // MotionBuilder also writes some in quotes.
-            let name = match (self.rest, self.is_quoted_name()) {
-                ([b'"', ..], true) => match self.value()? {
-                    Value::Text(name) => name,
-                    _ => return Err(Wrong::Unreadable),
-                },
-                _ => self.word(),
+            let name = if self.is_quoted_name() {
+                self.value()?.key().unwrap_or_default()
+            } else {
+                self.word()
             };
             self.skip();
             self.rest = self.rest.strip_prefix(b":").ok_or(Wrong::Unreadable)?;
@@ -347,11 +345,14 @@ impl Text<'_> {
         }
     }
 
-    /// Whether what's in quotes here has a colon after it, as only a name has.
+    /// Whether something in quotes is next with a colon after it, as only a name has. It looks
+    /// no farther than that: this is asked at every node.
     fn is_quoted_name(&self) -> bool {
-        let mut rest = self.rest.split(|b| *b == b'"').skip(2);
-        rest.next()
-            .is_some_and(|after| after.trim_ascii_start().starts_with(b":"))
+        let [b'"', rest @ ..] = self.rest else {
+            return false;
+        };
+        let end = rest.iter().position(|b| *b == b'"');
+        end.is_some_and(|end| rest[end + 1..].trim_ascii_start().starts_with(b":"))
     }
 
     fn is_name(&self) -> bool {

@@ -114,7 +114,9 @@ pub struct Remote {
     /// The bar's middle in the camera's view, when it's seen.
     pub seen: Option<Pt>,
     /// Where it is, as far as that shows how the bar looks from there.
-    pub place: Held,
+    place: Held,
+    /// The same for whoever sees from there, which stays while the hand only trembles.
+    pub eye: Held,
     /// When it last saw the bar.
     pointed: Option<Instant>,
     at: Option<Pos2>,
@@ -164,6 +166,7 @@ impl Remote {
             last: None,
             bar: Bar::default(),
             place: Held::default(),
+            eye: Held::default(),
             smooth: Smooth::default(),
             steadiness: Steadiness::default(),
             seen: None,
@@ -398,6 +401,7 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing:
     if let (Some(middle), Some(apart)) = (remote.seen, remote.bar.apart()) {
         // Out of sight of the bar, the eye stays where it was.
         remote.place.towards(Held::seen(middle, apart), dt);
+        remote.eye.go(remote.place);
     }
     if let Some(seen) = remote.seen {
         remote.steadiness.add(seen);

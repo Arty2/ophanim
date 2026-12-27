@@ -894,7 +894,7 @@ mod tests {
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),
         );
-        assert!(validator.validate(&module).is_ok());
+        validator.validate(&module).unwrap();
         // What it's given is as long as it reads.
         let view = module
             .types
@@ -904,6 +904,13 @@ mod tests {
             panic!("a view is a struct");
         };
         assert_eq!(span as usize, VIEW);
+    }
+
+    #[test]
+    fn light_comes_from_one_place() {
+        let [x, y] = SLANT.map(|v| v * 0.63);
+        let light = format!("const LIGHT = vec3f({x:.3}, {y:.3}, 0.63);");
+        assert!(include_str!("lit.wgsl").contains(&light));
     }
 
     #[test]

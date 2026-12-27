@@ -530,7 +530,7 @@ fn eye(app: &App, map: &Map) -> Option<Eye> {
     match app.settings.perspective {
         Perspective::Off => None,
         Perspective::Standing => Some(Eye::standing(middle)),
-        Perspective::Remote => Some(Eye::held(middle, app.remote.place)),
+        Perspective::Remote => Some(Eye::held(middle, app.remote.eye)),
     }
 }
 

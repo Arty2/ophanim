@@ -77,6 +77,8 @@ impl Form {
     /// # Errors
     /// It isn't one, or too large.
     pub fn read(data: &[u8], kind: &str) -> Result<Self, Wrong> {
+        // Some editors begin a text with a mark of its encoding.
+        let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
         Self::of(match kind {
             "obj" => obj::read(data)?,
             "fbx" => fbx::read(data)?,

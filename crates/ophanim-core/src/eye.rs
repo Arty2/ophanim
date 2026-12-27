@@ -120,6 +120,14 @@ impl Held {
         }
     }
 
+    /// Goes to `to` once it's far enough away to be seen: a hand is never still, and all is
+    /// drawn anew each time the eye moves.
+    pub fn go(&mut self, to: Self) {
+        if self.aside.dist(to.aside).max((self.far - to.far).abs()) > STEP {
+            *self = to;
+        }
+    }
+
     /// Goes towards `to`, as a hand trembles: `dt` seconds later.
     pub fn towards(&mut self, to: Self, dt: f64) {
         /// How quickly it follows, seconds.
@@ -278,5 +286,15 @@ mod tests {
             held.towards(there, 1.0 / 60.0);
         }
         assert!(held.aside.dist(there.aside) < 1.0);
+        // A hand that's nearly still moves nothing; one that goes on does.
+        let mut eye = held;
+        for i in 0..100 {
+            let aside = held.aside + pt(f64::from(i % 3) * 7.0, 0.0);
+            eye.go(Held { aside, ..held });
+        }
+        assert_eq!(eye, held);
+        let aside = held.aside + pt(60.0, 0.0);
+        eye.go(Held { aside, ..held });
+        assert_eq!(eye.aside, aside);
     }
 }
