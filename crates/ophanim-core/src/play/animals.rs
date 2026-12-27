@@ -739,4 +739,22 @@ mod tests {
             assert!(b.max.y < 30.0, "{b:?}");
         }
     }
+
+    #[test]
+    fn an_animal_hides_what_is_behind_it_as_it_stands_and_sits() {
+        let (mut play, ids) = scene(&[("cat", 0.0)], None);
+        let mut has_sat = false;
+        for _ in 0..200 {
+            run(&mut play, 0.1);
+            has_sat |= play.animals[0].sits > 0.9;
+            let pieces = play.pieces(ids[0]).unwrap();
+            let hides = Bounds::around(pieces.into_iter().flatten()).unwrap();
+            let is = play.posed().get(ids[0]).unwrap().shape.bounds();
+            // All of it but its tail, which is only a line.
+            assert!(is.contains(&hides), "{hides:?}");
+            assert!(hides.width() > 0.55 * is.width(), "{hides:?} {is:?}");
+            assert!(hides.height() > 0.7 * is.height(), "{hides:?} {is:?}");
+        }
+        assert!(has_sat);
+    }
 }

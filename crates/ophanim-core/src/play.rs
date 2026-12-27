@@ -4,6 +4,8 @@
 //! Inside, lengths are metres and up is up; the drawing's are millimetres and down. Physics
 //! is [Rapier](https://rapier.rs)'s.
 
+use std::sync::Arc;
+
 use rapier2d::prelude::{
     ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, PhysicsWorld,
     Pose, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, RopeJointBuilder,
@@ -830,11 +832,56 @@ impl Play {
         }
     }
 
-    /// What a figure hides, in pieces without hollows; `None` if it's no figure's.
+    /// What someone hides, or what's bent out of its shape, in pieces without hollows; `None` if
+    /// it's what its shape tells.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         let mut figures = self.figures.iter().flatten();
-        let figure = figures.find(|f| f.seen_as == id)?;
-        Some(self.hides(figure).unwrap_or_default())
+        if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            return Some(self.hides(figure).unwrap_or_default());
+        }
+        let bent = |o: &Object, to: &dyn Fn(Pt) -> Pt| {
+            let mut bent = Vec::new();
+            for piece in o.shape.pieces() {
+                // In triangles, as a bent piece may have hollows.
+                for w in piece.windows(2).skip(1) {
+                    bent.push(hull(&[to(piece[0]), to(w[0]), to(w[1])]));
+                }
+            }
+            bent.retain(|piece| piece.len() > 2);
+            bent
+        };
+        if let Some(animal) = self.animals.iter().find(|a| a.id == id) {
+            let o = self.one_moved(id)?;
+            return Some(bent(&o, &animal.moves(&o.shape)));
+        }
+        if let Some(to) = self.petted(id) {
+            return Some(bent(&*self.one_moved(id)?, &to));
+        }
+        let o = self.before.get(id)?;
+        let to = self.rustles(o)?;
+        Some(bent(o, &to))
+    }
+
+    /// Whether this is someone, a guest too.
+    pub fn is_someone(&self, id: ObjectId) -> bool {
+        self.figures.iter().flatten().any(|f| f.seen_as == id)
+    }
+
+    /// Something that isn't someone, where it is now.
+    fn one_moved(&self, id: ObjectId) -> Option<Arc<Object>> {
+        let o = self.before.get(id)?;
+        let Some(mover) = self.movers.iter().find(|m| m.id == id) else {
+            return Some(Arc::new(o.clone()));
+        };
+        let pose = self.world.bodies.get(mover.body)?.position();
+        let (shape, traits, paint) = posed(o, mover.home, pose, mover.is_mirrored)?;
+        let new = Arc::new(Object {
+            shape,
+            traits,
+            paint,
+            ..o.clone()
+        });
+        Some(looked_at(&new, self.eye).unwrap_or(new))
     }
 
     fn moved(&self) -> Drawing {

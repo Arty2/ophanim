@@ -339,8 +339,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
                 if let Some(play) = &app.playing {
                     if let Some(pieces) = play.pieces(o.id) {
-                        (seen.pieces, seen.is_ghost) = (pieces, true);
+                        seen.pieces = pieces;
                     }
+                    seen.is_ghost |= play.is_someone(o.id);
                     if play.presence(o.id) < HIDES {
                         seen.pieces.clear();
                     }

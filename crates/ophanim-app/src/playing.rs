@@ -109,9 +109,13 @@ impl Playing {
         &self.drawing
     }
 
-    /// What a figure hides; `None` for anything else.
+    /// What someone hides, or what's bent; `None` for what hides what its shape does.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         self.play.pieces(id)
+    }
+
+    pub fn is_someone(&self, id: ObjectId) -> bool {
+        self.play.is_someone(id)
     }
 
     /// Has it seen from there.
