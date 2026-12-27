@@ -466,7 +466,7 @@ mod tests {
         for _ in 0..80 {
             wait(&mut play, 0.1, true);
             let words = play.words().into_iter();
-            cried.extend(words.filter(|(_, s)| s.text == "waah").map(|(id, _)| id));
+            cried.extend(words.filter(|(_, s)| s.text == "wah").map(|(id, _)| id));
         }
         assert!(!cried.is_empty() && cried.iter().all(|id| *id == ids[2]));
         assert!(play.talks.is_empty() && play.antic.is_none());

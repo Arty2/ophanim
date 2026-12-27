@@ -132,9 +132,9 @@ const LANDED: Pose = Pose {
 
 /// Carrying something before them, with both arms.
 const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
-/// How far to each side someone who's scared looks, degrees: who stands, and a child or who
+/// How far to each side someone who's scared looks, degrees: who stands, a child, and who
 /// sits there seen from the front.
-const LOOKS_ABOUT: [f64; 2] = [62.0, 18.0];
+const LOOKS_ABOUT: [f64; 3] = [62.0, 42.0, 18.0];
 /// Their arms over their head, and how far aside the upper arms and the forearms are.
 const COVERING: [[f64; 2]; 2] = [[146.0, 74.0], [132.0, 88.0]];
 const INWARDS: [f64; 2] = [0.0, 24.0];
@@ -386,34 +386,29 @@ impl Pose {
         pose
     }
 
-    /// A child that cries: upright, with the arms stretched out, stamping its feet.
+    /// A child that cries: upright, with the arms bent close to the body and the hands at the
+    /// face, shivering and stamping its feet.
     fn crying(fear: &Fear) -> Self {
         /// A leg before it comes down, and how long each takes, seconds.
         const UP: [f64; 3] = [62.0, 88.0, -8.0];
         const LONG: f64 = 0.42;
         // The shoulders and the head go up with each sob.
         let sobs = (fear.sobs(SOBS) * std::f64::consts::TAU).sin().max(0.0);
-        let lifts = fear.lifts(LONG);
-        let out = mix(62.0, 84.0, fear.any(5)) + 6.0 * sobs;
-        let shakes = [1.0, -0.8].map(|way| 3.0 * fear.trembles() * way);
+        let shivers = fear.trembles();
+        let higher = mix(-5.0, 6.0, fear.any(5)) + 5.0 * sobs;
         let mut pose = Self {
-            lean: 2.0 - 3.0 * sobs,
-            nod: -8.0 - 6.0 * sobs,
+            lean: 7.0 - 4.0 * sobs + 1.6 * shivers,
+            nod: 14.0 - 8.0 * sobs - 2.5 * shivers,
             breath: 0.014 * sobs,
-            arms: [[16.0, 6.0], [20.0, 8.0]],
-            // Each arm goes up a little as the foot on the other side does.
-            aside: std::array::from_fn(|limb| {
-                std::array::from_fn(|i| {
-                    if limb == 0 {
-                        return [4.0, 2.0];
-                    }
-                    let upper = out + shakes[i] + 12.0 * lifts[1 - i];
-                    [upper, upper + 8.0]
-                })
-            }),
+            arms: [
+                [55.0 + higher + 3.0 * shivers, 116.0 - 4.0 * shivers],
+                [63.0 + higher - 3.0 * shivers, 112.0 + 4.0 * shivers],
+            ],
+            // The elbows at the ribs, and the hands together.
+            aside: [[[4.0, 2.0]; 2], [[-4.0, 34.0]; 2]],
             ..STANDING
         };
-        pose.lift_legs(UP, lifts);
+        pose.lift_legs(UP, fear.lifts(LONG));
         pose
     }
 
@@ -962,7 +957,7 @@ const CRIES: f64 = 2.2;
 
 /// What a child cries, rising from its head: at a part of [`CRIES`], and how much of it.
 fn crying(at: f64, head: Pt, much: f64) -> Vec<Said> {
-    let words = [(0.0, "waah", -0.07), (0.45, "sob", 0.08)];
+    let words = [(0.0, "wah", -0.07), (0.45, "wah", 0.08)];
     let words = words.into_iter().filter_map(|(from, text, aside)| {
         let part = (at - from) / 0.55;
         let size = 0.13 * during(part, 0.0, 0.2, 0.7, 1.0) * much;
@@ -1694,7 +1689,7 @@ impl Body {
         }
     }
 
-    /// How far to each side they look then, degrees: a child cries at us.
+    /// How far to each side they look then, degrees: a child less far.
     fn looks_about(&self) -> f64 {
         LOOKS_ABOUT[usize::from(self.is_child)]
     }
@@ -1888,7 +1883,7 @@ impl Body {
             pose = pose.mixed(rests, part);
             // What they're on doesn't turn with them.
             let on_it = match rest.how {
-                How::SitsFront => LOOKS_ABOUT[1] * about * fear,
+                How::SitsFront => LOOKS_ABOUT[2] * about * fear,
                 _ => ahead,
             };
             angle = mix(angle, on_it, part);
