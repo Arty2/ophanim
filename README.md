@@ -358,10 +358,10 @@ on the background picture, or on a transparent background.
 ### Settings
 
 The gear at the top left opens the settings: calibration and the Wii Remote; units, the scale, the grid, the floor and the ceiling; the style, the perspective and the map; and switches for sounds, less motion and the check for updates.
-Changes count once they're saved.
+Changes show at once behind the box. **OK** keeps them, and **Cancel** puts everything back to how it was when the box was opened.
 
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
-are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
+are 0 at first. Measure them on the wall and type them, or move the slider, which goes up to 1 m in steps of 1 cm. The floor moves with the view, as the drawing
 does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
 
 **Grid** is how far apart the grid's dots are. The slider goes from 5 cm to 1 m in steps of 5 cm, and any other length can be typed. **Auto** follows the view. When a grid of your own size

@@ -260,7 +260,8 @@ pub struct App {
     /// The check card shows.
     pub card: bool,
     pub panel: Option<Panel>,
-    pub changes: panels::Changes,
+    /// What the settings were, while they're open.
+    pub before: Option<panels::Before>,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -357,7 +358,7 @@ impl App {
             aiming: None,
             card: false,
             panel: None,
-            changes: panels::Changes::default(),
+            before: None,
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -1408,6 +1409,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        panels::revert(self);
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.
