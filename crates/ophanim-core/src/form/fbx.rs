@@ -67,7 +67,11 @@ impl Node {
         let node = node.all("a").next().unwrap_or(node);
         match &*node.values {
             [Value::Many(all)] => all.clone(),
-            values => values.iter().filter_map(Value::number).collect(),
+            // What isn't a number keeps its place, so that those after it keep theirs.
+            values => values
+                .iter()
+                .map(|v| v.number().unwrap_or(f64::NAN))
+                .collect(),
         }
     }
 
@@ -690,6 +694,10 @@ fn scene(file: &Node) -> Result<Raw, Wrong> {
             let mut side = Vec::new();
             for n in &order {
                 // The last corner of each is written as what's below nothing.
+                if n.is_nan() {
+                    side.push(u32::MAX);
+                    continue;
+                }
                 let n = *n as i64;
                 let corner = if n < 0 { -(n + 1) } else { n };
                 side.push(u32::try_from(from.saturating_add(corner)).unwrap_or(u32::MAX));
@@ -705,7 +713,9 @@ fn scene(file: &Node) -> Result<Raw, Wrong> {
     if raw.sides.is_empty() {
         return Err(Wrong::Empty);
     }
-    let settings = file.all("GlobalSettings").next();
+    // Before version 7 it may be among the objects.
+    let inside = file.all("Objects").flat_map(|o| o.all("GlobalSettings"));
+    let settings = file.all("GlobalSettings").chain(inside).next();
     let one = |name: &str| settings.and_then(|s| s.one(name));
     // Which of its axes goes to the right, near and up, and whether it goes the other way.
     let axis = |name: &str, otherwise: usize| {

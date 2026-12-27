@@ -14,8 +14,8 @@ const SCENE: [(Kind, f64, f64); 7] = [
     (Kind::Fan, 300.0, 500.0),
     (Kind::Strelitzia, 1760.0, 500.0),
     (Kind::Easel, 4550.0, 550.0),
+    (Kind::Sitting, 2450.0, 1130.0),
     (Kind::Ball, 1540.0, 1500.0),
-    (Kind::Sitting, 2450.0, 1500.0),
     (Kind::Cat, 3300.0, 1600.0),
     (Kind::Person, 4150.0, 1500.0),
 ];

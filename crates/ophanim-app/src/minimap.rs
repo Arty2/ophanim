@@ -44,8 +44,8 @@ fn is_shown(app: &App) -> bool {
     app.controls && app.settings.map
 }
 
-/// Looks from the other side when the map is clicked; gives whether it has the pointer, which then isn't the
-/// canvas's.
+/// Looks from the other side when the map is clicked; gives whether it has the pointer, which
+/// then isn't the canvas's.
 pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     if !is_shown(app) || app.board.is_dragging() || app.board.is_panning() {
         return false;
@@ -92,8 +92,12 @@ fn look(app: &mut App, ctx: &Context) -> Map {
             walker: p.walker(),
             sitters: p.sitters(),
         });
-    let map = minimap.look(app.shown_drawing(), &played, is_plan, sight);
+    let dt = ctx.input(|i| i.stable_dt).into();
+    let map = minimap.look(app.shown_drawing(), &played, is_plan, sight, dt);
     app.minimap = minimap;
+    if map.is_moving {
+        ctx.request_repaint();
+    }
     map
 }
 

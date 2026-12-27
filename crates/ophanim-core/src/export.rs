@@ -33,7 +33,7 @@ pub const PATTERN: f64 = 0.4;
 /// empty.
 pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
     let around = |o: &Object| {
-        let b = o.shape.bounds();
+        let b = o.shape.drawn();
         let half = o.style.width / 2.0;
         Bounds {
             min: b.min - pt(half, half),

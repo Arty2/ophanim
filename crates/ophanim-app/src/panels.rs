@@ -266,7 +266,11 @@ pub fn revert(app: &mut App) {
     app.board.shader = before.shader;
     app.board.grid = before.has_grid;
     app.board.grid_mm = before.settings.grid;
-    app.view = before.view;
+    let was = &before.settings;
+    if app.view.scale() != before.view.scale() || app.settings.floor != was.floor {
+        // Both move it about. Otherwise it's where one went meanwhile.
+        app.view = before.view;
+    }
     // Only what's in the box: the rest may have changed meanwhile.
     let (now, was) = (&mut app.settings, before.settings);
     now.perspective = was.perspective;

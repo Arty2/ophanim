@@ -2,6 +2,9 @@
 
 Asked for on 2026-12-26. Built in 0.3.0. Follows [One room](model-space.md).
 
+Changed since: the map shows the room from the side that isn't seen, so from the front while the drawing is seen from above, and a
+click switches between the two.
+
 ## 1. The map shows what's in the window
 
 - What's in sight isn't marked any more: no lighter ground, no dimmer lines around it.

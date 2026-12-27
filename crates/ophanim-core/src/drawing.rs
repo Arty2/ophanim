@@ -563,6 +563,17 @@ impl Shape {
         Bounds::around(self.lines().into_iter().flatten()).unwrap_or_else(|| self.frame())
     }
 
+    /// The rectangle around its lines as they're drawn: in perspective, some go further than
+    /// where it stands.
+    pub fn drawn(&self) -> Bounds {
+        let bounds = self.bounds();
+        if self.model().is_none() {
+            return bounds;
+        }
+        let lines = Bounds::around(self.lines().into_iter().flatten());
+        lines.map_or(bounds, |lines| bounds.union(lines))
+    }
+
     /// The rectangle around it as it was before it was turned: its own width and height.
     pub fn frame(&self) -> Bounds {
         match self {

@@ -337,10 +337,11 @@ tool and type. Sizes can also be typed while drawing:
 The drawing can be shown smaller. **Scale** in Settings is a slider from 1:1 to 1:100, with a field beside it where any
 scale can be typed, such as 1:25. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
-to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
+to a view from above and back, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows the room from above, with the outlines of what is in sight. Click on the map to go there. **Map** in Settings makes it smaller or larger, and 0 hides it.
-<kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
+The round map at the top right shows what is in sight from the other side: from above, or from the front while the drawing is
+seen from above. Click on the map to switch between the two; the room tips over, or changes at once with **Reduce motion**. If the drawing
+plays, this stops it. **Map** in Settings makes the map smaller or larger, and 0 hides it. <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing
 onto the wall by hand.
@@ -372,7 +373,7 @@ higher than the room, starts above the ceiling or hangs on something.
 
 **Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops leaves from stirring, earthquakes from shaking, lightning from
-flashing, and hand-drawn lines from moving while the drawing plays. 
+flashing, and hand-drawn lines from moving while the drawing plays. The view from above then comes at once.
 
 The keyboard icon beside the gear opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
 Nunchuk and a gamepad does: white while drawing, and in the accent color while the drawing plays.

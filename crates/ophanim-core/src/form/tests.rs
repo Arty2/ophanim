@@ -287,6 +287,34 @@ Connections:  {
 }
 
 #[test]
+fn settings_among_the_objects_count_too_and_a_wrong_number_spoils_one_corner() {
+    let from = TEXT.find("GlobalSettings").unwrap();
+    let to = TEXT.find("Objects:").unwrap();
+    let settings = &TEXT[from..to];
+    let moved = TEXT.replace(settings, "");
+    let moved = moved.replace("Objects:  {", &format!("Objects:  {{\n{settings}"));
+    assert!(is_near(size(&moved, "fbx"), size(TEXT, "fbx")));
+    // Two sides, one of them with a corner nobody can read.
+    let more = TEXT
+        .replace("-50,0,100\n", "-50,0,100,-1.#IND,0,0,90,0,0\n")
+        .replace("a: 0,1,2,-4", "a: 0,1,4,-6,0,1,2,-4");
+    assert_ne!(more, TEXT);
+    assert!(is_near(size(&more, "fbx"), size(TEXT, "fbx")));
+}
+
+#[test]
+fn a_sheet_that_lies_stands_up_as_large_as_it_was() {
+    let sheet = "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3 4\n";
+    let (flat, _) = placed(Form::read(sheet.as_bytes(), "obj").unwrap());
+    let long = |m: &Model| m.size().into_iter().fold(0.0, f64::max);
+    let mut way = flat.clone();
+    for _ in 0..6 {
+        way = way.stood_up().unwrap();
+        assert!((long(&way) / long(&flat) - 1.0).abs() < 1e-6 && way.is_valid());
+    }
+}
+
+#[test]
 fn what_hangs_on_something_stretched_takes_on_what_the_file_says() {
     // The leaf, which is turned by 90 degrees about z, hangs on what's three times as wide.
     let deep_and_high = |inherits: u32| {

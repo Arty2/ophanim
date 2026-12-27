@@ -133,7 +133,7 @@ pub fn cover(things: &[Seen<'_>]) -> HashMap<ObjectId, Covered> {
                 | Shape::Measure { .. }
         );
         if is_drawn && !hiding.is_empty() {
-            let bounds = thing.shape.bounds();
+            let bounds = thing.shape.drawn();
             let near: Vec<_> = hiding
                 .iter()
                 .filter(|h| h.around.meets(&bounds, EDGE))
@@ -265,6 +265,7 @@ fn divide(
 mod tests {
     use super::*;
     use crate::drawing::{Drawing, Rgb};
+    use crate::eye::Eye;
     use crate::geom::pt;
     use crate::mesh::View;
     use crate::model::{Kind, Model};
@@ -306,6 +307,29 @@ mod tests {
         // It's no one, so nothing shows what's hidden.
         assert_eq!(left.hidden, None);
         assert!(!covered.contains_key(&ids[1]));
+    }
+
+    #[test]
+    fn what_leans_out_in_perspective_is_hidden_there_too() {
+        let table = Model::new(Kind::Table, View::Front, pt(3000.0, 0.0), 0);
+        let leaning = Shape::Model(table.eyed(Some(Eye::standing(0.0))));
+        let (plain, drawn) = (leaning.bounds(), leaning.drawn());
+        assert!(drawn.min.x < plain.min.x - 50.0);
+        // Before only what leans out.
+        let before = Shape::Rect {
+            a: drawn.min - pt(100.0, 100.0),
+            b: pt(plain.min.x - 10.0, 0.0),
+            turn: 0.0,
+        };
+        let mut d = Drawing::default();
+        let table = d.add(STYLE, leaning);
+        d.add(STYLE, before);
+        let mut seen: Vec<_> = d.objects().iter().map(|o| Seen::of(o)).collect();
+        // As something solid hides it.
+        seen[1].pieces = seen[1].shape.lines();
+        assert!(cover(&seen).contains_key(&table));
+        let all = crate::export::area(&d, crate::units::Unit::Mm).unwrap();
+        assert!(all.min.x < drawn.min.x);
     }
 
     #[test]

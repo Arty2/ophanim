@@ -9,7 +9,7 @@ door hit the chair?
 ## Play mode
 
 - A **Play** button in the dial starts and stops it. The canvas keeps the drawing as it was: stopping puts everything back, and
-  nothing that happened is saved. *Keep this* would take the new places as one step that can be undone.
+  nothing that happened is saved. Shift+F5 takes the new places as one step that can be undone.
 - Real sizes make it easy to believe: gravity is 9.81 m/s², a person 1.83 m tall.
 - Only in the vertical view. In plan there's no gravity, but things still push each other.
 

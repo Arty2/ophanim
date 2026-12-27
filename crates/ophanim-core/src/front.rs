@@ -28,6 +28,8 @@ const HANGING: std::ops::RangeInclusive<usize> = 16..=23;
 const NECK: std::ops::RangeInclusive<usize> = 26..=35;
 const HEAD: std::ops::RangeInclusive<usize> = 28..=33;
 const LIFTED: std::ops::RangeInclusive<usize> = 37..=47;
+/// The hand of the raised arm, from wrist to wrist.
+const HAND: std::ops::RangeInclusive<usize> = 38..=46;
 /// The height of the waist: what's above it breathes and stretches.
 const WAIST: f64 = 113.0;
 
@@ -188,9 +190,21 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         let p = p.turned(bend * way, elbow);
         p.turned(turn * way, shoulder)
     };
-    let place = |i: usize| {
+    let drawn = |i: usize| {
         let (x, y) = STANDING[i];
         built(i, pt(x, y), build)
+    };
+    // As the raised arm comes down, its hand turns over, so that the thumb stays inwards.
+    let over = eased(-lifted[0] / RAISED);
+    let place = |i: usize| {
+        let p = drawn(i);
+        if !HAND.contains(&i) {
+            return p;
+        }
+        let wrists = drawn(*HAND.start()).x + drawn(*HAND.end()).x;
+        // The outline goes on the same way round, from the other end.
+        let other = drawn(HAND.start() + HAND.end() - i);
+        p.lerp(pt(wrists - other.x, other.y), over)
     };
     // A corner beside the shoulder, at its place on it.
     let on_shoulder = |x: f64, y: f64| pt(x * build.shoulders, y);
@@ -244,7 +258,8 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
 /// moves which becomes it: the pelvis, the chest, the throat and the head, then the thigh, the
 /// calf and the foot of the leg under the hanging arm and of the other one, and the upper arm,
 /// the forearm and the hand of the raised arm and of the hanging one.
-const PARTS: [(usize, &[usize]); 16] = [
+/// The raised arm's hand is in pieces that fit however far it's turned over.
+const PARTS: [(usize, &[usize]); 21] = [
     (0, &[14, 50, 51, 0, 13]),
     (1, &[14, 15, 25, 26, 35, 36, 49, 50]),
     (2, &[26, 27, 34, 35]),
@@ -257,7 +272,12 @@ const PARTS: [(usize, &[usize]); 16] = [
     (9, &[60, 55, 56, 57, 58, 59]),
     (10, &[36, 37, 47, 48, 49]),
     (11, &[37, 38, 46, 47]),
-    (12, &[38, 39, 40, 41, 42, 43, 44, 45, 46]),
+    (12, &[38, 41, 43, 46]),
+    (12, &[38, 39, 41]),
+    (12, &[39, 40, 41]),
+    (12, &[41, 42, 43]),
+    (12, &[43, 44, 45]),
+    (12, &[43, 45, 46]),
     (13, &[15, 16, 23, 24, 25]),
     (14, &[16, 17, 22, 23]),
     (15, &[17, 18, 19, 20, 21, 22]),
@@ -336,10 +356,33 @@ mod tests {
                 .sum();
             twice.abs() / 2.0
         };
-        let (pieces, bun) = pieces(Gesture::default(), &DRAWN);
+        let (all, bun) = pieces(Gesture::default(), &DRAWN);
         assert!(bun.is_none());
-        let sum: f64 = pieces.iter().map(|(_, t)| area(t)).sum();
+        let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
         let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
         assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
+        // The hand too, however far it's turned over.
+        for part in [0.0, 0.3, 0.5, 0.8, 1.0] {
+            let gesture = Gesture::default().risen(part);
+            let (all, _) = pieces(gesture, &DRAWN);
+            let sum: f64 = all
+                .iter()
+                .filter(|(p, _)| *p == 12)
+                .map(|(_, t)| area(t))
+                .sum();
+            // One further on, past the raised shoulder.
+            let whole = area(&lines(gesture, &DRAWN)[0][HAND.start() + 1..=HAND.end() + 1]);
+            assert!((sum / whole - 1.0).abs() < 0.001, "{part}: {sum} {whole}");
+        }
+    }
+
+    #[test]
+    fn the_thumb_is_inwards_with_the_arm_up_and_down() {
+        // How far the hand goes to each side of the wrist, near it.
+        for (part, thumb) in [(1.0, 40), (0.0, 44)] {
+            let around = &lines(Gesture::default().risen(part), &DRAWN)[0];
+            let wrist = around[HAND.start() + 1].lerp(around[HAND.end() + 1], 0.5);
+            assert!(around[thumb + 1].x < wrist.x - 7.0, "{part}");
+        }
     }
 }

@@ -1398,6 +1398,8 @@ impl eframe::App for App {
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
+        // A click that ends it does nothing else.
+        let is_tipping = self.tipping.is_some();
         self.go_on_tipping(&ctx);
         self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
@@ -1418,7 +1420,7 @@ impl eframe::App for App {
         let has_controls = self.controls && self.playing.is_none();
         let had_card = self.card;
         let taken = self.asking.is_some()
-            || self.tipping.is_some()
+            || is_tipping
             || self.card
             || self.words.is_some()
             || self.typing.is_some()

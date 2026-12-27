@@ -82,8 +82,10 @@ struct Hold {
     over: bool,
 }
 
-/// Where it's parked at first: under the map.
-const PARKED: Vec2 = vec2(0.94, 0.3);
+/// Where it's parked at first: under the map, also in a low window.
+const PARKED: Vec2 = vec2(0.94, 0.72);
+/// Where that was before the map was there, or as large as it is.
+const PARKED_ONCE: Vec2 = vec2(0.94, 0.3);
 
 impl Default for Puck {
     fn default() -> Self {
@@ -101,7 +103,10 @@ impl Puck {
     /// Parked where it was left.
     pub fn parked(at: Option<[f32; 2]>) -> Self {
         Self {
-            at: at.map_or(PARKED, Vec2::from),
+            at: at
+                .map(Vec2::from)
+                .filter(|at| *at != PARKED_ONCE)
+                .unwrap_or(PARKED),
             ..Self::default()
         }
     }

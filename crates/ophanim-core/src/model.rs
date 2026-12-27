@@ -336,8 +336,11 @@ impl Model {
         let placed = new.form.as_mut()?;
         placed.way = (placed.way % WAYS + 1) % WAYS;
         let (was, is) = (self.natural(), new.natural());
-        let k = self.size[2] / was.size[2];
-        new.size = is.size.map(|v| v * k);
+        // By its longest side: a sheet that lies has hardly any height to go by.
+        let longest = (0..3).max_by(|a, b| was.size[*a].total_cmp(&was.size[*b]))?;
+        let most = is.size.iter().copied().fold(f64::MIN_POSITIVE, f64::max);
+        let k = (self.size[longest] / was.size[longest]).min(REACH / most);
+        new.size = is.size.map(|v| (v * k).max(LEAST));
         new.look = OnceLock::new();
         Some(new)
     }
