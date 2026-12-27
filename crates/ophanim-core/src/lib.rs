@@ -22,6 +22,7 @@ pub mod export;
 pub mod eye;
 pub mod file;
 pub mod fire;
+pub mod form;
 mod front;
 mod furniture;
 pub mod geom;

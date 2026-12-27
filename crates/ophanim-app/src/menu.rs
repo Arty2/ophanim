@@ -121,6 +121,9 @@ fn rows(app: &App) -> Vec<Row> {
     if app.board.can_reroll() {
         rows.push(row(Icon::Renew, "reroll", Command::Reroll));
     }
+    if app.board.can_stand_up() {
+        rows.push(row(Icon::RotateClockwise, "stand-up", Command::StandUp));
+    }
     if app.board.selection().len() > 1 {
         let text = if app.board.is_group_selected() {
             "ungroup"
@@ -325,6 +328,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                     Command::Order(Order::Forward | Order::Backward)
                         | Command::Motion
                         | Command::Reroll
+                        | Command::StandUp
                         | Command::Screen
                 ) {
                     close(app);

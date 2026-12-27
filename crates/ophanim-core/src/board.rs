@@ -11,6 +11,7 @@ use crate::drawing::{
 };
 use crate::erase::{erase, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
+use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
@@ -285,6 +286,14 @@ impl Stamp {
             another: None,
             view: View::Front,
         }
+    }
+
+    /// What was read from a 3D file.
+    pub fn of_form(data: Arc<[u8]>, form: Arc<Form>) -> Self {
+        let mut pictures = Pictures::default();
+        let id = pictures.add(data);
+        let model = Model::of_form(id, form, View::Front, Pt::default());
+        Self::of_picture(Shape::Model(model), pictures)
     }
 
     /// The objects of a drawing's first version, standing at the middle of their bottom edge.
@@ -768,6 +777,38 @@ impl Board {
         self.selection = vec![self.drawing.add(self.style, shape)];
         self.keep(before);
         picture
+    }
+
+    /// Puts what was read from a 3D file on the floor, standing there or seen from above as
+    /// the drawing is, and selects it.
+    pub fn add_form(&mut self, data: Arc<[u8]>, form: Arc<Form>, foot: Pt) {
+        self.set_tool(Tool::Select);
+        let before = self.drawing.clone();
+        let id = self.pictures.add(data);
+        let model = Model::of_form(id, form, View::of(self.plan), foot);
+        self.selection = vec![self.drawing.add(self.style, Shape::Model(model))];
+        self.keep(before);
+    }
+
+    /// Whether something read from a 3D file is selected.
+    pub fn can_stand_up(&self) -> bool {
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected
+            .any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind() == Kind::Form))
+    }
+
+    /// Stands what was read from 3D files up the next way.
+    pub fn stand_selection_up(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id).filter(|o| !o.traits.locked)
+                && let Some(model) = o.shape.model().and_then(Model::stood_up)
+            {
+                self.drawing.reshape(*id, Shape::Model(model));
+            }
+        }
+        self.keep(before);
     }
 
     /// Lays a plan behind everything, faint and locked, to be drawn over and seen from above.

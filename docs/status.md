@@ -23,6 +23,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
+| 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | What a new drawing begins with; the map of the room | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
@@ -50,6 +52,10 @@ run on Windows, with a real Wii Remote or with a projector.**
   No architect's PDF was tried yet.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
   Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
+- Styles: looked at on Linux with a software graphics card, whose speed says nothing. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics.
+- 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX from another
+  program was only tried as made-up files, text and binary; 6,000 damaged files were read without a crash.
+- The eye at the Wii Remote: only in unit tests.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
@@ -73,6 +79,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 ## Next action
 
-1. Build [the map, and petting plants](proposals/map-and-petting.md), then [the first scene, animals, an easel and steps](proposals/scene-and-steps.md),
-   then [three shaders and perspective](proposals/shaders.md), then [3D models from files](proposals/models-from-files.md).
-2. M0b's checks above, on a Windows 11 PC.
+1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.

@@ -1,6 +1,6 @@
 # The map, and petting plants
 
-Asked for on 2026-12-26, for the next session. Nothing here is built yet. Follows [One room](model-space.md).
+Asked for on 2026-12-26. Built in 0.3.0. Follows [One room](model-space.md).
 
 ## 1. The map shows what's in the window
 

@@ -33,7 +33,9 @@ const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
 /// The kinds of files that are objects.
-const KINDS: [&str; 8] = ["ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const KINDS: [&str; 10] = [
+    "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
+];
 /// The height of a picture that doesn't say, millimetres.
 const HEIGHT: f64 = 500.0;
 /// Points for a millimetre: a car is some 140 wide, a cat can still be told.
@@ -295,6 +297,15 @@ pub fn take_picture(app: &mut App, ctx: &Context, path: &Path, read: Read) -> Op
     let Some(fetch) = forget(app, path) else {
         return Some(read);
     };
+    if let Some(form) = read.form {
+        let stamp = Stamp::of_form(read.data, form);
+        let stamp = match fetch.own.height {
+            Some(height) => stamp.tall(height),
+            None => stamp,
+        };
+        hold(app, ctx, stamp, &fetch);
+        return None;
+    }
     let [w, h] = read.about.size;
     let size = match (fetch.own.height, read.about.real) {
         (None, Some([w, h])) => pt(w, h),

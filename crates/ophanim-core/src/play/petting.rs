@@ -309,7 +309,6 @@ mod tests {
     use super::super::tests::scene;
     use super::*;
     use crate::mesh::View;
-    use crate::model::Kind;
 
     const NONE: Controls = Controls {
         across: 0.0,

@@ -6,7 +6,6 @@ use super::walker::{BURSTS, burst};
 use super::*;
 use crate::body::{REACHES, eased, mix};
 use crate::mesh::View;
-use crate::model::Kind;
 
 /// What's carried twice before something else is done with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

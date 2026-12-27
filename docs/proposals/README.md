@@ -14,7 +14,7 @@ the drafts stay as the reasons behind them.
 | [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large | 0.2.0: also with a Nunchuk. Two can play, with one remote, gamepads or the keys; a second remote is left out |
 | [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium | 0.2.0. English and Greek; spoken words are English only |
 | [One room](model-space.md) | Things in three dimensions: the same on the wall and the floor, turned, snapping, hiding what's behind | Large | 0.3.0 |
-| [The map, and petting plants](map-and-petting.md) | The map zooms to what's in the window and shows what each thing is; people pet the leaves of plants | Medium | Not yet: next |
-| [Three shaders, and perspective](shaders.md) | Things as lines, like an anime or as clay, on black; with perspective or without | Large | Not yet: next |
-| [The first scene, animals, an easel, steps](scene-and-steps.md) | Animals that sit, Steps on castors, furniture pushed by holding a button, cars with windows, another shape for a plant | Large | Not yet: next |
-| [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | Not yet, after the shaders |
+| [The map, and petting plants](map-and-petting.md) | The map zooms to what's in the window and shows what each thing is; people pet the leaves of plants | Medium | 0.3.0 |
+| [Three shaders, and perspective](shaders.md) | Things as lines, like an anime or as clay, on black; with perspective or without | Large | 0.3.0. The speed on a real graphics card isn't measured yet |
+| [The first scene, animals, an easel, steps](scene-and-steps.md) | Animals that sit, Steps on castors, furniture pushed by holding a button, cars with windows, another shape for a plant | Large | 0.3.0 |
+| [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | 0.3.0 |

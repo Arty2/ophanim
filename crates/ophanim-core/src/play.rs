@@ -15,7 +15,7 @@ use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use
 use crate::eye::{Eye, looked_at};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
-use crate::model::Model;
+use crate::model::{Kind, Model};
 use crate::outline::hull;
 use crate::paint::Paint;
 use crate::symbol::Symbol;
@@ -1054,6 +1054,11 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
         Shape::Polygon { points } if is_convex(points) => hull(points),
         // What moves is one lump: its lines alone would weigh nothing.
         Shape::Figure { .. } | Shape::Symbol { .. } | Shape::Model(_) if moves => {
+            let points: Vec<Pt> = lines.iter().flatten().copied().collect();
+            hull(&points)
+        }
+        // A block, or it would be made of thousands of lines.
+        Shape::Model(model) if model.kind() == Kind::Form => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }

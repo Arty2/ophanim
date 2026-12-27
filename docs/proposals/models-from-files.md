@@ -1,6 +1,8 @@
 # 3D models from files
 
-Asked for on 2026-12-26. Nothing here is built yet. Drop a 3D model on the window and it stands in the room like any
+Asked for on 2026-12-26. Built in 0.3.0, with other answers to two questions: Ophanim reads
+FBX itself, text and binary from version 6 on, so there is no new crate; and a model with more than 20,000 sides is made
+coarser, which keeps the way hidden lines are found. Drop a 3D model on the window and it stands in the room like any
 other thing: seen from the front and from above, turned, snapped to, hidden and hiding.
 
 | | |

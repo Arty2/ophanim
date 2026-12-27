@@ -281,7 +281,13 @@ fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
 /// many degrees. The number tells one plant from another.
 pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
     match kind {
-        Kind::Person | Kind::Sitting | Kind::Child | Kind::Cat | Kind::Dog | Kind::Tree => {}
+        Kind::Person
+        | Kind::Sitting
+        | Kind::Child
+        | Kind::Cat
+        | Kind::Dog
+        | Kind::Tree
+        | Kind::Form => {}
         Kind::Chair => chair(m),
         Kind::StackingChair => stacking(m),
         Kind::Steps => steps(m),

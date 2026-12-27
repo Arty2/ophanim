@@ -1,0 +1,514 @@
+use super::*;
+use crate::drawing::{Drawing, Shape};
+use crate::file::{self, Document};
+use crate::geom::{Bounds, Pt};
+use crate::mesh::View;
+use crate::model::{Kind, Model};
+
+/// A block with legs under it, y up, its front at z: `unit` of its units are a metre.
+fn chair(unit: f64) -> String {
+    let mut text = "mtllib ../../secret.mtl\n".to_owned();
+    let mut block = |x: [f64; 2], y: [f64; 2], z: [f64; 2]| {
+        for i in 0..8 {
+            let [x, y, z] = [x[i & 1], y[i >> 1 & 1], z[i >> 2]].map(|v| v * unit);
+            text += &format!("v {x} {y} {z}\n");
+        }
+        for side in [
+            "0 1 3 2", "4 6 7 5", "0 4 5 1", "2 3 7 6", "0 2 6 4", "1 5 7 3",
+        ] {
+            let corners = side.split(' ').map(|c| c.parse::<i64>().unwrap() - 8);
+            let corners: Vec<String> = corners.map(|c| format!("{c}//{c}")).collect();
+            text += &format!("f {}\n", corners.join(" "));
+        }
+    };
+    block([-0.25, 0.25], [0.42, 0.47], [-0.25, 0.25]);
+    block([-0.25, 0.25], [0.47, 0.9], [-0.25, -0.2]);
+    for (x, z) in [(-0.25, -0.25), (0.2, -0.25), (-0.25, 0.2), (0.2, 0.2)] {
+        block([x, x + 0.05], [0.0, 0.42], [z, z + 0.05]);
+    }
+    text
+}
+
+fn placed(form: Form) -> (Model, Vec<u8>) {
+    let bytes = form.to_bytes();
+    let model = Model::of_form(
+        PictureId::of(&bytes),
+        Arc::new(form),
+        View::Front,
+        Pt::default(),
+    );
+    (model, bytes)
+}
+
+fn size(text: &str, kind: &str) -> [f64; 3] {
+    placed(Form::read(text.as_bytes(), kind).unwrap()).0.size()
+}
+
+fn is_near(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.0)
+}
+
+#[test]
+fn a_chair_has_its_size_whatever_its_unit_and_way_up() {
+    for unit in [1.0, 100.0, 1000.0] {
+        let is = size(&chair(unit), "obj");
+        assert!(is_near(is, [500.0, 500.0, 900.0]), "{unit}: {is:?}");
+    }
+    // As a program for drawing houses writes it: z up, and the front at the other side.
+    let turned: String = chair(1.0)
+        .lines()
+        .map(|line| match line.strip_prefix("v ") {
+            Some(spot) => {
+                let v: Vec<f64> = spot.split(' ').map(|v| v.parse().unwrap()).collect();
+                format!("v {} {} {}\n", v[0], -v[2], v[1])
+            }
+            None => format!("{line}\n"),
+        })
+        .collect();
+    let (one, other) = (
+        Form::read(chair(1.0).as_bytes(), "obj").unwrap(),
+        Form::read(turned.as_bytes(), "obj").unwrap(),
+    );
+    assert_eq!(one, other);
+    let said = format!("# File units = millimeters\n{}", chair(3000.0));
+    assert!(is_near(size(&said, "obj"), [1500.0, 1500.0, 2700.0]));
+}
+
+#[test]
+fn only_the_outline_and_sharp_edges_are_drawn() {
+    // A pipe of 24 sides, open at both ends, cut into triangles.
+    let mut text = String::new();
+    for i in 0..24 {
+        let (sin, cos) = (f64::from(i) * 15.0).to_radians().sin_cos();
+        for y in [0, 1] {
+            text += &format!("v {cos} {y} {sin}\n");
+        }
+    }
+    for i in 0..24 {
+        let at = |n: i32| (i * 2 + n) % 48 + 1;
+        text += &format!(
+            "f {} {} {}\nf {} {} {}\n",
+            at(0),
+            at(1),
+            at(3),
+            at(0),
+            at(3),
+            at(2)
+        );
+    }
+    let form = Form::read(text.as_bytes(), "obj").unwrap();
+    assert!(form.sides().iter().all(|s| s.is_sheet));
+    let (model, _) = placed(form);
+    let lines = Shape::Model(model).lines();
+    // Seen straight from the front: the two sides, and each end as a flat line.
+    let around = Bounds::around(lines.iter().flatten().copied()).unwrap();
+    let upright: f64 = lines
+        .iter()
+        .flat_map(|l| l.windows(2))
+        .filter(|w| (w[0].x - w[1].x).abs() < 1.0)
+        .map(|w| w[0].dist(w[1]))
+        .sum();
+    assert!((upright - around.height() * 2.0).abs() < 5.0, "{lines:?}");
+}
+
+#[test]
+fn a_closed_thing_is_told_from_a_sheet_however_its_sides_go_round() {
+    // Every other side the wrong way round.
+    let mut is_other = false;
+    let text: String = chair(1.0)
+        .lines()
+        .map(|line| {
+            is_other = !is_other;
+            match line.strip_prefix("f ") {
+                Some(side) if is_other => {
+                    let corners: Vec<&str> = side.split(' ').rev().collect();
+                    format!("f {}\n", corners.join(" "))
+                }
+                _ => format!("{line}\n"),
+            }
+        })
+        .collect();
+    let form = Form::read(text.as_bytes(), "obj").unwrap();
+    let spots: Vec<Spot> = form.spots(0).collect();
+    let volume: f64 = form
+        .sides()
+        .iter()
+        .map(|s| dot(normal(&spots, &s.corners), spots[s.corners[0] as usize]))
+        .sum();
+    assert!(volume > 0.0);
+}
+
+#[test]
+fn a_side_with_a_hollow_is_cut_and_one_that_crosses_itself_is_no_trouble() {
+    let text = "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 1 0.5 0\nv 0 2 0\nf 1 2 3 4 5\n";
+    let form = Form::read(text.as_bytes(), "obj").unwrap();
+    assert_eq!(form.sides().len(), 3);
+    let crossed = "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 3 1 0\nf 1 2 3 4\n";
+    Form::read(crossed.as_bytes(), "obj").unwrap();
+}
+
+#[test]
+fn one_with_very_many_sides_is_made_coarser() {
+    let n = 400;
+    let mut text = String::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            let z = f64::from(x * y % 7) * 0.001;
+            text += &format!("v {} {} {z}\n", f64::from(x) / 200.0, f64::from(y) / 200.0);
+        }
+    }
+    for y in 0..n {
+        for x in 0..n {
+            let at = y * (n + 1) + x + 1;
+            text += &format!("f {} {} {} {}\n", at, at + 1, at + n + 2, at + n + 1);
+        }
+    }
+    let form = Form::read(text.as_bytes(), "obj").unwrap();
+    assert!((5000..=MOST_SIDES * 2).contains(&form.sides().len()));
+    let is = placed(form).0.size();
+    assert!(
+        (is[0] - 2000.0).abs() < 20.0 && (is[2] - 2000.0).abs() < 20.0,
+        "{is:?}"
+    );
+}
+
+#[test]
+fn it_is_kept_in_the_drawing_and_stands_up_every_way() {
+    let (model, bytes) = placed(Form::read(chair(1.0).as_bytes(), "obj").unwrap());
+    let mut document = Document::default();
+    document.pictures.add(bytes.into());
+    let mut drawing = Drawing::default();
+    let style = crate::board::Board::default().style;
+    let id = drawing.add(style, Shape::Model(model.clone()));
+    document.versions.push(drawing);
+    let text = file::to_json(&document).unwrap();
+    let read = file::from_json(&text).unwrap();
+    assert_eq!(read, document);
+    let shape = &read.versions[0].get(id).unwrap().shape;
+    assert_eq!(shape.lines(), Shape::Model(model.clone()).lines());
+    // Without what it is, it's no drawing.
+    document.pictures = crate::picture::Pictures::default();
+    file::from_json(&file::to_json(&document).unwrap()).unwrap_err();
+
+    let mut way = model.clone();
+    let mut highs = Vec::new();
+    for _ in 0..WAYS {
+        way = way.stood_up().unwrap();
+        highs.push(way.size()[2].round());
+    }
+    assert_eq!(way, model);
+    assert_eq!(highs.iter().filter(|h| **h == 900.0).count(), 2);
+    assert_eq!(
+        Model::new(Kind::Chair, View::Front, Pt::default(), 0).stood_up(),
+        None
+    );
+}
+
+/// A square leaf a metre wide that hangs on something ten to the right and is twice as large,
+/// in centimetres, z up.
+const TEXT: &str = r#"; FBX 7.4.0 project file
+GlobalSettings:  {
+    Version: 1000
+    Properties70:  {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",1
+    }
+}
+Objects:  {
+    Geometry: 9007199254740993, "Geometry::", "Mesh" {
+        Vertices: *12 {
+            a: -50,0,0,50,0,0,50,0,100,
+-50,0,100
+        }
+        PolygonVertexIndex: *4 {
+            a: 0,1,2,-4
+        }
+        Edges: *0 {
+        }
+    }
+    Model: 2, "Model::Leaf", "Mesh" {
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,10
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,90
+        }
+        Shading: T
+        Culling: "CullingOff"
+    }
+    Model: 3, "Model::Holder", "Null" {
+        Properties70:  {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",2,2,2
+        }
+    }
+}
+Connections:  {
+    ;Geometry::, Model::Leaf
+    C: "OO",9007199254740993,2
+    C: "OO",2,3
+    C: "OO",3,0
+}
+"#;
+
+#[test]
+fn a_text_of_the_other_kind_is_read_where_its_scene_puts_it() {
+    let is = size(TEXT, "fbx");
+    // Turned a quarter, it's seen from its edge.
+    assert!(is[0] < 1.0 && (is[1] - 2000.0).abs() < 1.0, "{is:?}");
+    assert!((is[2] - 2000.0).abs() < 1.0, "{is:?}");
+    // And as version 6 wrote it, with everything in one node.
+    let old = r#"; FBX 6.1.0 project file
+Objects:  {
+    Model: "Model::Cube", "Mesh" {
+        Properties60:  {
+            Property: "Lcl Scaling", "Lcl Scaling", "A+",3,1,1
+        }
+        Vertices: 0,0,0,100,0,0,
+            100,100,0,0,100,0
+        PolygonVertexIndex: 0,1,2,-4
+    }
+}
+Connections:  {
+    Connect: "OO", "Model::Cube", "Model::Scene"
+}
+"#;
+    let is = size(old, "fbx");
+    assert!(
+        (is[0] - 3000.0).abs() < 1.0 && (is[2] - 1000.0).abs() < 1.0,
+        "{is:?}"
+    );
+}
+
+/// The same as a binary file, packed as programs do.
+fn binary(version: u32) -> Vec<u8> {
+    let is_long = version >= 7500;
+    let length = |v: usize| {
+        if is_long {
+            (v as u64).to_le_bytes().to_vec()
+        } else {
+            (v as u32).to_le_bytes().to_vec()
+        }
+    };
+    let head = if is_long { 25 } else { 13 };
+    // Each gives its bytes for where it's put, as ends are counted from the start.
+    fn node(
+        at: usize,
+        name: &str,
+        values: &[Vec<u8>],
+        inside: &dyn Fn(usize) -> Vec<u8>,
+        length: &dyn Fn(usize) -> Vec<u8>,
+        head: usize,
+    ) -> Vec<u8> {
+        let values_are = values.concat();
+        let start = at + head + name.len() + values_are.len();
+        let within = inside(start);
+        let mut out = length(start + within.len());
+        out.extend(length(values.len()));
+        out.extend(length(values_are.len()));
+        out.push(name.len() as u8);
+        out.extend(name.bytes());
+        out.extend(values_are);
+        out.extend(within);
+        out
+    }
+    let text = |t: &str| {
+        let mut out = vec![b'S'];
+        out.extend((t.len() as u32).to_le_bytes());
+        out.extend(t.bytes());
+        out
+    };
+    let many = |kind: u8, n: usize, bytes: Vec<u8>| {
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&bytes, 6);
+        let mut out = vec![kind];
+        out.extend((n as u32).to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        out.extend((packed.len() as u32).to_le_bytes());
+        out.extend(packed);
+        out
+    };
+    let id = |v: i64| {
+        let mut out = vec![b'L'];
+        out.extend(v.to_le_bytes());
+        out
+    };
+    let none = |_: usize| Vec::new();
+    let spots: Vec<u8> = [
+        0.0, 0.0, 0.0, 80.0, 0.0, 0.0, 80.0, 40.0, 0.0, 0.0, 40.0, 0.0,
+    ]
+    .iter()
+    .flat_map(|v: &f64| v.to_le_bytes())
+    .collect();
+    let order: Vec<u8> = [0i32, 1, 2, -4]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut file = b"Kaydara FBX Binary  \0\x1a\0".to_vec();
+    file.extend(version.to_le_bytes());
+    let objects = node(
+        file.len(),
+        "Objects",
+        &[],
+        &|at| {
+            let mut out = node(
+                at,
+                "Geometry",
+                &[id(7), text("Leaf\0\x01Geometry"), text("Mesh")],
+                &|at| {
+                    let mut out = node(
+                        at,
+                        "Vertices",
+                        &[many(b'd', 12, spots.clone())],
+                        &none,
+                        &length,
+                        head,
+                    );
+                    let next = at + out.len();
+                    out.extend(node(
+                        next,
+                        "PolygonVertexIndex",
+                        &[many(b'i', 4, order.clone())],
+                        &none,
+                        &length,
+                        head,
+                    ));
+                    out.extend(vec![0; head]);
+                    out
+                },
+                &length,
+                head,
+            );
+            let next = at + out.len();
+            out.extend(node(
+                next,
+                "Model",
+                &[id(8), text("Leaf\0\x01Model"), text("Mesh")],
+                &none,
+                &length,
+                head,
+            ));
+            out.extend(vec![0; head]);
+            out
+        },
+        &length,
+        head,
+    );
+    file.extend(objects);
+    let links = node(
+        file.len(),
+        "Connections",
+        &[],
+        &|at| {
+            let mut out = node(at, "C", &[text("OO"), id(7), id(8)], &none, &length, head);
+            out.extend(vec![0; head]);
+            out
+        },
+        &length,
+        head,
+    );
+    file.extend(links);
+    file.extend(vec![0; head]);
+    file
+}
+
+#[test]
+fn a_binary_one_is_read_in_both_lengths() {
+    for version in [7400, 7700] {
+        let form = Form::read(&binary(version), "fbx").unwrap();
+        let is = placed(form).0.size();
+        assert!(
+            (is[0] - 800.0).abs() < 1.0 && (is[2] - 400.0).abs() < 1.0,
+            "{is:?}"
+        );
+    }
+}
+
+#[test]
+fn a_broken_file_is_only_refused() {
+    let whole: [(Vec<u8>, &str); 4] = [
+        (chair(1.0).into_bytes(), "obj"),
+        (TEXT.as_bytes().to_vec(), "fbx"),
+        (binary(7400), "fbx"),
+        (binary(7700), "fbx"),
+    ];
+    let kept = Form::read(chair(1.0).as_bytes(), "obj").unwrap().to_bytes();
+    let mut dice = 7;
+    let mut roll = |most: usize| {
+        dice += 1;
+        (crate::hand::hash(dice) * most as f64) as usize
+    };
+    for i in 0..6000 {
+        let (data, kind) = &whole[i % whole.len()];
+        let mut data = data.clone();
+        for _ in 0..=roll(6) {
+            let at = roll(data.len());
+            match roll(4) {
+                0 => data.truncate(at.max(1)),
+                1 => data[at] = roll(256) as u8,
+                2 => {
+                    data.remove(at);
+                }
+                _ => data.insert(at, b"\0\xff{}-9,\""[roll(8)]),
+            }
+            if data.len() < 2 {
+                break;
+            }
+        }
+        if let Ok(form) = Form::read(&data, kind) {
+            let bytes = form.to_bytes();
+            assert_eq!(Form::from_bytes(&bytes), Some(form));
+        }
+        let mut kept = kept.clone();
+        let at = roll(kept.len());
+        kept[at] = roll(256) as u8;
+        if let Some(form) = Form::from_bytes(&kept) {
+            let (model, _) = placed(form);
+            let _ = Shape::Model(model).lines();
+        }
+    }
+    for empty in ["", "v 1 2 3", "f 1 2 3", "f 1 1 1\nv 0 0 0"] {
+        Form::read(empty.as_bytes(), "obj").unwrap_err();
+        Form::read(empty.as_bytes(), "fbx").unwrap_err();
+    }
+}
+
+#[test]
+fn a_nearly_flat_wall_has_its_outline() {
+    // Round, but so little that its ends are seen from their edge: 9 upright strips each way.
+    let mut text = String::new();
+    let ring: Vec<[f64; 2]> = (0..=8)
+        .map(|i| f64::from(i) / 4.0 - 1.0)
+        .map(|z| [1.0 + 0.01 * (1.0 - z * z), z])
+        .collect();
+    let round: Vec<[f64; 2]> = ring
+        .iter()
+        .map(|[x, z]| [-x, -z])
+        .chain(ring.clone())
+        .collect();
+    for [x, z] in &round {
+        text += &format!("v {x} 0 {z}\nv {x} 1 {z}\n");
+    }
+    let n = round.len();
+    for i in 0..n {
+        let (a, b) = (i * 2 + 1, (i + 1) % n * 2 + 1);
+        text += &format!("f {a} {} {} {b}\n", a + 1, b + 1);
+    }
+    for i in [0, 1] {
+        let around: Vec<String> = (0..n).map(|k| (k * 2 + 1 + i).to_string()).collect();
+        text += &format!("f {}\n", around.join(" "));
+    }
+    let (model, _) = placed(Form::read(text.as_bytes(), "obj").unwrap());
+    let lines = Shape::Model(model).lines();
+    let around = Bounds::around(lines.iter().flatten().copied()).unwrap();
+    for x in [around.min.x, around.max.x] {
+        let there = lines.iter().flat_map(|l| l.windows(2));
+        let long: f64 = there
+            .filter(|w| w.iter().all(|p| (p.x - x).abs() < 1.0))
+            .map(|w| w[0].dist(w[1]))
+            .sum();
+        assert!(long > around.height() * 0.99, "{lines:?}");
+    }
+}

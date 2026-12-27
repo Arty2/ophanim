@@ -641,6 +641,17 @@ pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
     let map = Map::new(app, app.window, ppp);
     let at = at.unwrap_or(app.window.center());
     let window = map.sight(app.window);
+    if let Some(form) = read.form {
+        // At its own size, on the floor.
+        let at = map.world(at);
+        let foot = if app.board.is_plan() {
+            at
+        } else {
+            pt(at.x, 0.0)
+        };
+        app.board.add_form(read.data, form, foot);
+        return;
+    }
     let fits = |size: Pt, part: f64| {
         let (w, h) = (window.width() * part, window.height() * part);
         (w / size.x.max(1e-9)).min(h / size.y.max(1e-9))

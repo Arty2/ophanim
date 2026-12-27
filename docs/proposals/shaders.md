@@ -1,8 +1,7 @@
 # Three shaders, and perspective
 
-Asked for on 2026-12-26, for the next session. Nothing here is built yet. One setting for the whole drawing says how
-things in the room look; the background stays black in all three. [Mockup](../../design/mockups/shaders.webp) of the
-scene a new drawing begins with, in perspective.
+Asked for on 2026-12-26. Built in 0.3.0, except that no speed was measured on a real graphics card. One setting for the whole drawing says how
+things in the room look; the background stays black in all three.
 
 | | What it is |
 |---|---|
@@ -32,19 +31,12 @@ things are as finely as now, so that nothing is harder to steer.
 
 ## Perspective
 
-A switch in the settings, off at first, for all three shaders. [Stills](../../design/mockups/perspective.webp), off and
-seen from 10, 5 and 2.5 m.
+Built otherwise than first drafted. A switch in the settings and Shift+P, off at first, for all three shaders.
 
-- **5 m** is the suggestion: things have depth, and nothing looks bent. At 2.5 m a ball at the side becomes an egg. The
-  distance could also be the real one from where people stand to the wall.
-- Eyes are 1.6 m above the floor, in the middle of what's drawn.
-- **Real size holds in one plane only.** The stills take that of the people, 1.5 m from the wall: what's behind is drawn
-  smaller, what's in front larger. Sizes beside things still tell the real ones. The settings say so in a sentence.
-- Drawn lines, pictures and text are on the wall, and stay as they are.
-- What's farther stands higher, as there's no floor to see. A ball before a pot is then below it, not on it.
-- Pointing, dragging, snapping and the eraser must follow what's seen; that's most of the work. Play goes on as if it
-  were off, and only the picture changes.
-- From above it's left out at first: things on a floor projection should stay where they are.
+- **Things stay where they touch the floor**, at their real size; each is only seen from the eye. So it's a false perspective:
+  what's farther stands no higher and is no smaller, and pointing, snapping and Play go on as if it were off.
+- The eye is that of a standing person, or it's where the **Wii Remote** is, so that the room changes as one moves.
+- Drawn lines, pictures, text and Monitors are on the wall, and stay as they are. From above there's none.
 
 ## How
 
@@ -70,11 +62,3 @@ only Line is offered.
 3. How it moves: 12 poses a second.
 4. The setting, the menu and the Command Palette.
 5. Perspective.
-
-## Known from the mockup
-
-- It isn't the app: a script made it from the app's own models, slowly. Its speed says nothing.
-- Swollen bodies look right from where they're drawn. From the side they'd need the other drawing too.
-- In Cell, leaves turned from the light go very dark; a lighter shade may suit a projector better.
-- Cell takes the place of the shadows planned in [One room](model-space.md). Cross-hatched crowns for trees from there
-  can follow in Line.

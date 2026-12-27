@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use ophanim_core::drawing::ObjectId;
+use ophanim_core::form::{self, Form};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::part::{self, Part};
 use ophanim_core::picture::{self, MAX_BYTES, PictureId};
@@ -55,6 +56,8 @@ pub struct Read {
     pub about: About,
     /// The file of the video it stands for.
     pub video: Option<String>,
+    /// What it is instead, if it's a 3D file.
+    pub form: Option<Arc<Form>>,
 }
 
 /// The helper at work, for the one who waits to end it.
@@ -634,12 +637,30 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
                 data: still.into(),
                 about,
                 video: Some(name.to_owned()),
+                form: None,
             }),
             (Answer::Refused(why), _) => Err(why),
             _ => Err(Refused::Unreadable),
         };
     }
     let data = whole(file)?;
+    if form::KINDS.contains(&kind.as_str()) {
+        let answer = ask(Task::Form { kind }, &data, MAX_ANSWER, helper);
+        return match answer.map_err(unreadable)? {
+            (Answer::Form, bytes) => Ok(Read {
+                form: Some(Arc::new(Form::from_bytes(&bytes).ok_or(Refused::NoForm)?)),
+                data: bytes.into(),
+                about: About {
+                    size: [1.0; 2],
+                    real: None,
+                    inverted: false,
+                },
+                video: None,
+            }),
+            (Answer::Refused(why), _) => Err(why),
+            _ => Err(Refused::Unreadable),
+        };
+    }
     match ask(Task::Read, &data, MAX_ANSWER, helper).map_err(unreadable)? {
         (Answer::Refused(why), _) => Err(why),
         (Answer::Read(_), smaller) if smaller.len() > MAX_BYTES => Err(Refused::TooLarge),
@@ -647,6 +668,7 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
             data: if smaller.is_empty() { data } else { smaller }.into(),
             about,
             video: None,
+            form: None,
         }),
         _ => Err(Refused::Unreadable),
     }

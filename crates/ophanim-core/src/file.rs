@@ -7,7 +7,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
-use crate::drawing::{Drawing, Object};
+use crate::drawing::{Drawing, Object, ObjectId};
 use crate::picture::{PictureId, Pictures, Videos};
 use crate::solid::Shader;
 
@@ -130,6 +130,16 @@ impl Document {
             .flat_map(Drawing::pictures)
             .chain(behind)
     }
+
+    /// Gives what was read from 3D files what their bytes say. Gives the objects of each
+    /// version it can't.
+    pub(crate) fn link(&mut self) -> Vec<Vec<ObjectId>> {
+        let mut known = std::collections::HashMap::new();
+        let versions = self.versions.iter_mut();
+        versions
+            .map(|v| v.link(&self.pictures, &mut known))
+            .collect()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -164,11 +174,11 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
 /// # Errors
 /// If it isn't a drawing this version understands.
 pub fn from_json(text: &str) -> Result<Document, OpenError> {
-    let document = read(text)?;
+    let mut document = read(text)?;
     let is_whole = document
         .shown()
         .all(|id| document.pictures.get(id).is_some());
-    if !is_whole {
+    if !is_whole || document.link().iter().any(|lost| !lost.is_empty()) {
         return Err(OpenError::Invalid);
     }
     Ok(document)

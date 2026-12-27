@@ -4,7 +4,6 @@
 use super::walker::is_there_already;
 use super::*;
 use crate::body::{Doing, during};
-use crate::model::Kind;
 
 /// How near a player comes before someone waves at them, and how far they go before they'd do
 /// it again, metres.

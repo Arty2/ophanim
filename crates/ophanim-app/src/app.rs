@@ -77,6 +77,8 @@ pub enum Command {
     Lift,
     /// Another shape for a plant or a tree.
     Reroll,
+    /// Stand what was read from a 3D file up another way.
+    StandUp,
     Delete,
     Duplicate,
     SelectAll,
@@ -617,6 +619,7 @@ impl App {
             }
             Command::Lift => self.board.lift_selection(),
             Command::Reroll => self.board.reroll_selection(),
+            Command::StandUp => self.board.stand_selection_up(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
@@ -938,6 +941,7 @@ impl App {
             Refused::TooLarge => "picture-too-large",
             Refused::TooSlow => "picture-too-slow",
             Refused::Elsewhere => "video-elsewhere",
+            Refused::NoForm => "form-unreadable",
             Refused::Locked => "plan-locked",
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();

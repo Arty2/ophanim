@@ -5,7 +5,6 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
 use crate::body::{during, eased, mix};
-use crate::model::Kind;
 
 /// How long an animal is glad, seconds.
 const GLAD: f64 = 1.6;

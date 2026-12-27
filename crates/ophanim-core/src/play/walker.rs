@@ -18,7 +18,6 @@ use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
 use crate::build::{Build, CHILD, DRAWN};
 use crate::drawing::Style;
 use crate::mesh::View;
-use crate::model::Kind;
 use crate::outline::triangles;
 
 /// A head is above the ceiling, and not only at it, from here on, metres.
