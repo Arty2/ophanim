@@ -1,9 +1,9 @@
-//! Asking for a line of text: a note, a known length, a scale.
+//! Asking for a line of text: a note, or a known length.
 
 use egui::{Context, FontId, Key, TextEdit};
 use ophanim_core::drawing::{ObjectId, Shape};
 use ophanim_core::geom::Pt;
-use ophanim_core::view::{grid_step, parse_scale};
+use ophanim_core::view::grid_step;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
@@ -21,11 +21,7 @@ pub enum What {
     /// What a note says.
     Reword(ObjectId),
     /// The real length of what's `drawn` millimetres in a picture.
-    Known {
-        picture: ObjectId,
-        drawn: f64,
-    },
-    Scale,
+    Known { picture: ObjectId, drawn: f64 },
 }
 
 #[derive(Debug)]
@@ -58,7 +54,6 @@ pub fn show(app: &mut App, ctx: &Context) {
     let (id, example) = match typing.what {
         What::Note(_) | What::Reword(_) => ("type-note", ""),
         What::Known { .. } => ("type-known", "2.4 m"),
-        What::Scale => ("type-scale", "1:20"),
     };
     let escape = ctx.input(|i| i.key_pressed(Key::Escape));
     let t = |id| app.i18n.t(id);
@@ -111,13 +106,6 @@ fn take(app: &mut App, ctx: &Context, typing: &Typing) -> bool {
                 true
             }
             _ => false,
-        },
-        What::Scale => match parse_scale(text) {
-            Some(scale) => {
-                app.set_scale(ctx, scale);
-                true
-            }
-            None => false,
         },
     }
 }

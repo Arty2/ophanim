@@ -5,14 +5,19 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
 use crate::beast::{self, LANDS, Leap, STEP, Seen, Stance, TAKES_OFF};
-use crate::body::eased;
+use crate::body::{eased, mix, word};
 use crate::solid::{Layer, Solid};
 
 /// How long an animal is glad, seconds.
-const GLAD: f64 = 1.6;
+pub(super) const GLAD: f64 = 1.6;
 /// How far they go from where they were put, metres, and how fast, metres a second.
 const ROAMS: f64 = 0.8;
 const PACE: f64 = 0.42;
+/// How soon one that runs is as fast as it means to be, and how much quicker it turns.
+const SPEEDS_UP: f64 = 5.0;
+const WHIRLS: f64 = 2.2;
+/// How long a bark or a hiss is seen, seconds.
+const SAYS: f64 = 0.9;
 /// How near someone who looks at them, or another animal, must be to be noticed, metres.
 const NOTICES: f64 = 1.7;
 /// Where they stop before someone, from the middle of both, besides half their own length.
@@ -63,15 +68,15 @@ pub(super) struct Animal {
     pub(super) half: Vector,
     /// It was drawn looking to the right.
     is_drawn_right: bool,
-    looks_right: bool,
+    pub(super) looks_right: bool,
     /// From -1, to the left, to 1.
     facing: f64,
     /// Around where it walks and where it goes now, metres.
     home: f64,
-    to: Option<f64>,
+    pub(super) to: Option<f64>,
     /// Seconds since the start, and when it does something next.
-    time: f64,
-    next: f64,
+    pub(super) time: f64,
+    pub(super) next: f64,
     /// How often it did something: what comes next depends on it.
     count: u64,
     /// Turns of its legs, and how much they move, from 0 to 1.
@@ -80,32 +85,32 @@ pub(super) struct Animal {
     /// How much it lifts its paws because it turns, from 0 to 1.
     treads: f64,
     /// Seconds since it was glad, since it was stroked, and how often it was.
-    glad: f64,
-    since: f64,
+    pub(super) glad: f64,
+    pub(super) since: f64,
     stroked: u32,
     /// How long it has greeted another, and until when it doesn't mind any.
-    greets: f64,
-    ignores: f64,
+    pub(super) greets: f64,
+    pub(super) ignores: f64,
     /// How long it has lain still since it was let go of.
     rests: f64,
     /// Cats jump onto things, and dogs lie down.
-    kind: Kind,
-    leap: Option<Jump>,
-    perch: Option<Perch>,
+    pub(super) kind: Kind,
+    pub(super) leap: Option<Jump>,
+    pub(super) perch: Option<Perch>,
     /// Until when it lies, how far it does, with its head up and down, and since when.
-    lies_until: f64,
+    pub(super) lies_until: f64,
     lies: [f64; 2],
     lain: f64,
     /// How glad it is to be stroked, from 0 to 1.
     purrs: f64,
     /// How long it has been jumping for joy, seconds: once it began it goes on to the end.
-    hops: f64,
+    pub(super) hops: f64,
     /// How long it has stood, seconds, how far it has sat down, and how much it hangs in
     /// someone's hands, from 0 to 1.
-    stood: f64,
+    pub(super) stood: f64,
     sits: f64,
     hangs: f64,
-    is_held: bool,
+    pub(super) is_held: bool,
     /// How far what hangs swings, degrees, and how fast, and how fast it's carried, metres a
     /// second.
     swing: f64,
@@ -113,11 +118,25 @@ pub(super) struct Animal {
     /// How much it wags its tail, from 0 to 1, and how far on it is with that, radians.
     wags: f64,
     wagged: f64,
+    /// It's up to something in `antics.rs`, which tells it where to go and what to do.
+    pub(super) is_busy: bool,
+    /// How fast it's to run, or 0 for a walk, how fast it does, metres a second, and how much
+    /// of a run that is, from 0 to 1.
+    pub(super) fast: f64,
+    speed: f64,
+    runs: f64,
+    /// Whether it's angry, and how much, from 0 to 1.
+    pub(super) is_angry: bool,
+    angry: f64,
+    /// Seconds since it barked or hissed.
+    said: f64,
+    /// Whose legs it rubs against, and where the middle between them is, millimetres.
+    pub(super) rubs: Option<(ObjectId, f64)>,
 }
 
 /// A jump to somewhere else.
 #[derive(Debug, Clone, Copy)]
-struct Jump {
+pub(super) struct Jump {
     /// From where to where its feet go, metres.
     from: Vector,
     to: Vector,
@@ -128,12 +147,23 @@ struct Jump {
 
 /// What it's on: a thing, and where on that its feet are, metres.
 #[derive(Debug, Clone, Copy)]
-struct Perch {
+pub(super) struct Perch {
     body: RigidBodyHandle,
     at: Vector,
 }
 
 impl Jump {
+    /// One in the middle of a run, which needs little getting ready.
+    pub(super) fn running(from: Vector, to: Vector, onto: Option<Perch>) -> Self {
+        let since = GATHERS * 0.55;
+        Self {
+            from,
+            to,
+            since,
+            onto,
+        }
+    }
+
     /// How far it goes above the higher end, metres.
     const OVER: f64 = 0.1;
 
@@ -234,6 +264,14 @@ impl Animal {
             swings: 0.0,
             wags: 0.0,
             wagged: 0.0,
+            is_busy: false,
+            fast: 0.0,
+            speed: 0.0,
+            runs: 0.0,
+            is_angry: false,
+            angry: 0.0,
+            said: SAYS,
+            rubs: None,
         }
     }
 
@@ -308,13 +346,19 @@ impl Animal {
         self.time += dt;
         self.glad += dt;
         self.since += dt;
+        self.said += dt;
         let mut gone = 0.0;
         if let Some(to) = self.to {
             self.looks_right = to > x;
             let way = if self.looks_right { 1.0 } else { -1.0 };
             // Once it has turned there, and got up.
             if self.facing * way > 0.6 && self.is_up() && self.hops >= GLAD {
-                gone = way * (PACE * dt).min((to - x).abs());
+                let pace = if self.fast > 0.0 {
+                    self.speed.max(PACE)
+                } else {
+                    PACE
+                };
+                gone = way * (pace * dt).min((to - x).abs());
             }
             if (to - x).abs() < 0.01 {
                 self.to = None;
@@ -328,6 +372,7 @@ impl Animal {
             || is_stroked
             || self.greets > 0.0
             || self.is_held
+            || self.is_busy
         {
             0.0
         } else {
@@ -349,7 +394,7 @@ impl Animal {
             0.0
         };
         nears(&mut self.lies[1], self.lain > NAPS, 2.5);
-        let purrs = is_stroked && self.kind == Kind::Cat;
+        let purrs = (is_stroked || self.rubs.is_some()) && self.kind == Kind::Cat;
         nears(&mut self.purrs, purrs, 7.0);
         nears(&mut self.hangs, self.is_held, 4.0);
         self.hops += dt;
@@ -367,13 +412,22 @@ impl Animal {
         self.swing = (self.swing + self.swings * dt).clamp(-40.0, 40.0);
         let faces = if self.looks_right { 1.0 } else { -1.0 };
         let off = faces - self.facing;
-        self.facing += off.clamp(-2.0 * dt / TURNS, 2.0 * dt / TURNS);
+        let turn = 2.0 * dt / TURNS * if self.fast > 0.0 { WHIRLS } else { 1.0 };
+        self.facing += off.clamp(-turn, turn);
         let turns = off != 0.0 && self.sits < 0.5;
         nears(&mut self.treads, turns, 14.0);
         self.steps += TREADS * self.treads * dt;
         let walks = f64::from(u8::from(gone != 0.0));
         self.moves += (walks - self.moves) * (1.0 - (-dt * 10.0).exp());
-        self.steps += gone.abs() / (2.0 * f64::from(self.half.y) * STEP);
+        let is_running = gone != 0.0 && self.fast > 0.0;
+        // It starts from a walk each time, as after each turn.
+        let wanted = if is_running { self.fast } else { 0.0 };
+        self.speed += (wanted - self.speed) * (1.0 - (-dt * SPEEDS_UP).exp());
+        nears(&mut self.runs, is_running && self.speed > 2.0 * PACE, 9.0);
+        nears(&mut self.angry, self.is_angry, 8.0);
+        let stride = beast::stride(self.kind).unwrap_or(STEP);
+        let step = mix(STEP, stride, self.runs);
+        self.steps += gone.abs() / (2.0 * f64::from(self.half.y) * step);
         gone
     }
 
@@ -395,6 +449,63 @@ impl Animal {
     fn stays(&mut self) {
         self.to = None;
         self.next = self.time + 1.0;
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.runs > 0.1
+    }
+
+    /// Whether it could be up to something: it goes about by itself, and isn't at anything.
+    pub(super) fn is_free(&self) -> bool {
+        let is_glad = self.glad < GLAD || self.since < GLAD;
+        self.leap.is_none() && self.perch.is_none() && !is_glad && !self.is_held
+    }
+
+    /// Has it bark, or hiss.
+    pub(super) fn say(&mut self) -> Call {
+        self.said = 0.0;
+        if self.kind == Kind::Dog {
+            Call::Bark
+        } else {
+            Call::Hiss
+        }
+    }
+
+    /// Whether it looks where it's to look, and stands.
+    pub(super) fn is_ready(&self) -> bool {
+        let way = if self.looks_right { 1.0 } else { -1.0 };
+        self.is_up() && self.facing * way > 0.9
+    }
+
+    /// From -1, to the left, to 1.
+    pub(super) fn facing(&self) -> f64 {
+        self.facing
+    }
+
+    /// What it says, rising from its head at the end of its body.
+    fn saying(&self, b: Bounds) -> Vec<Vec<Pt>> {
+        let part = self.said / SAYS;
+        if part >= 1.0 {
+            return Vec::new();
+        }
+        let is_dog = self.kind == Kind::Dog;
+        let text = if is_dog { "woof" } else { "hiss" };
+        let long = f64::from(self.half.y) * 2000.0;
+        // As a thing in the air, it comes quickly and shrinks away.
+        let swells = (part / 0.12).min(1.0) * ((1.0 - part) / 0.3).min(1.0);
+        let size = long * if is_dog { 0.2 } else { 0.22 } * swells;
+        if size < 1.0 {
+            return Vec::new();
+        }
+        let shakes = 0.02 * long * (self.said * 70.0).sin() * (1.0 - part);
+        let ahead = f64::from(self.half.x) * 1000.0 * self.facing;
+        let up = long * (0.16 + 0.3 * part);
+        let at = pt(b.center().x + ahead + shakes, b.min.y - up);
+        let mut lines = word(text, Pt::default(), size, 1.0);
+        for p in lines.iter_mut().flatten() {
+            *p = at + pt(p.x, -p.y);
+        }
+        lines
     }
 
     /// Whether it's drawn the other way round.
@@ -421,6 +532,10 @@ impl Animal {
             steps: self.steps,
             walks: self.moves,
             treads: self.treads,
+            runs: self.runs,
+            angry: self.angry,
+            // The head goes up with it.
+            barks: (std::f64::consts::PI * (self.said / 0.26).min(1.0)).sin(),
             lies: self.lies,
             glad: self.purrs,
             leaps,
@@ -446,6 +561,7 @@ impl Animal {
         for p in lines.iter_mut().flatten() {
             *p = place(*p);
         }
+        lines.extend(self.saying(shape.bounds()));
         Some(Shape::Figure { lines })
     }
 
@@ -481,7 +597,9 @@ impl Animal {
                 .filter(|piece| piece.len() > 2)
                 .collect(),
         });
-        Some(Solid::of_layers(&layers.collect::<Vec<_>>(), lines))
+        let mut solid = Solid::of_layers(&layers.collect::<Vec<_>>(), lines);
+        solid.beside = self.saying(shape.bounds());
+        Some(solid)
     }
 }
 
@@ -507,6 +625,7 @@ impl Play {
                 Some((a.id, to?))
             })
             .collect();
+        self.antics(&mut animals, &places, &taken);
         // Who greets whom: only two who both stand there and mind each other.
         let mut met = vec![None; animals.len()];
         for i in 0..animals.len() {
@@ -517,7 +636,8 @@ impl Play {
                 let minds = |a: &Animal| a.time > a.ignores && a.glad >= GLAD || a.greets > 0.0;
                 let far = f64::from((a.x - b.x).abs());
                 let is_level = f64::from((a.y - b.y).abs()) < LEVEL;
-                let is_free = met[i].is_none() && met[k].is_none();
+                let is_busy = animals[i].is_busy || animals[k].is_busy;
+                let is_free = met[i].is_none() && met[k].is_none() && !is_busy;
                 if is_free && is_level && far < NOTICES && minds(&animals[i]) && minds(&animals[k])
                 {
                     let off = f64::from(animals[i].half.x + animals[k].half.x) + 0.05;
@@ -539,7 +659,7 @@ impl Play {
             animal.is_held = false;
             let x = f64::from(at.x);
             let met = met.or_else(|| self.looked_at(animal, at));
-            if animal.leap.is_none() {
+            if animal.leap.is_none() && !animal.is_busy {
                 animal.decide(x, met);
             }
             if animal.greets > GREETS {
@@ -559,7 +679,9 @@ impl Play {
                 }
                 continue;
             }
-            self.go_up(animal, at, &taken);
+            if !animal.is_busy {
+                self.go_up(animal, at, &taken);
+            }
             if animal.leap.is_some() || animal.perch.is_some() {
                 animal.to = None;
             }
@@ -692,7 +814,7 @@ impl Play {
     }
 
     /// Where a cat can jump up to: flat, with room for it, and nobody there.
-    fn ways_up(
+    pub(super) fn ways_up(
         &self,
         animal: &Animal,
         at: Vector,
@@ -850,7 +972,7 @@ impl Play {
 
     /// Whether an animal at `at` can go on that way: nothing's in front of it, and there's
     /// ground.
-    fn can_go(&self, animal: &Animal, at: Vector, way: f64) -> bool {
+    pub(super) fn can_go(&self, animal: &Animal, at: Vector, way: f64) -> bool {
         let ahead = Vector::new(real(way), 0.0);
         let front = Ray::new(at + Vector::new(0.0, animal.half.y), ahead);
         let is_blocked = self.meets(animal, &front, animal.half.x + 0.06).is_some();

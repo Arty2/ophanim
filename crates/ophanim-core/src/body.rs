@@ -867,6 +867,13 @@ fn letter(c: char) -> &'static [(f64, f64)] {
             (0.5, 0.32),
         ],
         'b' => &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
+        'f' => &[
+            (0.4, 1.0),
+            (0.15, 1.0),
+            (0.15, 0.0),
+            (0.15, 0.6),
+            (0.4, 0.6),
+        ],
         'g' => &[
             (0.5, 0.0),
             (0.0, 0.0),
@@ -889,12 +896,27 @@ fn letter(c: char) -> &'static [(f64, f64)] {
         'n' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
         'o' => &[(0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0), (0.0, 0.0)],
         'r' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.45), (0.15, 0.6), (0.4, 0.6)],
+        's' => &[
+            (0.45, 0.6),
+            (0.0, 0.6),
+            (0.0, 0.32),
+            (0.45, 0.32),
+            (0.45, 0.0),
+            (0.0, 0.0),
+        ],
+        'w' => &[
+            (0.0, 0.6),
+            (0.17, 0.0),
+            (0.35, 0.5),
+            (0.53, 0.0),
+            (0.7, 0.6),
+        ],
         _ => &[],
     }
 }
 
 /// A word about `at`, `size` high, to be read from left to right in a mirror too.
-fn word(text: &str, at: Pt, size: f64, mirror: f64) -> Vec<Vec<Pt>> {
+pub(crate) fn word(text: &str, at: Pt, size: f64, mirror: f64) -> Vec<Vec<Pt>> {
     /// Between two letters.
     const GAP: f64 = 0.3;
     let wide = |c| letter(c).iter().map(|p| p.0).fold(0.0, f64::max);
@@ -1557,7 +1579,7 @@ impl Body {
     }
 
     /// How far they are the person as it's drawn, from 0 to 1.
-    fn drawn(&self) -> f64 {
+    pub(crate) fn drawn(&self) -> f64 {
         eased((self.front - TURNED) / (1.0 - TURNED))
     }
 

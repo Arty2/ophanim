@@ -56,7 +56,7 @@ scale = Scale
 plan = Top view
 perspective = Perspective
 perspective-off = Off
-perspective-standing = Standing person
+perspective-standing = Standing
 shader = Style
 shader-line = Line
 shader-cell = Cell
@@ -101,7 +101,7 @@ usage = CPU { $cpu } % · RAM { $ram } MB · { $fps } FPS
 around = Around { $around }
 area-crossed = The line crosses itself
 grid-none = Off
-grid-auto = Automatic
+grid-auto = Auto
 
 fire-nothing = There is nothing here that can burn.
 reading-pictures = Reading pictures…

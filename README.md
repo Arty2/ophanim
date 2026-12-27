@@ -268,7 +268,7 @@ Held beside a movable wall, the steps or other furniture, **Use** pushes and pul
 In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
 words of people who talk do.
 
-Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A cat now and then jumps onto a chair, a table or something else that is flat and near, stays there for a while and jumps down again. A dog lies down and rests its head on its paws. A player who stops right before someone who sits takes a step aside. People who
+Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A cat now and then jumps onto a chair, a table or something else that is flat and near, stays there for a while and jumps down again. A dog lies down and rests its head on its paws. Sometimes a dog barks at a cat, the cat hisses, and the dog chases it until the cat jumps onto something or both stop. A dog may also jump up and bark in front of a standing person, and a cat may walk in and out between their legs. A player who stops right before someone who sits takes a step aside. People who
 are not played wait, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
 who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
 
@@ -334,8 +334,8 @@ tool and type. Sizes can also be typed while drawing:
 
 <kbd>Shift</kbd>+<kbd>M</kbd> writes the area and the way around in closed shapes.
 
-The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Choose it under
-**Scale** in Settings. Sizes always read
+The drawing can be shown smaller. **Scale** in Settings is a slider from 1:1 to 1:100, with a field beside it where any
+scale can be typed, such as 1:25. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
@@ -357,14 +357,14 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, the style, the perspective, the scale, the floor and the ceiling, the grid, and the check for updates.
+The gear at the top left opens the settings: calibration and the Wii Remote; units, the scale, the grid, the floor and the ceiling; the style, the perspective and the map; and switches for sounds, less motion and the check for updates.
 Changes count once they're saved.
 
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
 are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
 does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
 
-**Grid** is how far apart the grid's dots are. **Automatic** follows the view. When a grid of your own size
+**Grid** is how far apart the grid's dots are. The slider goes from 5 cm to 1 m in steps of 5 cm, and any other length can be typed. **Auto** follows the view. When a grid of your own size
 would be too dense to see, only some of its dots are shown.
 
 What is drawn snaps to a ceiling that is lowered. While the drawing plays, what flies or jumps stops there, except what is

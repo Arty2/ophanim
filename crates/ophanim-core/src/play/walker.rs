@@ -1,6 +1,7 @@
 //! The figures the players walk about: walking, jumping onto things, sitting, lying down,
 //! driving, and how they come and go.
 
+use crate::body::Horn;
 use rapier2d::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
@@ -1596,7 +1597,7 @@ impl Play {
             } else {
                 using.horns += u32::from(using.stunt.is_none());
                 figure.looks.honk(horn);
-                self.horns = (self.horns.0 + 1, horn);
+                self.calls = (self.calls.0 + 1, Call::Horn(horn));
             }
         }
         let long = match using.role.what {
@@ -2798,7 +2799,7 @@ mod tests {
     fn who_drives_honks_and_who_cycles_rings() {
         for (name, horn) in [("car", Horn::Car), ("bicycle", Horn::Bicycle)] {
             let (mut play, _) = beside(name, 300.0);
-            assert_eq!(play.horn().0, 0);
+            assert_eq!(play.call().0, 0);
             run(&mut play, 1.5, ACT);
             run(&mut play, 3.0, NONE);
             let top = |play: &Play| {
@@ -2808,7 +2809,7 @@ mod tests {
             let head = top(&play);
             // Held, it sounds once.
             run(&mut play, 0.5, Controls { jump: true, ..NONE });
-            assert_eq!(play.horn(), (1, horn));
+            assert_eq!(play.call(), (1, Call::Horn(horn)));
             assert!(top(&play) > head + 200.0, "{name}");
             run(&mut play, 1.0, NONE);
             let now = top(&play);
@@ -2831,7 +2832,7 @@ mod tests {
                 assert!((of(&play).height() - still.height()).abs() < 5.0, "{name}");
             }
             run(&mut play, 0.1, press);
-            assert_eq!(play.horn().0, 3, "{name}");
+            assert_eq!(play.call().0, 3, "{name}");
             let (mut thinnest, mut highest) = (still.width(), still.height());
             for _ in 0..60 {
                 run(&mut play, 0.05, NONE);

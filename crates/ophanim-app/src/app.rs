@@ -150,7 +150,6 @@ pub enum Command {
     TurnView,
     /// The next way lines look drawn by hand.
     NextHand,
-    TypeScale,
     /// Show or hide the puck and labels.
     Controls,
     Thicker,
@@ -711,7 +710,6 @@ impl App {
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.next_hand(),
-            Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {

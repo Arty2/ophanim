@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use egui::{Context, Key};
-use ophanim_core::body::Horn;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::eye::Eye;
@@ -14,6 +13,7 @@ use ophanim_core::pad::{Button, Pad};
 use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
 use ophanim_core::seats::Seats;
 use ophanim_core::solid::Solid;
+use ophanim_core::sound;
 
 use crate::app::App;
 use crate::{canvas, happening, menu, puck, theme};
@@ -153,8 +153,8 @@ impl Playing {
     }
 
     /// How many horns and bells sounded, and the last of them.
-    pub fn horn(&self) -> (u32, Horn) {
-        self.play.horn()
+    pub fn call(&self) -> (u32, sound::Call) {
+        self.play.call()
     }
 
     /// Whether two play.

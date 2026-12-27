@@ -25,7 +25,10 @@ impl Play {
             };
             let solid = || Solid::of(model).placed(model);
             if let Some(animal) = self.animals.iter().find(|a| a.id == o.id) {
-                solids.extend(animal.solid(&o.shape).map(|solid| (o.id, solid)));
+                if let Some(mut solid) = animal.solid(&o.shape) {
+                    self.weave(animal, model.stands()[2], &mut solid);
+                    solids.insert(o.id, solid);
+                }
             } else if let Some(to) = self.petted(o.id) {
                 let mut solid = solid();
                 solid.bend(to);
@@ -43,6 +46,9 @@ impl Play {
     pub fn is_quick(&self) -> bool {
         /// Faster than people walk, metres a second.
         const QUICK: f32 = 3.0;
+        if self.animals.iter().any(Animal::is_running) {
+            return true;
+        }
         let mut bodies = self.world.bodies.iter();
         bodies.any(|(_, b)| !b.is_sleeping() && b.linvel().length() > QUICK)
     }
@@ -97,7 +103,7 @@ impl Play {
     }
 
     /// How far from the wall someone is: as they're drawn, or as whoever is played.
-    fn depth(&self, figure: &Figure) -> f64 {
+    pub(super) fn depth(&self, figure: &Figure) -> f64 {
         let ids = [
             figure.id,
             self.figures[0].as_ref().and_then(|f| f.id),

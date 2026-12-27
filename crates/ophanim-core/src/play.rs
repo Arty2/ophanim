@@ -12,7 +12,6 @@ use rapier2d::prelude::{
     SharedShape, SpringJointBuilder, Vector,
 };
 
-use crate::body::Horn;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use, carried};
 use crate::eye::{Eye, looked_at};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
@@ -20,10 +19,13 @@ use crate::hand::hash;
 use crate::model::{Kind, Model};
 use crate::outline::hull;
 use crate::paint::Paint;
+use crate::sound::Call;
 use crate::symbol::Symbol;
 
 mod animals;
+mod antics;
 mod bodies;
+
 mod bystanders;
 mod deeds;
 mod fans;
@@ -35,6 +37,8 @@ mod toys;
 mod walker;
 
 use animals::Animal;
+use antics::Antic;
+
 use bystanders::Talk;
 use deeds::Door;
 use fans::Fan;
@@ -230,8 +234,11 @@ pub struct Play {
     was_slippery: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
-    /// How many times a horn or bell sounded, and the last of them.
-    horns: (u32, Horn),
+    /// How many times something called out, and the last of that.
+    calls: (u32, Call),
+    /// What an animal is up to with another or with someone, and when the next one is.
+    antic: Option<Antic>,
+    antics_at: f64,
 }
 
 impl std::fmt::Debug for Play {
@@ -317,7 +324,9 @@ impl Play {
             steps: 0,
             was_slippery: false,
             struck: None,
-            horns: (0, Horn::Car),
+            calls: (0, Call::Bark),
+            antic: None,
+            antics_at: antics::FIRST,
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -363,9 +372,9 @@ impl Play {
         play
     }
 
-    /// How many times a horn or bell sounded so far, and which the last one was.
-    pub fn horn(&self) -> (u32, Horn) {
-        self.horns
+    /// How many times something called out so far, and what the last one was.
+    pub fn call(&self) -> (u32, Call) {
+        self.calls
     }
 
     /// Puts walls around what's in `sight`, and around everything drawn, so that nobody walks
@@ -831,6 +840,11 @@ impl Play {
                 drawing.put_after(held.id, id);
             }
         }
+        for animal in &self.animals {
+            if let Some((who, _)) = animal.rubs {
+                drawing.put_after(animal.id, who);
+            }
+        }
     }
 
     /// What someone hides, or what's bent out of its shape, in pieces without hollows; `None` if
@@ -853,7 +867,7 @@ impl Play {
         };
         if let Some(animal) = self.animals.iter().find(|a| a.id == id) {
             let o = self.one_moved(id)?;
-            return Some(animal.pieces(&o.shape));
+            return Some(self.before_legs(animal, animal.pieces(&o.shape)));
         }
         if let Some(to) = self.petted(id) {
             return Some(bent(&*self.one_moved(id)?, &to));

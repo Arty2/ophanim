@@ -132,7 +132,11 @@ impl Play {
             return Some(o.shape.flat().map(to));
         }
         let animal = self.animals.iter().find(|a| a.id == o.id)?;
-        animal.seen(&o.shape)
+        let Shape::Figure { mut lines } = animal.seen(&o.shape)? else {
+            return None;
+        };
+        self.behind_legs(animal, &mut lines);
+        Some(Shape::Figure { lines })
     }
 
     /// A tree that rustles, as someone climbs it.
