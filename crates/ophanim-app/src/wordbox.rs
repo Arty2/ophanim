@@ -13,6 +13,7 @@ use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::Kind;
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::mesh::View;
 use ophanim_core::speech;
 use ophanim_core::words::{self, Deed, What, Wish};
 use ophanim_win::speech::{Failed, listen};
@@ -411,6 +412,7 @@ fn command(deed: Deed) -> Command {
         Deed::Sizes => Command::Sizes,
         Deed::Areas => Command::Areas,
         Deed::Squares => Command::Squares,
+        Deed::Map => Command::Map,
         Deed::Clear => Command::Clear,
         Deed::Undo => Command::Undo,
         Deed::Redo => Command::Redo,
@@ -429,6 +431,8 @@ fn command(deed: Deed) -> Command {
         Deed::Remote => Command::Panel(crate::panels::Panel::Remote),
         Deed::Background => Command::Panel(crate::panels::Panel::Background),
         Deed::Plan => Command::Plan,
+        Deed::Shader(shader) => Command::Shader(shader),
+        Deed::Perspective => Command::Perspective,
         Deed::Units => Command::Units,
         Deed::HandDrawn => Command::NextHand,
         Deed::SelectAll => Command::SelectAll,
@@ -447,15 +451,15 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 return;
             };
             // Seen from above, that's how it's drawn.
-            let above = thing.from_above().filter(|_| app.board.plan);
-            let thing = above.unwrap_or(thing);
+            let is_plan = app.board.is_plan();
+            let thing = thing.seen_from(View::of(is_plan));
             // On a wall they stand on the floor, but for what's to play with: that can fall.
             let stands = match thing.group {
-                Group::Wall => true,
+                Group::Room => true,
                 Group::Play => at.y > -STANDS,
-                Group::Plan => false,
+                Group::Above => false,
             };
-            let at = if stands && !app.board.plan {
+            let at = if stands && !is_plan {
                 pt(at.x, 0.0)
             } else {
                 at
@@ -465,7 +469,7 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 ..app.board.style
             });
             let number = tray::any_number();
-            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number);
+            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number, is_plan);
             put(app, ctx, stamp, at, count);
         }
         What::Own(i) => tray::appear(app, ctx, i, tray::Wanted { at, count, size }),

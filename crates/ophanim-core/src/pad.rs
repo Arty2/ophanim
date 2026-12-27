@@ -169,8 +169,8 @@ impl Gestures {
         for (button, act) in [
             (Button::LeftShoulder, Act::Undo),
             (Button::RightShoulder, Act::Redo),
-            (Button::Left, Act::SwapTool),
-            (Button::Right, Act::SwapTool),
+            (Button::Left, Act::Aside { left: true }),
+            (Button::Right, Act::Aside { left: false }),
             (Button::Up, Act::Thicker),
             (Button::Down, Act::Thinner),
             (Button::Menu, Act::Play),

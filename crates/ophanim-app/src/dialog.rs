@@ -16,7 +16,7 @@ use crate::theme;
 pub const SMALL: f32 = 320.0;
 /// For most.
 pub const MEDIUM: f32 = 400.0;
-/// For what's long: the report.
+/// For what's long: the report, and the settings in their columns.
 pub const LARGE: f32 = 480.0;
 /// For what goes from left to right: the objects.
 pub const WIDE: f32 = 640.0;
@@ -342,6 +342,36 @@ pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
         ui.add_space((start + NAMES - ui.cursor().min.x).max(0.0));
         add(ui);
     });
+}
+
+/// The columns what's beside the names stands in, and what's between two of them, points.
+const COLUMNS: f32 = 8.0;
+const GUTTER: f32 = 6.0;
+
+/// A row for a choice whose parts stand in columns: with it comes how wide one that takes so
+/// many of them is.
+pub fn cells(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui, &dyn Fn(f32) -> f32)) {
+    choice(ui, name, |ui| {
+        ui.spacing_mut().item_spacing.x = GUTTER;
+        ui.spacing_mut().button_padding.x = 4.0;
+        let one = (ui.available_width() + GUTTER) / COLUMNS;
+        add(ui, &|many| (many * one - GUTTER).floor());
+    });
+}
+
+/// One of several to pick from, as [`pick`], so wide.
+pub fn pick_in<T: PartialEq>(
+    ui: &mut Ui,
+    wide: f32,
+    value: &mut T,
+    this: T,
+    text: impl Into<String>,
+) -> bool {
+    let high = ui.spacing().interact_size.y;
+    let add = |ui: &mut Ui| pick(ui, value, this, text);
+    let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+    ui.allocate_ui_with_layout(vec2(wide, high), layout, add)
+        .inner
 }
 
 /// One of several to pick from: the picked one is outlined, as keys on the keyboard are.

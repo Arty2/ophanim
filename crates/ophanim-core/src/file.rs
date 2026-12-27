@@ -7,16 +7,17 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
-use crate::drawing::{Drawing, Object};
+use crate::drawing::{Drawing, Object, ObjectId};
 use crate::picture::{PictureId, Pictures, Videos};
+use crate::solid::Shader;
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
 /// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
-/// hand, plans, backgrounds and paint.
-const SCHEMA_VERSION: u32 = 6;
+/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room.
+const SCHEMA_VERSION: u32 = 7;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -50,6 +51,8 @@ struct Contents<T> {
     videos: Videos,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     plan: bool,
+    #[serde(default, skip_serializing_if = "Shader::is_line")]
+    shader: Shader,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<Background>,
 }
@@ -114,6 +117,7 @@ pub struct Document {
     pub pictures: Pictures,
     /// Seen from above, as on a floor, rather than from the front.
     pub plan: bool,
+    pub shader: Shader,
     pub background: Option<Background>,
 }
 
@@ -125,6 +129,16 @@ impl Document {
             .iter()
             .flat_map(Drawing::pictures)
             .chain(behind)
+    }
+
+    /// Gives what was read from 3D files what their bytes say. Gives the objects of each
+    /// version it can't.
+    pub(crate) fn link(&mut self) -> Vec<Vec<ObjectId>> {
+        let mut known = std::collections::HashMap::new();
+        let versions = self.versions.iter_mut();
+        versions
+            .map(|v| v.link(&self.pictures, &mut known))
+            .collect()
     }
 }
 
@@ -143,6 +157,7 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
         pictures: document.pictures.clone(),
         videos: document.pictures.videos().clone(),
         plan: document.plan,
+        shader: document.shader,
         background: document.background,
         versions: document
             .versions
@@ -159,11 +174,11 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
 /// # Errors
 /// If it isn't a drawing this version understands.
 pub fn from_json(text: &str) -> Result<Document, OpenError> {
-    let document = read(text)?;
+    let mut document = read(text)?;
     let is_whole = document
         .shown()
         .all(|id| document.pictures.get(id).is_some());
-    if !is_whole {
+    if !is_whole || document.link().iter().any(|lost| !lost.is_empty()) {
         return Err(OpenError::Invalid);
     }
     Ok(document)
@@ -183,6 +198,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
             pictures: Pictures::default(),
             videos: Videos::default(),
             plan: false,
+            shader: Shader::Line,
             background: None,
         }
     } else {
@@ -207,6 +223,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         versions,
         pictures,
         plan: contents.plan,
+        shader: contents.shader,
         background: contents.background,
     })
 }
@@ -262,6 +279,7 @@ mod tests {
             versions,
             pictures,
             plan: true,
+            shader: Shader::Clay,
             background: None,
         }
     }

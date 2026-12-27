@@ -30,17 +30,130 @@ pub fn hull(points: &[Pt]) -> Vec<Pt> {
     around
 }
 
-/// The parts of the line from `a` to `b`, from 0 to 1, that are inside the convex `piece`.
-fn inside(a: Pt, b: Pt, piece: &[Pt]) -> Option<(f64, f64)> {
+/// A convex piece on its way from `a` to `b`: without hollows and corners that jump.
+pub(crate) fn between(a: &[Pt], b: &[Pt], part: f64) -> Vec<Pt> {
+    let corners = a.iter().flat_map(|a| b.iter().map(|b| a.lerp(*b, part)));
+    hull(&corners.collect::<Vec<_>>())
+}
+
+/// A polygon that may have hollows as triangles, each going round as a [`hull`] does. One
+/// that crosses itself is cut into bands instead.
+pub fn triangles(around: &[Pt]) -> Vec<Vec<Pt>> {
+    let turns = |a: Pt, b: Pt, c: Pt| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut left = around.to_vec();
+    left.dedup();
+    if left.len() > 1 && left.first() == left.last() {
+        left.pop();
+    }
+    let crossings = crossings(&left);
+    if !crossings.is_empty() {
+        return bands(&left, crossings);
+    }
+    let n = left.len();
+    let area: f64 = (0..n)
+        .map(|i| turns(Pt::default(), left[i], left[(i + 1) % n]))
+        .sum();
+    if area < 0.0 {
+        left.reverse();
+    }
+    let mut pieces = Vec::with_capacity(n.saturating_sub(2));
+    while left.len() > 2 {
+        let n = left.len();
+        let corner = |i: usize| (left[(i + n - 1) % n], left[i], left[(i + 1) % n]);
+        // One that sticks out, with none of the others in it.
+        let ear = (0..n).find(|i| {
+            let (a, b, c) = corner(*i);
+            turns(a, b, c) > 0.0
+                && !left.iter().any(|p| {
+                    ![a, b, c].contains(p)
+                        && turns(a, b, *p) >= 0.0
+                        && turns(b, c, *p) >= 0.0
+                        && turns(c, a, *p) >= 0.0
+                })
+        });
+        if let Some(i) = ear {
+            let (a, b, c) = corner(i);
+            pieces.push(vec![a, b, c]);
+        }
+        left.remove(ear.unwrap_or_default());
+    }
+    pieces
+}
+
+/// How high up the sides of a polygon cross each other.
+fn crossings(around: &[Pt]) -> Vec<f64> {
+    let turns = |a: Pt, b: Pt, c: Pt| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let side = |i: usize| (around[i], around[(i + 1) % around.len()]);
+    let mut found = Vec::new();
+    for i in 0..around.len() {
+        let (a, b) = side(i);
+        for k in i + 1..around.len() {
+            let (c, d) = side(k);
+            let (from, to) = (turns(a, b, c), turns(a, b, d));
+            if from * to < 0.0 && turns(c, d, a) * turns(c, d, b) < 0.0 {
+                found.push(c.lerp(d, from / (from - to)).y);
+            }
+        }
+    }
+    found
+}
+
+/// All that a polygon goes around, however it crosses itself, in pieces between the heights
+/// of its corners and `crossings`.
+fn bands(around: &[Pt], crossings: Vec<f64>) -> Vec<Vec<Pt>> {
+    let mut heights = crossings;
+    heights.extend(around.iter().map(|p| p.y));
+    heights.sort_by(f64::total_cmp);
+    heights.dedup();
+    let mut pieces = Vec::new();
+    for band in heights.windows(2) {
+        let [low, high] = [band[0], band[1]];
+        let sides = around.iter().zip(around.iter().cycle().skip(1));
+        // Where each side enters and leaves the band, and whether it goes up.
+        let mut sides: Vec<([Pt; 2], i32)> = sides
+            .filter(|(a, b)| a.y.min(b.y) <= low && a.y.max(b.y) >= high)
+            .map(|(a, b)| {
+                let at = |y: f64| pt(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), y);
+                ([at(low), at(high)], if b.y > a.y { 1 } else { -1 })
+            })
+            .collect();
+        sides.sort_by(|(a, _), (b, _)| (a[0].x + a[1].x).total_cmp(&(b[0].x + b[1].x)));
+        let (mut times, mut from) = (0, [Pt::default(); 2]);
+        for (side, way) in sides {
+            if times == 0 {
+                from = side;
+            }
+            times += way;
+            if times == 0 {
+                pieces.push(hull(&[from[0], from[1], side[0], side[1]]));
+            }
+        }
+    }
+    pieces.retain(|p| p.len() > 2);
+    pieces
+}
+
+/// The part of the line from `a` to `b`, from 0 to 1, that's inside the convex `piece`. Whether
+/// what's along one of its sides is inside too is up to `along`, which is told whether both go
+/// the same way.
+fn inside(a: Pt, b: Pt, piece: &[Pt], along: impl Fn(bool) -> bool) -> Option<(f64, f64)> {
+    /// How far off a side something along it may be, of how far off the middle both are.
+    const OFF: f64 = 1e-9;
     let (mut from, mut to) = (0.0_f64, 1.0_f64);
     let d = b - a;
+    let off_most = (OFF * (a.len() + b.len())).powi(2);
     for (i, p) in piece.iter().enumerate() {
         let side = piece[(i + 1) % piece.len()] - *p;
         let off = a - *p;
         // How far inside this side `a` is, and how that changes along the line.
         let is = side.x * off.y - side.y * off.x;
         let by = side.x * d.y - side.y * d.x;
-        if by.abs() < 1e-12 {
+        let most = off_most * (side.x * side.x + side.y * side.y);
+        if is * is <= most && (is + by).powi(2) <= most {
+            if !along(side.x * d.x + side.y * d.y > 0.0) {
+                return None;
+            }
+        } else if by.abs() < 1e-12 {
             if is <= 0.0 {
                 return None;
             }
@@ -61,13 +174,17 @@ pub fn outline(layers: &[Vec<Vec<Pt>>]) -> Vec<Vec<Pt>> {
         let mut segments = Vec::new();
         for (k, piece) in layer.iter().enumerate() {
             let beside = layer.iter().enumerate().filter(|(n, _)| *n != k);
-            let hiding: Vec<&Vec<Pt>> = beside
-                .map(|(_, p)| p)
-                .chain(layers[i + 1..].iter().flatten())
-                .collect();
+            // Of two with the same side the first has it, and where two only meet there's no
+            // line at all.
+            let own: Vec<_> = beside.map(|(n, p)| (p, n < k)).collect();
+            let nearer: Vec<_> = layers[i + 1..].iter().flatten().collect();
             for (n, a) in piece.iter().enumerate() {
                 let b = piece[(n + 1) % piece.len()];
-                let mut hidden: Vec<_> = hiding.iter().filter_map(|p| inside(*a, b, p)).collect();
+                let own = own.iter().filter_map(|(p, is_first)| {
+                    inside(*a, b, p, |is_same_way| *is_first || !is_same_way)
+                });
+                let nearer = nearer.iter().filter_map(|p| inside(*a, b, p, |_| false));
+                let mut hidden: Vec<_> = own.chain(nearer).collect();
                 hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut from = 0.0;
                 for (start, end) in hidden.into_iter().chain([(1.0, 1.0)]) {
@@ -130,6 +247,16 @@ pub fn limb(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
     hull(&points)
 }
 
+/// Whether `p` is in a piece without hollows that goes round as a [`hull`] does.
+pub(crate) fn is_in(piece: &[Pt], p: Pt) -> bool {
+    let sides = piece.iter().zip(piece.iter().cycle().skip(1));
+    piece.len() > 2
+        && sides.into_iter().all(|(a, b)| {
+            let (side, off) = (*b - *a, p - *a);
+            side.x * off.y - side.y * off.x >= 0.0
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +281,37 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].first(), lines[0].last());
         assert!((long(&lines) - 12.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn where_two_pieces_meet_is_no_line() {
+        for (other, long_is) in [(square(2.0, 0.0), 12.0), (square(0.0, 0.0), 8.0)] {
+            let lines = outline(&[vec![square(0.0, 0.0), other]]);
+            assert_eq!(lines.len(), 1);
+            assert!((long(&lines) - long_is).abs() < 1e-9, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn what_crosses_itself_is_filled_too() {
+        // A frame's end over its beginning.
+        let around = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (-2.0, 10.0),
+            (-2.0, 4.0),
+            (4.0, 4.0),
+            (4.0, 6.0),
+            (0.0, 6.0),
+        ];
+        let around = around.map(|(x, y)| pt(x, y));
+        let pieces = triangles(&around);
+        let is_filled = |x: f64, y: f64| pieces.iter().any(|p| is_in(p, pt(x, y)));
+        for (x, y) in [(5.0, 1.0), (9.0, 9.0), (-1.0, 8.0), (-1.0, 5.0), (2.0, 5.0)] {
+            assert!(is_filled(x, y), "{x} {y}");
+        }
+        assert!(!is_filled(-1.0, 1.0) && !is_filled(11.0, 5.0));
     }
 
     #[test]

@@ -3,15 +3,22 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use eframe::wgpu;
 use egui::{Context, Ui};
-use ophanim_core::export::{self, Behind};
+use image::ImageEncoder as _;
+use ophanim_core::drawing::Drawing;
+use ophanim_core::export::{self, Behind, Bodies};
 use ophanim_core::file::write_atomic;
+use ophanim_core::geom::{Bounds, Pt};
+use ophanim_core::solid::Shader;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
+use crate::graphics::{self, Sight};
 use crate::panels::Press;
 use crate::pictures::{PngJob, png};
 use crate::theme;
+use crate::{canvas, lit};
 
 /// The widths a PNG can have, pixels.
 const WIDTHS: [u32; 4] = [2000, 4000, 8000, 16000];
@@ -36,10 +43,15 @@ struct Choice {
 /// The drawing on its way into a file.
 enum Work {
     /// The dialog is open.
-    Asking(Receiver<Option<PathBuf>>, String, Choice),
+    Asking(Receiver<Option<PathBuf>>, Text, Choice),
+    /// A file was chosen, and the SVG is still being made.
+    Lighting(Text, PathBuf, Choice),
     Drawing(PngJob, PathBuf),
     Writing(Receiver<std::io::Result<()>>),
 }
+
+/// The SVG, once it's there: a picture of what's lit takes a moment. `None` if it failed.
+type Text = Receiver<Option<String>>;
 
 pub struct Exporting {
     choice: Choice,
@@ -103,13 +115,16 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 impl Exporting {
     /// Whether a file was chosen and isn't complete yet.
     pub fn is_writing(&self) -> bool {
-        matches!(self.work, Some(Work::Drawing(..) | Work::Writing(_)))
+        matches!(
+            self.work,
+            Some(Work::Lighting(..) | Work::Drawing(..) | Work::Writing(_))
+        )
     }
 }
 
 pub fn start(app: &mut App, ctx: &Context) {
-    let drawing = app.board.drawing();
-    let Some(area) = export::area(drawing, app.board.unit) else {
+    let drawing = canvas::seen(app, ctx);
+    let Some(area) = export::area(&drawing, app.board.unit) else {
         return;
     };
     let choice = app.exporting.choice;
@@ -122,7 +137,18 @@ pub fn start(app: &mut App, ctx: &Context) {
         },
         _ => Behind::Black,
     };
-    let svg = export::svg(drawing, app.board.pictures(), area, behind, app.board.unit);
+    let made = if choice.is_png && app.board.shader != Shader::Line {
+        with_bodies(app, ctx, &drawing, (area, behind), choice.width)
+    } else {
+        None
+    };
+    let made = made.unwrap_or_else(|| {
+        let svg = export::svg(&drawing, app.board.pictures(), area, behind, app.board.unit);
+        let (tx, rx) = channel();
+        // The other end is right here.
+        let _ = tx.send(Some(svg));
+        rx
+    });
     let (tx, rx) = channel();
     let kind = if choice.is_png { "png" } else { "svg" };
     let name = format!("{}.{kind}", app.name());
@@ -134,7 +160,79 @@ pub fn start(app: &mut App, ctx: &Context) {
         ctx.request_repaint();
     });
     app.exporting.end = None;
-    app.exporting.work = Some(Work::Asking(rx, svg, choice));
+    app.exporting.work = Some(Work::Asking(rx, made, choice));
+}
+
+/// The SVG with a picture of all that's lit. `None` where nothing can be lit.
+fn with_bodies(
+    app: &App,
+    ctx: &Context,
+    drawing: &Drawing,
+    (area, behind): (Bounds, Behind),
+    width: u32,
+) -> Option<Text> {
+    /// The most pixels that are lit: each takes some 24 bytes on the graphics card.
+    const MOST: f64 = 16e6;
+    let render = app.lit.render()?;
+    let drawn = app.lit.drawn();
+    if drawn.is_empty() {
+        return None;
+    }
+    let most = f64::from(render.device.limits().max_texture_dimension_2d);
+    let (w, h) = (area.width(), area.height());
+    let k = (f64::from(width) / w)
+        .min(most / w.max(h))
+        .min((MOST / (w * h)).sqrt());
+    let to = |p: Pt| (p - area.min) * k;
+    let (there, back) = lit::sight(to, None, Pt::default());
+    let sight = Sight {
+        there,
+        back,
+        size: [w, h].map(|v| ((v * k).round() as u32).max(1)),
+        is_clay: app.board.shader == Shader::Clay,
+        pose: 0,
+    };
+    let pixels = graphics::picture(render, &app.lit.bodies(), sight);
+    let (device, ctx) = (render.device.clone(), ctx.clone());
+    let (drawing, pictures) = (drawing.clone(), app.board.pictures().clone());
+    let unit = app.board.unit;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let make = || {
+            device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+            let picture = as_png(pixels.recv().ok()??, sight.size)?;
+            let bodies = Bodies {
+                drawn: &drawn,
+                picture: &picture,
+            };
+            let bodies = Some(bodies);
+            Some(export::svg_with(
+                &drawing, &pictures, area, behind, unit, bodies,
+            ))
+        };
+        // Fails only if nobody waits any more.
+        let _ = tx.send(make());
+        ctx.request_repaint();
+    });
+    Some(rx)
+}
+
+/// Pixels whose colors are weakened by how clear they are, as a PNG.
+fn as_png(mut pixels: Vec<u8>, [wide, high]: [u32; 2]) -> Option<Vec<u8>> {
+    for p in pixels.chunks_exact_mut(4) {
+        let a = u32::from(p[3]);
+        if a > 0 && a < 255 {
+            for v in &mut p[..3] {
+                *v = (u32::from(*v) * 255 / a).min(255) as u8;
+            }
+        }
+    }
+    let mut png = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    let made = encoder.write_image(&pixels, wide, high, image::ExtendedColorType::Rgba8);
+    made.inspect_err(|why| tracing::warn!("exporting: {why}"))
+        .ok()?;
+    Some(png)
 }
 
 fn write(ctx: &Context, path: PathBuf, bytes: Vec<u8>) -> Work {
@@ -146,6 +244,35 @@ fn write(ctx: &Context, path: PathBuf, bytes: Vec<u8>) -> Work {
         ctx.request_repaint();
     });
     Work::Writing(rx)
+}
+
+/// Goes on with the SVG if it's there.
+fn lighted(
+    ctx: &Context,
+    e: &mut Exporting,
+    text: Text,
+    path: PathBuf,
+    choice: Choice,
+) -> Option<Work> {
+    let svg = match text.try_recv() {
+        Err(TryRecvError::Empty) => return Some(Work::Lighting(text, path, choice)),
+        Ok(Some(svg)) => svg,
+        Ok(None) | Err(TryRecvError::Disconnected) => {
+            e.end = Some("export-failed-png");
+            return None;
+        }
+    };
+    if !choice.is_png {
+        return Some(write(ctx, path, svg.into_bytes()));
+    }
+    match png(ctx, svg, choice.width) {
+        Ok(job) => Some(Work::Drawing(job, path)),
+        Err(why) => {
+            tracing::warn!("exporting: {why}");
+            e.end = Some("export-failed-png");
+            None
+        }
+    }
 }
 
 /// Goes on with the work, step by step. Call it each frame.
@@ -161,17 +288,11 @@ pub fn poll(app: &mut App, ctx: &Context) {
     e.work = match work {
         Work::Asking(rx, svg, choice) => match rx.try_recv() {
             Err(TryRecvError::Empty) => Some(Work::Asking(rx, svg, choice)),
-            Ok(Some(path)) if choice.is_png => match png(ctx, svg, choice.width) {
-                Ok(job) => Some(Work::Drawing(job, path)),
-                Err(why) => {
-                    tracing::warn!("exporting: {why}");
-                    ended(e, "export-failed-png")
-                }
-            },
-            Ok(Some(path)) => Some(write(ctx, path, svg.into_bytes())),
+            Ok(Some(path)) => lighted(ctx, e, svg, path, choice),
             // Closed without a choice.
             Ok(None) | Err(TryRecvError::Disconnected) => None,
         },
+        Work::Lighting(svg, path, choice) => lighted(ctx, e, svg, path, choice),
         Work::Drawing(job, path) => match job.poll(ctx) {
             None => Some(Work::Drawing(job, path)),
             Some(Ok(Some(bytes))) => Some(write(ctx, path, bytes)),

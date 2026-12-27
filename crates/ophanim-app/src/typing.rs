@@ -1,14 +1,13 @@
-//! Asking for a line of text: a note, a known length, a scale, an object's name.
+//! Asking for a line of text: a note, or a known length.
 
 use egui::{Context, FontId, Key, TextEdit};
 use ophanim_core::drawing::{ObjectId, Shape};
-use ophanim_core::file::Document;
 use ophanim_core::geom::Pt;
-use ophanim_core::view::{grid_step, parse_scale};
+use ophanim_core::view::grid_step;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
-use crate::{canvas, theme, tray};
+use crate::{canvas, theme};
 
 const TEXT: f32 = 20.0;
 /// A new note's height, pixels, or the next round number of millimetres.
@@ -22,21 +21,13 @@ pub enum What {
     /// What a note says.
     Reword(ObjectId),
     /// The real length of what's `drawn` millimetres in a picture.
-    Known {
-        picture: ObjectId,
-        drawn: f64,
-    },
-    Scale,
-    /// The name of the selection, as an object to keep.
-    ObjectName,
+    Known { picture: ObjectId, drawn: f64 },
 }
 
 #[derive(Debug)]
 pub struct Typing {
     what: What,
     text: String,
-    /// What's to be named: only the Select tool keeps its selection.
-    kept: Option<Document>,
     /// The last try made no sense.
     is_wrong: bool,
 }
@@ -49,15 +40,7 @@ pub fn start(app: &mut App, what: What) {
         },
         _ => String::new(),
     };
-    let kept = match what {
-        What::ObjectName => match app.board.selection_document() {
-            None => return,
-            some => some,
-        },
-        _ => None,
-    };
     app.typing = Some(Typing {
-        kept,
         what,
         text,
         is_wrong: false,
@@ -71,8 +54,6 @@ pub fn show(app: &mut App, ctx: &Context) {
     let (id, example) = match typing.what {
         What::Note(_) | What::Reword(_) => ("type-note", ""),
         What::Known { .. } => ("type-known", "2.4 m"),
-        What::Scale => ("type-scale", "1:20"),
-        What::ObjectName => ("type-object-name", ""),
     };
     let escape = ctx.input(|i| i.key_pressed(Key::Escape));
     let t = |id| app.i18n.t(id);
@@ -126,16 +107,5 @@ fn take(app: &mut App, ctx: &Context, typing: &Typing) -> bool {
             }
             _ => false,
         },
-        What::Scale => match parse_scale(text) {
-            Some(scale) => {
-                app.set_scale(ctx, scale);
-                true
-            }
-            None => false,
-        },
-        What::ObjectName => {
-            let kept = typing.kept.clone().filter(|_| !text.is_empty());
-            kept.is_some_and(|document| tray::keep(app, ctx, document, text))
-        }
     }
 }

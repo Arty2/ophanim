@@ -92,13 +92,15 @@ One pixel is about 3 mm on the largest projection, which limits how exact anythi
 
 ## 4. Vertical and Plan
 
-One setting per drawing. It changes what's around the drawing, not the objects:
+One setting per drawing. Both look at one room ([proposal](docs/proposals/model-space.md)): what Ophanim brings and
+people are the same things in either, seen from the front or from above, and what's drawn by hand is flat in both.
 
 | | Vertical | Plan |
 |---|---|---|
 | Origin | The bottom of the window is the floor; heights read from it | A corner or any point |
+| The other one | A click on the round map, or Shift+G: the room tips over | The same |
 | Turning | None | Turn the view in 90° steps, as people stand around it |
-| Tray | More people, doors, windows, chairs from the front | Doors with swing, tables, beds, cars from above |
+| Tray | Everything from the front | The same from above, doors with their swing |
 
 ## 5. Stack
 
@@ -161,7 +163,7 @@ mouse ────────────────────────�
 | Erase a letter, while text is written | B | Backspace |
 | Go from key to key on the screen, and press one | Arrows, A | Left, on the key |
 | Undo, redo | −, + | -, + |
-| Swap the last two tools | ←, → | ←, → or A, D |
+| Swap the last two tools, or turn what's dragged about its upright axis | ←, → | ←, → or A, D |
 | Previous, next version | B held, with ←, → | Shift with ←, → or A, D |
 | Scale the selected object, or the one pointed at | B held, with ↑, ↓ | Shift with ↑, ↓ or W, S |
 | Open the puck at the pointer | Home, or A and B held still where there's no object | Home, or the middle button held still there |

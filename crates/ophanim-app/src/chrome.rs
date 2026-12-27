@@ -27,6 +27,10 @@ const WORDMARK: f32 = 15.0;
 const SPACED: f32 = 0.16;
 const SMALL: f32 = 12.0;
 const ICON: f32 = 18.0;
+/// How much larger the keyboard is drawn: it's 18 of 32 high, the gear 26.
+const KEYBOARD: f32 = 1.45;
+/// The radius of the dot that says something is to be done.
+const DOT: f32 = 3.5;
 /// The drawing's name, and the longest one shown, in points and as a part of the window.
 const NAME_TEXT: f32 = 14.0;
 const NAME: f32 = 480.0;
@@ -116,6 +120,12 @@ pub fn show(app: &mut App, ctx: &Context) {
                 } else {
                     (theme::TEXT2, "debug")
                 };
+                let is_calibrated = app.screen.is_calibrated();
+                let calibrate = if is_calibrated {
+                    "calibrate"
+                } else {
+                    "not-calibrated"
+                };
                 // Icons side by side, without the gap that's between texts.
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -126,6 +136,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                             "settings",
                             Command::Panel(Panel::Settings),
                         ),
+                        (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
                         (
                             Icon::Keyboard,
                             theme::TEXT2,
@@ -134,8 +145,13 @@ pub fn show(app: &mut App, ctx: &Context) {
                         ),
                         (Icon::Debug, color, tip, Command::Debug),
                     ] {
-                        if button(ui, icon, color, &app.i18n.t(tip)).clicked() {
+                        let resp = button(ui, icon, color, &app.i18n.t(tip));
+                        if resp.clicked() {
                             asked.push(command);
+                        }
+                        if icon == Icon::Calibrate && !is_calibrated {
+                            let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
+                            ui.painter().circle_filled(corner, DOT, theme::WARNING);
                         }
                     }
                 });
@@ -250,12 +266,19 @@ fn update(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
 
 /// An icon that's lit up when it's pointed at.
 fn button(ui: &mut Ui, icon: Icon, color: Color32, tip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(ROW), Sense::click());
+    // Low in its square, so larger and wider than the others to be as high.
+    let icon_size = if icon == Icon::Keyboard {
+        ICON * KEYBOARD
+    } else {
+        ICON
+    };
+    let size = vec2(ROW + icon_size - ICON, ROW);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
     }
     let lit = if resp.hovered() { theme::TEXT } else { color };
-    let place = Rect::from_center_size(rect.center(), Vec2::splat(ICON));
+    let place = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
     icon.paint(ui.painter(), place, lit);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_text(tip)

@@ -2,6 +2,8 @@
 
 use crate::drawing::Shape;
 use crate::geom::{Pt, pt};
+use crate::mesh::View;
+use crate::outline::hull;
 use crate::units::{Unit, inches};
 
 /// Proportions screens are sold in, and how near counts.
@@ -49,19 +51,50 @@ pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
                 None => diagonal,
             })
         }
-        Shape::Ellipse { .. } if is_circle(shape) => {
-            Some(format!("Ø {}", unit.text(shape.frame().width())))
-        }
         _ => {
             let b = shape.frame();
-            Some(text_of(pt(b.width(), b.height()), unit))
+            let size = pt(b.width(), b.height());
+            Some(if is_round(shape) {
+                diameter(size, unit)
+            } else {
+                text_of(size, unit)
+            })
         }
     }
 }
 
-fn is_circle(shape: &Shape) -> bool {
+/// The size of something round as written: `Ø 220`.
+pub fn diameter(size: Pt, unit: Unit) -> String {
+    format!("Ø {}", unit.text(size.x))
+}
+
+/// Whether two sides are the same, as those of a circle.
+pub fn is_even(size: Pt) -> bool {
+    (size.x - size.y).abs() < 0.5_f64.max(size.x * 0.002)
+}
+
+/// Whether its outline is a circle, as a ball's is, or a stool's from above.
+pub fn is_round(shape: &Shape) -> bool {
+    /// How much nearer to the middle a side is than a circle, at most: with 16 sides it's 2 %.
+    const OFF: f64 = 0.025;
     let b = shape.frame();
-    matches!(shape, Shape::Ellipse { .. }) && (b.width() - b.height()).abs() < 0.5
+    let size = pt(b.width(), b.height());
+    if !is_even(size) || size.x <= 0.0 {
+        return false;
+    }
+    match shape {
+        Shape::Ellipse { .. } => true,
+        Shape::Polygon { .. } | Shape::Figure { .. } | Shape::Model(_) => {
+            let around = hull(&shape.lines().concat());
+            let far = |p: Pt| p.dist(b.center()) / (size.x / 2.0);
+            let next = around.iter().cycle().skip(1);
+            let mut sides = around.iter().zip(next);
+            around.len() > 2
+                && sides
+                    .all(|(p, q)| (far(*p) - 1.0).abs() < OFF && far(p.lerp(*q, 0.5)) > 1.0 - OFF)
+        }
+        _ => false,
+    }
 }
 
 /// The angle of a line from `a` to `b` in degrees, counterclockwise from straight right.
@@ -124,6 +157,7 @@ pub fn retyped(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
 }
 
 fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
+    let text = text.trim().trim_start_matches(['Ø', 'ø', '⌀']);
     let b = shape.frame();
     let turn = shape.turn();
     match shape {
@@ -146,10 +180,9 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
             })
         }
         Shape::Ellipse { .. } | Shape::Polygon { .. } | Shape::Figure { .. } => {
-            let text = text.trim().trim_start_matches(['Ø', 'ø']);
             let from = pt(b.min.x, b.max.y);
             let to = match unit.parse(text) {
-                Some(d) if is_circle(shape) => from + pt(d, -d),
+                Some(d) if is_round(shape) => from + pt(d, -d),
                 _ => rect_end(from, pt(b.max.x, b.min.y), text, unit)?,
             };
             let across = (to.x - from.x) / b.width().max(1e-9);
@@ -169,14 +202,23 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
             let k = mm / pt(b.width(), b.height()).len().max(1e-9);
             Some(shape.map(|p| b.center() + (p - b.center()) * k))
         }
-        Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } => {
-            let size = match unit.parse(text) {
-                Some(h) => pt(b.width() * h / b.height().max(1e-9), h),
-                None => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
+        Shape::Symbol { .. } | Shape::Picture { .. } | Shape::Text { .. } | Shape::Model(_) => {
+            let size = match (unit.parse(text), shape.model()) {
+                // Someone is known by their height, also from above, a table by its width.
+                (Some(h), Some(model)) if model.kind().is_known_by_height() => {
+                    pt(b.width(), b.height()) * (h / model.size()[2].max(1e-9))
+                }
+                (Some(w), Some(_)) => pt(w, b.height() * w / b.width().max(1e-9)),
+                (Some(h), None) => pt(b.width() * h / b.height().max(1e-9), h),
+                (None, _) => rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?,
             };
             // Text is read from its start.
             let is_text = matches!(shape, Shape::Text { .. });
-            let foot = pt(if is_text { b.min.x } else { b.center().x }, b.max.y);
+            let is_above = shape.view() == Some(View::Above);
+            let foot = pt(
+                if is_text { b.min.x } else { b.center().x },
+                if is_above { b.center().y } else { b.max.y },
+            );
             let size = if is_text {
                 pt(b.width() * size.y / b.height().max(1e-9), size.y)
             } else {
@@ -196,6 +238,7 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Kind, Model};
     use crate::symbol::Symbol;
 
     fn near(a: Pt, b: Pt) {
@@ -286,6 +329,24 @@ mod tests {
             near(b.min, pt(0.0, -600.0));
             near(b.max, pt(600.0, 0.0));
         }
+        // So has what's round without being drawn as a circle, but not what only fits in one.
+        for (kind, view, is) in [
+            (Kind::Ball, View::Front, true),
+            (Kind::Ball, View::Above, true),
+            (Kind::Balloon, View::Front, false),
+            (Kind::Riser, View::Front, false),
+            (Kind::Strelitzia, View::Above, false),
+        ] {
+            let o = Shape::Model(Model::new(kind, view, Pt::default(), 0));
+            assert_eq!(is_round(&o), is, "{kind:?} {view:?}");
+        }
+        let ball = Shape::Model(Model::new(Kind::Ball, View::Front, Pt::default(), 0));
+        assert_eq!(of(&ball, Unit::Mm).unwrap(), "Ø 220");
+        let large = retyped(&ball, "ø 650", Unit::Mm).unwrap();
+        assert_eq!(of(&large, Unit::Mm).unwrap(), "Ø 650");
+        let six = (0..6).map(|i| (f64::from(i) * std::f64::consts::TAU / 6.0).sin_cos());
+        let points = six.map(|(y, x)| pt(x, y) * 100.0).collect();
+        assert!(!is_round(&Shape::Polygon { points }));
         let oval = retyped(&circle, "600x300", Unit::Mm).unwrap();
         assert_eq!(of(&oval, Unit::Mm).unwrap(), "600 × 300");
     }

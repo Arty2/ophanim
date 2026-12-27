@@ -221,6 +221,12 @@ fn loops(shape: &Shape) -> Vec<Vec<Pt>> {
         | Shape::Text { .. }
         | Shape::Screen { .. }
         | Shape::Picture { .. } => return shape.lines(),
+        Shape::Model(_) => {
+            let pieces = shape.pieces();
+            if !pieces.is_empty() {
+                return pieces;
+            }
+        }
         Shape::Symbol { .. } | Shape::Figure { .. } => {}
     }
     let lines = shape.lines();

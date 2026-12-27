@@ -3,10 +3,9 @@
 //! As in Seraphim: a size sits on its line in a cleared patch, grey until pointed at. A
 //! click types a new one; Enter or a click elsewhere sets it, Esc doesn't.
 
-use egui::{Align2, Area, Context, CursorIcon, Event, FontId, Id, Order, Painter};
+use egui::{Align2, Area, Context, CursorIcon, Event, Id, Order, Painter};
 use egui::{PointerButton, Pos2, Rect, TextEdit, Vec2, vec2};
 use ophanim_core::area::{self, Area as Inside};
-use ophanim_core::board::Tool;
 use ophanim_core::drawing::{Object, ObjectId, Shape};
 use ophanim_core::size;
 use ophanim_core::units::Unit;
@@ -78,11 +77,15 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
-        // People's sizes are known; theirs shows only when asked for by selecting them.
-        let known = matches!(o.shape, Shape::Symbol { .. });
-        (app.board.sizes && !known)
-            || matches!(o.shape, Shape::Measure { .. })
-            || app.board.selection() == [o.id]
+        // What lives shows none; the dial has it.
+        let is_alive = match o.shape.model() {
+            Some(model) => model.kind().is_known_by_height(),
+            None => o.shape.person().is_some(),
+        };
+        !is_alive
+            && (app.board.sizes
+                || matches!(o.shape, Shape::Measure { .. })
+                || app.board.selection() == [o.id])
     };
     app.board
         .drawing()
@@ -103,7 +106,7 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
 }
 
 fn text_size(painter: &Painter, text: &str) -> Vec2 {
-    let font = FontId::proportional(FONT);
+    let font = theme::written(FONT);
     painter
         .layout_no_wrap(text.to_owned(), font, theme::TEXT)
         .size()
@@ -139,7 +142,7 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     if app.editing.is_some() {
         return true;
     }
-    if app.board.tool() != Tool::Select || app.board.is_dragging() {
+    if !app.board.tool().selects() || app.board.is_dragging() {
         return false;
     }
     let pressed = ui.input(|i| {
@@ -171,7 +174,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
     if app.board.areas {
         areas(app, painter, map);
     }
-    let editable = app.board.tool() == Tool::Select && !app.board.is_dragging();
+    let editable = app.board.tool().selects() && !app.board.is_dragging();
     for l in labels(app, painter, map) {
         let typed = app
             .editing
@@ -189,7 +192,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
             l.rect.center(),
             Align2::CENTER_CENTER,
             l.text,
-            FontId::proportional(FONT),
+            theme::written(FONT),
             if hot { theme::TEXT } else { theme::TEXT2 },
         );
     }
@@ -225,13 +228,7 @@ fn areas(app: &App, painter: &Painter, map: &Map) {
         ] {
             let back = Rect::from_center_size(at, text_size(painter, &text));
             painter.rect_filled(back, 0.0, theme::CANVAS);
-            painter.text(
-                at,
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(FONT),
-                color,
-            );
+            painter.text(at, Align2::CENTER_CENTER, text, theme::written(FONT), color);
         }
     }
 }
@@ -260,7 +257,7 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
         .fixed_pos(at.min)
         .show(ctx, |ui| {
             let edit = TextEdit::singleline(&mut e.text)
-                .font(FontId::proportional(e.font))
+                .font(theme::written(e.font))
                 .align(Align2::CENTER_CENTER)
                 .margin(vec2(2.0, 1.0));
             ui.add_sized(at.size(), edit)

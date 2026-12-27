@@ -3,9 +3,11 @@
 
 use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
+use super::toys::{AHEAD, MOUTH};
 use super::walker::TALL;
 use super::*;
 use crate::body::{BENDS, GRASPS, REACHES, eased};
+use crate::furniture::DOOR_LEAF;
 
 /// How near something must be to reach it, metres.
 const NEAR: f64 = 0.45;
@@ -22,9 +24,6 @@ const THROWN: (f64, f64) = (3.4, 2.6);
 /// How far from another player's someone stands to slap hands, and how far at most, metres.
 const APART: f64 = 0.95;
 const MEETS: f64 = 1.3;
-/// How near two stand to talk, metres, and how long before they begin, seconds.
-const TALKS: f64 = 1.8;
-const BEGINS: f64 = 1.0;
 
 /// Something in someone's hands.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +34,8 @@ pub(super) struct Carried {
     /// Where it was picked up, or is put.
     at: Vector,
     now: Held,
+    /// They'll blow it up, rather than carry it.
+    is_blown: bool,
 }
 
 /// What's done with it now, for how many seconds.
@@ -45,6 +46,8 @@ enum Held {
     /// They bend down, take it, and come up.
     Lifts(f64),
     Carries,
+    /// They blow it up.
+    Blows,
     /// They bend down with it.
     Lowers(f64),
 }
@@ -71,6 +74,8 @@ pub(super) enum Deed {
     Carry(Carried),
     /// With the other player.
     Greet(usize),
+    /// A box, half as large as that.
+    Kick(RigidBodyHandle, Vector),
 }
 
 impl Carried {
@@ -93,7 +98,7 @@ impl Carried {
         match self.now {
             Held::Goes(_) => false,
             Held::Lifts(t) => t >= GRASPS,
-            Held::Carries | Held::Lowers(_) => true,
+            Held::Carries | Held::Blows | Held::Lowers(_) => true,
         }
     }
 }
@@ -109,49 +114,44 @@ impl Play {
         self.doors.retain(|d| d.is_open || d.open > 0.0);
     }
 
-    /// Lets two who are near and look at each other talk, once they've been for a bit.
-    pub(super) fn chat(&mut self) {
-        let is_facing = match &self.figures {
-            [Some(a), Some(b)] if a.is_idle() && b.is_idle() => {
-                let at = [a, b].map(|f| self.foot(f).map(to_metres));
-                let k = (a.scale() + b.scale()) / 2.0;
-                at[0].zip(at[1]).is_some_and(|(p, q)| {
-                    let (across, up) = (f64::from(q.x - p.x), f64::from(q.y - p.y));
-                    let faces = a.looks_left == (across < 0.0) && b.looks_left == (across > 0.0);
-                    faces && across.abs() < TALKS * k && up.abs() < 0.6 * k
-                })
-            }
-            _ => false,
-        };
-        self.together = if is_facing {
-            self.together + 1.0 / STEPS
-        } else {
-            0.0
-        };
-        let since = self.together - BEGINS;
-        for (i, figure) in self.figures.iter_mut().enumerate() {
-            if let Some(f) = figure {
-                f.looks.chat((since > 0.0).then_some((since, i == 0)));
-            }
-        }
-    }
-
     /// An open door, or an animal as it is now.
     pub(super) fn changed(&self, o: &Object) -> Option<Shape> {
         if let Some(door) = self.doors.iter().find(|d| d.id == o.id) {
             return opened(o, eased(door.open));
         }
+        if self.emptied.contains(&o.id) {
+            return o.shape.emptied();
+        }
+        if let Some(fan) = self.fans.iter().find(|f| f.id == o.id) {
+            return fan.seen(&o.shape);
+        }
+        if self.is_away(o.id) {
+            return self.balloon(o);
+        }
+        if let Some(to) = self.petted(o.id) {
+            return Some(o.shape.flat().map(to));
+        }
         let animal = self.animals.iter().find(|a| a.id == o.id)?;
-        Some(animal.seen(&o.shape))
+        let Shape::Figure { mut lines } = animal.seen(&o.shape)? else {
+            return None;
+        };
+        self.behind_legs(animal, &mut lines);
+        Some(Shape::Figure { lines })
     }
 
     /// A tree that rustles, as someone climbs it.
     pub(super) fn rustled(&self, o: &Object) -> Option<Shape> {
+        Some(o.shape.flat().map(self.rustles(o)?))
+    }
+
+    /// Where its leaves are then.
+    pub(super) fn rustles(&self, o: &Object) -> Option<impl Fn(Pt) -> Pt + use<>> {
         let mut figures = self.figures.iter().flatten();
         let f = figures.find(|f| f.climbs() == Some(o.id))?;
         let much = 0.9 * f.looks.moves();
         let time = self.steps as f64 / STEPS;
-        (much > 0.01).then(|| crate::grown::swaying(&o.shape, false, much, 0.0, time * 2.0))
+        let leaves = crate::grown::Leaves::of(o).filter(|_| much > 0.01)?;
+        Some(leaves.sway(much, 0.0, time * 2.0))
     }
 
     pub(super) fn open(&mut self, id: ObjectId) {
@@ -168,7 +168,7 @@ impl Play {
 
     /// Strokes an animal, or picks it up if it was stroked before.
     pub(super) fn stroke(&mut self, figure: &mut Figure, id: ObjectId) {
-        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        let animal = self.animals.iter().find(|a| a.id == id);
         let Some((x, animal)) = self
             .world
             .bodies
@@ -181,20 +181,26 @@ impl Play {
         let Some(at) = self.world.bodies.get(animal.body).map(|b| b.translation()) else {
             return;
         };
-        if !animal.is_stroked() {
+        let middle = f64::from(at.x);
+        // At the side where they are, close enough for the hand to be on its head.
+        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
+        let (body, half) = (animal.body, animal.half);
+        let Some(is_right) = self.free_side(figure, middle, off, x > middle) else {
+            self.greet_sitter(figure);
+            return;
+        };
+        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        if !animal.is_some_and(Animal::is_stroked) {
             let carried = Carried {
-                body: animal.body,
-                half: animal.half,
+                body,
+                half,
                 at,
                 now: Held::Goes(0.0),
+                is_blown: false,
             };
             self.act(figure, Deed::Carry(carried));
             return;
         }
-        let middle = f64::from(at.x);
-        // At the side where they are, close enough for the hand to be on its head.
-        let is_right = x > middle;
-        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
         figure.spot = Some(Spot {
             x: middle + if is_right { off } else { -off },
             looks_left: is_right,
@@ -202,7 +208,13 @@ impl Play {
         figure.looks.stroke();
     }
 
-    fn x_of(&self, figure: &Figure) -> Option<f64> {
+    /// Whether an animal is glad to be stroked, rather than wanting to be picked up.
+    pub(super) fn lets_stroke(&self, id: ObjectId) -> bool {
+        let animal = self.animals.iter().find(|a| a.id == id);
+        animal.is_some_and(Animal::lets_stroke)
+    }
+
+    pub(super) fn x_of(&self, figure: &Figure) -> Option<f64> {
         let body = self.world.bodies.get(figure.body)?;
         Some(f64::from(body.translation().x))
     }
@@ -224,7 +236,8 @@ impl Play {
             let is_of_use = self.uses.iter().any(is_of_use);
             let is_tied = |link: &Link| link.on.iter().flatten().any(|(b, _)| *b == mover.body);
             let size = f64::from(mover.size.x.max(mover.size.y));
-            if is_of_use || size > LARGEST * k || self.links.iter().any(is_tied) {
+            let is_tied = self.links.iter().any(is_tied) || self.is_balloon(mover.body);
+            if is_of_use || size > LARGEST * k || is_tied {
                 continue;
             }
             let Some(body) = self.world.bodies.get(mover.body) else {
@@ -242,8 +255,16 @@ impl Play {
                 half: mover.size * 0.5,
                 at,
                 now: Held::Goes(0.0),
+                is_blown: mover.is_third(),
             };
-            offer(off, Deed::Carry(carried));
+            offer(
+                off,
+                if mover.is_third() && mover.toy == Some(Toy::Box) {
+                    Deed::Kick(mover.body, mover.size * 0.5)
+                } else {
+                    Deed::Carry(carried)
+                },
+            );
         }
         for (i, other) in self.figures.iter().enumerate() {
             let Some(other) = other.as_ref().filter(|f| f.is_free()) else {
@@ -265,7 +286,12 @@ impl Play {
     /// Does what there's to do.
     pub(super) fn act(&mut self, figure: &mut Figure, deed: Deed) {
         match deed {
+            Deed::Kick(body, half) => {
+                self.take(body);
+                self.aim_at(figure, body, half);
+            }
             Deed::Carry(carried) => {
+                self.take(carried.body);
                 if let Some(body) = self.world.bodies.get_mut(carried.body) {
                     body.set_body_type(RigidBodyType::KinematicPositionBased, true);
                 }
@@ -273,10 +299,13 @@ impl Play {
                 figure.carries = Some(carried);
                 if let Some(x) = self.x_of(figure) {
                     // As far as the arms reach, on the side where they are.
-                    let is_right = x > f64::from(carried.at.x);
+                    let middle = f64::from(carried.at.x);
                     let off = REACHES * figure.height() + carried.wider();
+                    let is_right = x > middle;
+                    let free = self.free_side(figure, middle, off, is_right);
+                    let is_right = free.unwrap_or(is_right);
                     figure.spot = Some(Spot {
-                        x: f64::from(carried.at.x) + if is_right { off } else { -off },
+                        x: middle + if is_right { off } else { -off },
                         looks_left: is_right,
                     });
                 }
@@ -326,6 +355,13 @@ impl Play {
         let way = if figure.looks_left { -1.0 } else { 1.0 };
         let ahead = 0.12 * figure.tall() + f64::from(carried.half.x);
         let up = 0.61 * figure.tall() + f64::from(carried.half.y) * 0.3;
+        let (ahead, up) = if carried.now == Held::Blows {
+            // At the mouth, and farther away the larger it is.
+            let wide = f64::from(carried.half.x) * self.blown(carried.body);
+            (AHEAD * figure.tall() + wide, MOUTH * figure.tall())
+        } else {
+            (ahead, up)
+        };
         Some(foot + Vector::new(real(way * ahead), real(up)))
     }
 
@@ -354,12 +390,19 @@ impl Play {
             Held::Lifts(t) => {
                 *t += dt;
                 let up = eased((*t - GRASPS) / (BENDS - GRASPS));
-                if *t >= BENDS {
+                if *t >= BENDS && carried.is_blown {
+                    carried.now = Held::Blows;
+                    self.blow(carried.body);
+                } else if *t >= BENDS {
                     carried.now = Held::Carries;
                 }
                 up
             }
-            Held::Carries => 1.0,
+            Held::Blows if self.is_full(carried.body) => {
+                self.release(figure, false, 0.0);
+                return;
+            }
+            Held::Carries | Held::Blows => 1.0,
             Held::Lowers(t) => {
                 *t += dt;
                 if *t >= GRASPS {
@@ -378,7 +421,12 @@ impl Play {
         let to = if up < 1.0 {
             carried.at.lerp(to, real(up))
         } else {
-            Vector::new(now.x + (to.x - now.x) * 0.35, to.y)
+            // And up to the mouth.
+            let rises = if carried.now == Held::Blows { 0.1 } else { 1.0 };
+            Vector::new(
+                now.x + (to.x - now.x) * 0.35,
+                now.y + (to.y - now.y) * rises,
+            )
         };
         body.set_next_kinematic_translation(to + gone);
     }
@@ -405,6 +453,10 @@ impl Play {
             return;
         };
         self.let_touch(carried.body, true);
+        if self.let_rise(carried.body) {
+            self.be_airy(figure, true);
+            return;
+        }
         // Nobody throws an animal.
         let is_thrown = is_thrown && !self.is_animal(carried.body);
         let Some(at) = self.world.bodies.get(carried.body).map(|b| b.translation()) else {
@@ -470,11 +522,32 @@ fn opened(o: &Object, open: f64) -> Option<Shape> {
         // Nearer to us it looks a little larger.
         role.from + u * (along * cos) + v * (up * (1.0 + 0.07 * sin * along / wide))
     };
-    let lines = o.shape.lines();
-    let frame = lines.first().cloned();
-    let leaf = lines
-        .iter()
-        .map(|l| l.iter().copied().map(turned).collect());
+    let mut lines = o.shape.lines();
+    let (frame, leaf) = if let Some(model) = o.shape.model() {
+        // What's on the leaf lies between the sides of the frame. The leaf's own edges are the
+        // frame's while it's closed.
+        let is_on_leaf = |p: &Pt| {
+            let along = {
+                let d = *p - role.from;
+                d.x * u.x + d.y * u.y
+            };
+            along > wide * 0.01 && along < wide * 0.99
+        };
+        let (mut leaf, frame): (Vec<_>, Vec<_>) =
+            lines.into_iter().partition(|l| l.iter().all(is_on_leaf));
+        let up = pt(u.y, -u.x) * (model.size()[2] * DOOR_LEAF / 210.0);
+        let up = if u.x < 0.0 { up * -1.0 } else { up };
+        let corners = [role.from, role.to, role.to + up, role.from + up];
+        leaf.push(corners.into_iter().chain([role.from]).collect());
+        (frame, leaf)
+    } else {
+        // In an older drawing the first line is the frame and the leaf.
+        (
+            lines.first().cloned().into_iter().collect(),
+            std::mem::take(&mut lines),
+        )
+    };
+    let leaf = leaf.iter().map(|l| l.iter().copied().map(turned).collect());
     Some(Shape::Figure {
         lines: frame.into_iter().chain(leaf).collect(),
     })
@@ -666,12 +739,10 @@ mod tests {
         let (mut play, cat) = beside("cat", 500.0);
         let was = bounds(&play, cat);
         run(&mut play, 0.1, ACT);
-        let mut up = 0.0_f64;
-        for _ in 0..60 {
-            run(&mut play, 1.0 / 59.0, NONE);
-            up = up.max(was.max.y - bounds(&play, cat).max.y);
-        }
-        assert!(up > 20.0, "{up}");
+        // It puts its back and its tail up, and stays on its feet.
+        run(&mut play, 1.0, NONE);
+        let is = bounds(&play, cat);
+        assert!(is.min.y < was.min.y - 10.0 && is.max.y > -10.0, "{is:?}");
         // Stroked twice, it's picked up the third time, and put down on its feet.
         run(&mut play, 1.6, NONE);
         run(&mut play, 0.1, ACT);
@@ -684,7 +755,9 @@ mod tests {
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.5, NONE);
         assert!(play.figures[0].as_ref().unwrap().carries.is_none());
-        assert!(bounds(&play, cat).max.y > -100.0);
+        let cat = &play.animals[0];
+        let feet = play.world.bodies[cat.body].translation().y - cat.half.y;
+        assert!(feet < 0.05, "{feet}");
         assert!(!play.world.bodies[play.animals[0].body].is_dynamic());
     }
 
@@ -695,11 +768,12 @@ mod tests {
         run(&mut play, 0.5, NONE);
         run(&mut play, 0.1, ACT);
         run(&mut play, 1.6, NONE);
-        // Words are above the head, which is as high as they are.
         let talks = |play: &Play| {
+            let words = play.words();
+            assert!(words.iter().all(|(_, said)| said.text == "blah"));
             [0, 1].map(|i| {
-                let f = play.figures[i].as_ref().unwrap();
-                play.drawn(f).unwrap().bounds().height() > f.height() * 1040.0
+                let id = play.figures[i].as_ref().unwrap().seen_as;
+                words.iter().any(|(who, _)| *who == id)
             })
         };
         assert_eq!(talks(&play), [false; 2]);

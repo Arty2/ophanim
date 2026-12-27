@@ -2,18 +2,19 @@
 
 use crate::drawing::{Drawing, Object, Shape};
 use crate::geom::Pt;
+use crate::paint::Paint;
 
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
 ///
 /// Strokes and lines lose the part under the eraser; other shapes go whole when it
 /// touches their outline, or anywhere on a text or screen, and pictures stay.
 pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
-    // Circles this close together leave scallops of under 4 % of the radius.
-    let steps = (from.dist(to) / (r * 0.5)).ceil().max(1.0);
-    let circles: Vec<Pt> = (0..=steps as u32)
-        .map(|i| from.lerp(to, f64::from(i) / steps))
-        .collect();
+    let circles = circles(from, to, r);
+    let sights = in_sight(drawing, &circles);
+    let mut place = 0;
     drawing.replace_with(|o| {
+        let circles: Vec<Pt> = seen_at(&sights, place).collect();
+        place += 1;
         // Something to draw over: rubbing out a line on it mustn't take it away.
         if o.traits.locked || matches!(o.shape, Shape::Picture { .. }) {
             return None;
@@ -42,9 +43,37 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     });
 }
 
+/// Where a round eraser is on its way.
+fn circles(from: Pt, to: Pt, r: f64) -> Vec<Pt> {
+    // Circles this close together leave scallops of under 4 % of the radius.
+    let steps = (from.dist(to) / (r * 0.5)).ceil().max(1.0);
+    (0..=steps as u32)
+        .map(|i| from.lerp(to, f64::from(i) / steps))
+        .collect()
+}
+
+/// These points, each with the place of the frontmost thing that hides what's behind it
+/// there: nobody rubs out what they can't see.
+fn in_sight(drawing: &Drawing, points: &[Pt]) -> Vec<(Pt, usize)> {
+    let front = |p: Pt| drawing.objects().iter().rposition(|o| o.covers(p));
+    points
+        .iter()
+        .map(|p| (*p, front(*p).unwrap_or(0)))
+        .collect()
+}
+
+/// Those points where the object at `place` isn't hidden.
+fn seen_at(sights: &[(Pt, usize)], place: usize) -> impl Iterator<Item = Pt> {
+    let seen = sights.iter().filter(move |(_, front)| place >= *front);
+    seen.map(|(p, _)| *p)
+}
+
 /// Whether an eraser at `p` is on paint, with nothing drawn over it there.
 pub fn is_on_paint(drawing: &Drawing, p: Pt, r: f64) -> bool {
-    let objects = drawing.objects().iter().filter(|o| !o.traits.locked);
+    let front = in_sight(drawing, &[p]);
+    let front = front.first().map_or(0, |(_, front)| *front);
+    let seen = drawing.objects().iter().skip(front);
+    let objects = seen.filter(|o| !o.traits.locked);
     let has_paint = |o: &Object| {
         let left = o.paint.as_ref().and_then(|paint| paint.rubbed(p, p, r));
         left.is_some()
@@ -59,9 +88,17 @@ pub fn is_on_paint(drawing: &Drawing, p: Pt, r: f64) -> bool {
 
 /// Rubs out only paint along `from`–`to`.
 pub fn erase_paint(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
-    let objects = drawing.objects().iter().filter(|o| !o.traits.locked);
+    let sights = in_sight(drawing, &circles(from, to, r));
+    let objects = drawing.objects().iter().enumerate();
     let rubbed: Vec<_> = objects
-        .filter_map(|o| Some((o.id, o.paint.as_ref()?.rubbed(from, to, r)?)))
+        .filter(|(_, o)| !o.traits.locked)
+        .filter_map(|(place, o)| {
+            let was = o.paint.as_ref()?;
+            let left = seen_at(&sights, place).fold(None, |left: Option<Paint>, p| {
+                left.as_ref().unwrap_or(was).rubbed(p, p, r).or(left)
+            });
+            Some((o.id, left?))
+        })
         .collect();
     for (id, paint) in rubbed {
         drawing.set_paint(id, Some(paint).filter(|p| !p.is_empty()));
@@ -128,6 +165,8 @@ mod tests {
     use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
     use crate::hand::Hand;
+    use crate::mesh::View;
+    use crate::model::{Kind, Model};
 
     const STYLE: Style = Style {
         color: Rgb::WHITE,
@@ -141,6 +180,32 @@ mod tests {
         d.add(STYLE, shape);
         erase(&mut d, from, to, r);
         d.objects().iter().map(|o| o.shape.clone()).collect()
+    }
+
+    #[test]
+    fn what_something_solid_hides_is_not_rubbed_out() {
+        let mut d = Drawing::default();
+        let line = Shape::Line {
+            a: pt(-3000.0, -400.0),
+            b: pt(3000.0, -400.0),
+        };
+        d.add(STYLE, line.clone());
+        let sofa = Model::new(Kind::Sofa, View::Front, pt(0.0, 0.0), 0);
+        d.add(STYLE, Shape::Model(sofa));
+        let here = pt(300.0, -400.0);
+        assert!(d.objects()[1].covers(here));
+        erase(&mut d, here, here, 5.0);
+        assert_eq!(d.objects()[0].shape, line);
+        // Beside it, it is.
+        erase(&mut d, pt(2500.0, -400.0), pt(2500.0, -400.0), 5.0);
+        assert_eq!(d.objects().len(), 3);
+        // Where the line is hidden, so is its paint.
+        let id = d.objects()[0].id;
+        d.puff(id, here, 10.0, Rgb::WHITE, true);
+        let painted = d.clone();
+        assert!(!is_on_paint(&d, here, 20.0));
+        erase_paint(&mut d, here, here, 20.0);
+        assert_eq!(d, painted);
     }
 
     #[test]

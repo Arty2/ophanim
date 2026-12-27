@@ -9,8 +9,8 @@ pub const UNCALIBRATED_MM_PER_PX: f64 = 3.0;
 /// The least and most the view can zoom.
 const ZOOM: std::ops::RangeInclusive<f64> = 0.002..=50.0;
 
-/// The scales a key away: one to so much.
-pub const SCALES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
+/// The largest and the smallest scale to slide to; any can be typed.
+pub const SLID: std::ops::RangeInclusive<f64> = 1.0..=100.0;
 
 /// The view: positions on screen are display pixels from the canvas's bottom-left corner,
 /// y down, so what's on the canvas has a negative y.
@@ -30,6 +30,10 @@ pub struct View {
     mm_per_px: f64,
     /// Quarter turns clockwise: a plan on the floor is seen from all sides.
     quarters: u8,
+    /// How high the drawing is for its width, while the room tips over.
+    high: f64,
+    /// How far it's aside then, pixels.
+    aside: Pt,
 }
 
 impl Default for View {
@@ -47,6 +51,8 @@ impl View {
             zoom: 1.0,
             mm_per_px,
             quarters: 0,
+            high: 1.0,
+            aside: Pt::default(),
         }
     }
 
@@ -68,6 +74,16 @@ impl View {
         self.raised = mm / self.mm_per_px;
     }
 
+    /// The same with the drawing only so `high`, of 1, and `line`, a point in it, at `screen`.
+    #[must_use]
+    pub fn lowered(mut self, high: f64, line: Pt, screen: Pt) -> Self {
+        /// Any less, and nothing could be found back.
+        const LEAST: f64 = 1e-3;
+        (self.high, self.aside) = (high.max(LEAST), Pt::default());
+        self.aside = screen - self.to_screen(line);
+        self
+    }
+
     pub fn px_per_mm(&self) -> f64 {
         self.zoom / self.mm_per_px
     }
@@ -78,13 +94,15 @@ impl View {
     }
 
     pub fn to_world(&self, screen: Pt) -> Pt {
-        let from = screen + pt(0.0, self.raised);
-        self.origin + quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm())
+        let from = screen - self.aside + pt(0.0, self.raised);
+        let off = quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm());
+        self.origin + pt(off.x, off.y / self.high)
     }
 
     pub fn to_screen(&self, world: Pt) -> Pt {
-        let from = quarter_turned(world - self.origin, self.quarters) * self.px_per_mm();
-        from - pt(0.0, self.raised)
+        let off = world - self.origin;
+        let from = quarter_turned(pt(off.x, off.y * self.high), self.quarters);
+        from * self.px_per_mm() - pt(0.0, self.raised) + self.aside
     }
 
     /// Moves the picture by so many pixels.
@@ -123,15 +141,12 @@ impl View {
 
     /// The scale as written: `1:10`, or `2:1` when it's larger than real.
     pub fn scale_text(&self) -> String {
-        let trimmed = |n: f64| {
-            let text = format!("{n:.1}");
-            text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
-        };
-        if self.zoom > 1.0 {
-            format!("{}:1", trimmed(self.zoom))
-        } else {
-            format!("1:{}", trimmed(1.0 / self.zoom))
-        }
+        written(self.scale())
+    }
+
+    /// How many times larger what's real is.
+    pub fn scale(&self) -> f64 {
+        1.0 / self.zoom
     }
 }
 
@@ -143,6 +158,29 @@ fn quarter_turned(p: Pt, quarters: u8) -> Pt {
         2 => pt(-p.x, -p.y),
         _ => pt(p.y, -p.x),
     }
+}
+
+/// `1:10` for 10, and `2:1` for a half.
+pub fn written(scale: f64) -> String {
+    let trimmed = |n: f64| {
+        let text = format!("{n:.1}");
+        text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+    };
+    if scale < 1.0 {
+        format!("{}:1", trimmed(1.0 / scale))
+    } else {
+        format!("1:{}", trimmed(scale))
+    }
+}
+
+/// The nearest scale that's usual on drawings, for one that's slid to.
+pub fn round_scale(scale: f64) -> f64 {
+    let step = match scale {
+        s if s < 10.0 => 1.0,
+        s if s < 50.0 => 5.0,
+        _ => 10.0,
+    };
+    (scale / step).round() * step
 }
 
 /// A scale as typed: `1:25`, `1/25`, `25` or `2:1`.
@@ -184,6 +222,22 @@ pub fn nearest_grid(p: Pt, step: f64) -> Pt {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_scale_reads_back_and_slides_to_round_ones() {
+        for scale in [0.5, 1.0, 2.0, 7.5, 25.0, 100.0] {
+            assert_eq!(parse_scale(&written(scale)), Some(scale));
+        }
+        for (slid, to) in [
+            (1.2, 1.0),
+            (6.6, 7.0),
+            (23.0, 25.0),
+            (9.8, 10.0),
+            (58.0, 60.0),
+        ] {
+            assert_eq!(round_scale(slid), to);
+        }
+    }
 
     proptest! {
         #[test]

@@ -2,4 +2,4 @@
 
 Working sketches of what isn't built yet, one self-contained page each. Remove one when its feature ships.
 
-- [`dial.html`](dial.html): the puck's dial with bigger icons and a thin color ring, in three layouts to choose from.
+- [`dial.html`](dial.html): the dial after a sketch on paper, with choices that fan out and the colors and the line in its middle, and the menu of an object.

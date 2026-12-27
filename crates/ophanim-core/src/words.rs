@@ -4,6 +4,7 @@ use crate::catalog::THINGS;
 use crate::drawing::Rgb;
 use crate::events::Kind;
 use crate::greek::{self, plain};
+use crate::solid::Shader;
 use crate::units::Unit;
 use crate::view::parse_scale;
 
@@ -22,6 +23,7 @@ pub enum Deed {
     Sizes,
     Areas,
     Squares,
+    Map,
     Clear,
     Undo,
     Redo,
@@ -40,6 +42,8 @@ pub enum Deed {
     Remote,
     Background,
     Plan,
+    Shader(Shader),
+    Perspective,
     Units,
     HandDrawn,
     SelectAll,
@@ -53,6 +57,7 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Sizes, &["sizes"]),
     (Deed::Areas, &["areas", "area"]),
     (Deed::Squares, &["squares"]),
+    (Deed::Map, &["map", "minimap"]),
     (Deed::Clear, &["clear", "delete all"]),
     (Deed::Undo, &["undo"]),
     (Deed::Redo, &["redo"]),
@@ -71,6 +76,10 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Remote, &["remote", "wii"]),
     (Deed::Background, &["background"]),
     (Deed::Plan, &["plan", "from above"]),
+    (Deed::Shader(Shader::Line), &["line"]),
+    (Deed::Shader(Shader::Cell), &["cell", "anime"]),
+    (Deed::Shader(Shader::Clay), &["clay"]),
+    (Deed::Perspective, &["perspective"]),
     (Deed::Units, &["units"]),
     (Deed::HandDrawn, &["hand drawn", "wobbly", "jittery"]),
     (Deed::SelectAll, &["select all"]),
@@ -291,7 +300,7 @@ fn size_of(text: &str) -> Option<(f64, Option<f64>)> {
     }
 }
 
-/// A plural as its single: `boxes`, `balls`.
+/// A plural as its single: `couches`, `balls`.
 fn singles(word: &str) -> impl Iterator<Item = &str> {
     ["es", "s"]
         .into_iter()
@@ -475,7 +484,7 @@ mod tests {
     fn a_word_can_have_a_number_a_color_and_a_size() {
         let of = |text| thing(wish(text, &[]));
         assert_eq!(of("3 balls"), ("ball".into(), 3, None, None));
-        assert_eq!(of("2 boxes"), ("box".into(), 2, None, None));
+        assert_eq!(of("2 couches"), ("sofa".into(), 2, None, None));
         let red = Some(Rgb([0xfa, 0x4d, 0x56]));
         assert_eq!(of(" Red  Ball "), ("ball".into(), 1, red, None));
         let size = |w, h| Some((w, h));
@@ -488,7 +497,7 @@ mod tests {
             of("99999 red balls 1m"),
             ("ball".into(), MOST, red, size(1000.0, None))
         );
-        assert_eq!(of("table from above").0, "table from above");
+        assert_eq!(of("seesaw from above").0, "seesaw from above");
         for none in ["", "3", "red", "blorb", "door door", "0 balls"] {
             assert_eq!(wish(none, &[]), None, "{none}");
         }

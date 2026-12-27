@@ -29,6 +29,16 @@ pub const DRAWN: Build = Build {
     bun: 0.0,
 };
 
+/// A child of about seven.
+pub(crate) const CHILD: Build = Build {
+    tall: 0.667,
+    shoulders: 0.92,
+    waist: 1.1,
+    hips: 0.96,
+    limbs: 1.05,
+    ..DRAWN
+};
+
 /// Whom one can be, in the order in which they're gone through.
 pub const BUILDS: [Build; 6] = [
     DRAWN,

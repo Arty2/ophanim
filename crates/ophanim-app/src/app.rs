@@ -8,11 +8,16 @@ use ophanim_core::board::{Ask, Board, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
+use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
-use ophanim_core::geom::{Pt, pt};
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
+use ophanim_core::solid::Shader;
+use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
+use ophanim_core::tipping::Tipping;
 use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -38,7 +43,9 @@ use crate::tray::Tray;
 use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
-use crate::{aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link};
+use crate::{
+    aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
+};
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray,
 };
@@ -63,7 +70,16 @@ pub enum Command {
     Redo,
     Tool(Tool),
     /// The tool used before this one, and back.
-    SwapTool,
+    /// Turns what's held about its upright axis, or else swaps the last two tools.
+    Aside {
+        left: bool,
+    },
+    /// Sends the lift of what's selected up or down.
+    Lift,
+    /// Another shape for a plant or a tree.
+    Reroll,
+    /// Stand what was read from a 3D file up another way.
+    StandUp,
     Delete,
     Duplicate,
     SelectAll,
@@ -73,6 +89,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
+    /// Show or hide the map of the room.
+    Map,
     /// The next of what the pen makes of a stroke.
     NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
@@ -95,8 +113,8 @@ pub enum Command {
     AsBackground,
     /// Changes what this text says.
     Reword(ObjectId),
-    /// Keeps the selection as an object of the tray.
-    KeepObject,
+    /// Makes one group of the selection, or takes it apart.
+    Group,
     /// Removes everything in this version.
     Clear,
     AddVersion,
@@ -124,11 +142,15 @@ pub enum Command {
     Areas,
     /// Seen from above, as on a floor, or from the front.
     Plan,
+    /// How the things in the room look, and the next way round.
+    Shader(Shader),
+    NextShader,
+    /// Things in the room are seen in perspective, or not.
+    Perspective,
     /// Turn the view a quarter.
     TurnView,
     /// The next way lines look drawn by hand.
     NextHand,
-    TypeScale,
     /// Show or hide the puck and labels.
     Controls,
     Thicker,
@@ -172,6 +194,13 @@ pub struct App {
     pub i18n: I18n,
     pub board: Board,
     pub view: View,
+    /// How far up the view was from the other side: from the front, or from above.
+    other_height: Option<f64>,
+    /// The room tips over to be seen from there.
+    pub tipping: Option<Tipping>,
+    pub minimap: Minimap,
+    /// Whether the texts of a drawing that was just opened are still to be measured.
+    has_new_texts: bool,
     pub path: Option<PathBuf>,
     /// Whether the puck and labels show.
     pub controls: bool,
@@ -220,7 +249,11 @@ pub struct App {
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
+    pub lit: crate::lit::Lit,
+    /// What's drawn, in perspective.
+    pub eyed: Eyed,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -230,7 +263,8 @@ pub struct App {
     /// The check card shows.
     pub card: bool,
     pub panel: Option<Panel>,
-    pub changes: panels::Changes,
+    /// What the settings were, while they're open.
+    pub before: Option<panels::Before>,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -282,6 +316,10 @@ impl App {
             i18n: I18n::english(),
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
+            other_height: None,
+            tipping: None,
+            minimap: Minimap::default(),
+            has_new_texts: true,
             path: None,
             controls: true,
             puck: puck::Puck::parked(settings.puck),
@@ -315,13 +353,16 @@ impl App {
             playing: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
+            lit: crate::lit::Lit::default(),
+            eyed: Eyed::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
             card: false,
             panel: None,
-            changes: panels::Changes::default(),
+            before: None,
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -339,6 +380,7 @@ impl App {
             is_up: false,
             steady_at: Some(Instant::now() + AT_START),
         };
+        app.board.replace(start::scene());
         app.restore();
         app.board.unit = app.settings.unit;
         app.board.grid_mm = app.settings.grid;
@@ -431,13 +473,92 @@ impl App {
     /// How far the floor is above the window's bottom edge, and the ceiling below its top
     /// edge, millimetres on the wall. Seen from above there's neither.
     pub fn edges(&self) -> [f64; 2] {
-        if self.board.plan {
+        if self.board.is_plan() {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
         let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
         let floor = self.settings.floor.min(high);
         [floor, self.settings.ceiling.min(high - floor)]
+    }
+
+    /// From the front to above and back, where the same things are in sight: up and down are
+    /// other ways in the room then.
+    fn look_from_elsewhere(&mut self, ctx: &Context) {
+        /// How much is left before the first of them, of the window's height.
+        const BEFORE: f64 = 0.1;
+        self.board.set_plan(!self.board.is_plan());
+        let now = self.view.origin.y;
+        let kept = self.other_height.replace(now);
+        self.view.origin.y = kept.unwrap_or(now);
+        let sight = canvas::sight(self, ctx);
+        let objects = self.board.drawing().objects().iter();
+        let bounds: Vec<_> = objects.map(|o| o.shape.bounds()).collect();
+        let is_first = kept.is_none() && self.board.is_plan();
+        let is_in_sight = |b: &Bounds| b.meets(&sight, 0.0);
+        if !is_first && bounds.iter().any(is_in_sight) {
+            return;
+        }
+        let aside = |b: &Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
+        let near = bounds.into_iter().filter(aside).reduce(Bounds::union);
+        let Some(near) = near else {
+            return;
+        };
+        self.view.origin.y += if is_first && near.height() < sight.height() {
+            // All of it, in the middle.
+            near.center().y - sight.center().y
+        } else {
+            near.min.y - sight.height() * BEFORE - sight.min.y
+        };
+    }
+
+    /// Has the room tip over until it's seen from the other side, or be there at once if
+    /// nothing is to move.
+    fn tip(&mut self, ctx: &Context) {
+        self.end_tipping();
+        menu::close(self);
+        if self.before.is_some() {
+            // What the settings go back to is the view from here.
+            panels::close(self);
+            panels::revert(self);
+        }
+        let (from, was_plan) = (self.view, self.board.is_plan());
+        self.look_from_elsewhere(ctx);
+        self.view.raise(self.edges()[0]);
+        if !self.settings.calm {
+            self.tipping = Some(Tipping::new(from, self.view, !was_plan));
+            // Until it's halfway.
+            self.board.set_plan(was_plan);
+            self.view = from;
+        }
+    }
+
+    /// Lets the room tip on. A click has it be there at once.
+    fn go_on_tipping(&mut self, ctx: &Context) {
+        let Some(tipping) = &mut self.tipping else {
+            return;
+        };
+        let (dt, is_pressed) = ctx.input(|i| (i.stable_dt, i.pointer.any_pressed()));
+        tipping.advance(dt.into());
+        let tipping = *tipping;
+        if tipping.is_over() || is_pressed {
+            self.end_tipping();
+            return;
+        }
+        if tipping.is_plan() != self.board.is_plan() {
+            self.board.set_plan(tipping.is_plan());
+        }
+        self.view = tipping.view();
+        ctx.request_repaint();
+    }
+
+    pub fn end_tipping(&mut self) {
+        if let Some(tipping) = self.tipping.take() {
+            if tipping.goes_to_plan() != self.board.is_plan() {
+                self.board.set_plan(tipping.goes_to_plan());
+            }
+            self.view = tipping.to();
+        }
     }
 
     /// Shows the drawing at one to `scale`, about the middle.
@@ -505,16 +626,27 @@ impl App {
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
             Command::Duplicate => (false, !self.board.selection().is_empty()),
+            Command::Group => {
+                let is_group = self.board.is_group_selected();
+                (is_group, self.board.selection().len() > 1)
+            }
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
             Command::Snap => (self.board.snap, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
+            Command::Map => (self.settings.map, true),
             Command::NextMode => (self.board.tool() == Tool::Pen, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
-            Command::Plan => (self.board.plan, true),
+            Command::Plan => (self.board.is_plan(), true),
+            Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
+            Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
+            Command::Perspective => (
+                self.settings.perspective != Perspective::Off,
+                !self.board.is_plan(),
+            ),
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -537,7 +669,18 @@ impl App {
             Command::Undo => self.board.undo(),
             Command::Redo => self.board.redo(),
             Command::Tool(tool) => self.board.set_tool(tool),
-            Command::SwapTool => self.board.swap_tool(),
+            Command::Aside { left } => {
+                let at = canvas::pointer(self, ctx).filter(|_| self.board.holds_model());
+                if let Some(at) = at {
+                    self.board
+                        .turn_held(if left { -canvas::TURN } else { canvas::TURN }, at);
+                } else if !self.board.is_dragging() {
+                    self.board.swap_tool();
+                }
+            }
+            Command::Lift => self.board.lift_selection(),
+            Command::Reroll => self.board.reroll_selection(),
+            Command::StandUp => self.board.stand_selection_up(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
@@ -554,6 +697,7 @@ impl App {
             Command::Snap => self.board.snap = !self.board.snap,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
+            Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
                 self.board.cancel();
                 // With another tool in hand it only takes the pen.
@@ -579,7 +723,7 @@ impl App {
                 self.panel = Some(Panel::Background);
             }
             Command::Reword(id) => typing::start(self, TypedWhat::Reword(id)),
-            Command::KeepObject => typing::start(self, TypedWhat::ObjectName),
+            Command::Group => self.board.group_selection(),
             Command::Clear => self.board.clear(),
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
@@ -599,7 +743,11 @@ impl App {
                 puck::widen(self, command == Command::Thicker);
                 self.board.end_restyle();
             }
-            Command::ResetView => self.view = self.fresh_view(),
+            Command::ResetView => {
+                self.end_tipping();
+                self.view = self.fresh_view();
+                self.other_height = None;
+            }
             Command::Panel(panel) => {
                 let was = self.panel;
                 panels::close(self);
@@ -613,13 +761,19 @@ impl App {
             Command::Card => self.card = !self.card,
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.board.plan = !self.board.plan,
+            Command::Plan => self.tip(ctx),
+            Command::Shader(shader) => self.board.shader = shader,
+            Command::Perspective => {
+                self.settings.perspective = self.settings.perspective.toggled();
+                self.save_settings();
+            }
+            Command::NextShader => self.board.shader = self.board.shader.next(),
             Command::TurnView => {
+                self.end_tipping();
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.next_hand(),
-            Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
@@ -703,7 +857,7 @@ impl App {
 
     /// Whether a file is being written that ending now would lose.
     fn is_writing(&self) -> bool {
-        self.exporting.is_writing() || self.tray.is_saving()
+        self.exporting.is_writing()
     }
 
     /// Something wasn't written: says so, and stays open if it was about to close.
@@ -720,7 +874,7 @@ impl App {
             return;
         }
         match to {
-            Leaving::New => self.show(None, Document::default()),
+            Leaving::New => self.show(None, start::scene()),
             Leaving::Open(path) => {
                 let kinds = ["file-kind", "plan-kind"].map(|id| self.i18n.t(id));
                 self.files.open(ctx, path, kinds);
@@ -778,7 +932,7 @@ impl App {
         self.settings.unit = self.board.unit;
         self.settings.style = Some(self.board.style);
         self.settings.palette = self.palette.clone();
-        self.settings.puck = Some(self.puck.place());
+        self.settings.puck = self.puck.place();
         let Some(file) = &self.settings_file else {
             return;
         };
@@ -849,6 +1003,7 @@ impl App {
             Refused::TooLarge => "picture-too-large",
             Refused::TooSlow => "picture-too-slow",
             Refused::Elsewhere => "video-elsewhere",
+            Refused::NoForm => "form-unreadable",
             Refused::Locked => "plan-locked",
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -884,8 +1039,13 @@ impl App {
         self.playing = None;
         self.typing = None;
         menu::close(self);
+        // They were about the drawing before.
+        panels::revert(self);
+        self.tipping = None;
         self.board.replace(document);
         self.view = self.fresh_view();
+        self.other_height = None;
+        self.has_new_texts = true;
         self.events.clear();
         self.burning = None;
         self.sweeping = None;
@@ -906,6 +1066,8 @@ impl App {
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
                     self.board.mark_saved(document);
+                    // As the board's were.
+                    self.has_new_texts = true;
                 }
                 if let Some(to) = after_save {
                     self.leave(ctx, to);
@@ -1043,6 +1205,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls
+            | Command::Map
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
@@ -1095,7 +1258,10 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::F5, Command::KeepPlay),
         shift(Key::F11, Command::AllDisplays),
         shift(Key::M, Command::Areas),
+        shift(Key::Q, Command::Map),
         shift(Key::G, Command::Plan),
+        shift(Key::R, Command::NextShader),
+        shift(Key::P, Command::Perspective),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),
@@ -1121,29 +1287,31 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::Enter, Command::FullScreen),
         ctrl(Key::D, Command::Duplicate),
+        ctrl(Key::G, Command::Group),
         ctrl(Key::Num0, Command::ResetView),
         ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
         ctrl(Key::OpenBracket, Command::Order(Order::Backward)),
         key(Key::CloseBracket, Command::Order(Order::Front)),
         key(Key::OpenBracket, Command::Order(Order::Back)),
         key(Key::V, Command::Tool(Tool::Select)),
+        key(Key::J, Command::Tool(Tool::Lasso)),
         key(Key::P, Command::Tool(Tool::Pen)),
         key(Key::L, Command::Tool(Tool::Line)),
         key(Key::R, Command::Tool(Tool::Rect)),
         key(Key::F, Command::Tool(Tool::Symbol(Symbol::Person))),
         key(Key::T, Command::Tool(Tool::Symbol(Symbol::Sitting))),
-        // As on the remote: - and + undo and redo, left and right swap the last two tools, up
-        // and down change the line's width.
+        // As on the remote: - and + undo and redo, left and right swap the last two tools or
+        // turn what's held, up and down change the line's width.
         key(Key::Minus, Command::Undo),
         key(Key::Equals, Command::Redo),
         key(Key::Plus, Command::Redo),
         key(Key::Home, Command::Puck),
-        key(Key::A, Command::SwapTool),
-        key(Key::D, Command::SwapTool),
+        key(Key::A, Command::Aside { left: true }),
+        key(Key::D, Command::Aside { left: false }),
         key(Key::W, Command::Thicker),
         key(Key::S, Command::Thinner),
-        key(Key::ArrowLeft, Command::SwapTool),
-        key(Key::ArrowRight, Command::SwapTool),
+        key(Key::ArrowLeft, Command::Aside { left: true }),
+        key(Key::ArrowRight, Command::Aside { left: false }),
         key(Key::ArrowUp, Command::Thicker),
         key(Key::ArrowDown, Command::Thinner),
         key(Key::E, Command::Tool(Tool::Eraser)),
@@ -1239,6 +1407,9 @@ impl eframe::App for App {
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
+        // A click that ends it does nothing else.
+        let is_tipping = self.tipping.is_some();
+        self.go_on_tipping(&ctx);
         self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
@@ -1248,13 +1419,18 @@ impl eframe::App for App {
             self.after(&ctx);
             return;
         }
+        if std::mem::take(&mut self.has_new_texts) {
+            self.board.fit_texts(|text| canvas::text_ratio(&ctx, text));
+        }
         self.top = labels::TOP;
         happening::advance(self, &ctx);
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
+        self.puck.below = minimap::bottom(self, &ctx, window);
         let had_card = self.card;
         let taken = self.asking.is_some()
+            || is_tipping
             || self.card
             || self.words.is_some()
             || self.typing.is_some()
@@ -1262,7 +1438,8 @@ impl eframe::App for App {
             || self.plans.is_open()
             || chrome::input(self, ui, window)
             || self.puck.is_idle() && self.is_under_panel(&ctx)
-            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window));
+            || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
+            || minimap::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
@@ -1282,6 +1459,7 @@ impl eframe::App for App {
             self.after(&ctx);
             return;
         }
+        minimap::show(self, ui, window);
         if has_controls {
             labels::show(self, &ctx);
             // In full screen there's only the drawing, for the wall.
@@ -1302,6 +1480,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        panels::revert(self);
+        self.end_tipping();
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.

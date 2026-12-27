@@ -22,6 +22,8 @@ pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
 /// Selection, guides, what's switched on, and the button that Enter presses (Carbon Teal 30).
 pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xdb, 0xd9);
+/// The dark lines on what has a body, a little lighter than nothing at all.
+pub const OUTLINE: Rgb = ophanim_core::export::OUTLINE;
 /// Not calibrated, or something's wrong (Carbon Orange 40): apart from the accent.
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 
@@ -39,9 +41,17 @@ pub const RADIUS: u8 = 6;
 /// Between a panel's edge and what's in it.
 pub const PAD: egui::Margin = egui::Margin::same(16);
 
+/// The font of what's written in letters that are all as wide.
+const MONOSPACED: &str = "IBM Plex Mono";
+
 /// The font of the wordmark.
 pub fn light() -> FontFamily {
     FontFamily::Name("light".into())
+}
+
+/// The font of all that's written on the canvas: every letter as wide as the others.
+pub fn written(size: f32) -> egui::FontId {
+    egui::FontId::monospace(size)
 }
 
 pub fn color(Rgb([r, g, b]): Rgb) -> Color32 {
@@ -57,6 +67,16 @@ pub fn apply(ctx: &egui::Context) {
         .cloned()
         .unwrap_or_default();
     fonts.families.insert(light(), usual);
+    fonts.font_data.insert(
+        MONOSPACED.to_owned(),
+        FontData::from_static(include_bytes!(
+            "../../../assets/fonts/IBMPlexMono-Regular.ttf"
+        ))
+        .into(),
+    );
+    let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    // What it lacks is taken from egui's own.
+    monospace.insert(0, MONOSPACED.to_owned());
     for (family, file) in [
         (FontFamily::Proportional, "segoeui.ttf"),
         (light(), "segoeuisl.ttf"),

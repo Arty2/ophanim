@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use ophanim_core::drawing::ObjectId;
+use ophanim_core::form::{self, Form};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::part::{self, Part};
 use ophanim_core::picture::{self, MAX_BYTES, PictureId};
@@ -55,6 +56,8 @@ pub struct Read {
     pub about: About,
     /// The file of the video it stands for.
     pub video: Option<String>,
+    /// What it is instead, if it's a 3D file.
+    pub form: Option<Arc<Form>>,
 }
 
 /// The helper at work, for the one who waits to end it.
@@ -257,24 +260,7 @@ impl Pictures {
         let level = (px.min(f64::from(LARGEST)) as u32)
             .next_power_of_two()
             .clamp(SMALLEST, LARGEST);
-        if let Some(result) = self.drawing.get(&key).and_then(|(_, job)| job.poll(ctx)) {
-            let level = self.drawing.remove(&key).map_or(level, |(level, _)| level);
-            let image = result.ok().flatten();
-            if image.is_none() {
-                tracing::warn!("a picture couldn't be drawn");
-            }
-            let options = TextureOptions::LINEAR;
-            let moves = image.as_ref().is_some_and(|(_, moves)| *moves);
-            let texture = image.map(|(i, _)| ctx.load_texture(format!("picture {id}"), i, options));
-            let was = self.shown.remove(&key).and_then(|s| s.texture);
-            let shown = Shown {
-                texture: texture.or(was),
-                level,
-                moves,
-                seen: Instant::now(),
-            };
-            self.shown.insert(key, shown);
-        }
+        self.collect(ctx);
         let is_enough = self.shown.get_mut(&key).is_some_and(|s| {
             s.seen = Instant::now();
             // Not made smaller at once: zooming goes back and forth.
@@ -294,6 +280,33 @@ impl Pictures {
             }
         }
         self.shown.get(&key)?.texture.clone()
+    }
+
+    /// Takes over the pictures that are ready, also those no one asks for any more: they'd keep
+    /// others from being drawn.
+    fn collect(&mut self, ctx: &Context) {
+        let jobs = self.drawing.iter();
+        let ready: Vec<_> = jobs
+            .filter_map(|(key, (level, job))| Some((*key, *level, job.poll(ctx)?)))
+            .collect();
+        for (key, level, result) in ready {
+            self.drawing.remove(&key);
+            let image = result.ok().flatten();
+            if image.is_none() {
+                tracing::warn!("a picture couldn't be drawn");
+            }
+            let moves = image.as_ref().is_some_and(|(_, moves)| *moves);
+            let name = format!("picture {}", key.0);
+            let texture = image.map(|(i, _)| ctx.load_texture(name, i, TextureOptions::LINEAR));
+            let was = self.shown.remove(&key).and_then(|s| s.texture);
+            let shown = Shown {
+                texture: texture.or(was),
+                level,
+                moves,
+                seen: Instant::now(),
+            };
+            self.shown.insert(key, shown);
+        }
     }
 
     /// How large a picture is there now, along its longest side.
@@ -401,10 +414,10 @@ impl Pictures {
         level: u32,
     ) -> Option<TextureHandle> {
         if let Some((of, level, job)) = &self.filming
-            && *of == key
             && let Some(result) = job.poll(ctx)
         {
-            let level = *level;
+            // Another one's too: that one may be out of sight by now.
+            let (key, level) = (*of, *level);
             self.filming = None;
             let film = result.ok().flatten().and_then(|frames| {
                 let (first, _) = frames.first()?;
@@ -624,12 +637,30 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
                 data: still.into(),
                 about,
                 video: Some(name.to_owned()),
+                form: None,
             }),
             (Answer::Refused(why), _) => Err(why),
             _ => Err(Refused::Unreadable),
         };
     }
     let data = whole(file)?;
+    if form::KINDS.contains(&kind.as_str()) {
+        let answer = ask(Task::Form { kind }, &data, MAX_ANSWER, helper);
+        return match answer.map_err(unreadable)? {
+            (Answer::Form, bytes) => Ok(Read {
+                form: Some(Arc::new(Form::from_bytes(&bytes).ok_or(Refused::NoForm)?)),
+                data: bytes.into(),
+                about: About {
+                    size: [1.0; 2],
+                    real: None,
+                    inverted: false,
+                },
+                video: None,
+            }),
+            (Answer::Refused(why), _) => Err(why),
+            _ => Err(Refused::Unreadable),
+        };
+    }
     match ask(Task::Read, &data, MAX_ANSWER, helper).map_err(unreadable)? {
         (Answer::Refused(why), _) => Err(why),
         (Answer::Read(_), smaller) if smaller.len() > MAX_BYTES => Err(Refused::TooLarge),
@@ -637,6 +668,7 @@ fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
             data: if smaller.is_empty() { data } else { smaller }.into(),
             about,
             video: None,
+            form: None,
         }),
         _ => Err(Refused::Unreadable),
     }

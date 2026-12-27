@@ -9,6 +9,7 @@ use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape, Style, Use};
 use ophanim_core::events::{Event, Kind};
 use ophanim_core::fire::{Around, Burned, Fire, NOZZLE, Thing};
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::model::Kind as Model;
 use ophanim_core::pen;
 use ophanim_core::play::can_walk;
 use ophanim_core::symbol::Symbol;
@@ -83,8 +84,12 @@ pub fn seen(burning: Option<&Burning>, id: ObjectId) -> f32 {
 
 /// People, animals and what's only a measure don't burn.
 fn can_burn(o: &Object, is_plan: bool) -> bool {
-    let lives = match o.shape {
+    let lives = match &o.shape {
         Shape::Symbol { symbol, .. } => matches!(symbol, Symbol::Person | Symbol::Sitting),
+        // From above an animal has nothing that's done with it.
+        Shape::Model(model) => {
+            model.kind().is_someone() || matches!(model.kind(), Model::Cat | Model::Dog)
+        }
         Shape::Figure { .. } | Shape::Measure { .. } => true,
         _ => false,
     };
@@ -101,7 +106,7 @@ fn can_burn(o: &Object, is_plan: bool) -> bool {
 pub fn has_fuel(app: &App, ctx: &Context) -> bool {
     let sight = canvas::sight(app, ctx);
     let mut objects = app.shown_drawing().objects().iter();
-    objects.any(|o| can_burn(o, app.board.plan) && sight.meets(&o.shape.bounds(), 0.0))
+    objects.any(|o| can_burn(o, app.board.is_plan()) && sight.meets(&o.shape.bounds(), 0.0))
 }
 
 /// The canvas as a fire finds it.

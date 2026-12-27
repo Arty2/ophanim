@@ -14,6 +14,7 @@ mod dialog;
 mod errors;
 mod exporting;
 mod files;
+mod graphics;
 mod happening;
 mod helper;
 mod i18n;
@@ -23,7 +24,9 @@ mod keyboard;
 mod labels;
 mod laser;
 mod link;
+mod lit;
 mod menu;
+mod minimap;
 mod outlines;
 mod pad;
 mod panels;
@@ -101,7 +104,9 @@ fn main() -> anyhow::Result<()> {
                     card.name, card.backend, card.driver, card.driver_info
                 );
             }
-            Ok(Box::new(app::App::new(&cc.egui_ctx, start)))
+            let mut app = app::App::new(&cc.egui_ctx, start);
+            app.lit.start(cc.wgpu_render_state.as_ref());
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("the window couldn't be opened: {e}"))
@@ -118,6 +123,13 @@ fn gpu_options() -> WgpuConfiguration {
     };
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::from_env().unwrap_or(default);
+    // Its own clock, if it has one, for the report.
+    let usual = std::sync::Arc::clone(&setup.device_descriptor);
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let mut device = usual(adapter);
+        device.required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        device
+    });
     WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..Default::default()

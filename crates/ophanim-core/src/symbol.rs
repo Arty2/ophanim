@@ -248,6 +248,13 @@ impl Symbol {
         self.fitted(&self.natural().lines, into)
     }
 
+    /// The chair under the one who sits, who fills `into` with it.
+    pub(crate) fn chair(self, into: Bounds) -> Vec<Vec<Pt>> {
+        let all = &self.natural().lines;
+        // Their own two lines come first.
+        self.fitted(all.get(2..).unwrap_or_default(), into)
+    }
+
     /// The person yawning, so many seconds after they began: as they're drawn before and
     /// after. `None` once it's over, or for one who doesn't.
     pub fn yawning(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {

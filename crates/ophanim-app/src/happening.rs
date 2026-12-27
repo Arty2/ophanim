@@ -5,13 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use egui::{Context, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use ophanim_core::body::Horn;
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::{Event, Kind, Mark, Scene};
 use ophanim_core::fire::Around;
 use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::play::Forces;
-use ophanim_core::sound;
+use ophanim_core::sound::{self, Call};
 
 use crate::app::App;
 use crate::canvas::Map;
@@ -63,19 +62,19 @@ pub fn put_out(app: &mut App) -> bool {
 pub struct Heard {
     /// What each of them is, and when it ends.
     events: Vec<(Kind, u64, f64)>,
-    /// How many horns sounded.
-    horns: u32,
+    /// How often something called out.
+    calls: u32,
 }
 
 /// Has what's happening be heard, once that's something else than before.
 fn sound(app: &mut App) {
     let is_on = app.settings.sounds;
-    let (horns, horn) = app.playing.as_ref().map_or((0, Horn::Car), |p| p.horn());
-    let is_new = horns > app.heard.horns;
-    app.heard.horns = horns;
+    let (calls, call) = app.playing.as_ref().map_or((0, Call::Bark), |p| p.call());
+    let is_new = calls > app.heard.calls;
+    app.heard.calls = calls;
     // Among other sounds it's only seen: one at a time is all there is.
     if is_new && is_on && app.events.is_empty() && app.heard.events.is_empty() {
-        play(move || Some(sound::horn(horn)), false);
+        play(move || Some(sound::call(call)), false);
         return;
     }
     let events = app.events.iter().filter(|_| is_on);
@@ -216,7 +215,7 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
     let sight = map.sight(canvas);
     let floor = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)) - canvas.min.to_vec2());
     let floor = floor.map(|p| pt(p.x.into(), p.y.into()));
-    let floor = (!app.board.plan).then_some((floor[0], floor[1]));
+    let floor = (!app.board.is_plan()).then_some((floor[0], floor[1]));
     let pointer = app
         .playing
         .as_ref()
