@@ -53,8 +53,10 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
   Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
 - Styles: looked at on Linux with a software graphics card, whose speed says nothing. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics.
-- 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX from another
-  program was only tried as made-up files, text and binary; 6,000 damaged files were read without a crash.
+- 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
+  compared with the OBJ beside it in the files that test the `ufbx` library: all 100 that aren't bent have the same shape, from Maya, 3ds Max 6 to 2023,
+  MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
+  big-endian files aren't read. 6,000 damaged files were read without a crash.
 - Shadows in Cell and Clay: from someone who jumps far in front of something they can be streaky.
 - The eye at the Wii Remote: only in unit tests.
 - Windows: lints pass for the Windows target.

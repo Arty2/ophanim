@@ -195,7 +195,8 @@ With `behind`, people pass in front of it; with `stand`, they can also jump onto
 ### Place 3D models
 
 Drop an OBJ or FBX file on the window, and the model stands on the floor. It can be turned, hides what is behind it, and is drawn
-in each of the styles below. Its outline and its sharp edges become the lines. Colors, pictures and lights in the file are left out.
+in each of the styles below. Its outline and its sharp edges become the lines. Colors, pictures and lights in the file are left out,
+and so are curved NURBS surfaces. A figure with bones stands as it was modelled.
 
 If the file does not state its unit, Ophanim takes the likeliest of metres, centimetres and millimetres. Click the size to type another
 one. If the model lies on its side, choose **Stand up another way** in its menu until it stands. A model with more than 20,000 sides

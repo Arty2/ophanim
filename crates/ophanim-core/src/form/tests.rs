@@ -286,6 +286,58 @@ Connections:  {
     );
 }
 
+#[test]
+fn what_hangs_on_something_stretched_takes_on_what_the_file_says() {
+    // The leaf, which is turned by 90 degrees about z, hangs on what's three times as wide.
+    let deep_and_high = |inherits: u32| {
+        let text = TEXT.replace("\"A\",2,2,2", "\"A\",1,3,1").replace(
+            "P: \"Lcl Rotation\"",
+            &format!("P: \"InheritType\", \"enum\", \"\", \"\",{inherits}\n P: \"Lcl Rotation\""),
+        );
+        let is = size(&text, "fbx");
+        assert!(is[0] < 1.0, "{is:?}");
+        [is[1], is[2]].map(f64::round)
+    };
+    // Stretched along its own axes, those of the scene, or not at all.
+    assert_eq!(deep_and_high(0), [1000.0, 1000.0]);
+    assert_eq!(deep_and_high(1), [3000.0, 1000.0]);
+    assert_eq!(deep_and_high(2), [1000.0, 1000.0]);
+}
+
+#[test]
+fn before_version_6_the_first_take_says_where_things_are() {
+    let channel = |name: &str, [x, y, z]: [f64; 3]| {
+        let axes = [("X", x), ("Y", y), ("Z", z)].map(|(axis, v)| {
+            format!("Channel: \"{axis}\" {{\n Default: {v}\n Color: 1,1,1\n }}\n")
+        });
+        format!("Channel: \"{name}\" {{\n{}}}\n", axes.concat())
+    };
+    let one = |name: &str, more: &str| {
+        format!(
+            "Model: \"Model::{name}\" {{\n Version: 194\n{more}\n Vertices: 0,0,0,100,0,0\n ,100,100,0,0,100,0
+ PolygonVertexIndex: 0,1,2,-4\n}}\n"
+        )
+    };
+    let take = |name: &str, to: [f64; 3], by: [f64; 3]| {
+        format!(
+            "Model: \"Model::{name}\" {{\n Channel: \"Transform\" {{\n{}{}}}\n}}\n",
+            channel("T", to),
+            channel("S", by)
+        )
+    };
+    let text = format!(
+        "; FBX 5.8.0 project file\n\"In quotes\": {{\n \"Also\": 1\n}}\n{}{}Takes: {{\n Take: \"One\" {{\n{}{}}}\n}}\n",
+        one("A", "Children: \"Model::B\""),
+        one("B", ""),
+        take("A", [0.0; 3], [2.0; 3]),
+        take("B", [150.0, 0.0, 0.0], [1.0; 3]),
+    );
+    // The second begins at 300 and is twice as large, as what it hangs on.
+    let is = size(&text, "fbx");
+    assert!((is[0] - 5000.0).abs() < 1.0, "{is:?}");
+    assert!((is[2] - 2000.0).abs() < 1.0, "{is:?}");
+}
+
 /// The same as a binary file, packed as programs do.
 fn binary(version: u32) -> Vec<u8> {
     let is_long = version >= 7500;

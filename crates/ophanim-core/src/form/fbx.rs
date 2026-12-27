@@ -1,4 +1,4 @@
-//! FBX files, binary or text, from version 6 on: the tree of nodes both are, and the meshes
+//! FBX files, binary or text: the tree of nodes both are, and the meshes
 //! in it where the scene puts them. Whatever other files it names stay closed.
 
 use std::collections::HashMap;
@@ -120,6 +120,11 @@ fn is_needed(name: &str) -> bool {
             | "Connections"
             | "C"
             | "Connect"
+            | "Takes"
+            | "Take"
+            | "Channel"
+            | "Default"
+            | "Children"
     )
 }
 
@@ -291,7 +296,14 @@ impl Text<'_> {
                 _ => {}
             }
             self.nodes = self.nodes.checked_sub(1).ok_or(Wrong::TooLarge)?;
-            let name = self.word();
+            // MotionBuilder also writes some in quotes.
+            let name = match (self.rest, self.is_quoted_name()) {
+                ([b'"', ..], true) => match self.value()? {
+                    Value::Text(name) => name,
+                    _ => return Err(Wrong::Unreadable),
+                },
+                _ => self.word(),
+            };
             self.skip();
             self.rest = self.rest.strip_prefix(b":").ok_or(Wrong::Unreadable)?;
             let is_needed = is_needed(&name);
@@ -310,7 +322,7 @@ impl Text<'_> {
                 match self.rest.first() {
                     None | Some(b'{' | b'}') => break,
                     // What follows is the next one's name.
-                    _ if ends && is_first && self.is_name() => break,
+                    _ if ends && is_first && (self.is_name() || self.is_quoted_name()) => break,
                     _ => {}
                 }
                 is_first = false;
@@ -333,6 +345,13 @@ impl Text<'_> {
                 });
             }
         }
+    }
+
+    /// Whether what's in quotes here has a colon after it, as only a name has.
+    fn is_quoted_name(&self) -> bool {
+        let mut rest = self.rest.split(|b| *b == b'"').skip(2);
+        rest.next()
+            .is_some_and(|after| after.trim_ascii_start().starts_with(b":"))
     }
 
     fn is_name(&self) -> bool {
@@ -427,6 +446,23 @@ impl Move {
 fn local(model: &Node) -> Move {
     let at = |name| Move::to(model.spot(name, 0.0));
     let back = |name| Move::back(model.spot(name, 0.0));
+    [
+        at("Lcl Translation"),
+        at("RotationOffset"),
+        at("RotationPivot"),
+        turned(model),
+        back("RotationPivot"),
+        at("ScalingOffset"),
+        at("ScalingPivot"),
+        Move::stretch(model.spot("Lcl Scaling", 1.0)),
+        back("ScalingPivot"),
+    ]
+    .into_iter()
+    .fold(Move::NONE, Move::after)
+}
+
+/// How it's turned there.
+fn turned(model: &Node) -> Move {
     let order = match model.one("RotationOrder").unwrap_or(0.0) as i64 {
         1 => [0, 2, 1],
         2 => [1, 2, 0],
@@ -436,21 +472,56 @@ fn local(model: &Node) -> Move {
         _ => [0, 1, 2],
     };
     let turn = |name, order| Move::turn(model.spot(name, 0.0), order);
-    [
-        at("Lcl Translation"),
-        at("RotationOffset"),
-        at("RotationPivot"),
-        turn("PreRotation", [0, 1, 2]),
-        turn("Lcl Rotation", order),
-        turn("PostRotation", [0, 1, 2]).undone(),
-        back("RotationPivot"),
-        at("ScalingOffset"),
-        at("ScalingPivot"),
-        Move::stretch(model.spot("Lcl Scaling", 1.0)),
-        back("ScalingPivot"),
-    ]
-    .into_iter()
-    .fold(Move::NONE, Move::after)
+    turn("PreRotation", [0, 1, 2])
+        .after(turn("Lcl Rotation", order))
+        .after(turn("PostRotation", [0, 1, 2]).undone())
+}
+
+/// Where something is in the scene, with how it's turned and stretched there apart: what hangs
+/// on it may take on only some of it.
+struct Hung {
+    all: Move,
+    turned: Move,
+    stretched: Move,
+    /// How it's stretched itself.
+    own: Spot,
+}
+
+impl Hung {
+    const NONE: Self = Self {
+        all: Move::NONE,
+        turned: Move::NONE,
+        stretched: Move::NONE,
+        own: [1.0; 3],
+    };
+
+    /// Where `model` is that hangs on it.
+    fn then(self, model: &Node) -> Self {
+        let own = model.spot("Lcl Scaling", 1.0);
+        let stretch = Move::stretch(own);
+        let turn = turned(model);
+        let turned = self.turned.after(turn);
+        let by = match model.one("InheritType").unwrap_or(1.0) as i64 {
+            // It's stretched along its own axes.
+            0 => turned.after(self.stretched).after(stretch),
+            // The same, but for what it hangs on being stretched itself.
+            2 => {
+                let without = self.own.map(|v| if v == 0.0 { 1.0 } else { 1.0 / v });
+                let stretched = self.stretched.after(Move::stretch(without));
+                turned.after(stretched).after(stretch)
+            }
+            _ => self.turned.after(self.stretched).after(turn).after(stretch),
+        };
+        Self {
+            all: Move {
+                by: by.by,
+                to: self.all.of(local(model).to),
+            },
+            turned,
+            stretched: turned.undone().after(by),
+            own,
+        }
+    }
 }
 
 /// Where its own mesh is in it, which what hangs on it doesn't follow.
@@ -485,16 +556,77 @@ pub(super) fn read(data: &[u8]) -> Result<Raw, Wrong> {
         };
         text.nodes(0)?
     };
-    let file = Node {
+    let mut file = Node {
         inside,
         ..Node::default()
     };
+    if file.all("Model").next().is_some() {
+        with_places(&mut file);
+    }
     scene(&file)
+}
+
+/// Before version 6 where a model is, is in the first take, and still earlier in a channel of
+/// its own. Gives each its place as later ones have it.
+fn with_places(file: &mut Node) {
+    let take = file.all("Takes").flat_map(|t| t.all("Take")).next();
+    let named = |n: &Node, name: &str| n.values.first().and_then(Value::text) == Some(name);
+    let mut places: HashMap<String, Node> = HashMap::new();
+    let in_take = take.into_iter().flat_map(|t| t.all("Model"));
+    for model in file.all("Model").chain(in_take) {
+        let Some(name) = model.values.first().and_then(Value::key) else {
+            continue;
+        };
+        let channels = model.all("Channel").filter(|c| named(c, "Transform"));
+        let mut all = Vec::new();
+        for channel in channels.flat_map(|c| c.all("Channel")) {
+            let property = match channel.values.first().and_then(Value::text) {
+                Some("T") => "Lcl Translation",
+                Some("R") => "Lcl Rotation",
+                Some("S") => "Lcl Scaling",
+                _ => continue,
+            };
+            let along = |axis: &str| {
+                let mut one = channel.all("Channel").filter(|c| named(c, axis));
+                let one = one.next().and_then(|c| c.all("Default").next());
+                one.and_then(|d| d.values.first()).and_then(Value::number)
+            };
+            let [Some(x), Some(y), Some(z)] = ["X", "Y", "Z"].map(along) else {
+                continue;
+            };
+            let words = [property, property, "A"].map(|w| Value::Text(w.into()));
+            all.push(Node {
+                name: "Property".into(),
+                values: words
+                    .into_iter()
+                    .chain([x, y, z].map(Value::Number))
+                    .collect(),
+                inside: Vec::new(),
+            });
+        }
+        let place = Node {
+            name: "Properties60".into(),
+            values: Vec::new(),
+            inside: all,
+        };
+        if !place.inside.is_empty() {
+            places.insert(name, place);
+        }
+    }
+    for model in file.inside.iter_mut().filter(|n| n.name == "Model") {
+        let name = model.values.first().and_then(Value::key);
+        let place = name.and_then(|name| places.remove(&name));
+        model.inside.extend(place);
+    }
 }
 
 /// Every mesh where the scene puts it.
 fn scene(file: &Node) -> Result<Raw, Wrong> {
-    let objects = || file.all("Objects").flat_map(|o| &o.inside);
+    // Before version 6 models were on their own.
+    let objects = || {
+        let of_old = file.inside.iter().filter(|n| n.name == "Model");
+        file.all("Objects").flat_map(|o| &o.inside).chain(of_old)
+    };
     let key = |n: &Node| n.values.first().and_then(Value::key);
     let models: HashMap<String, &Node> = objects()
         .filter(|n| n.name == "Model")
@@ -502,27 +634,31 @@ fn scene(file: &Node) -> Result<Raw, Wrong> {
         .collect();
     // What each hangs on: a mesh may on several.
     let mut on: HashMap<&str, Vec<&str>> = HashMap::new();
-    let links: Vec<(String, String)> = file
+    let links = file
         .all("Connections")
         .flat_map(|c| &c.inside)
         .filter(|c| c.values.first().and_then(Value::text) == Some("OO"))
-        .filter_map(|c| Some((c.values.get(1)?.key()?, c.values.get(2)?.key()?)))
-        .collect();
+        .filter_map(|c| Some((c.values.get(1)?.key()?, c.values.get(2)?.key()?)));
+    let of_old = file.all("Model").flat_map(|model| {
+        let children = model.all("Children").flat_map(|c| &c.values);
+        children.filter_map(move |c| Some((c.key()?, key(model)?)))
+    });
+    let links: Vec<(String, String)> = links.chain(of_old).collect();
     for (what, holder) in &links {
         on.entry(what).or_default().push(holder);
     }
     let place = |model: &str| {
-        let mut all = Move::NONE;
+        // From what it hangs on in the end to itself.
+        let mut chain = Vec::new();
         let mut at = Some(model);
-        for _ in 0..DEEPEST {
-            let Some(node) = at.and_then(|at| models.get(at)) else {
-                break;
-            };
-            all = local(node).after(all);
+        while let Some(node) = at.and_then(|at| models.get(at))
+            && chain.len() < DEEPEST
+        {
+            chain.push(*node);
             let holders = at.and_then(|at| on.get(at)).into_iter().flatten();
             at = holders.copied().find(|h| models.contains_key(*h));
         }
-        all
+        chain.into_iter().rev().fold(Hung::NONE, Hung::then).all
     };
     let mut raw = Raw::default();
     let mut read = 0;
