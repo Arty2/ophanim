@@ -1,5 +1,4 @@
-//! The round map at the top right: the part of the room that's in the window, seen from the
-//! other side, and where the players are. A click has the drawing be seen from there.
+//! The round map at the top right: the whole room, seen from the other side, and where the players are. A click has the drawing be seen from there.
 
 use std::time::Duration;
 
@@ -42,6 +41,15 @@ fn center(ctx: &Context, window: Rect, radius: f32) -> Pos2 {
 
 fn is_shown(app: &App) -> bool {
     app.controls && app.settings.map
+}
+
+/// How far down the window it goes.
+pub fn bottom(app: &App, ctx: &Context, window: Rect) -> f32 {
+    if !is_shown(app) {
+        return window.top() + labels::TOP;
+    }
+    let radius = radius(app, window);
+    center(ctx, window, radius).y + radius
 }
 
 /// Looks from the other side when the map is clicked; gives whether it has the pointer, which

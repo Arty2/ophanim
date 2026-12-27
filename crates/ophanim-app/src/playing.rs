@@ -228,6 +228,7 @@ pub fn toggle(app: &mut App, ctx: &Context) {
 /// Starts with `walker`, or whoever is selected if that's none.
 pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
+    app.end_tipping();
     app.board.cancel();
     let drawing = app.board.drawing().clone();
     let selected = app

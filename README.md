@@ -339,7 +339,7 @@ scale can be typed, such as 1:25. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above and back, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows what is in sight from the other side: from above, or from the front while the drawing is
+The round map at the top right shows the whole drawing from the other side: from above, or from the front while the drawing is
 seen from above. Click on the map to switch between the two; the room tips over, or changes at once with **Reduce motion**. If the drawing
 plays, this stops it. **Map** in Settings makes the map smaller or larger, and 0 hides it. <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
@@ -424,6 +424,7 @@ report. It contains no names of people, computers or drawings.
   does not connect or points badly, **Record** in its panel saves a file that helps to
   find out why.
 - The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
+- In Cell and Clay, a picture cannot be in front of one thing in the room and behind another where these overlap.
 - Exports show a video as a still picture. Which videos play depends on what Windows can decode; MP4 with H.264 does.
 - Windows only, 11 24H2 or later, x64.
 - Windows may say the program is unknown, as it isn't signed: choose <kbd>More info</kbd>, then

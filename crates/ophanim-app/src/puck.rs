@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Context, CursorIcon, Event, FontId, Id, LayerId, Order, Painter};
-use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, vec2};
+use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use ophanim_core::board::{PenMode, Tool};
 use ophanim_core::dash::Dash;
 use ophanim_core::dial::{self, COLORS, COLORS_TO, EDGE, HUB, Page, SECTORS, Spot};
@@ -57,8 +57,10 @@ const TEXT: f32 = 14.0;
 
 pub struct Puck {
     /// Its center, as parts of the window's width and height, so it stays put when the
-    /// window's size changes.
-    at: Vec2,
+    /// window's size changes. `None` until it's moved: it's under the map.
+    at: Option<Vec2>,
+    /// What's above its place while nobody has moved it: the map's lower edge, points.
+    pub below: f32,
     /// The dial's page, while it's open.
     open: Option<Page>,
     grab: Option<Grab>,
@@ -82,15 +84,18 @@ struct Hold {
     over: bool,
 }
 
-/// Where it's parked at first: under the map, also in a low window.
-const PARKED: Vec2 = vec2(0.94, 0.72);
-/// Where that was before the map was there, or as large as it is.
+/// How far across the window it's parked at first, of its width, and how far below the map,
+/// in the dial's units.
+const PARKED: f32 = 0.94;
+const BELOW: f32 = 24.0;
+/// Where that was before the map was as large as it is.
 const PARKED_ONCE: Vec2 = vec2(0.94, 0.3);
 
 impl Default for Puck {
     fn default() -> Self {
         Self {
-            at: PARKED,
+            at: None,
+            below: 0.0,
             open: None,
             grab: None,
             hold: None,
@@ -103,16 +108,14 @@ impl Puck {
     /// Parked where it was left.
     pub fn parked(at: Option<[f32; 2]>) -> Self {
         Self {
-            at: at
-                .map(Vec2::from)
-                .filter(|at| *at != PARKED_ONCE)
-                .unwrap_or(PARKED),
+            at: at.map(Vec2::from).filter(|at| *at != PARKED_ONCE),
             ..Self::default()
         }
     }
 
-    pub fn place(&self) -> [f32; 2] {
-        self.at.into()
+    /// Where it was left, if it was moved.
+    pub fn place(&self) -> Option<[f32; 2]> {
+        self.at.map(Into::into)
     }
 
     /// Whether it's closed and not being dragged.
@@ -129,7 +132,14 @@ impl Puck {
         let size = if self.is_open() { EDGE as f32 } else { PUCK };
         let room = Vec2::splat(size * scale(window) + 4.0).min(window.size() / 2.0);
         let inside = window.shrink2(room);
-        (window.min + self.at * window.size()).clamp(inside.min, inside.max)
+        let parked = || {
+            let down = self.below + (PUCK + BELOW) * scale(window);
+            pos2(window.left() + PARKED * window.width(), down)
+        };
+        let at = self
+            .at
+            .map_or_else(parked, |at| window.min + at * window.size());
+        at.clamp(inside.min, inside.max)
     }
 
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
@@ -179,9 +189,9 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 if let Some(grab) = &mut app.puck.grab {
                     grab.moved |= grab.from.distance(pos) > CLICK;
                     if grab.moved {
-                        app.puck.at = (pos + grab.offset - window.min) / window.size();
+                        app.puck.at = Some((pos + grab.offset - window.min) / window.size());
                         // Where it was kept inside the window, not where the pointer went.
-                        app.puck.at = (app.puck.center(window) - window.min) / window.size();
+                        app.puck.at = Some((app.puck.center(window) - window.min) / window.size());
                     }
                 }
             }
@@ -242,7 +252,7 @@ pub fn toggle(app: &mut App, window: Rect) {
 
 fn open_at_pointer(app: &mut App, window: Rect) {
     if let Some(at) = app.pointer {
-        app.puck.at = (at - window.min) / window.size();
+        app.puck.at = Some((at - window.min) / window.size());
     }
     app.puck.open = Some(Page::Tools);
 }

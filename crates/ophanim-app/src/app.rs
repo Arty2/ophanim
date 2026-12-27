@@ -489,19 +489,27 @@ impl App {
         const BEFORE: f64 = 0.1;
         self.board.set_plan(!self.board.is_plan());
         let now = self.view.origin.y;
-        self.view.origin.y = self.other_height.replace(now).unwrap_or(now);
+        let kept = self.other_height.replace(now);
+        self.view.origin.y = kept.unwrap_or(now);
         let sight = canvas::sight(self, ctx);
         let objects = self.board.drawing().objects().iter();
         let bounds: Vec<_> = objects.map(|o| o.shape.bounds()).collect();
+        let is_first = kept.is_none() && self.board.is_plan();
         let is_in_sight = |b: &Bounds| b.meets(&sight, 0.0);
-        if bounds.iter().any(is_in_sight) {
+        if !is_first && bounds.iter().any(is_in_sight) {
             return;
         }
-        let aside = |b: &&Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
-        let near = bounds.iter().filter(aside).map(|b| b.min.y);
-        if let Some(first) = near.min_by(f64::total_cmp) {
-            self.view.origin.y += first - sight.height() * BEFORE - sight.min.y;
-        }
+        let aside = |b: &Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
+        let near = bounds.into_iter().filter(aside).reduce(Bounds::union);
+        let Some(near) = near else {
+            return;
+        };
+        self.view.origin.y += if is_first && near.height() < sight.height() {
+            // All of it, in the middle.
+            near.center().y - sight.center().y
+        } else {
+            near.min.y - sight.height() * BEFORE - sight.min.y
+        };
     }
 
     /// Has the room tip over until it's seen from the other side, or be there at once if
@@ -544,7 +552,7 @@ impl App {
         ctx.request_repaint();
     }
 
-    fn end_tipping(&mut self) {
+    pub fn end_tipping(&mut self) {
         if let Some(tipping) = self.tipping.take() {
             if tipping.goes_to_plan() != self.board.is_plan() {
                 self.board.set_plan(tipping.goes_to_plan());
@@ -761,6 +769,7 @@ impl App {
             }
             Command::NextShader => self.board.shader = self.board.shader.next(),
             Command::TurnView => {
+                self.end_tipping();
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
@@ -923,7 +932,7 @@ impl App {
         self.settings.unit = self.board.unit;
         self.settings.style = Some(self.board.style);
         self.settings.palette = self.palette.clone();
-        self.settings.puck = Some(self.puck.place());
+        self.settings.puck = self.puck.place();
         let Some(file) = &self.settings_file else {
             return;
         };
@@ -1418,6 +1427,7 @@ impl eframe::App for App {
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
+        self.puck.below = minimap::bottom(self, &ctx, window);
         let had_card = self.card;
         let taken = self.asking.is_some()
             || is_tipping

@@ -16,7 +16,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Play: if someone sits in the drawing, the second player is them. Hold the use button to push furniture; use the easel to paint, the fan to have it blow, and a plant to stroke its leaves. Every third time, a loose box is kicked, and a ball is blown up into a balloon
 - People who aren't played wait, wave, talk, read and use what's near them. Cats and dogs have four legs, turn round, sit down and wag their tails; cats jump onto chairs and rub against legs, and dogs lie down, bark and chase cats
 - Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
-- A round map at the top right shows what's in the window from the other side: from above, or from the front while you look from above. Click it to switch, and the room tips over. Shift+Q hides it, and its size is in Settings
+- A round map at the top right shows the whole room from the other side: from above, or from the front while you look from above. Click it to switch, and the room tips over. Shift+Q hides it, and its size is in Settings
 - A new drawing begins with two people, a cat, a plant in the wind of a fan, and a few objects. No two plants are the same, as with trees; Reroll in the menu gives another
 - Calibrate is a button beside the gear, with an orange dot until it's done. Add to objects is gone: put files in the tray's folder instead
 

@@ -85,7 +85,7 @@ impl Lit {
 
     /// Nothing is lit.
     pub fn rest(&mut self) {
-        if self.of.is_some() {
+        if self.of.is_some() || !self.drawn.is_empty() {
             let render = self.render.take();
             let bodies = Bodies {
                 number: self.bodies.number + 1,

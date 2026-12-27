@@ -23,8 +23,9 @@ const SMALLEST: f32 = 0.45;
 #[derive(Debug)]
 pub(super) struct Fan {
     pub(super) id: ObjectId,
-    /// The middle of its blades, millimetres.
+    /// The middle of its blades, millimetres, and where that was before it was pushed.
     at: Pt,
+    home: Pt,
     /// How it was turned, degrees.
     yaw: f64,
     is_on: bool,
@@ -93,6 +94,7 @@ impl Play {
             self.fans.push(Fan {
                 id,
                 at,
+                home: at,
                 yaw: model.yaw(),
                 is_on: true,
                 speed: 0.0,
@@ -105,7 +107,13 @@ impl Play {
     /// Lets the fans go on, for one step.
     pub(super) fn blow_on(&mut self) {
         let dt = 1.0 / STEPS;
-        for fan in &mut self.fans {
+        let places: Vec<Pt> = self
+            .fans
+            .iter()
+            .map(|f| self.gone_to(f.id, f.home))
+            .collect();
+        for (fan, at) in self.fans.iter_mut().zip(places) {
+            fan.at = at;
             let by = if fan.is_on { dt } else { -dt };
             fan.speed = (fan.speed + by / STARTS).clamp(0.0, 1.0);
             fan.blades = (fan.blades + TURNS * fan.speed * dt).rem_euclid(360.0);
@@ -172,6 +180,17 @@ mod tests {
             play.kept().get(ids[1]).unwrap().shape,
             play.before.get(ids[1]).unwrap().shape
         );
+        // Pushed elsewhere, it blows from there.
+        let fan = play.movers.iter().find(|m| m.id == ids[1]).unwrap();
+        let body = &mut play.world.bodies[fan.body];
+        let to = body.translation() + Vector::new(6.0, 0.0);
+        body.set_translation(to, true);
+        run(&mut play, 0.1, NONE);
+        assert!(play.fans[0].at.x > 5900.0);
+        let fan = play.movers.iter().find(|m| m.id == ids[1]).unwrap();
+        let body = &mut play.world.bodies[fan.body];
+        body.set_translation(to - Vector::new(6.0, 0.0), true);
+        run(&mut play, 0.1, NONE);
         // Turned off, it comes to rest.
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, NONE);

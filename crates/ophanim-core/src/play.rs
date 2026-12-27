@@ -286,6 +286,14 @@ fn to_mm(v: Vector) -> Pt {
     pt(f64::from(v.x) * 1000.0, f64::from(v.y) * -1000.0)
 }
 
+impl Play {
+    /// Where what was drawn at `p`, on something, is now that this moved, millimetres.
+    fn gone_to(&self, id: ObjectId, p: Pt) -> Pt {
+        let mover = self.movers.iter().find(|m| m.id == id);
+        mover.map_or(p, |m| to_mm(self.now(id, m.body, Bounds::of(p, p), p)))
+    }
+}
+
 /// How much a ball on the floor is held back: it comes to rest, as a heavy one does.
 const ROLLS: f64 = 1.2;
 

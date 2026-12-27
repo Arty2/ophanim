@@ -1097,7 +1097,7 @@ impl Play {
     }
 
     /// Where something is that was drawn at `p`, metres.
-    fn now(&self, id: ObjectId, body: RigidBodyHandle, bounds: Bounds, p: Pt) -> Vector {
+    pub(super) fn now(&self, id: ObjectId, body: RigidBodyHandle, bounds: Bounds, p: Pt) -> Vector {
         let mover = self.movers.iter().find(|m| m.id == id);
         // Something fixed is where it was.
         let home = mover.map_or(bounds.center(), |m| m.home);
