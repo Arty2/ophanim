@@ -503,7 +503,10 @@ pub struct Board {
     pub grid: bool,
     /// How far apart its dots are, millimetres; 0 has it follow the view.
     pub grid_mm: f64,
-    pub snap: bool,
+    /// Whether what's drawn and moved snaps to the grid, while that shows.
+    pub snap_grid: bool,
+    /// Whether it snaps to other objects, and the ceiling.
+    pub snap_objects: bool,
     /// Whether sizes are written beside lines and rectangles.
     pub sizes: bool,
     /// Whether the squares are drawn and numbered.
@@ -571,7 +574,8 @@ impl Board {
             },
             grid: true,
             grid_mm: 0.0,
-            snap: true,
+            snap_grid: true,
+            snap_objects: true,
             sizes: true,
             squares: false,
             mode: PenMode::default(),
@@ -616,7 +620,8 @@ impl Board {
             style: self.style,
             grid: self.grid,
             grid_mm: self.grid_mm,
-            snap: self.snap,
+            snap_grid: self.snap_grid,
+            snap_objects: self.snap_objects,
             sizes: self.sizes,
             squares: self.squares,
             mode: self.mode,
@@ -663,6 +668,17 @@ impl Board {
     /// Goes back to the tool before this one; again, to this one.
     pub fn swap_tool(&mut self) {
         self.set_tool(self.last_tool);
+    }
+
+    /// The tool that swapping them takes.
+    pub fn last_tool(&self) -> Tool {
+        self.last_tool
+    }
+
+    /// Takes the pen, which makes this of a stroke.
+    pub fn take_pen(&mut self, mode: PenMode) {
+        self.set_tool(Tool::Pen);
+        self.mode = mode;
     }
 
     /// The lines showing what's being lined up with.
@@ -1687,7 +1703,11 @@ impl Board {
 
     /// Gives new objects, and the selection, the next hand.
     pub fn next_hand(&mut self) {
-        let hand = self.hand().next();
+        self.set_hand(self.hand().next());
+    }
+
+    /// Has the selection and what's drawn next look drawn like this.
+    pub fn set_hand(&mut self, hand: Hand) {
         self.end_restyle();
         self.restyle(|s| s.hand = hand);
         self.end_restyle();
@@ -1743,11 +1763,32 @@ impl Board {
     }
 
     fn snapping(&self, p: Pointer) -> Option<Snapping> {
-        self.snap.then(|| Snapping {
+        let has_grid = self.snap_grid && self.grid;
+        (has_grid || self.snap_objects).then(|| Snapping {
             reach: p.mm(SNAP_PX),
-            grid: self.grid.then(|| self.grid_step(p.px_per_mm)),
-            ceiling: self.ceiling,
+            grid: has_grid.then(|| self.grid_step(p.px_per_mm)),
+            ceiling: self.ceiling.filter(|_| self.snap_objects),
         })
+    }
+
+    /// Whether anything snaps.
+    pub fn snaps(&self) -> bool {
+        self.snap_grid || self.snap_objects
+    }
+
+    /// Has nothing snap, or everything again.
+    pub fn toggle_snap(&mut self) {
+        let on = !self.snaps();
+        (self.snap_grid, self.snap_objects) = (on, on);
+    }
+
+    /// The points of a drawing's objects to snap to, if they're wanted, but for those of `skip`.
+    fn targets(&self, drawing: &Drawing, skip: &[ObjectId]) -> Vec<Pt> {
+        if self.snap_objects {
+            targets(drawing, skip)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Where a line or rectangle goes. A length in a picture is measured as it's pointed
@@ -1768,7 +1809,7 @@ impl Board {
         } else {
             &[]
         };
-        let s = snap(at, &targets(&self.drawing, skip), how);
+        let s = snap(at, &self.targets(&self.drawing, skip), how);
         self.guides = s.guides;
         s.at
     }
@@ -1798,7 +1839,8 @@ impl Board {
             ceiling: None,
             ..how
         };
-        let (by, guides) = snap_any(&feet, &targets(&self.drawing, &[]), how).unwrap_or_default();
+        let (by, guides) =
+            snap_any(&feet, &self.targets(&self.drawing, &[]), how).unwrap_or_default();
         self.guides = guides;
         symbol.standing_at(p.at.x + by.x)
     }
@@ -1813,6 +1855,7 @@ impl Board {
         let models: Vec<Model> = stamped.filter_map(|o| o.0.model().cloned()).collect();
         let others: Vec<&Model> = {
             let objects = self.drawing.objects().iter();
+            let objects = objects.filter(|_| self.snap_objects);
             objects.filter_map(|o| o.shape.model()).collect()
         };
         let found = beside(&models, &others, p.mm(BESIDE_PX));
@@ -1825,12 +1868,15 @@ impl Board {
             ..how
         };
         let feet = [b.min.x, b.max.x, b.center().x].map(|x| p.at + by + pt(x, b.max.y));
-        p.at + by + self.snap_free(&feet, &targets(&self.drawing, &[]), how, is_along)
+        p.at + by + self.snap_free(&feet, &self.targets(&self.drawing, &[]), how, is_along)
     }
 
     /// How far to move things in the room so that they stand beside others or in line with
     /// them, if they nearly do.
     fn stand_beside(&mut self, models: &[Model], skip: &[ObjectId], p: Pointer) -> Option<Pt> {
+        if !self.snap_objects {
+            return None;
+        }
         let objects = self.drawing.objects().iter();
         let others: Vec<&Model> = objects
             .filter(|o| !skip.contains(&o.id))
@@ -2209,7 +2255,7 @@ impl Board {
             let others: Vec<&Model> = before
                 .objects()
                 .iter()
-                .filter(|o| !self.selection.contains(&o.id))
+                .filter(|o| self.snap_objects && !self.selection.contains(&o.id))
                 .filter_map(|o| o.shape.model())
                 .collect();
             let found = beside(&models, &others, p.mm(BESIDE_PX));
@@ -2220,7 +2266,7 @@ impl Board {
             }
             let c = b.corners();
             let points = [c[0], c[1], c[2], c[3], b.center()].map(|q| q + by);
-            let others = targets(before, &self.selection);
+            let others = self.targets(before, &self.selection);
             by = by + self.snap_free(&points, &others, how, is_along);
         }
         self.reshape(before, |q| q + by);
@@ -2388,7 +2434,8 @@ mod tests {
 
     fn board() -> Board {
         Board {
-            snap: false,
+            snap_grid: false,
+            snap_objects: false,
             mode: PenMode::Freehand,
             ..Board::default()
         }
@@ -2880,13 +2927,43 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_and_the_objects_snap_each_by_itself() {
+        let mut b = board();
+        b.grid_mm = 100.0;
+        b.set_tool(Tool::Line);
+        drag(&mut b, at(0.0, 0.0), at(430.0, 0.0));
+        let end = |b: &mut Board| {
+            drag(b, at(1000.0, -500.0), at(403.0, -196.0));
+            let end = match b.drawing().objects().last().unwrap().shape {
+                Shape::Line { b, .. } => b,
+                _ => panic!(),
+            };
+            b.undo();
+            end
+        };
+        (b.grid, b.snap_grid, b.snap_objects) = (true, true, false);
+        let is_at = |p: Pt, x, y| assert!(p.dist(pt(x, y)) < 1e-6, "{p:?}");
+        is_at(end(&mut b), 400.0, -200.0);
+        drag(&mut b, at(0.0, -700.0), at(405.0, -700.0));
+        b.snap_objects = true;
+        b.snap_grid = false;
+        // In line with the end of the one above, but not with the grid.
+        is_at(end(&mut b), 400.0, -196.0);
+        b.toggle_snap();
+        assert!(!b.snaps());
+        is_at(end(&mut b), 403.0, -196.0);
+        b.toggle_snap();
+        assert!(b.snap_grid && b.snap_objects);
+    }
+
+    #[test]
     fn a_known_length_makes_a_picture_true_where_it_stands() {
         let mut b = Board::default();
         let around = Bounds::of(pt(0.0, -500.0), pt(500.0, 0.0));
         b.add_picture(b"p".as_slice().into(), around, false);
         let id = b.selection()[0];
         b.set_tool(Tool::Known(id));
-        b.snap = false;
+        b.toggle_snap();
         b.button(Button::Draw, true, at(100.0, -400.0));
         b.button(Button::Draw, false, at(100.0, -200.0));
         let Some(Ask::Known { picture, drawn }) = b.take_ask() else {

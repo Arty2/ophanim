@@ -5,7 +5,7 @@ tool-pen = Pen
 pen-mode = Pen draws
 mode-freehand = Freehand
 mode-shapes = Auto shapes
-mode-spray = Spray paint
+mode-spray = Spray
 tool-line = Line
 tool-rect = Rectangle
 tool-person = Person
@@ -13,9 +13,10 @@ tool-sitting = Sitting person
 tool-text = Text
 tool-measure = Measure
 tool-eraser = Eraser
-more = More
-back = Back
+last-tool = Last tool
 color = Any color
+color-now = Color in use
+color-other = Other color
 
 # Commands
 undo = Undo
@@ -35,7 +36,10 @@ flip-vertical = Flip vertically
 invert = Invert
 grid = Grid
 snap = Snapping
-sizes = Sizes
+snap-grid = Snap grid
+snap-objects = Snap objects
+select-all = Select all
+sizes = Dimensions
 squares = Squares
 map = Map of the room
 map-size = Map
@@ -43,7 +47,6 @@ map-hidden = Hidden
 map-above = Look from above
 map-front = Look from the front
 add-version = New version
-line-style = Line style
 solid = Solid
 dashed = Dashed
 dotted = Dotted
@@ -51,24 +54,31 @@ dash-dot = Dot dash
 new = New
 open = Open…
 full-screen = Full screen
-show = Show…
+show = Canvas
+file = File
+save-as = Save as…
+versions = Versions
+clear = Clear
+next = Next
+previous = Previous
+card-name = Card
 areas = Areas
 units = Units
 scale = Scale
 plan = Top view
 perspective = Perspective
 perspective-standing = Standing
-shader = Style
+shader = Render
 shader-line = Line
 shader-cell = Cell
 shader-clay = Clay
 turn-view = Turn view
-hand-drawn = Hand-drawn
+hand-drawn = Lines
 hand-clean = Clean
 hand-wobbly = Wobbly
 hand-jittery = Jittery
 play = Play
-words = Command Palette
+words = Dictionary
 
 # The menu of an object
 arrange = Arrange
@@ -157,7 +167,7 @@ link-stranger = Another certificate answers. Connect again
 link-newer = Update Ophanim to show this
 link-paused = Paused
 
-# Command Palette
+# The Dictionary
 words-hint = 3 red balls, rain
 keys-english = English
 keys-greek = Ελληνικά
@@ -215,8 +225,8 @@ aim-no-bar = The remote does not see the sensor bar.
 aim-shaky = The remote moved. Hold it still and press A again.
 aim-no-sense = The points do not fit. Start again at target 1.
 
-# The tray
-tray = Objects
+# The stencil
+tray = Stencil
 group-own = Own objects
 group-wall = Front view
 group-plan = Top view

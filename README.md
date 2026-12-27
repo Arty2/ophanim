@@ -25,7 +25,7 @@ shows black as nothing.
 
 | The dial | A stroke as drawn, and as a shape |
 | --- | --- |
-| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The dial: colors in a ring around the middle, and tools around them"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
+| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The dial: the two colors, the line and all colors in the middle, twelve icons around them, and four more fanned out of the pen"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
 
 ## Get started
 
@@ -65,7 +65,7 @@ Each display keeps its own calibration. Calibrate again when the projector is mo
 
 It needs a sensor bar, or two other infrared lights such as candles, above or below the projection.
 
-1. Open **Wii Remote** on the third page of the dial, choose **Pair**, and press the red
+1. Choose **Connect** beside **Wii Remote** in Settings, then **Pair**, and press the red
    button behind the remote's battery cover. This is needed once. Later, any button on the remote
    connects it. A Mayflash DolphinBar set to mode 4 should work without pairing.
 2. Choose **Align**, point at the four targets in turn, and press <kbd>A</kbd> at each.
@@ -83,9 +83,9 @@ The panel shows live what the remote sees, which buttons are held, and the batte
 | <kbd>B</kbd> held, with an arrow | Previous or next version, larger or smaller |
 | <kbd>1</kbd> | Play |
 | <kbd>2</kbd> held | Laser pointer. While playing, the second player |
-| <kbd>Home</kbd> | The dial. Twice, the Command Palette |
+| <kbd>Home</kbd> | The dial. Twice, the Dictionary |
 
-While text is being written, <kbd>B</kbd> erases the letter before the cursor. In the Command Palette, which has keys on the screen, the
+While text is being written, <kbd>B</kbd> erases the letter before the cursor. In the Dictionary, which has keys on the screen, the
 arrows move from key to key and <kbd>A</kbd> presses the one they are on. Pointing somewhere else makes <kbd>A</kbd> click there again.
 
 When the remote does not see the sensor bar, the stick of a Nunchuk moves the pointer, which then
@@ -101,7 +101,7 @@ rougher than with the mouse. It is only read while Ophanim is the window in fron
 | Left stick | Moves the pointer. With <kbd>LT</kbd> held, slowly |
 | <kbd>A</kbd>, <kbd>B</kbd> | Draw, erase |
 | <kbd>X</kbd> held | Drag. The right stick turns the object. Held still, opens the object's menu or the dial |
-| <kbd>Y</kbd> | The dial. Twice, the Command Palette |
+| <kbd>Y</kbd> | The dial. Twice, the Dictionary |
 | <kbd>LB</kbd>, <kbd>RB</kbd> | Undo, redo |
 | <kbd>←</kbd> or <kbd>→</kbd> | Swap the last two tools. While dragging a chair, a person or the like, turn it to face another way |
 | <kbd>↑</kbd>, <kbd>↓</kbd> | Thicker, thinner line |
@@ -119,7 +119,7 @@ right together also drags. The tools are a pen, a rectangle, text, a measuring l
 pointer and a lasso for selecting, and two figures for scale: a standing person, 1.83 m tall, and one
 sitting on a chair.
 
-The pen has three modes. <kbd>X</kbd>, or the pen's button at the top of the dial, takes the pen and then goes through them:
+The pen has three modes. They fan out of the pen on the dial. <kbd>X</kbd> takes the pen and then goes through them:
 
 - **Freehand** keeps the stroke as it was drawn.
 - **Auto shapes** turns a stroke that is nearly a regular shape into that shape. Ophanim
@@ -127,7 +127,7 @@ The pen has three modes. <kbd>X</kbd>, or the pen's button at the top of the dia
   In a drawing seen from the front, a slanting line becomes a stair with steps of a usual size, which
   players can walk up and down.
   Undo once to get the stroke back as it was drawn.
-- **Spray paint** sprays dots of the pen's color on the frontmost object under the pointer. The paint
+- **Spray** sprays dots of the pen's color on the frontmost object under the pointer. The paint
   shows only inside the object's outline, and moves, turns and scales with it, also while the drawing
   plays. Beside objects, and on lines, open strokes and locked objects, it does nothing. An eraser
   stroke that starts on paint rubs out only paint.
@@ -138,8 +138,12 @@ hand, wobbly or jittery.
 ### Use the dial
 
 The puck is a small round button that can be dragged anywhere. Clicking it opens the dial, which
-has the colors in a ring and the tools around them. The middle shows the size of the object and
-the width of the line. Click either to type a new one, or turn the wheel to change the width.
+has twelve icons around the colors. Pointing at an icon shows its name, and what it is set to. Most icons fan out into
+more: tools, files, versions, and what the canvas shows. With a finger, the first tap opens the fan and the second one chooses.
+A tool closes the dial, and what is switched on and off leaves it open.
+
+The middle has the color in use and the one before it, which swap with a click. The line around them shows how lines look: a
+click changes its dashes, and dragging along it, or turning the wheel, changes its width. Below it are white and all other colors.
 
 Holding the middle button still on an empty spot, or pressing <kbd>Home</kbd> anywhere, opens the
 dial at the pointer.
@@ -174,18 +178,18 @@ length. A PDF that needs a password cannot be read. The drawing keeps only the c
 
 ### Place objects
 
-<kbd>O</kbd> opens the tray, with 30 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
+<kbd>O</kbd> opens the Stencil, with 30 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
 objects are the same thing on the wall and on the floor: from the front they stand on the wall, and in the view
 from above they lie as a plan. What is in front hides what is behind it. The hidden part of a person is
 dashed. Every tree and plant that is placed looks different, and **Reroll** in its menu gives it another shape. Trees and plants sway in wind, rain and
 earthquakes. Now and then a breeze stirs a few leaves. For objects of your own, put files in the
-folder that the tray opens: `.ophanim` drawings, SVGs, pictures, and OBJ and FBX models. A height at the end of a name,
+folder that the Stencil opens: `.ophanim` drawings, SVGs, pictures, and OBJ and FBX models. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
 A text file of the same name, such as `shelf.toml` beside `shelf.svg`, can say more:
 
 ```toml
-words = ["rack", "bookcase"]  # other words for the Command Palette
+words = ["rack", "bookcase"]  # other words for the Dictionary
 floor = true                  # stands on the floor when it appears by a word
 play = "stand"                # falls, swings, turns, slides, flies, behind or stand
 ```
@@ -202,9 +206,9 @@ If the file does not state its unit, Ophanim takes the likeliest of metres, cent
 one. If the model lies on its side, choose **Stand up another way** in its menu until it stands. A model with more than 20,000 sides
 is made coarser. The model is kept in the drawing. In Play it is a solid block.
 
-### Choose a style
+### Choose how things are rendered
 
-<kbd>Shift</kbd>+<kbd>R</kbd>, or **Style** in Settings, changes how the things in the room look. Each drawing keeps its own style.
+<kbd>Shift</kbd>+<kbd>R</kbd>, or **Render** in Settings, changes how the things in the room look. Each drawing keeps its own style.
 
 - **Line** shows their lines.
 - **Cell** paints them in flat tones with hard shadows, like an animated cartoon.
@@ -219,7 +223,7 @@ three. An SVG is always exported in lines; a PNG has the style of the window.
 Everything keeps its place on the floor, and what is farther away is not drawn higher up. With **Wii Remote**, the eye is where the
 remote is, and the room changes as the remote moves. It is off at first, and does not apply to the view from above.
 
-### Command Palette
+### Dictionary
 
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> opens it. Write what should appear, such as `chair`,
 `3 red balls` or `table 1.8m`, or what should happen, such as `rain`, `snow`, `night`, `earthquake`
@@ -401,7 +405,7 @@ report. It contains no names of people, computers or drawings.
 | Tools | <kbd>V</kbd> select, <kbd>J</kbd> lasso, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
 | Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>U</kbd> units |
-| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> hand-drawn, <kbd>X</kbd> next pen mode |
+| Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> drawn by hand, <kbd>X</kbd> next pen mode |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them. While dragging, they turn what can be turned |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |
 | Scale | <kbd>Shift</kbd>+<kbd>↑</kbd> or <kbd>Shift</kbd>+<kbd>W</kbd> larger, <kbd>Shift</kbd>+<kbd>↓</kbd> or <kbd>Shift</kbd>+<kbd>S</kbd> smaller |
@@ -410,9 +414,9 @@ report. It contains no names of people, computers or drawings.
 | Order | <kbd>]</kbd> to front, <kbd>[</kbd> to back, <kbd>Ctrl</kbd>+<kbd>]</kbd> forward, <kbd>Ctrl</kbd>+<kbd>[</kbd> backward, for the selection |
 | Lock, fade | <kbd>Shift</kbd>+<kbd>L</kbd>, <kbd>Shift</kbd>+<kbd>F</kbd>, for the selection |
 | Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
-| Command Palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
-| Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>Shift</kbd>+<kbd>Q</kbd> map, <kbd>H</kbd> puck and labels |
-| Look | <kbd>Shift</kbd>+<kbd>R</kbd> next style, <kbd>Shift</kbd>+<kbd>P</kbd> perspective |
+| Dictionary | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Show or hide | <kbd>M</kbd> dimensions, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>Shift</kbd>+<kbd>Q</kbd> map, <kbd>H</kbd> puck and labels |
+| Look | <kbd>Shift</kbd>+<kbd>R</kbd> next way to render, <kbd>Shift</kbd>+<kbd>P</kbd> perspective |
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
 | Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |

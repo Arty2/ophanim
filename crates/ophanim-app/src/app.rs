@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, Tool};
+use ophanim_core::board::{Ask, Board, PenMode, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
 use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::hand::Hand;
 use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
@@ -38,7 +39,7 @@ use crate::pictures::Pictures;
 use crate::playing::Playing;
 use crate::remote::{Asked, Remote};
 use crate::screen::{Screen, is_full_screen, is_spread};
-use crate::sizes::{Editing, What};
+use crate::sizes::Editing;
 use crate::tray::Tray;
 use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
@@ -69,7 +70,10 @@ pub enum Command {
     Undo,
     Redo,
     Tool(Tool),
+    /// The pen, making this of a stroke.
+    Mode(PenMode),
     /// The tool used before this one, and back.
+    SwapTool,
     /// Turns what's held about its upright axis, or else swaps the last two tools.
     Aside {
         left: bool,
@@ -84,7 +88,10 @@ pub enum Command {
     Duplicate,
     SelectAll,
     Grid,
+    /// Snap to nothing, or to everything again.
     Snap,
+    SnapGrid,
+    SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
     /// Show or hide the numbered squares.
@@ -149,7 +156,8 @@ pub enum Command {
     Perspective,
     /// Turn the view a quarter.
     TurnView,
-    /// The next way lines look drawn by hand.
+    /// How lines look drawn by hand, and the next way.
+    Hand(Hand),
     NextHand,
     /// Show or hide the puck and labels.
     Controls,
@@ -600,17 +608,6 @@ impl App {
         self.running.is_some() && self.keeper.is_on()
     }
 
-    pub fn is_editing_size(&self) -> bool {
-        let what = self.editing.as_ref().map(Editing::what);
-        matches!(what, Some(What::Size(_)))
-    }
-
-    pub fn is_editing_width(&self) -> bool {
-        self.editing
-            .as_ref()
-            .is_some_and(|e| e.what() == What::Width)
-    }
-
     /// The drawing's name, for the title and the save dialog.
     pub fn name(&self) -> String {
         self.path
@@ -632,11 +629,20 @@ impl App {
             }
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
-            Command::Snap => (self.board.snap, true),
+            Command::Snap => (self.board.snaps(), true),
+            Command::SnapGrid => (self.board.snap_grid, self.board.grid),
+            Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
             Command::Map => (self.settings.map, true),
             Command::NextMode => (self.board.tool() == Tool::Pen, true),
+            Command::Mode(mode) => {
+                let is_on = self.board.tool() == Tool::Pen && self.board.mode == *mode;
+                (is_on, true)
+            }
+            Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
+            Command::Card => (self.card, true),
+            Command::Hand(hand) => (self.board.hand() == *hand, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -669,6 +675,8 @@ impl App {
             Command::Undo => self.board.undo(),
             Command::Redo => self.board.redo(),
             Command::Tool(tool) => self.board.set_tool(tool),
+            Command::Mode(mode) => self.board.take_pen(mode),
+            Command::SwapTool => self.board.swap_tool(),
             Command::Aside { left } => {
                 let at = canvas::pointer(self, ctx).filter(|_| self.board.holds_model());
                 if let Some(at) = at {
@@ -694,7 +702,9 @@ impl App {
             }
             Command::SelectAll => self.board.select_all(),
             Command::Grid => self.board.grid = !self.board.grid,
-            Command::Snap => self.board.snap = !self.board.snap,
+            Command::Snap => self.board.toggle_snap(),
+            Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
+            Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
             Command::Map => self.settings.map = !self.settings.map,
@@ -773,6 +783,7 @@ impl App {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
+            Command::Hand(hand) => self.board.set_hand(hand),
             Command::NextHand => self.board.next_hand(),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),

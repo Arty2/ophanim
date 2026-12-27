@@ -5,10 +5,11 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.3.1 · unreleased
 
 ### New
-- One room: what stands on the wall is the same thing on the floor. Shift+G looks at it from above, and turning a chair there turns it on the wall too
+- One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines
+- One room: what stands on the wall is the same thing on the floor. Shift+G looks at it from above, and turning a chair there turns it on the wall too. People look the same from both sides
 - Turn furniture, cars, people and plants about their upright axis: press left or right on the D-pad while dragging them, or the arrow keys, or turn the wheel, the hand or the right stick
 - What's in front hides what's behind it, on the wall, on the floor and in exported SVGs. Hidden parts of people, and of what's selected, show as dashed lines
-- Furniture and movable walls snap edge to edge, also when turned, and can still overlap when moved a little further
+- Snap to the grid, to objects, or to both. Furniture and movable walls snap edge to edge, also when turned, and can still overlap when moved a little further
 - Three styles (Shift+R): Line as before, Cell in flat tones with hard shadows, and Clay in soft light. The last two move in 12 poses a second, and an exported PNG shows them
 - Settings show at once behind their box, with sliders for the scale and the grid; Cancel puts everything back
 - Perspective (Shift+P): the room as a standing person sees it, or from where the Wii Remote is. It's off at first
@@ -19,9 +20,6 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - A round map at the top right shows the whole room from the other side: from above, or from the front while you look from above. Click it to switch, and the room tips over. Shift+Q hides it, and its size is in Settings
 - A new drawing begins with two people, a cat, a plant in the wind of a fan, and a few objects. No two plants are the same, as with trees; Reroll in the menu gives another
 - Calibrate is a button beside the gear, with an orange dot until it's done. Add to objects is gone: put files in the tray's folder instead
-
-### Fixed
-- People look the same from above as from the front, with the same arm raised
 
 ## v0.2.1 · unreleased
 
