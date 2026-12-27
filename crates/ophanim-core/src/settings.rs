@@ -11,7 +11,6 @@ use crate::dial::Palette;
 use crate::drawing::Style;
 use crate::eye::Perspective;
 use crate::file::write_atomic;
-use crate::play::PLAYERS;
 use crate::units::{LONGEST, Unit};
 
 /// The settings file's name.
@@ -26,6 +25,10 @@ const MOST_DISPLAYS: usize = 32;
 /// The smallest map that anything's to be seen on, and the largest, percent.
 pub const MAP_LEAST: f64 = 25.0;
 pub const MAP_MOST: f64 = 250.0;
+/// How small and how large the dial and the menu can be made, percent: still read, and still
+/// inside a window.
+pub const UI_LEAST: f64 = 50.0;
+pub const UI_MOST: f64 = 200.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,6 +44,8 @@ pub struct Settings {
     pub map: bool,
     /// How large it is, percent.
     pub map_size: f64,
+    /// How large the dial and the menu of an object are, percent.
+    pub ui_scale: f64,
     /// Whose eye things in the room are seen from.
     pub perspective: Perspective,
     /// The keys on the screen are Greek.
@@ -57,8 +62,6 @@ pub struct Settings {
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
-    /// Whom each player walks about, by their number.
-    pub players: [u8; PLAYERS],
     /// Where the puck rests, as parts of the window.
     pub puck: Option<[f32; 2]>,
     /// The size calibrations, one for each display and size of canvas.
@@ -76,6 +79,7 @@ impl Default for Settings {
             sounds: true,
             map: true,
             map_size: 100.0,
+            ui_scale: 100.0,
             perspective: Perspective::Off,
             greek_keys: false,
             guide_seen: false,
@@ -86,7 +90,6 @@ impl Default for Settings {
             style: None,
             palette: Palette::default(),
             // Two who are easily told apart.
-            players: [0, 1],
             puck: None,
             calibrations: Vec::new(),
             aims: Vec::new(),
@@ -124,6 +127,9 @@ impl Settings {
         }
         if !(MAP_LEAST..=MAP_MOST).contains(&settings.map_size) {
             settings.map_size = 100.0;
+        }
+        if !(UI_LEAST..=UI_MOST).contains(&settings.ui_scale) {
+            settings.ui_scale = 100.0;
         }
         let is_part = |v: &f32| (0.0..=1.0).contains(v);
         settings.puck = settings.puck.filter(|p| p.iter().all(is_part));
@@ -193,7 +199,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size perspective greek_keys guide_seen unit floor ceiling grid style palette players puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective greek_keys guide_seen unit floor ceiling grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

@@ -19,7 +19,7 @@ use crate::chrome::MARGIN;
 use crate::icons::Icon;
 use crate::panels::unit_name;
 use crate::screen::is_full_screen;
-use crate::{canvas, dialog, labels, theme};
+use crate::{canvas, dialog, theme};
 
 /// How wide the list is, points.
 const WIDE: f32 = 320.0;
@@ -65,17 +65,16 @@ fn has_list(app: &App, ctx: &Context) -> bool {
 
 fn list_place(window: Rect) -> Rect {
     let wide = WIDE.min(window.width());
-    // Under the window's buttons.
-    let corner = pos2(window.right() - wide, window.top() + labels::TOP);
-    Rect::from_min_max(corner, window.max)
+    // Down the whole left side: what's at the top there moves over.
+    Rect::from_min_size(window.min, vec2(wide, window.height()))
 }
 
 fn icon_place(window: Rect) -> Rect {
-    let corner = window.max - Vec2::splat(MARGIN);
-    Rect::from_min_max(corner - Vec2::splat(ICON), corner)
+    let corner = window.left_bottom() + vec2(MARGIN, -MARGIN - ICON);
+    Rect::from_min_size(corner, Vec2::splat(ICON))
 }
 
-/// How much of the window's right side the list covers, points.
+/// How much of the window's left side the list covers, points.
 pub fn covers(app: &App, ctx: &Context, window: Rect) -> f32 {
     if app.notes.is_open && has_list(app, ctx) {
         list_place(window).width()
@@ -90,7 +89,7 @@ pub fn has_pointer(app: &App, ctx: &Context, window: Rect) -> bool {
         // A press beside it only ends the writing.
         return true;
     }
-    if !has_list(app, ctx) || app.board.is_dragging() || app.board.is_panning() {
+    if !has_list(app, ctx) || app.board.is_dragging() || app.panning {
         return false;
     }
     let is_on = |p: Pos2| {
@@ -115,9 +114,9 @@ pub fn show(app: &mut App, ctx: &Context, window: Rect) {
 
 fn icon(app: &mut App, ctx: &Context, window: Rect) {
     let (icon, name) = if app.notes.is_open {
-        (Icon::RightPanelClose, "notes-hide")
+        (Icon::LeftPanelClose, "notes-hide")
     } else {
-        (Icon::RightPanelOpen, "notes-show")
+        (Icon::LeftPanelOpen, "notes-show")
     };
     let name = app.i18n.t(name);
     let pressed = Area::new(Id::unique("notes icon"))
@@ -141,8 +140,7 @@ fn list(app: &mut App, ctx: &Context, window: Rect) {
             ui.allocate_rect(place, Sense::click_and_drag());
             ui.painter().rect_filled(place, 0.0, theme::PANEL);
             let edge = Stroke::new(1.0, theme::LINE);
-            ui.painter().vline(place.left(), place.y_range(), edge);
-            ui.painter().hline(place.x_range(), place.top(), edge);
+            ui.painter().vline(place.right(), place.y_range(), edge);
             let inner = place.shrink2(vec2(PAD, 8.0));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(inner));
             rows(app, &mut ui);
@@ -284,8 +282,8 @@ fn name(o: &Object) -> &'static str {
 fn find(app: &mut App, ctx: &Context, note: Note<'_>) {
     app.board.select(note.id);
     let seen = Rect::from_min_max(
-        app.window.min,
-        pos2(list_place(app.window).left(), app.window.bottom()),
+        pos2(list_place(app.window).right(), app.window.top()),
+        app.window.max,
     );
     let at = canvas::on_window(app, ctx, Bounds::of(note.at, note.at)).center();
     // Where the list is as wide as the window there's nowhere else.

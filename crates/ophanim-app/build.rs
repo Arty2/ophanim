@@ -44,9 +44,14 @@ fn generate_icons(assets: &Path) {
     let plus = passenger.find("<path d=\"M30 6").expect("the plus");
     let after = plus + passenger[plus..].find("/>").expect("its end") + 2;
     let sitting = [&passenger[..plus], &passenger[after..]].concat();
+    // Carbon's panel on the right, seen in a mirror.
+    let mirrored =
+        |name| carbon(name).replace("<path ", "<path transform=\"matrix(-1 0 0 1 32 0)\" ");
     let made = [
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
+        ("left-panel--close", mirrored("right-panel--close")),
+        ("left-panel--open", mirrored("right-panel--open")),
     ];
     files.extend(made.map(|(name, svg)| (name.to_owned(), svg)));
     let mut variants = String::new();

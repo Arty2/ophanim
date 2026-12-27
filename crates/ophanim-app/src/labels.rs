@@ -7,6 +7,7 @@ use egui::{Align2, Area, Context, FontId, Frame, Id, LayerId, Order, Vec2, vec2}
 use crate::app::App;
 use crate::chrome::{self, MARGIN};
 use crate::icons::Icon;
+use crate::notes;
 use crate::screen::is_full_screen;
 use crate::{dialog, theme};
 
@@ -70,8 +71,9 @@ impl Usage {
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
     let top = if is_full { MARGIN } else { TOP };
+    let covered = notes::covers(app, ctx, app.window);
     Area::new(Id::unique("labels"))
-        .anchor(Align2::LEFT_TOP, [MARGIN, top])
+        .anchor(Align2::LEFT_TOP, [MARGIN + covered, top])
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_width(400.0);

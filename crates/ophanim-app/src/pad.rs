@@ -76,6 +76,11 @@ impl Pads {
         }
     }
 
+    /// Whether what they hold down as the mouse's second button is B.
+    pub fn is_b_held(&self) -> bool {
+        self.held[1]
+    }
+
     fn merged(&self) -> Pad {
         Pad::merged(self.now.into_iter().flatten())
     }

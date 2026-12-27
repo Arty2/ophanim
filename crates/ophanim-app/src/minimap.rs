@@ -109,7 +109,7 @@ pub fn bottom(app: &App, ctx: &Context, window: Rect) -> f32 {
 /// Looks from the other side when the map is clicked; gives whether it has the pointer, which
 /// then isn't the canvas's.
 pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
-    if !app.controls || app.board.is_dragging() || app.board.is_panning() {
+    if !app.controls || app.board.is_dragging() || app.panning {
         return false;
     }
     let ctx = ui.ctx();
@@ -182,7 +182,7 @@ fn stand_in(app: &App, ui: &Ui, window: Rect) {
     }
     let place = icon_place(ctx, window);
     let resp = ui.interact(place, Id::unique("map icon"), Sense::hover());
-    let is_free = !app.board.is_dragging() && !app.board.is_panning();
+    let is_free = !app.board.is_dragging() && !app.panning;
     let mut color = theme::TEXT2;
     if resp.hovered() && is_free {
         ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -232,7 +232,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
 fn hovered(app: &App, ui: &Ui, place: Rect) -> bool {
     let ctx = ui.ctx();
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
-    let is_free = app.tipping.is_none() && !app.board.is_dragging() && !app.board.is_panning();
+    let is_free = app.tipping.is_none() && !app.board.is_dragging() && !app.panning;
     if !is_free || !takes(place, began, ctx.pointer_hover_pos()) {
         return false;
     }

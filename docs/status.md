@@ -15,7 +15,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
-| Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (what's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Dictionary: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Text on the canvas and the words that are heard in Play, in the bundled IBM Plex Mono | `assets/fonts/`, `app/theme.rs`, `app/canvas.rs`, `Play::words` in `core/play.rs` |
@@ -35,6 +35,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the map of the room, from the side that isn't seen | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The room tipping over between the views from the front and from above | `core/tipping.rs`, `core/view.rs`, `app/app.rs` |
+| Arrows to what's off the window's sides | `app/beyond.rs` |
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
@@ -54,6 +55,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
 - The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
+- Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
+  Ctrl with the middle button, annotations on the left, the card's Exit calibration and the pen's ring: tried on Linux with a
+  scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
 - An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
   motions and pictures only in unit tests or not at all.
 - The card: showing and dragging the square and the sheet, with a mouse on Linux. Whether they're as large as real ones only a person

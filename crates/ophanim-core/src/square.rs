@@ -1,11 +1,11 @@
 //! An L-shaped square, as carpenters have, and a sheet of A4.
 //!
-//! Real ones are held against them to see whether sizes are right. Lengths are millimetres. The square stands on its short arm,
+//! Real ones are held against them to see whether sizes are right. Lengths are millimetres. The square lies on its long arm,
 //! with its corner at the bottom left at 0, 0, and up is negative.
 
 use crate::geom::{Bounds, Pt, pt};
 
-/// How long the long arm is: the first that fits. The short one is half of that.
+/// How long the long, level arm is: the first that fits. The upright one is half of that.
 pub const ARMS: [f64; 6] = [1000.0, 500.0, 200.0, 100.0, 50.0, 20.0];
 /// How wide the arms are, and how long their marks, of the long arm.
 const WIDE: f64 = 0.054;
@@ -19,7 +19,7 @@ const FOLD: f64 = 50.0;
 
 /// The longest arm that fits in this much room, across and up.
 pub fn longest(room: Pt) -> f64 {
-    let fits = |long: &&f64| **long <= room.y && **long / 2.0 <= room.x;
+    let fits = |long: &&f64| **long <= room.x && **long / 2.0 <= room.y;
     *ARMS.iter().find(fits).unwrap_or(&ARMS[5])
 }
 
@@ -28,15 +28,15 @@ pub fn width(long: f64) -> f64 {
     long * WIDE
 }
 
-/// Its outline, from the top of the long arm on.
+/// Its outline, from the top of the upright arm on.
 pub fn outline(long: f64) -> [Pt; 6] {
     let (short, wide) = (long / 2.0, width(long));
     [
-        pt(0.0, -long),
-        pt(wide, -long),
+        pt(0.0, -short),
+        pt(wide, -short),
         pt(wide, -wide),
-        pt(short, -wide),
-        pt(short, 0.0),
+        pt(long, -wide),
+        pt(long, 0.0),
         pt(0.0, 0.0),
     ]
 }
@@ -44,11 +44,11 @@ pub fn outline(long: f64) -> [Pt; 6] {
 /// The marks along its outer edges, inwards.
 pub fn marks(long: f64) -> Vec<[Pt; 2]> {
     let (part, mark) = (long / f64::from(PARTS), long * MARK);
-    let up = (1..PARTS).map(|i| {
+    let up = (1..PARTS / 2).map(|i| {
         let y = -part * f64::from(i);
         [pt(0.0, y), pt(mark, y)]
     });
-    let along = (1..PARTS / 2).map(|i| {
+    let along = (1..PARTS).map(|i| {
         let x = part * f64::from(i);
         [pt(x, 0.0), pt(x, -mark)]
     });
@@ -58,7 +58,7 @@ pub fn marks(long: f64) -> Vec<[Pt; 2]> {
 /// Whether a place is on it, or this near.
 pub fn is_on(long: f64, p: Pt, near: f64) -> bool {
     let wide = width(long);
-    let arms = [pt(wide, -long), pt(long / 2.0, -wide)];
+    let arms = [pt(wide, -long / 2.0), pt(long, -wide)];
     let spot = Bounds::of(p, p);
     arms.iter()
         .any(|end| Bounds::of(Pt::default(), *end).meets(&spot, near))
@@ -81,13 +81,13 @@ mod tests {
     #[test]
     fn the_largest_that_fits_keeps_its_shape() {
         assert_eq!(longest(pt(3000.0, 2000.0)), 1000.0);
-        // Too low, or too narrow.
-        assert_eq!(longest(pt(3000.0, 999.0)), 500.0);
-        assert_eq!(longest(pt(240.0, 2000.0)), 200.0);
+        // Too narrow, or too low.
+        assert_eq!(longest(pt(999.0, 2000.0)), 500.0);
+        assert_eq!(longest(pt(3000.0, 120.0)), 200.0);
         assert_eq!(longest(pt(1.0, 1.0)), 20.0);
         for long in ARMS {
             let b = Bounds::around(outline(long)).unwrap();
-            assert_eq!((b.width(), b.height()), (long / 2.0, long));
+            assert_eq!((b.width(), b.height()), (long, long / 2.0));
             assert_eq!(marks(long).len(), 13);
             assert!(marks(long).iter().flatten().all(|p| is_on(long, *p, 0.0)));
         }
@@ -95,10 +95,10 @@ mod tests {
 
     #[test]
     fn between_the_arms_is_the_drawing() {
-        assert!(is_on(1000.0, pt(20.0, -900.0), 0.0));
-        assert!(is_on(1000.0, pt(480.0, -20.0), 0.0));
+        assert!(is_on(1000.0, pt(20.0, -450.0), 0.0));
+        assert!(is_on(1000.0, pt(980.0, -20.0), 0.0));
         assert!(!is_on(1000.0, pt(250.0, -250.0), 0.0));
-        assert!(is_on(1000.0, pt(60.0, -500.0), 10.0));
+        assert!(is_on(1000.0, pt(60.0, -300.0), 10.0));
     }
 
     #[test]

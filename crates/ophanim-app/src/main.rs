@@ -3,6 +3,7 @@
 
 mod aiming;
 mod app;
+mod beyond;
 mod burning;
 mod calibrate;
 mod canvas;

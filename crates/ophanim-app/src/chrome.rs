@@ -9,6 +9,7 @@ use egui::{ViewportCommand, vec2};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
+use crate::notes;
 use crate::panels::Panel;
 use crate::screen::is_full_screen;
 use crate::theme;
@@ -72,8 +73,7 @@ fn is_maximized(ctx: &Context) -> bool {
 /// the canvas's.
 pub fn input(app: &App, ui: &Ui, window: Rect) -> bool {
     let ctx = ui.ctx();
-    if is_full_screen(ctx) || is_maximized(ctx) || app.board.is_dragging() || app.board.is_panning()
-    {
+    if is_full_screen(ctx) || is_maximized(ctx) || app.board.is_dragging() || app.panning {
         return false;
     }
     let pressed = ui.input(|i| {
@@ -106,8 +106,10 @@ pub fn input(app: &App, ui: &Ui, window: Rect) -> bool {
 
 pub fn show(app: &mut App, ctx: &Context) {
     let mut asked = Vec::new();
+    // Beside the annotations, which run the window's full height.
+    let covered = notes::covers(app, ctx, app.window);
     Area::new(Id::unique("brand"))
-        .anchor(Align2::LEFT_TOP, [MARGIN, MARGIN])
+        .anchor(Align2::LEFT_TOP, [MARGIN + covered, MARGIN])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.set_height(ROW);
@@ -157,8 +159,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             });
         });
     Area::new(Id::unique("name"))
-        .anchor(Align2::CENTER_TOP, [0.0, MARGIN])
-        .interactable(false)
+        .anchor(Align2::CENTER_TOP, [covered / 2.0, MARGIN])
         .show(ctx, |ui| {
             let unsaved = if app.board.is_unsaved() { "• " } else { "" };
             let name = format!("{unsaved}{}", app.name());
@@ -168,9 +169,12 @@ pub fn show(app: &mut App, ctx: &Context) {
             let width = (ctx.content_rect().width() * NAME_PART).min(NAME);
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
             let text = ui.painter().layout_job(job);
-            let (rect, _) = ui.allocate_exact_size(vec2(text.size().x, ROW), Sense::hover());
+            let size = vec2(text.size().x, ROW);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
             let at = rect.left_center() - vec2(0.0, text.size().y / 2.0);
             ui.painter().galley(at, text, theme::TEXT);
+            // The window is also moved by the file's name.
+            moves(ui.ctx(), &resp, &mut asked);
         });
     Area::new(Id::unique("window buttons"))
         .anchor(Align2::RIGHT_TOP, [-MARGIN, MARGIN])
@@ -185,6 +189,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                 for (icon, tip, command) in [
                     (Icon::Subtract, "minimize", Command::Minimize),
                     (size, resize, Command::Maximize),
+                    (Icon::Maximize, "full-screen", Command::FullScreen),
                     (Icon::Close, "close", Command::Quit),
                 ] {
                     if button(ui, icon, theme::TEXT2, &app.i18n.t(tip)).clicked() {
@@ -235,6 +240,11 @@ fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
         painter.galley(at, text, theme::TEXT);
         left += size.x + gap;
     }
+    moves(&ctx, &resp, asked);
+}
+
+/// What the window is moved by, as by a title bar.
+fn moves(ctx: &Context, resp: &Response, asked: &mut Vec<Command>) {
     if resp.double_clicked() {
         asked.push(Command::Maximize);
     } else if resp.drag_started_by(PointerButton::Primary) {

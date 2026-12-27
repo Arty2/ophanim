@@ -14,7 +14,7 @@ use ophanim_core::size;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
-use crate::{canvas, puck, theme};
+use crate::{canvas, theme};
 
 // Sizes in the puck's units, which grow with the window. Rows are tall enough to point at
 // from afar.
@@ -304,7 +304,7 @@ fn placed(app: &App, ctx: &Context, open: Open, window: Rect) -> Placed {
     let row = vec2(width(app, ctx), HIGH);
     let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
     let size = vec2(row.x, row.y * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD);
-    let scale = puck::scale(window).min(window.height() / size.y);
+    let scale = app.puck.unit(window).min(window.height() / size.y);
     let size = size * scale;
     let most = (window.max - size).max(window.min);
     let min = pos2(open.at.x + BESIDE * scale, open.at.y).clamp(window.min, most);
@@ -482,7 +482,7 @@ fn is_screen(o: &Object) -> bool {
 fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
     let is_free = app.board.handling().is_none()
         && !app.board.is_dragging()
-        && !app.board.is_panning()
+        && !app.panning
         && !app.puck.is_open();
     let o = app
         .board
@@ -502,7 +502,7 @@ fn link_input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         let menu = placed(app, ctx, open, window);
         menu.all.contains(at)
     });
-    let reach = LINK_REACH * puck::scale(window);
+    let reach = LINK_REACH * app.puck.unit(window);
     let is_pressed = ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(e, Event::PointerButton {
@@ -531,7 +531,7 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
     } else {
         (Icon::Link, "link")
     };
-    let scale = puck::scale(window);
+    let scale = app.puck.unit(window);
     let around = |side: f32| Rect::from_center_size(at, Vec2::splat(side * scale));
     let id = Id::unique("link icon");
     let resp = ui.interact(around(2.0 * LINK_REACH), id, Sense::hover());

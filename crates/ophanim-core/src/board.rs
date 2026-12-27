@@ -9,7 +9,7 @@ use crate::dash::Dash;
 use crate::drawing::{
     Drawing, LONGEST_TEXT, Motion, Object, ObjectId, Order, Rgb, Shape, Style, Traits, carried,
 };
-use crate::erase::{erase, erase_paint, is_on_paint};
+use crate::erase::{erase, erase_connected, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt, simplify};
@@ -81,6 +81,9 @@ pub enum Button {
     Draw,
     /// Rubs out, whatever the tool.
     Erase,
+    /// Selects, whatever the tool: a mouse's right button. Pressed on what's selected
+    /// already, it asks for that's menu.
+    Select,
     /// Moves the object under the pointer, or the view where there's none. [`Self::Draw`]
     /// and [`Self::Erase`] together do the same.
     Drag,
@@ -101,8 +104,8 @@ fn typed_end(tool: Tool, from: Pt, toward: Pt, typed: &str, unit: Unit) -> Pt {
 struct Press {
     button: Button,
     at: Pt,
-    /// Moving the view, which isn't the board's: see [`Board::is_panning`].
-    pans: bool,
+    /// [`Button::Select`] went down on what was selected already.
+    again: bool,
 }
 
 /// What the pen makes of a stroke.
@@ -144,6 +147,8 @@ pub enum Tool {
     /// Puts a person, standing or sitting, on the floor, at its real size.
     Symbol(Symbol),
     Eraser,
+    /// Takes away all of what it touches, and every line connected to that.
+    EraseAll,
     /// Asks for a text where it's pressed: see [`Board::take_ask`].
     Text,
     /// Puts down a note, which is then to be written: see [`Ask::Note`].
@@ -440,6 +445,8 @@ fn around<'a>(shapes: impl Iterator<Item = &'a Shape> + Clone) -> Option<Bounds>
 /// Something the board needs typed before it goes on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Ask {
+    /// Open the menu of what's selected.
+    Menu,
     /// A text to put here: [`Board::add_text`], or [`Board::add_text_3d`].
     Text { at: Pt, is_3d: bool },
     /// What this note says: [`Board::write_note`].
@@ -491,6 +498,8 @@ enum Drag {
         on: Option<ObjectId>,
     },
     Erase {
+        /// All of what's touched, and what's connected.
+        whole: bool,
         last: Pt,
         /// It began on paint, so nothing else goes.
         only_paint: bool,
@@ -554,6 +563,10 @@ pub struct Board {
     /// Every picture placed since the drawing was opened, for undo to bring back.
     pictures: Pictures,
     selection: Vec<ObjectId>,
+    /// The selection was made with [`Button::Select`], so it stays with any tool.
+    is_picked: bool,
+    /// The last change was a nudge that may still be going on.
+    nudging: bool,
     /// What the next press does to it.
     way: Option<Way>,
     tool: Tool,
@@ -628,6 +641,8 @@ impl Board {
             shown: 0,
             pictures: Pictures::default(),
             selection: Vec::new(),
+            is_picked: false,
+            nudging: false,
             way: None,
             tool: Tool::Pen,
             last_tool: Tool::Select,
@@ -721,6 +736,7 @@ impl Board {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.is_picked = false;
         self.cancel();
         // Measuring in a picture is done once: there's no going back to it.
         if tool != self.tool && !matches!(self.tool, Tool::Known(_)) {
@@ -1169,12 +1185,7 @@ impl Board {
         self.drawing.bounds_of(&self.selection)
     }
 
-    /// Whether the pointer is moving the view, which whoever owns the view then does.
-    pub fn is_panning(&self) -> bool {
-        self.press.is_some_and(|p| p.pans)
-    }
-
-    /// Whether a drag button is down: moving something, or the view, or about to.
+    /// Whether a drag button is down: moving something, or about to.
     pub fn is_drag_held(&self) -> bool {
         self.press.is_some_and(|p| p.button == Button::Drag)
     }
@@ -1347,6 +1358,9 @@ impl Board {
             {
                 self.press = None;
                 self.release(p);
+                if press.again && press.at.dist(p.at) <= p.mm(CLICK_PX) {
+                    self.ask = Some(Ask::Menu);
+                }
             }
             return;
         }
@@ -1358,35 +1372,100 @@ impl Board {
             }
             _ => return,
         };
-        let pans = match button {
+        self.nudging = false;
+        let mut again = false;
+        match button {
             Button::Draw => {
+                if !self.tool.selects() && self.way.is_none() {
+                    self.is_picked = false;
+                    self.leave_selection();
+                }
                 self.press(p);
-                false
             }
             Button::Erase => {
-                self.press_erase(p);
-                false
+                self.is_picked = false;
+                self.press_erase(p, false);
             }
-            Button::Drag => !self.press_drag(p),
-        };
+            Button::Select => again = self.press_right(p),
+            Button::Drag => self.press_drag(p),
+        }
         self.press = Some(Press {
             button,
             at: p.at,
-            pans,
+            again,
         });
     }
 
-    fn press_erase(&mut self, p: Pointer) {
+    /// Selects what's at `p`, as [`Tool::Select`] would; gives whether that was selected
+    /// already.
+    fn press_right(&mut self, p: Pointer) -> bool {
         self.cancel();
+        let hit = self.drawing.hit(p.at, p.mm(PICK_PX));
+        let again = hit.is_some_and(|id| self.selection.contains(&id)) && !p.add;
+        self.is_picked = true;
         let before = self.drawing.clone();
-        let only_paint = is_on_paint(&self.drawing, p.at, p.mm(ERASER_PX));
-        self.rub(p.at, p, only_paint);
-        let last = p.at;
-        self.drag = Some((Drag::Erase { last, only_paint }, before));
+        let mut drag = self.press_select(p);
+        if let Drag::Move { taps, .. } = &mut drag {
+            // It doesn't pause a video.
+            *taps = false;
+        }
+        self.drag = Some((drag, before));
+        again
     }
 
-    fn rub(&mut self, from: Pt, p: Pointer, only_paint: bool) {
-        let rub = if only_paint { erase_paint } else { erase };
+    /// Selects what's at `p` to open its menu, whatever the tool; `false` if there's nothing.
+    pub fn select_at(&mut self, p: Pointer) -> bool {
+        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+            return false;
+        };
+        self.is_picked = true;
+        if !self.selection.contains(&id) {
+            self.selection = self.drawing.with_groups(vec![id]);
+        }
+        true
+    }
+
+    /// Moves what's selected by so much; gives whether anything was. All nudges of the same
+    /// selection are one step to undo.
+    pub fn nudge(&mut self, by: Pt) -> bool {
+        if self.drag.is_some() || !self.has_free_selected() {
+            return false;
+        }
+        let before = self.drawing.clone();
+        self.reshape(&before, |q| q + by);
+        if self.plan || self.holds_model() {
+            self.drawing.sort_by_nearness();
+        }
+        if !self.nudging {
+            self.end_restyle();
+            self.history.push(before);
+            self.nudging = true;
+        }
+        true
+    }
+
+    fn press_erase(&mut self, p: Pointer, whole: bool) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let only_paint = !whole && is_on_paint(&self.drawing, p.at, p.mm(ERASER_PX));
+        self.rub(p.at, p, only_paint, whole);
+        let last = p.at;
+        let held = Drag::Erase {
+            last,
+            only_paint,
+            whole,
+        };
+        self.drag = Some((held, before));
+    }
+
+    fn rub(&mut self, from: Pt, p: Pointer, only_paint: bool, whole: bool) {
+        let rub = if whole {
+            erase_connected
+        } else if only_paint {
+            erase_paint
+        } else {
+            erase
+        };
         rub(&mut self.drawing, from, p.at, p.mm(ERASER_PX));
     }
 
@@ -1408,12 +1487,11 @@ impl Board {
         Some(id)
     }
 
-    /// Takes hold of the object at `p`, with the rest of the selection if it's part of it;
-    /// `false` if there's none.
-    fn press_drag(&mut self, p: Pointer) -> bool {
+    /// Takes hold of the object at `p`, with the rest of the selection if it's part of it.
+    fn press_drag(&mut self, p: Pointer) {
         self.cancel();
         let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
-            return false;
+            return;
         };
         if !self.selection.contains(&id) {
             self.selection = self.drawing.with_groups(vec![id]);
@@ -1426,7 +1504,6 @@ impl Board {
             turn: 0.0,
         };
         self.drag = Some((held, self.drawing.clone()));
-        true
     }
 
     fn press(&mut self, p: Pointer) {
@@ -1472,7 +1549,8 @@ impl Board {
                 }
             }
             Tool::Symbol(symbol) => Drag::Place(symbol, self.placed(symbol, p)),
-            Tool::Eraser => return self.press_erase(p),
+            Tool::Eraser => return self.press_erase(p, false),
+            Tool::EraseAll => return self.press_erase(p, true),
             Tool::Select | Tool::Lasso => self.press_select(p),
         };
         self.drag = Some((drag, before));
@@ -1562,8 +1640,12 @@ impl Board {
             Drag::Place(symbol, at) => *at = self.placed(*symbol, p),
             Drag::Stamp(at) => *at = self.stamped_at(p),
             Drag::Spot => {}
-            Drag::Erase { last, only_paint } => {
-                self.rub(*last, p, *only_paint);
+            Drag::Erase {
+                last,
+                only_paint,
+                whole,
+            } => {
+                self.rub(*last, p, *only_paint, *whole);
                 *last = p.at;
             }
             Drag::Spray { last, on } => {
@@ -1759,7 +1841,7 @@ impl Board {
 
     /// Clears a selection that only Select and Lasso would keep.
     pub fn leave_selection(&mut self) {
-        if !self.tool.selects() && self.way.is_none() {
+        if !self.tool.selects() && self.way.is_none() && !self.is_picked {
             self.selection.clear();
         }
         // A locked one was only held for its menu.
@@ -1976,6 +2058,7 @@ impl Board {
     /// Until [`Self::end_restyle`], further changes are part of the same undo step.
     pub fn restyle(&mut self, change: impl Fn(&mut Style)) {
         self.cancel();
+        self.nudging = false;
         change(&mut self.style);
         let before = self.drawing.clone();
         for id in &self.selection {
@@ -2025,6 +2108,7 @@ impl Board {
 
     /// Ends a run of restyles: the next one is an undo step of its own.
     pub fn end_restyle(&mut self) {
+        self.nudging = false;
         self.restyling = false;
         self.writing = None;
     }
@@ -2049,6 +2133,7 @@ impl Board {
     }
 
     fn forget_gone(&mut self) {
+        self.nudging = false;
         self.restyling = false;
         self.writing = None;
         let drawing = &self.drawing;
@@ -2858,6 +2943,12 @@ mod tests {
         b.release(to);
     }
 
+    /// Whether the rectangle's outline was rubbed open.
+    fn is_cut(b: &Board) -> bool {
+        let shapes = b.drawing().objects().iter().map(|o| &o.shape);
+        shapes.into_iter().all(|s| !matches!(s, Shape::Rect { .. }))
+    }
+
     fn only_bounds(b: &Board) -> Bounds {
         assert_eq!(b.drawing().objects().len(), 1);
         b.drawing().objects()[0].shape.bounds()
@@ -2918,7 +3009,7 @@ mod tests {
         b.set_tool(Tool::Pen);
         b.button(Button::Erase, true, at(100.0, 20.0));
         b.button(Button::Erase, false, at(100.0, 20.0));
-        assert!(b.drawing().objects().is_empty());
+        assert!(is_cut(&b));
     }
 
     #[test]
@@ -2952,13 +3043,34 @@ mod tests {
     }
 
     #[test]
-    fn dragging_where_there_is_nothing_moves_the_view() {
+    fn dragging_where_there_is_nothing_does_nothing() {
         let mut b = with_rect();
         b.button(Button::Drag, true, at(50.0, 25.0));
-        assert!(b.is_panning());
+        b.moved(at(90.0, 25.0));
         b.button(Button::Drag, false, at(90.0, 25.0));
-        assert!(!b.is_panning());
         assert_eq!(only_bounds(&b).min, pt(0.0, 0.0));
+    }
+
+    #[test]
+    fn the_right_button_selects_with_any_tool_and_again_asks_for_the_menu() {
+        let mut b = with_rect();
+        b.set_tool(Tool::Pen);
+        let on = at(100.0, 0.0);
+        for asked in [None, Some(())] {
+            b.button(Button::Select, true, on);
+            b.button(Button::Select, false, on);
+            assert_eq!(b.selection().len(), 1);
+            assert_eq!(b.take_ask().map(drop), asked);
+        }
+        assert_eq!(b.drawing().objects().len(), 1, "nothing was rubbed out");
+        // Nudged twice, it's one step to undo.
+        assert!(b.nudge(pt(10.0, 0.0)) && b.nudge(pt(10.0, 0.0)));
+        assert_eq!(only_bounds(&b).min.x, 20.0);
+        b.undo();
+        assert_eq!(only_bounds(&b).min.x, 0.0);
+        // Drawing lets go of it.
+        b.button(Button::Draw, true, at(500.0, 500.0));
+        assert!(b.selection().is_empty());
     }
 
     #[test]
@@ -2966,7 +3078,7 @@ mod tests {
         let mut b = with_rect();
         b.set_tool(Tool::Eraser);
         b.press(at(100.0, 20.0));
-        assert!(b.drawing().objects().is_empty());
+        assert!(is_cut(&b));
         b.cancel();
         assert_eq!(b.drawing().objects().len(), 1);
     }

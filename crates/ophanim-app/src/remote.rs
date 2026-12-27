@@ -16,7 +16,7 @@ use egui::{
 use egui::{Stroke, vec2};
 use ophanim_core::aim::{self, Bar, Smooth, Steadiness};
 use ophanim_core::eye::Held;
-use ophanim_core::geom::Pt;
+use ophanim_core::geom::{Pt, pt};
 use ophanim_core::play::Controls;
 use ophanim_core::remote::{
     self as wire, Act, Button, Buttons, Gestures, Input, Report, recording,
@@ -227,11 +227,6 @@ impl Remote {
         }
     }
 
-    /// Whether − and + are held, which change who a player is.
-    pub fn changes(&self) -> [bool; 2] {
-        [Button::Minus, Button::Plus].map(|b| self.is_connected() && self.input.buttons.has(b))
-    }
-
     /// Whether 1 and 2 are held, which call the players.
     pub fn calls(&self) -> [bool; 2] {
         [Button::One, Button::Two].map(|b| self.is_connected() && self.input.buttons.has(b))
@@ -328,6 +323,13 @@ pub fn feed(app: &mut App, ctx: &Context, raw: &mut RawInput) {
                 take(app, raw, input, at, is_typing);
             }
         }
+    }
+}
+
+impl Remote {
+    /// Whether what it holds down as the mouse's second button is its B.
+    pub fn is_b_held(&self) -> bool {
+        self.held[1]
     }
 }
 
@@ -545,6 +547,16 @@ pub fn act(app: &mut App, ctx: &Context) {
                 continue;
             }
         };
+        // Its arrows move what's selected, if anything is.
+        let way = match act {
+            Act::Aside { left } => Some(pt(if left { -1.0 } else { 1.0 }, 0.0)),
+            Act::Thicker => Some(pt(0.0, -1.0)),
+            Act::Thinner => Some(pt(0.0, 1.0)),
+            _ => None,
+        };
+        if way.is_some_and(|way| !app.is_busy() && app.words.is_none() && app.nudge(way)) {
+            continue;
+        }
         let command = match act {
             // Those come as pointer events.
             Act::Draw(_) | Act::Erase(_) => continue,

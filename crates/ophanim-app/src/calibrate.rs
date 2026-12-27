@@ -94,9 +94,9 @@ fn place(window: Rect, part: Pt) -> Pos2 {
     window.min + vec2(part.x as f32, part.y as f32) * window.size()
 }
 
-/// The square to measure, standing on its short arm.
+/// The square to measure, lying on its long arm.
 struct Arms {
-    /// How long the upright one is, millimetres. The level one is half of that.
+    /// How long the level one is, millimetres. The upright one is half of that.
     long: f64,
     /// Its corner, before it's warped, and points in a millimetre there.
     corner: Pt,
@@ -114,20 +114,20 @@ impl Arms {
 
     fn length(&self, is_upright: bool) -> f64 {
         if is_upright {
-            self.long
-        } else {
             self.long / 2.0
+        } else {
+            self.long
         }
     }
 
     /// The ends that are dragged.
     fn ends(&self) -> [(Held, Pos2); 2] {
         [
-            (Held::Arm(true, self.long), self.on(pt(0.0, -self.long))),
             (
-                Held::Arm(false, self.long),
-                self.on(pt(self.long / 2.0, 0.0)),
+                Held::Arm(true, self.long),
+                self.on(pt(0.0, -self.long / 2.0)),
             ),
+            (Held::Arm(false, self.long), self.on(pt(self.long, 0.0))),
         ]
     }
 }

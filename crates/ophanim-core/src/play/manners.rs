@@ -1,20 +1,12 @@
-//! Keeping off those who sit: nobody stands on their feet, reaches over them, or stops right
-//! before them. Whoever does takes a step aside, and they greet each other from there.
-
-use rapier2d::prelude::{QueryFilter, Ray};
+//! Keeping off those who sit: nobody does something over them or reaches past them, and who
+//! comes near to do so greets them instead. Walking goes on as told.
 
 use super::walker::seats_two;
 use super::*;
 
 /// How far from who sits someone's middle is while they do something with their arms the other
-/// way, and while they only stand there: an arm goes that far when it's let down. Metres.
+/// way. Metres.
 const BUSY: f64 = 0.34;
-const STANDS: f64 = 1.1;
-/// How long someone stands there before they step aside, and for how long they try, seconds.
-const WAITS: f64 = 0.3;
-const TRIES: f64 = 2.4;
-/// How near its place that is, metres.
-const NEARLY: f64 = 0.03;
 /// How far apart in height two are at most who are in each other's way, metres.
 const LEVEL: f64 = 0.6;
 /// How far off someone who sits is greeted at most, metres.
@@ -118,55 +110,6 @@ impl Play {
         figure.looks.wave();
         other.looks.wave();
     }
-
-    /// Has a player who stopped before someone who sits step aside, and look at them.
-    pub(super) fn step_aside(&self, figure: &mut Figure, controls: &Controls) {
-        let is_told = controls.across != 0.0 || controls.jump || controls.crouch;
-        if is_told || !figure.is_free() {
-            figure.aside = Some(0.0);
-            return;
-        }
-        // Who's where they were drawn stays there.
-        let Some(since) = figure.aside.filter(|_| !figure.idles.is_about()) else {
-            return;
-        };
-        let since = since + 1.0 / STEPS;
-        figure.aside = Some(since).filter(|since| *since < WAITS + TRIES);
-        let (Some(x), true) = (self.x_of(figure), since > WAITS) else {
-            return;
-        };
-        let off = STANDS * figure.scale();
-        let sitters = self.sitting_near(figure);
-        let is_clear = |x: f64| !sitters.iter().any(|s| s.is_near(x, off - NEARLY));
-        if is_clear(x) {
-            figure.aside = None;
-            return;
-        }
-        let sides = sitters
-            .iter()
-            .flat_map(|s| [(s.from - off, false), (s.to + off, true)]);
-        let free = sides.filter(|(to, _)| is_clear(*to) && self.has_ground(figure, *to));
-        let nearest = free.min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()));
-        if let Some((x, looks_left)) = nearest {
-            figure.spot = Some(deeds::Spot { x, looks_left });
-        } else {
-            figure.aside = None;
-        }
-    }
-
-    /// Whether there's something to stand on at `x`, metres, as high as someone stands.
-    fn has_ground(&self, figure: &Figure, x: f64) -> bool {
-        /// From how far above their feet to how far below them.
-        const ABOVE: f32 = 0.1;
-        const BELOW: f32 = 0.25;
-        let Some(foot) = self.foot(figure).map(to_metres) else {
-            return false;
-        };
-        let filter = QueryFilter::default().exclude_rigid_body(figure.body);
-        let pipeline = self.world.query_pipeline_with_filter(filter);
-        let from = Ray::new(Vector::new(real(x), foot.y + ABOVE), -Vector::Y);
-        pipeline.cast_ray(&from, ABOVE + BELOW, true).is_some()
-    }
 }
 
 #[cfg(test)]
@@ -199,31 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn who_stops_before_someone_who_sits_steps_aside_and_never_touches_them() {
-        for x in [-1300.0, 1300.0] {
-            // How long they walk, to stop anywhere before them.
-            for walks in [0.5, 0.7, 0.9, 1.1] {
-                let things = [("person", x), ("sitter", 0.0), ("strelitzia", -700.0)];
-                let (mut play, _) = scene(&things, None);
-                run(&mut play, 0.5, NONE);
-                let to = Controls {
-                    across: -x.signum(),
-                    ..NONE
-                };
-                run(&mut play, walks, to);
-                run(&mut play, 1.5, NONE);
-                // They talk now, too.
-                for act in [false, true] {
-                    run(&mut play, 0.1, Controls { act, ..NONE });
-                    run(&mut play, 2.0, NONE);
-                    for _ in 0..20 {
-                        run(&mut play, 0.2, NONE);
-                        let off = between(&play);
-                        assert!(off > 20.0, "{x} {walks} {act}: {off}");
-                    }
-                }
-            }
-        }
+    fn who_stops_before_someone_who_sits_stays_where_they_stopped() {
+        let (mut play, _) = scene(&[("person", -1300.0), ("sitter", 0.0)], None);
+        run(&mut play, 0.5, NONE);
+        let right = Controls {
+            across: 1.0,
+            ..NONE
+        };
+        run(&mut play, 0.9, right);
+        run(&mut play, 0.5, NONE);
+        let was = play.figure_at(0).unwrap().x;
+        run(&mut play, 2.0, NONE);
+        assert!((play.figure_at(0).unwrap().x - was).abs() < 5.0);
     }
 
     #[test]

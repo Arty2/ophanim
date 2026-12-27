@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use egui::{Context, Key};
 use ophanim_core::body::Said;
-use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
@@ -25,10 +24,6 @@ pub struct Playing {
     drawing: Drawing,
     seats: Seats,
     calls: [Call; PLAYERS],
-    /// Whom − and + change: who was called last.
-    called: usize,
-    /// Whether the buttons for that were held before: anyone's, and each player's gamepad's.
-    changed: [[bool; 2]; 1 + PLAYERS],
     /// It ends once everyone has left.
     is_ending: bool,
     /// Trees and plants that someone passed, and how much they still rustle.
@@ -65,15 +60,7 @@ impl Call {
         }
     }
 
-    /// Gives whether it was pressed just now.
-    fn take(
-        &mut self,
-        play: &mut Play,
-        player: usize,
-        is_down: bool,
-        dt: f64,
-        as_who: (Style, u8),
-    ) -> bool {
+    fn take(&mut self, play: &mut Play, player: usize, is_down: bool, dt: f64, guest: Style) {
         let is_pressed = is_down && !self.was_down;
         if is_pressed {
             self.held = 0.0;
@@ -81,16 +68,15 @@ impl Call {
             match (self.may_fill, player) {
                 (true, _) => play.wave(player),
                 (false, 0) => play.come_back(),
-                (false, _) => play.join(as_who.0),
+                (false, _) => play.join(guest),
             }
             if !self.may_fill {
-                play.change(player, as_who.1.into());
+                play.change(player, player);
             }
         }
         self.was_down = is_down;
         self.held += dt;
         play.fill(player, is_down && self.may_fill && self.held > HOLDS);
-        is_pressed
     }
 }
 
@@ -267,16 +253,13 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     menu::close(app);
     let mut play = Play::new(&drawing, app.board.is_plan(), walker);
     play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
-    play.change(0, app.settings.players[0].into());
+    play.change(0, 0);
     app.playing = Some(Playing {
         play,
         walker,
         drawing,
         seats: Seats::default(),
         calls: std::array::from_fn(|_| Call::new()),
-        called: 0,
-        // Those held now were for something else.
-        changed: [[true; 2]; 1 + PLAYERS],
         is_ending: false,
         rustling: Vec::new(),
         came: [None; PLAYERS],
@@ -286,9 +269,8 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
 /// Has the second player join, beside the first.
 pub fn join(app: &mut App) {
     if let Some(playing) = &mut app.playing {
-        playing.called = 1;
         playing.play.join(guest(app.board.style));
-        playing.play.change(1, app.settings.players[1].into());
+        playing.play.change(1, 1);
     }
 }
 
@@ -315,9 +297,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let remote = app.remote.controls();
     let is_remote = app.remote.is_connected();
     let called = app.remote.calls();
-    let changes = app.remote.changes();
     let here = app.pads.now;
-    let mut players = app.settings.players;
     let typing = ctx.egui_wants_keyboard_input();
     let style = guest(app.board.style);
     let Some(playing) = &mut app.playing else {
@@ -353,7 +333,9 @@ pub fn advance(app: &mut App, ctx: &Context) {
         } else {
             pads.map(|pad| both(both(remote, pad), keys(Keys::All)))
         };
-        let numbers = ctx.input(|i| [Key::Num1, Key::Num2].map(|k| i.key_down(k) && !typing));
+        let mut numbers = ctx.input(|i| [Key::Num1, Key::Num2].map(|k| i.key_down(k) && !typing));
+        // Enter is the first player's too; with Ctrl it fills the screen.
+        numbers[0] |= !typing && ctx.input(|i| i.key_down(Key::Enter) && !i.modifiers.command);
         let mut joins = found.map(|p| p.is_some_and(|p| p.buttons.has(Button::Menu)));
         if there != [true; PLAYERS] && found.iter().flatten().count() == 1 {
             // A single gamepad brings the second, who then has it.
@@ -361,37 +343,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
         }
         for (player, call) in playing.calls.iter_mut().enumerate() {
             let is_down = called[player] || numbers[player] || joins[player];
-            if call.take(play, player, is_down, dt, (style, players[player])) {
-                playing.called = player;
-            }
-        }
-        // The one who was called last, or who's left.
-        let whose = |player: usize| {
-            if play.has_figure(player) {
-                player
-            } else {
-                1 - player
-            }
-        };
-        let has_key = |keys: &[Key]| !typing && ctx.input(|i| keys.iter().any(|k| i.key_down(*k)));
-        let keys = [has_key(&[Key::Minus]), has_key(&[Key::Plus, Key::Equals])];
-        let held = [
-            (whose(playing.called), [0, 1].map(|i| keys[i] || changes[i])),
-            // Each gamepad's own player.
-            (whose(0), found[0].map_or([false; 2], |p| p.changes())),
-            (whose(1), found[1].map_or([false; 2], |p| p.changes())),
-        ];
-        for ((player, now), was) in held.into_iter().zip(&mut playing.changed) {
-            let pressed = [0, 1].map(|i| now[i] && !was[i]);
-            *was = now;
-            let many = BUILDS.len() as u8;
-            let who = &mut players[player];
-            *who = match pressed {
-                [true, false] => (*who % many + many - 1) % many,
-                [false, true] => (*who % many + 1) % many,
-                _ => continue,
-            };
-            play.change(player, (*who).into());
+            call.take(play, player, is_down, dt, style);
         }
     } else {
         // Whatever is held now isn't for them.
@@ -399,9 +351,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
             playing.play.fill(player, false);
         }
         playing.calls = std::array::from_fn(|_| Call::new());
-        playing.changed = [[true; 2]; 1 + PLAYERS];
     }
-    app.settings.players = players;
     for controls in &mut controls {
         controls.across = controls.across.clamp(-1.0, 1.0);
         controls.along = controls.along.clamp(-1.0, 1.0);
@@ -466,8 +416,8 @@ fn keys(ctx: &Context, which: Keys) -> Controls {
             run: is_first && i.modifiers.shift,
             jump: up || letter(Key::Space),
             crouch: down || is_first && i.modifiers.command,
-            // Enter for who has the whole keyboard; of two, the first has E.
-            act: arrow(Key::Enter) || letter(Key::E),
+            // Of two on one keyboard, the one with the arrows has the key beside them.
+            act: letter(Key::Z) || which == Keys::Arrows && i.key_down(Key::Slash),
         }
     })
 }

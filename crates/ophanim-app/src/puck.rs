@@ -36,9 +36,9 @@ const WIDTH_SCROLL: f32 = 40.0;
 /// Movement under this is a click, points: hands shake.
 const CLICK: f32 = 6.0;
 /// Holding the drag button this long, nearly still, opens the puck at the pointer.
-const HOLD: Duration = Duration::from_millis(500);
+pub const HOLD: Duration = Duration::from_millis(500);
 /// How far it may move meanwhile, points: a remote shakes more than a mouse.
-const HOLD_STILL: f32 = 12.0;
+pub const HOLD_STILL: f32 = 12.0;
 
 // Sizes from here on are in the dial's units, like the core's.
 const PUCK: f32 = 30.0;
@@ -80,8 +80,10 @@ pub struct Puck {
     at: Option<Vec2>,
     /// What's above its place while nobody has moved it: the map's lower edge, points.
     pub below: f32,
-    /// How much of the window's right side is covered then, by the notes, points.
-    pub beside: f32,
+    /// How much of the window's left side the annotations cover, points.
+    pub covered: f32,
+    /// How much larger than usual the settings have it: 0.5 is half as large again.
+    pub grown: f32,
     /// The dial, while it's open.
     open: Option<Dial>,
     /// What's held down on it.
@@ -128,7 +130,8 @@ impl Default for Puck {
         Self {
             at: None,
             below: 0.0,
-            beside: 0.0,
+            covered: 0.0,
+            grown: 0.0,
             open: None,
             held: None,
             grab: None,
@@ -164,12 +167,16 @@ impl Puck {
     /// How large its units are now, points. The open dial is smaller where it wouldn't fit.
     fn scale(&self, window: Rect) -> f32 {
         let fits = window.size() / 2.0 / ROOM;
-        let most = if self.is_open() {
-            fits.min_elem()
+        if self.is_open() {
+            self.unit(window).min(fits.min_elem())
         } else {
-            LARGEST
-        };
-        scale(window).min(most)
+            self.unit(window)
+        }
+    }
+
+    /// How large its units and the menu's are in this window, as set, points.
+    pub fn unit(&self, window: Rect) -> f32 {
+        scale(window) * (1.0 + self.grown)
     }
 
     /// The puck's center, or the open dial's, all of it inside the window.
@@ -180,10 +187,12 @@ impl Puck {
             Vec2::splat(PUCK)
         };
         let room = (size * self.scale(window) + Vec2::splat(4.0)).min(window.size() / 2.0);
-        let inside = window.shrink2(room);
+        let mut inside = window.shrink2(room);
+        // Clear of the annotations.
+        inside.min.x = (inside.min.x + self.covered).min(inside.max.x);
         let parked = || {
-            let down = self.below + (PUCK + BELOW) * scale(window);
-            pos2(window.left() + PARKED * window.width() - self.beside, down)
+            let down = self.below + (PUCK + BELOW) * self.unit(window);
+            pos2(window.left() + PARKED * window.width(), down)
         };
         let at = self
             .at
@@ -192,7 +201,7 @@ impl Puck {
     }
 
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
-        p.distance(self.center(window)) <= (PUCK + REACH) * scale(window)
+        p.distance(self.center(window)) <= (PUCK + REACH) * self.unit(window)
     }
 }
 
@@ -224,7 +233,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 } else if button == PointerButton::Primary
                     && app.puck.is_at(pos, window)
                     && !app.board.is_dragging()
-                    && !app.board.is_panning()
+                    && !app.panning
                 {
                     app.puck.grab = Some(Grab {
                         from: pos,
@@ -341,11 +350,25 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
     }
 }
 
+/// A click of the middle button: the menu of what's there, or else the dial.
+pub fn middle_click(app: &mut App, ctx: &Context, window: Rect, at: Pos2) {
+    if app.puck.is_open() || app.menu.is_some() || app.playing.is_some() {
+        return;
+    }
+    app.pointer = Some(at);
+    app.controls = true;
+    if canvas::pointer(app, ctx).is_some_and(|p| app.board.select_at(p)) {
+        menu::open(app);
+    } else {
+        open_at_pointer(app, window);
+    }
+}
+
 /// Opens the dial where the pointer is, or closes it.
 pub fn toggle(app: &mut App, window: Rect) {
     if app.puck.is_open() {
         close(app);
-    } else if !app.board.is_dragging() && !app.board.is_panning() {
+    } else if !app.board.is_dragging() && !app.panning {
         app.controls = true;
         menu::close(app);
         open_at_pointer(app, window);
@@ -366,8 +389,8 @@ pub fn close(app: &mut App) {
     app.puck.held = None;
 }
 
-/// How large the puck's units are, points.
-pub fn scale(window: Rect) -> f32 {
+/// How large the puck's units are by the window's height, points.
+fn scale(window: Rect) -> f32 {
     (window.height() / NORMAL_HEIGHT).clamp(1.0, LARGEST)
 }
 
@@ -556,14 +579,14 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         render = run(Icon::Cube, "shader", Command::NextShader);
     }
     [
+        tool(Icon::Cursor1, "tool-select", Tool::Select).with(vec![
+            tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
+            run(Icon::Select01, "select-all", Command::SelectAll),
+        ]),
         tool(Icon::SquareOutline, "tool-rect", Tool::Rect).with(vec![
             tool(Icon::CircleOutline, "tool-circle", Tool::Circle),
             tool(Icon::HexagonOutline, "tool-hexagon", Tool::Hexagon),
             tool(Icon::TriangleOutline, "tool-triangle", Tool::Triangle),
-        ]),
-        tool(Icon::Cursor1, "tool-select", Tool::Select).with(vec![
-            tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
-            run(Icon::Select01, "select-all", Command::SelectAll),
         ]),
         tool(Icon::TextCreation, "tool-text", Tool::Text).with(vec![
             tool(Icon::Software3D, "tool-text-3d", Tool::Text3d),
@@ -609,6 +632,7 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         tool(Icon::Erase, "tool-eraser", Tool::Eraser).with(vec![
             run(Icon::Undo, "undo", Command::Undo),
             run(Icon::Redo, "redo", Command::Redo),
+            tool(Icon::Delete, "tool-erase-whole", Tool::EraseAll),
         ]),
         tool(mode_icon(app.board.mode), "tool-pen", Tool::Pen).with(vec![
             mode(PenMode::Freehand),
@@ -699,6 +723,7 @@ fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
         Tool::Symbol(Symbol::Person) => (Icon::Person, "tool-person"),
         Tool::Symbol(Symbol::Sitting) => (Icon::Sitting, "tool-sitting"),
         Tool::Eraser => (Icon::Erase, "tool-eraser"),
+        Tool::EraseAll => (Icon::Delete, "tool-erase-whole"),
         Tool::Text => (Icon::TextCreation, "tool-text"),
         Tool::Text3d => (Icon::Software3D, "tool-text-3d"),
         Tool::Annotate => (Icon::Stickies, "tool-annotate"),
@@ -777,7 +802,7 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
 
 /// The puck itself: the tool in hand, in a circle of the color in use.
 fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
-    let busy = app.board.is_dragging() || app.board.is_panning();
+    let busy = app.board.is_dragging() || app.panning;
     if busy {
         // Out of the way of what's being drawn.
         on.painter.multiply_opacity(0.3);
