@@ -22,6 +22,7 @@ pub mod erase;
 pub mod events;
 pub mod export;
 pub mod eye;
+pub mod field;
 pub mod file;
 pub mod fire;
 pub mod form;

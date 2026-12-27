@@ -11,7 +11,7 @@ use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::grown::Leaves;
 use ophanim_core::pad::{Button, Pad};
-use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
+use ophanim_core::play::{Controls, PLAYERS, Play, Pull, can_walk};
 use ophanim_core::seats::Seats;
 use ophanim_core::solid::Solid;
 use ophanim_core::sound;
@@ -183,6 +183,24 @@ impl Playing {
     /// How strongly fans blow at a plant, of 1: to the left if it's less than 0.
     pub fn fanned(&self, plant: &Object) -> f64 {
         self.play.wind_at(plant.shape.bounds())
+    }
+
+    /// The air of the fans at a place, of 1.
+    pub fn air(&self, p: Pt) -> Pt {
+        self.play.air(p)
+    }
+
+    pub fn has_fans(&self) -> bool {
+        self.play.has_fans()
+    }
+
+    pub fn is_fan(&self, id: ObjectId) -> bool {
+        self.play.is_fan(id)
+    }
+
+    /// Gravity and friction on what falls and slides.
+    pub fn pulls(&self) -> Vec<Pull> {
+        self.play.pulls()
     }
 
     fn rustle(&mut self, dt: f64) {

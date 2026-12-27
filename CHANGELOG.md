@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.3.1 · unreleased
+## v0.3.2 · unreleased
 
 ### New
 - One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines. New shapes fan out of Rectangle: Circle, Hexagon and Triangle; hold Shift for equal sides
@@ -14,7 +14,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Three styles (Shift+R): Line as before, Cell in flat tones with hard shadows, and Clay in soft light. The last two move in 12 poses a second, and an exported PNG shows them
 - Perspective (Shift+P): the room as a standing person sees it, or from where the Wii Remote is. It's off at first
 - 3D text, in the fan of Text: letters with depth that turn, cast shadows and fall as furniture does. 3D models: drop an OBJ or FBX file and it stands in the room at real size. New objects: Monitor (an 85″ screen on a motorized trolley that can show Seraphim), Easel, Steps on castors, Lounge chair, Stacking chair, Stage riser, Strelitzia and Monstera. Trees, cars with windows, the sofa, the fan and the child are redrawn. Box, ramp and domino are no longer in the tray: draw them
-- Play: if someone sits in the drawing, the second player is them. Hold the use button to push furniture; use the easel to paint, the fan to have it blow, and a plant to stroke its leaves. Every third time, a loose box is kicked, and a ball is blown up into a balloon
+- Play: if someone sits in the drawing, the second player is them. Hold the use button to push furniture; use the easel to paint, the fan to have it blow, and a plant to stroke its leaves. Every third time, a loose box is kicked, and a ball is blown up into a balloon. Forces (Shift+N, or in the dial's Canvas) shows arrows, clearer where stronger, for the air of fans, wind and water, and for gravity and friction on what falls
 - People who aren't played wait, wave, talk, read and use what's near them. Cats and dogs have four legs, turn round, sit down and wag their tails; cats jump onto chairs and rub against legs, and dogs lie down, bark and chase cats
 - An object's menu opens its rows in place. Remove background makes a plain color around what's in a picture clear, and takes the place of Invert. Scale, Rotate and Pivot are new there: choose one, then drag. What an object does in Play is a list under Motion, and Seraphim is a link icon in the middle of a selected screen. Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
 - A map at the top right shows the whole room from the other side, in its proportions: from above, or from the front while you look from above. Click it to switch, and the room tips over. Shift+Q hides it, an icon in its place brings it back, and its size is in Settings
