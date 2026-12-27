@@ -430,6 +430,7 @@ fn stays(command: &Command) -> bool {
             | Command::Sizes
             | Command::Areas
             | Command::Squares
+            | Command::Forces
             | Command::Grid
             | Command::SnapGrid
             | Command::SnapObjects
@@ -589,6 +590,7 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             run(Icon::Grid, "squares", Command::Squares),
             run(Icon::Target, "snap-grid", Command::SnapGrid),
             run(Icon::CenterCircle, "snap-objects", Command::SnapObjects),
+            run(Icon::WindStream, "forces", Command::Forces),
         ]),
         run(Icon::Running, "play", Command::Play),
         open(Icon::Layers, "versions").with(vec![
@@ -720,6 +722,7 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Perspective
             | Command::Grid
             | Command::Squares
+            | Command::Forces
             | Command::SnapGrid
             | Command::SnapObjects
             | Command::FullScreen => {

@@ -97,6 +97,8 @@ pub enum Command {
     Sizes,
     /// Show or hide the numbered squares.
     Squares,
+    /// Show or hide arrows for the forces.
+    Forces,
     /// Show or hide the map of the room.
     Map,
     /// The next of what the pen makes of a stroke.
@@ -222,6 +224,8 @@ pub struct App {
     /// Whether the puck and labels show.
     pub controls: bool,
     pub puck: puck::Puck,
+    /// Whether arrows show the forces.
+    pub forces: bool,
     /// Where the menu of an object was opened, while it is.
     pub menu: Option<menu::Open>,
     pub palette: Palette,
@@ -343,6 +347,7 @@ impl App {
             has_new_texts: true,
             path: None,
             controls: true,
+            forces: false,
             puck: puck::Puck::parked(settings.puck),
             menu: None,
             palette: settings.palette.clone(),
@@ -659,6 +664,7 @@ impl App {
             Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
+            Command::Forces => (self.forces, true),
             Command::Map => (self.settings.map, true),
             Command::NextMode => (self.board.tool() == Tool::Pen, true),
             Command::Mode(mode) => {
@@ -734,6 +740,7 @@ impl App {
             Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
+            Command::Forces => self.forces = !self.forces,
             Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
                 self.board.cancel();
@@ -1249,6 +1256,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::AllDisplays
             | Command::Controls
             | Command::Map
+            | Command::Forces
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
@@ -1305,6 +1313,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::G, Command::Plan),
         shift(Key::R, Command::NextShader),
         shift(Key::P, Command::Perspective),
+        shift(Key::N, Command::Forces),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),

@@ -23,6 +23,7 @@ pub mod events;
 pub mod export;
 pub mod eye;
 mod fear;
+pub mod field;
 pub mod file;
 pub mod fire;
 pub mod form;
