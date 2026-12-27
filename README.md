@@ -343,7 +343,7 @@ scale can be typed, such as 1:25. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above and back, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows the whole drawing from the other side: from above, or from the front while the drawing is
+The map at the top right shows the whole drawing from the other side: from above, or from the front while the drawing is
 seen from above. Click on the map to switch between the two; the room tips over, or changes at once with **Reduce motion**. If the drawing
 plays, this stops it. **Map** in Settings makes the map smaller or larger, and 0 hides it. <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 

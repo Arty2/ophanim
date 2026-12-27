@@ -1,9 +1,10 @@
-//! The round map at the top right: the whole room, seen from the other side, and where the players are. A click has the drawing be seen from there.
+//! The map at the top right: the whole room, seen from the other side, and where the players are. A click has the drawing be seen from there.
 
 use std::time::Duration;
 
 use egui::{
-    Context, CursorIcon, Event, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2,
+    Context, CursorIcon, Event, Id, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    vec2,
 };
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::minimap::{Map, Played};
@@ -13,9 +14,12 @@ use crate::chrome::MARGIN;
 use crate::screen::is_full_screen;
 use crate::{canvas, labels, playing, theme};
 
-/// From its middle to its edge at 100 %, points, and at most, of the window's shorter side.
-const RADIUS: f32 = 152.0;
-const MOST: f32 = 0.4;
+/// How wide and how high it is at most at 100 %, points: it's as large as fits in there. And
+/// at most, of the window's shorter side.
+const SIZE: Vec2 = vec2(368.0, 256.0);
+const MOST: f32 = 0.8;
+/// How wide it is, of its height, before the room was looked at.
+const PROPORTION: f32 = 1.5;
 /// Every line of it, its edge too, points.
 const WIDTH: f32 = 1.25;
 /// A player, points.
@@ -25,18 +29,25 @@ const MIDDLE: f64 = 900.0;
 /// How long a player's dot is there, and isn't, seconds.
 const BLINKS: f64 = 0.35;
 
-fn radius(app: &App, window: Rect) -> f32 {
-    let wanted = RADIUS * app.settings.map_size as f32 / 100.0;
-    wanted.min(window.size().min_elem() * MOST)
-}
-
-fn center(ctx: &Context, window: Rect, radius: f32) -> Pos2 {
+/// Where it is in the window, in the proportion of what's on it.
+fn place(app: &App, ctx: &Context, window: Rect) -> Rect {
     let top = if is_full_screen(ctx) {
         MARGIN
     } else {
         labels::TOP
     };
-    window.right_top() + vec2(-MARGIN - radius, top + radius)
+    let wide = app.minimap.proportion().map_or(PROPORTION, |v| v as f32);
+    let most = window.size().min_elem() * MOST;
+    let size = size(wide, app.settings.map_size as f32 / 100.0, most);
+    Rect::from_min_size(window.right_top() + vec2(-MARGIN - size.x, top), size)
+}
+
+/// How large it is if it's so `wide`, of its height, enlarged `by`, and with no side longer
+/// than `most`.
+fn size(wide: f32, by: f32, most: f32) -> Vec2 {
+    let within = (SIZE * by).min(Vec2::splat(most));
+    let high = within.y.min(within.x / wide);
+    vec2(high * wide, high)
 }
 
 fn is_shown(app: &App) -> bool {
@@ -48,8 +59,7 @@ pub fn bottom(app: &App, ctx: &Context, window: Rect) -> f32 {
     if !is_shown(app) {
         return window.top() + labels::TOP;
     }
-    let radius = radius(app, window);
-    center(ctx, window, radius).y + radius
+    place(app, ctx, window).bottom()
 }
 
 /// Looks from the other side when the map is clicked; gives whether it has the pointer, which
@@ -59,9 +69,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return false;
     }
     let ctx = ui.ctx();
-    let radius = radius(app, window);
-    let center = center(ctx, window, radius);
-    let is_on = |p: &Pos2| p.distance(center) <= radius;
+    let place = place(app, ctx, window);
     let clicked = ui.input(|i| {
         i.events.iter().find_map(|e| match e {
             Event::PointerButton {
@@ -69,7 +77,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 button: PointerButton::Primary,
                 pressed: true,
                 ..
-            } => Some(*pos).filter(is_on),
+            } => Some(*pos).filter(|p| place.contains(*p)),
             _ => None,
         })
     });
@@ -78,14 +86,13 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return true;
     }
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
-    takes((center, radius), began, ctx.pointer_hover_pos())
+    takes(place, began, ctx.pointer_hover_pos())
 }
 
 /// Whether the pointer is the map's. What `began` on the canvas, as moving the view, goes on
 /// across it.
-fn takes((center, radius): (Pos2, f32), began: Option<Pos2>, now: Option<Pos2>) -> bool {
-    let is_on = |p: Pos2| p.distance(center) <= radius;
-    began.is_none_or(is_on) && now.is_some_and(is_on)
+fn takes(place: Rect, began: Option<Pos2>, now: Option<Pos2>) -> bool {
+    began.is_none_or(|p| place.contains(p)) && now.is_some_and(|p| place.contains(p))
 }
 
 fn look(app: &mut App, ctx: &Context) -> Map {
@@ -114,37 +121,36 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         return;
     }
     let map = look(app, ui.ctx());
-    let radius = radius(app, window);
-    let center = center(ui.ctx(), window, radius);
+    let place = place(app, ui.ctx(), window);
     let painter = ui.painter();
+    let scale = f64::from(place.width()) / (2.0 * map.reach.x);
     let pos = |p: Pt| {
-        let v = (p - map.middle) * (1.0 / map.reach);
-        center + Vec2::new(v.x as f32, v.y as f32) * radius
+        let v = (p - map.middle) * scale;
+        place.center() + vec2(v.x as f32, v.y as f32)
     };
-    painter.circle_filled(center, radius, theme::PANEL);
+    painter.rect_filled(place, 0.0, theme::PANEL);
     for line in &map.lines {
         let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
         painter.line(line, Stroke::new(WIDTH, theme::TEXT));
     }
     players(app, painter, &map, pos);
-    let edge = if hovered(app, ui, (center, radius)) {
+    let edge = if hovered(app, ui, place) {
         theme::ACCENT
     } else {
         theme::TEXT
     };
-    painter.circle_stroke(center, radius, Stroke::new(WIDTH, edge));
+    painter.rect_stroke(place, 0.0, Stroke::new(WIDTH, edge), StrokeKind::Middle);
 }
 
 /// Whether a click would be on the map, which then says what that does.
-fn hovered(app: &App, ui: &Ui, (center, radius): (Pos2, f32)) -> bool {
+fn hovered(app: &App, ui: &Ui, place: Rect) -> bool {
     let ctx = ui.ctx();
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
     let is_free = app.tipping.is_none() && !app.board.is_dragging() && !app.board.is_panning();
-    if !is_free || !takes((center, radius), began, ctx.pointer_hover_pos()) {
+    if !is_free || !takes(place, began, ctx.pointer_hover_pos()) {
         return false;
     }
-    let rect = Rect::from_center_size(center, Vec2::splat(2.0 * radius));
-    let resp = ui.interact(rect, Id::unique("map"), Sense::hover());
+    let resp = ui.interact(place, Id::unique("map"), Sense::hover());
     if !resp.hovered() {
         // Under a panel or a menu.
         return false;
@@ -182,7 +188,7 @@ fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Po
         } else {
             pt(at.x, deep)
         };
-        if at.dist(map.middle) < map.reach {
+        if map.has(at) {
             painter.circle_filled(pos(at), DOT, color);
         }
     }
@@ -195,15 +201,25 @@ mod tests {
 
     #[test]
     fn moving_the_view_goes_on_across_the_map() {
-        let center = pos2(500.0, 100.0);
+        let place = Rect::from_center_size(pos2(500.0, 100.0), SIZE);
         let (on, off) = (pos2(510.0, 110.0), pos2(100.0, 400.0));
-        assert!(takes((center, RADIUS), None, Some(on)));
-        assert!(takes((center, RADIUS), Some(on), Some(on)));
-        assert!(!takes((center, RADIUS), Some(off), Some(on)));
-        assert!(!takes((center, RADIUS), None, Some(off)));
-        assert!(!takes((center, RADIUS), None, None));
-        // Round: its corners are the canvas's.
-        let corner = center + Vec2::splat(RADIUS * 0.9);
-        assert!(!takes((center, RADIUS), None, Some(corner)));
+        assert!(takes(place, None, Some(on)));
+        assert!(takes(place, Some(on), Some(on)));
+        assert!(!takes(place, Some(off), Some(on)));
+        assert!(!takes(place, None, Some(off)));
+        assert!(!takes(place, None, None));
+    }
+
+    #[test]
+    fn it_is_as_large_as_fits_in_the_proportion_of_the_room() {
+        for wide in [0.35, 1.0, 1.5, 2.8] {
+            for (by, most) in [(1.0, 900.0), (2.5, 640.0), (0.25, 900.0), (1.0, 190.0)] {
+                let size = size(wide, by, most);
+                assert!((size.x / size.y - wide).abs() < 1e-3);
+                let within = (SIZE * by).min(Vec2::splat(most));
+                let left = within - size;
+                assert!(left.min_elem().abs() < 1e-2 && left.max_elem() > -1e-2);
+            }
+        }
     }
 }

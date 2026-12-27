@@ -1,4 +1,4 @@
-//! A small round map of the room from the other side.
+//! A small map of the room from the other side, a rectangle as wide and as high as what's there.
 //!
 //! It's from above while the drawing is seen from the front, and from the front while it's seen from above. It has the outlines of all
 //! that stands there, as far as the map goes.
@@ -15,11 +15,13 @@ use crate::outline::is_in;
 /// the map goes.
 const GLIDES: f64 = 8.0;
 const THERE: f64 = 1e-3;
-/// How much further it goes than what's there.
-const ROOM: f64 = 1.08;
+/// How much further it goes than what's there, of its longer side, on each side.
+const ROOM: f64 = 0.04;
+/// How long its shorter side is at least, of its longer one, so that it's never a mere strip.
+const NARROWEST: f64 = 0.35;
 /// How far the map goes at least, millimetres, so that there's always one.
 const LEAST: f64 = 1.0;
-/// The shortest stroke that's worth drawing, of the way from the middle to the edge.
+/// The shortest stroke that's worth drawing, of the way from the middle to the farther edge.
 const FINEST: f64 = 0.01;
 /// The most parts one stroke of a thing is looked at in, however large it is.
 const MOST_PARTS: f64 = 60.0;
@@ -31,8 +33,8 @@ pub struct Minimap {
     known: HashMap<ObjectId, (Model, Vec<Vec<Pt>>)>,
     /// From where: a model counts as the same one from either side.
     from: Option<View>,
-    /// Its middle, across and down, and how far it goes from there.
-    fit: Option<[f64; 3]>,
+    /// Its middle, across and down, and how far it goes from there, across and down.
+    fit: Option<[f64; 4]>,
 }
 
 /// What's played, for the map.
@@ -50,8 +52,8 @@ pub struct Played<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Map {
     pub middle: Pt,
-    /// How far it goes from there.
-    pub reach: f64,
+    /// How far it goes from there, across and down.
+    pub reach: Pt,
     /// The lines of all that's there, cut off where the map ends.
     pub lines: Vec<Vec<Pt>>,
     /// It still glides to the middle of what's there.
@@ -59,6 +61,11 @@ pub struct Map {
 }
 
 impl Minimap {
+    /// How wide it is, of its height, as it was looked at last.
+    pub fn proportion(&self) -> Option<f64> {
+        self.fit.map(|[_, _, wide, high]| wide / high)
+    }
+
     /// Of what's drawn `now`, seen from above if it `is_plan`, and from the front on the map
     /// then. `sight` is the part of the drawing in the window, and `dt` how long ago it was
     /// looked at last, seconds.
@@ -112,7 +119,7 @@ impl Minimap {
             _ => fit(&all, is_plan, sight),
         };
         let was = self.fit.unwrap_or(to);
-        let is_moving = (0..3).any(|i| (to[i] - was[i]).abs() > THERE * to[2]);
+        let is_moving = (0..4).any(|i| (to[i] - was[i]).abs() > THERE * to[2].max(to[3]));
         let part = 1.0 - (-dt.max(0.0) * GLIDES).exp();
         let now = if is_moving {
             std::array::from_fn(|i| was[i] + (to[i] - was[i]) * part)
@@ -120,15 +127,15 @@ impl Minimap {
             to
         };
         self.fit = Some(now);
-        let [x, y, reach] = now;
+        let [x, y, wide, high] = now;
         let mut map = Map {
             middle: pt(x, y),
-            reach,
+            reach: pt(wide, high),
             lines: Vec::new(),
             is_moving,
         };
         if is_plan {
-            let end = pt(map.reach, 0.0);
+            let end = pt(map.reach.x, 0.0);
             let floor = pt(map.middle.x, 0.0);
             map.draw(&[floor - end, floor + end]);
         }
@@ -137,20 +144,22 @@ impl Minimap {
     }
 }
 
-/// The middle of the smallest map with all of these `lines` on it, and how far it goes. The
-/// floor, seen from the front, is there too.
-fn fit(lines: &[Vec<Pt>], is_front: bool, sight: Bounds) -> [f64; 3] {
-    let points = || lines.iter().flatten().copied();
-    let Some(mut all) = Bounds::around(points()) else {
-        return [sight.center().x, 0.0, (sight.width() / 2.0).max(LEAST)];
+/// The middle of the smallest map with all of these `lines` on it, and how far it goes across
+/// and down. The floor, seen from the front, is there too.
+fn fit(lines: &[Vec<Pt>], is_front: bool, sight: Bounds) -> [f64; 4] {
+    let Some(mut all) = Bounds::around(lines.iter().flatten().copied()) else {
+        let wide = (sight.width() / 2.0).max(LEAST);
+        return [sight.center().x, 0.0, wide, wide * NARROWEST];
     };
     if is_front {
         let x = all.center().x;
         all = all.union(Bounds::of(pt(x, 0.0), pt(x, 0.0)));
     }
     let middle = all.center();
-    let far = points().map(|p| p.dist(middle)).fold(0.0, f64::max);
-    [middle.x, middle.y, (far * ROOM).max(LEAST)]
+    let far = [all.width() / 2.0, all.height() / 2.0];
+    let longer = far[0].max(far[1]).max(LEAST);
+    let [wide, high] = far.map(|v| (v + longer * 2.0 * ROOM).max(longer * NARROWEST));
+    [middle.x, middle.y, wide, high]
 }
 
 /// A thing's outline: of the lines that are seen, what has the floor on one side. Most of those
@@ -246,8 +255,14 @@ fn standing(o: &Object, was: &Object, sitters: &[ObjectId]) -> Option<Model> {
 }
 
 impl Map {
+    /// Whether there's a place for this on it.
+    pub fn has(&self, p: Pt) -> bool {
+        let off = p - self.middle;
+        off.x.abs() <= self.reach.x && off.y.abs() <= self.reach.y
+    }
+
     fn draw(&mut self, line: &[Pt]) {
-        let least = self.reach * FINEST;
+        let least = self.reach.x.max(self.reach.y) * FINEST;
         let mut points = line.iter().copied();
         let Some(mut a) = points.next() else {
             return;
@@ -274,14 +289,22 @@ impl Map {
     /// The part of a stroke that's on the map.
     fn cut(&self, [a, b]: [Pt; 2]) -> Option<[Pt; 2]> {
         let (from, along) = (a - self.middle, b - a);
-        let long = along.x * along.x + along.y * along.y;
-        let much = from.x * along.x + from.y * along.y;
-        let off = from.x * from.x + from.y * from.y - self.reach * self.reach;
-        if long <= 0.0 {
-            return None;
+        let [mut first, mut last] = [0.0_f64, 1.0_f64];
+        for (from, along, reach) in [
+            (from.x, along.x, self.reach.x),
+            (from.y, along.y, self.reach.y),
+        ] {
+            if along == 0.0 {
+                if from.abs() > reach {
+                    return None;
+                }
+                continue;
+            }
+            // Where it's at one edge, and at the other.
+            let [one, other] = [-reach, reach].map(|edge| (edge - from) / along);
+            first = first.max(one.min(other));
+            last = last.min(one.max(other));
         }
-        let root = (much * much - long * off).max(0.0).sqrt();
-        let [first, last] = [-much - root, -much + root].map(|t| (t / long).clamp(0.0, 1.0));
         let to = if last < 1.0 { a.lerp(b, last) } else { b };
         (first < last).then(|| [a.lerp(b, first), to])
     }
@@ -312,9 +335,14 @@ mod tests {
         assert!((seen.center().y - map.middle.y).abs() < 1.0);
         assert!((seen.center().x - map.middle.x).abs() < 1.0);
         for p in map.lines.iter().flatten() {
-            assert!(p.dist(map.middle) < map.reach * 0.95);
+            assert!(map.has(*p));
         }
         assert_eq!(minimap.known.len(), drawing.objects().len());
+        // It's no larger than that, but for the same margin all around.
+        let margin = map.reach - pt(seen.width(), seen.height()) * 0.5;
+        assert!((margin.x - margin.y).abs() < 1.0 && margin.x > 0.0);
+        assert!(margin.x < map.reach.x * 0.1);
+        assert_eq!(minimap.proportion(), Some(map.reach.x / map.reach.y));
         // The same again, from what's kept.
         assert_eq!(
             map,
@@ -337,7 +365,7 @@ mod tests {
         assert!((seen.center().y - map.middle.y).abs() < 60.0);
         // The floor goes from edge to edge.
         for p in &map.lines[0] {
-            assert!(p.y == 0.0 && (map.middle.dist(*p) - map.reach).abs() < 1.0);
+            assert!(p.y == 0.0 && ((map.middle.x - p.x).abs() - map.reach.x).abs() < 1.0);
         }
         // Once something else is there, it glides until that's on it too, but not in Play.
         let mut more = above.clone();
@@ -352,7 +380,9 @@ mod tests {
         let mut look = || minimap.look(&more, &Played::default(), true, floor, 0.05);
         assert!(look().is_moving);
         let last = (0..200).map(|_| look()).last().unwrap();
-        assert!(!last.is_moving && last.middle.x + last.reach > 12_500.0);
+        // Much wider than high now, but no strip.
+        assert!((last.reach.y / last.reach.x - NARROWEST).abs() < 0.03);
+        assert!(!last.is_moving && last.middle.x + last.reach.x > 12_500.0);
     }
 
     #[test]
@@ -378,7 +408,9 @@ mod tests {
             let map = Minimap::default().look(&drawing, &Played::default(), is_plan, near, 0.0);
             assert!(!map.lines.is_empty());
             for p in map.lines.iter().flatten() {
-                assert!(p.dist(map.middle) < map.reach + 1.0, "{p:?}");
+                let off = *p - map.middle;
+                assert!(off.x.abs() < map.reach.x + 1.0, "{p:?}");
+                assert!(off.y.abs() < map.reach.y + 1.0, "{p:?}");
             }
         }
     }
