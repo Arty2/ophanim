@@ -40,8 +40,6 @@ pub struct Gesture {
     tilt: f64,
     /// The weight to one side, centimetres at the shoulders.
     sway: f64,
-    /// How far the mouth is open, from 0 to 1.
-    mouth: f64,
 }
 
 impl Gesture {
@@ -62,7 +60,6 @@ impl Gesture {
             stretch: 0.012 * breath,
             tilt: 7.0 * looks,
             sway: -3.0 * hip + 0.4 * breath,
-            mouth: 0.0,
         }
     }
 
@@ -81,7 +78,7 @@ impl Gesture {
     pub fn yawning(seconds: f64) -> Self {
         let up = during(seconds, 0.2, 1.7, 2.9, 4.4);
         let wide = during(seconds, 1.2, 2.1, 2.6, 3.6);
-        let mouth = during(seconds, 0.7, 1.5, 2.7, 3.4);
+        let back = during(seconds, 0.7, 1.5, 2.7, 3.4);
         // Muscles shake a little at full stretch.
         let shakes = wide * (seconds * 40.0).sin();
         Self {
@@ -90,9 +87,8 @@ impl Gesture {
                 [-20.0 * wide + 0.7 * shakes, 22.0 * wide],
             ],
             stretch: 0.05 * eased(up),
-            tilt: -11.0 * mouth,
+            tilt: -11.0 * back,
             sway: -2.0 * wide,
-            mouth,
         }
     }
 }
@@ -167,7 +163,6 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         stretch,
         tilt,
         sway,
-        mouth,
     } = gesture;
     let on_neck = |p: Pt| p.turned(-tilt, THROAT);
     // Around a belly the arm hangs further out.
@@ -215,14 +210,6 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         }
     }
     let mut lines = vec![points];
-    if mouth > 0.02 {
-        let around = |i: u8| {
-            let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 8.0).sin_cos();
-            let at = pt(-0.5, 169.5 - 1.2 * mouth);
-            on_neck(at + pt(2.6 * cos * mix(0.6, 1.0, mouth), 3.6 * sin * mouth))
-        };
-        lines.push((0..=8).map(around).collect());
-    }
     if build.bun > 0.02 {
         let r = BUN * build.bun;
         let top = THROAT.y + (TALL - THROAT.y) * build.head();
@@ -263,6 +250,7 @@ mod tests {
                 assert!(there, "{x} {y}");
             }
         }
-        assert_eq!(lines(Gesture::yawning(2.2), &DRAWN).len(), 2);
+        // Nobody has a face, not even at the widest.
+        assert_eq!(lines(Gesture::yawning(2.2), &DRAWN).len(), 1);
     }
 }

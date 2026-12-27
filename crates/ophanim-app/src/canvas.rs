@@ -251,8 +251,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             moved.extend(o.shape.yawning(*since).map(|shape| (o.id, shape)));
         } else if let Some(leaves) = Leaves::of(o) {
             has_leaves = true;
-            let blown = app.playing.as_ref().map_or(0.0, |p| p.blows(o));
-            let wind = wind + blown;
+            let playing = app.playing.as_ref();
+            let wind = wind + playing.map_or(0.0, |p| p.passed(o.id));
+            let fanned = playing.map_or(0.0, |p| p.fanned(o));
             let to: Box<dyn Fn(Pt) -> Pt> = if wind != 0.0 || quake > 0.0 {
                 Box::new(leaves.sway(wind, quake, time))
             } else if let Some(to) = leaves
@@ -260,9 +261,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 .filter(|_| is_breezy && !app.board.selection().contains(&o.id))
             {
                 Box::new(to)
+            } else if fanned != 0.0 {
+                Box::new(|p| p)
             } else {
                 continue;
             };
+            let flutter = leaves.flutter(fanned, time);
+            let to: Box<dyn Fn(Pt) -> Pt> = Box::new(move |p| flutter(to(p)));
             moved.insert(o.id, o.shape.flat().map(&to));
             swaying.insert(o.id, to);
         }
@@ -1533,14 +1538,23 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
             format!("{long} @ {:.0}°", size::angle(a, b))
         }
         Some(drawing::Shape::Stroke { .. }) => return,
-        Some(s) => size_of(s.bounds(), app.board.unit),
+        Some(s) => size_of(s.bounds(), size::is_round(&s), app.board.unit),
         None if app.board.held_turn().is_some() => {
             let turn = app.board.held_turn().unwrap_or_default();
             // Counterclockwise is up, as with lines' angles.
             format!("{:+.0}°", 180.0 - (turn + 180.0).rem_euclid(360.0))
         }
         None => match app.board.selection_bounds() {
-            Some(b) if app.board.marquee().is_none() => size_of(b, app.board.unit),
+            Some(b) if app.board.marquee().is_none() => {
+                let is_round = match app.board.selection() {
+                    [id] => {
+                        let o = app.board.drawing().get(*id);
+                        o.is_some_and(|o| size::is_round(&o.shape))
+                    }
+                    _ => false,
+                };
+                size_of(b, is_round, app.board.unit)
+            }
             _ => return,
         },
     };
@@ -1557,8 +1571,13 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
     painter.galley(at, galley, theme::TEXT);
 }
 
-fn size_of(b: Bounds, unit: Unit) -> String {
-    size::text_of(pt(b.width(), b.height()), unit)
+fn size_of(b: Bounds, is_round: bool, unit: Unit) -> String {
+    let size = pt(b.width(), b.height());
+    if is_round && size::is_even(size) {
+        size::diameter(size, unit)
+    } else {
+        size::text_of(size, unit)
+    }
 }
 
 #[cfg(test)]

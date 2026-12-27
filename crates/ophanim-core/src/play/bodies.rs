@@ -25,9 +25,7 @@ impl Play {
             };
             let solid = || Solid::of(model).placed(model);
             if let Some(animal) = self.animals.iter().find(|a| a.id == o.id) {
-                let mut solid = solid();
-                solid.bend(animal.moves(&o.shape));
-                solids.insert(o.id, solid);
+                solids.extend(animal.solid(&o.shape).map(|solid| (o.id, solid)));
             } else if let Some(to) = self.petted(o.id) {
                 let mut solid = solid();
                 solid.bend(to);

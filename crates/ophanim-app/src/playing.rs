@@ -167,15 +167,16 @@ impl Playing {
         self.play.presence(id)
     }
 
-    /// How strongly a plant is blown at, by a fan or by someone passing, as the wind blows: to
-    /// the left if it's less than 0.
-    pub fn blows(&self, plant: &Object) -> f64 {
-        /// Of the usual wind.
+    /// How a plant moves as someone passed it, of the usual wind.
+    pub fn passed(&self, plant: ObjectId) -> f64 {
         const PASSES: f64 = 0.7;
-        const FAN: f64 = 3.0;
-        let found = self.rustling.iter().find(|(id, _)| *id == plant.id);
-        let passed = found.map_or(0.0, |(_, much)| *much);
-        PASSES * passed + FAN * self.play.wind_at(plant.shape.bounds())
+        let found = self.rustling.iter().find(|(id, _)| *id == plant);
+        found.map_or(0.0, |(_, much)| PASSES * *much)
+    }
+
+    /// How strongly fans blow at a plant, of 1: to the left if it's less than 0.
+    pub fn fanned(&self, plant: &Object) -> f64 {
+        self.play.wind_at(plant.shape.bounds())
     }
 
     fn rustle(&mut self, dt: f64) {

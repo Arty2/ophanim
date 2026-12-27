@@ -126,7 +126,7 @@ const TURNS: f64 = 12.0;
 const SEATS_TWO: f64 = 900.0;
 
 /// Whether two so tall fit on it beside each other, `k` of [`TALL`].
-fn seats_two(role: &Role, k: f64) -> bool {
+pub(super) fn seats_two(role: &Role, k: f64) -> bool {
     role.what == Use::SitFront && (role.to.x - role.from.x).abs() >= SEATS_TWO * k
 }
 
@@ -255,6 +255,8 @@ pub(super) struct Figure {
     holds: Option<f64>,
     /// What they do by themselves.
     pub(super) idles: Idles,
+    /// How long they've stood where they went, until they're clear of those who sit, seconds.
+    pub(super) aside: Option<f64>,
     /// What only those have who aren't players.
     pub(super) other: Other,
     /// What they push about.
@@ -881,6 +883,7 @@ impl Play {
             pets: None,
             holds: None,
             idles: Idles::default(),
+            aside: None,
             other: Other::default(),
             hauls: None,
             is_running: false,
@@ -1066,6 +1069,7 @@ impl Play {
             && !figure.idles.is_about()
         {
             figure.spot = None;
+            self.step_aside(figure, &controls);
         }
         self.walk(figure, controls, gravity, forces);
     }
@@ -1224,6 +1228,9 @@ impl Play {
             // They go on to where they do it.
             return false;
         }
+        if best.is_none() {
+            self.greet_sitter(figure);
+        }
         best.is_some_and(|(_, using)| self.use_it(figure, using))
     }
 
@@ -1262,7 +1269,9 @@ impl Play {
                 return false;
             }
             Use::Pet => {
-                self.begin_petting(figure, using.id);
+                if !self.begin_petting(figure, using.id) {
+                    self.greet_sitter(figure);
+                }
                 return false;
             }
             Use::Stroke => {

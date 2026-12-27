@@ -83,14 +83,21 @@ impl Play {
             return;
         }
         if let Some(model) = self.before.get(id).and_then(|o| o.shape.model()) {
+            let at = model.foot() - pt(0.0, model.size()[2] * MIDDLE);
+            // It turns to the nearest plant first.
+            let plants = self.before.objects().iter();
+            let plants = plants.filter(|o| crate::grown::Leaves::of(o).is_some());
+            let off = plants.map(|o| o.shape.bounds().center().x - at.x);
+            let off = off.min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            let is_right = off.is_some_and(|off| off > 0.0 && off < REACH * 1000.0);
             self.fans.push(Fan {
                 id,
-                at: model.foot() - pt(0.0, model.size()[2] * MIDDLE),
+                at,
                 yaw: model.yaw(),
                 is_on: true,
                 speed: 0.0,
                 blades: 0.0,
-                swing: 0.0,
+                swing: if is_right { 0.5 } else { 0.0 },
             });
         }
     }

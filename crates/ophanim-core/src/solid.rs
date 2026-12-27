@@ -124,6 +124,19 @@ impl Solid {
         }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
+        if let (Some(parts), View::Front) = (crate::beast::parts(model.kind()), view) {
+            // Each leg on its own, before the others or behind them.
+            let mut pieces = model.pieces().into_iter();
+            let layers: Vec<_> = parts
+                .into_iter()
+                .map(|(many, near)| Layer {
+                    pieces: pieces.by_ref().take(many).collect(),
+                    near: near * high,
+                    deep: deep / 2.0,
+                })
+                .collect();
+            return Self::of_layers(&layers, Shape::Model(model).lines());
+        }
         let (mut lines, mut pieces) = (Shape::Model(model.clone()).lines(), model.pieces());
         // On the wall it's as deep as it is; on the floor it lies there as high as it is.
         let (mut near, half) = match view {
@@ -849,9 +862,9 @@ mod tests {
             assert_eq!(solid.glass.is_empty(), kind != Kind::Car, "{kind:?}");
         }
         let cat = Solid::of(&Model::new(Kind::Cat, View::Front, Pt::default(), 0));
-        let drawn: usize = cat.lines.iter().map(Vec::len).sum();
-        let all = Shape::Model(Model::new(Kind::Cat, View::Front, Pt::default(), 0)).lines();
-        assert!(drawn > 4 && drawn < all.iter().map(Vec::len).sum());
+        // One leg is before the other.
+        let [far, near] = cat.reach().unwrap();
+        assert!(far < -10.0 && near > 60.0, "{far} {near}");
     }
 
     #[test]

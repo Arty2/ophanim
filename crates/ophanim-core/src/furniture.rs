@@ -1,6 +1,7 @@
 //! How the things in the room are made, in centimetres: x to the right, y towards who looks
 //! at the wall, z up, as they stand before they're turned.
 
+use crate::beast;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
 use crate::mesh::{Mesh, Spot, arc};
@@ -27,44 +28,6 @@ pub(crate) struct Cutout {
     /// What of it a small map shows besides its outline, from above.
     pub(crate) marks: Vec<Vec<Pt>>,
 }
-
-/// What a cat and a dog hide: their outlines, closed.
-const CAT_WHOLE: &[(f64, f64)] = &[
-    (10.0, 0.0),
-    (10.0, 16.0),
-    (6.0, 25.0),
-    (34.0, 25.0),
-    (37.0, 30.0),
-    (36.0, 38.0),
-    (39.0, 35.0),
-    (43.0, 35.0),
-    (46.0, 38.0),
-    (46.0, 29.0),
-    (42.0, 25.0),
-    (37.0, 18.0),
-    (37.0, 0.0),
-    (32.0, 0.0),
-    (32.0, 14.0),
-    (15.0, 14.0),
-    (15.0, 0.0),
-];
-const DOG_WHOLE: &[(f64, f64)] = &[
-    (12.0, 0.0),
-    (12.0, 28.0),
-    (8.0, 48.0),
-    (58.0, 50.0),
-    (66.0, 66.0),
-    (80.0, 66.0),
-    (92.0, 59.0),
-    (90.0, 53.0),
-    (76.0, 52.0),
-    (68.0, 34.0),
-    (66.0, 0.0),
-    (58.0, 0.0),
-    (58.0, 28.0),
-    (22.0, 28.0),
-    (20.0, 0.0),
-];
 
 /// A child with one hand up, in the manner of the grown person.
 const CHILD: &[(f64, f64)] = &[
@@ -125,46 +88,6 @@ const CHILD: &[(f64, f64)] = &[
     (1.0, 50.0),
 ];
 
-const CAT: &[&[(f64, f64)]] = &[
-    &[
-        (10.0, 0.0),
-        (10.0, 16.0),
-        (6.0, 25.0),
-        (2.0, 46.0),
-        (0.0, 46.0),
-    ],
-    &[(6.0, 25.0), (34.0, 25.0), (37.0, 30.0)],
-    &[
-        (37.0, 30.0),
-        (36.0, 38.0),
-        (39.0, 35.0),
-        (43.0, 35.0),
-        (46.0, 38.0),
-        (46.0, 29.0),
-        (42.0, 25.0),
-        (37.0, 18.0),
-        (37.0, 0.0),
-    ],
-    &[(15.0, 0.0), (15.0, 14.0), (32.0, 14.0), (32.0, 0.0)],
-];
-
-const DOG: &[&[(f64, f64)]] = &[
-    &[(12.0, 0.0), (12.0, 28.0), (8.0, 48.0), (0.0, 62.0)],
-    &[(8.0, 48.0), (58.0, 50.0), (66.0, 66.0)],
-    &[
-        (66.0, 66.0),
-        (62.0, 52.0),
-        (70.0, 68.0),
-        (80.0, 66.0),
-        (92.0, 59.0),
-        (90.0, 53.0),
-        (76.0, 52.0),
-        (68.0, 34.0),
-        (66.0, 0.0),
-    ],
-    &[(20.0, 0.0), (22.0, 28.0), (58.0, 28.0), (58.0, 0.0)],
-];
-
 fn drawn(lines: &[&[(f64, f64)]]) -> Vec<Vec<Pt>> {
     let line = |l: &&[(f64, f64)]| l.iter().map(|(x, y)| pt(*x, *y)).collect();
     lines.iter().map(line).collect()
@@ -188,11 +111,10 @@ fn placed(mut grown: Grown, is_above: bool) -> Grown {
     grown
 }
 
-/// Lines that hide what's inside those that are closed, and inside `whole`.
-fn hiding(lines: Vec<Vec<Pt>>, whole: &[(f64, f64)]) -> Grown {
-    let whole: Vec<Pt> = whole.iter().map(|(x, y)| pt(*x, *y)).collect();
+/// Lines that hide what's inside those that are closed.
+fn hiding(lines: Vec<Vec<Pt>>) -> Grown {
     let closed = lines.iter().filter(|l| l.first() == l.last());
-    let pieces = closed.chain([&whole]).flat_map(|l| triangles(l)).collect();
+    let pieces = closed.flat_map(|l| triangles(l)).collect();
     Grown { lines, pieces }
 }
 
@@ -210,14 +132,14 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
         for p in lines.iter_mut().flatten() {
             *p = pt(p.x, -p.y) * 0.1;
         }
-        hiding(lines, &[])
+        hiding(lines)
     };
     let (front, above) = match kind {
         Kind::Person => (symbol(Symbol::Person), grown::person_above()),
         Kind::Sitting => (symbol(Symbol::Sitting), grown::sitting_above()),
-        Kind::Child => (hiding(drawn(&[CHILD]), &[]), grown::child_above()),
-        Kind::Cat => (hiding(drawn(CAT), CAT_WHOLE), grown::cat_above()),
-        Kind::Dog => (hiding(drawn(DOG), DOG_WHOLE), grown::dog_above()),
+        Kind::Child => (hiding(drawn(&[CHILD])), grown::child_above()),
+        Kind::Cat => (beast::standing(kind)?, grown::cat_above()),
+        Kind::Dog => (beast::standing(kind)?, grown::dog_above()),
         Kind::Tree => {
             let mut front = grown::tree(number);
             front.lines = open_below(&front.lines);

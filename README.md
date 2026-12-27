@@ -258,9 +258,9 @@ it. **Use** does what is nearest:
   down, and jumping leaps off.
 - Paints at the easel, one picture after the other. Walking away leaves the picture as it is.
 - Strokes the leaves of a plant.
-- Turns the fan on or off. It turns from side to side, and blows at plants, balloons and small loose things.
+- Turns the fan on or off. It turns from side to side, moves the leaves of plants it blows at, and pushes balloons and small loose things.
 - Raises or lowers the screen of the Monitor.
-- Opens or closes a door, or slaps hands with another person.
+- Opens or closes a door, slaps hands with another person who stands, or waves at one who sits.
 - Strokes the cat or the dog. The third time picks it up, and once more puts it down.
 
 Held beside a movable wall, the steps or other furniture, **Use** pushes and pulls it until the button is let go.
@@ -268,7 +268,7 @@ Held beside a movable wall, the steps or other furniture, **Use** pushes and pul
 In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
 words of people who talk do.
 
-Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They sit down, and wag their tails. People who
+Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A player who stops right before someone who sits takes a step aside. People who
 are not played wait, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
 who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
 
@@ -322,7 +322,7 @@ can connect.
 
 ### Work with sizes
 
-Sizes stand beside lines and shapes, in the unit chosen with <kbd>U</kbd>. To change one, click it with the Select
+Sizes stand beside lines and shapes, in the unit chosen with <kbd>U</kbd>. Circles, balls and other round things have their diameter, as `Ø 220`. To change one, click it with the Select
 tool and type. Sizes can also be typed while drawing:
 
 | Type | To get |

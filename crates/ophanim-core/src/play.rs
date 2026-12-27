@@ -28,6 +28,7 @@ mod bystanders;
 mod deeds;
 mod fans;
 mod idling;
+mod manners;
 mod paintings;
 mod petting;
 mod toys;
@@ -852,7 +853,7 @@ impl Play {
         };
         if let Some(animal) = self.animals.iter().find(|a| a.id == id) {
             let o = self.one_moved(id)?;
-            return Some(bent(&o, &animal.moves(&o.shape)));
+            return Some(animal.pieces(&o.shape));
         }
         if let Some(to) = self.petted(id) {
             return Some(bent(&*self.one_moved(id)?, &to));

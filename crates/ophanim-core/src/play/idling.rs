@@ -172,6 +172,12 @@ impl Play {
                 could.push(What::Wave(i));
             }
         }
+        // Not where someone sits.
+        could.retain(|what| {
+            let spot = self.spot_for(figure, *what, x);
+            let is_near = matches!(what, What::Use(_) | What::Kick(_));
+            !is_near || spot.is_none_or(|spot| !self.would_touch(figure, spot.x))
+        });
         could
     }
 

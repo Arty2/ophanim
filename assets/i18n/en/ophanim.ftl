@@ -95,7 +95,7 @@ motion-rope = In play: rope
 
 # Around the canvas
 not-calibrated = Calibrate. Sizes are not real yet.
-usage = CPU { $cpu } % · RAM { $ram } MB
+usage = CPU { $cpu } % · RAM { $ram } MB · { $fps } FPS
 around = Around { $around }
 area-crossed = The line crosses itself
 grid-none = Off

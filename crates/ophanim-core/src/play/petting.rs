@@ -156,19 +156,29 @@ impl Play {
             let far = (middle.x - foot.x).abs() / tall;
             ((up(&middle) - EASY).abs() + 0.6 * short + 0.4 * far, run)
         };
-        let leaves = leaves.map(easy);
-        let Some((_, leaf)) = leaves.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        let mut leaves: Vec<_> = leaves.map(easy).collect();
+        leaves.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // The first of them that isn't over someone who sits there.
+        let off = BESIDE * figure.height();
+        let spot = |leaf: &[Pt]| {
+            let middle = point_at(leaf, 0.5).x;
+            [foot.x > middle, foot.x <= middle].map(|is_right| super::deeds::Spot {
+                x: middle / 1000.0 + if is_right { off } else { -off },
+                looks_left: is_right,
+            })
+        };
+        let found = leaves.into_iter().find_map(|(_, leaf)| {
+            if is_plan {
+                return Some((leaf, None));
+            }
+            let mut spots = spot(&leaf).into_iter();
+            let spot = spots.find(|s| self.may_pet_from(figure, s.x))?;
+            Some((leaf, Some(spot)))
+        });
+        let Some((leaf, spot)) = found else {
             return false;
         };
-        let middle = point_at(&leaf, 0.5);
-        if !self.is_plan {
-            let is_right = foot.x > middle.x;
-            let off = BESIDE * figure.height();
-            figure.spot = Some(super::deeds::Spot {
-                x: middle.x / 1000.0 + if is_right { off } else { -off },
-                looks_left: is_right,
-            });
-        }
+        figure.spot = spot.or(figure.spot);
         figure.pets = Some(Pets {
             plant: id,
             leaf,

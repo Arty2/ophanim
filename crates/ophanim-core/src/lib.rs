@@ -6,6 +6,7 @@
 pub mod about;
 pub mod aim;
 pub mod area;
+mod beast;
 pub mod board;
 pub mod body;
 pub mod build;

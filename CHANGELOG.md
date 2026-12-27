@@ -14,7 +14,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - 3D models: drop an OBJ or FBX file and it stands in the room at real size
 - New objects: Monitor (an 85″ screen on a motorized trolley that can show Seraphim), Easel, Steps on castors, Lounge chair, Stacking chair, Stage riser, Strelitzia and Monstera. Trees, cars with windows, the sofa, the fan and the child are redrawn. Box, ramp and domino are no longer in the tray: draw them
 - Play: if someone sits in the drawing, the second player is them. Hold the use button to push furniture; use the easel to paint, the fan to have it blow, and a plant to stroke its leaves. Every third time, a loose box is kicked, and a ball is blown up into a balloon
-- People who aren't played wait, wave, talk, read and use what's near them. Cats and dogs sit down and wag their tails
+- People who aren't played wait, wave, talk, read and use what's near them. Cats and dogs have four legs, turn round, sit down and wag their tails
 - Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
 - A round map at the top right shows from above what's in the window (Shift+Q)
 - A new drawing begins with two people, a cat, a plant in the wind of a fan, and a few objects. No two plants are the same, as with trees; Reroll in the menu gives another

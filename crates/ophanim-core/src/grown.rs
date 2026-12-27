@@ -33,7 +33,7 @@ pub struct Grown {
 
 impl Grown {
     /// Pieces in layers, the nearest last.
-    fn of(layers: &[Vec<Vec<Pt>>]) -> Self {
+    pub(crate) fn of(layers: &[Vec<Vec<Pt>>]) -> Self {
         Self {
             lines: outline(layers),
             pieces: layers.iter().flatten().cloned().collect(),
@@ -285,7 +285,7 @@ pub fn tree_above(number: u64) -> Grown {
     grown
 }
 
-fn ring(at: Pt, r: Pt, sides: i32) -> Vec<Pt> {
+pub(crate) fn ring(at: Pt, r: Pt, sides: i32) -> Vec<Pt> {
     let corner = |i: i32| {
         let angle = (f64::from(i % sides) + 0.5) / f64::from(sides) * TAU;
         at + pt(r.x * angle.cos(), r.y * angle.sin())
@@ -331,6 +331,39 @@ impl Leaves {
     /// Where a point of it goes in the wind, as [`sway`] has it.
     pub fn sway(&self, wind: f64, quake: f64, time: f64) -> impl Fn(Pt) -> Pt + use<> {
         sway(self.bounds, self.is_above, wind, quake, time)
+    }
+
+    /// Where a point of it goes while a fan blows at it so strongly, of 1, and to the left if
+    /// that's less than 0: it leans a little, and each leaf flutters for itself, the one after
+    /// the other as the air gets there.
+    pub fn flutter(&self, blown: f64, time: f64) -> impl Fn(Pt) -> Pt + use<> {
+        /// How far the tips lean, and flutter, of the whole.
+        const LEANS: f64 = 0.045;
+        const FLUTTERS: f64 = 0.022;
+        /// How large what moves as one is, of the whole: about a leaf.
+        const LEAF: f64 = 0.16;
+        let (b, is_above) = (self.bounds, self.is_above);
+        let blown = blown.clamp(-1.0, 1.0);
+        let size = b.width().max(b.height()).max(1.0);
+        let gust = 0.8 + 0.2 * (time * 1.7).sin();
+        let lean = size * LEANS * blown * gust;
+        // Even a little air moves leaves.
+        let much = size * FLUTTERS * blown.abs().sqrt() * blown.abs().min(0.1) * 10.0;
+        let way = if blown < 0.0 { -1.0 } else { 1.0 };
+        let middle = b.center();
+        move |p| {
+            let far = if is_above {
+                p.dist(middle) / size
+            } else {
+                ((b.max.y - p.y) / size).max(0.0)
+            };
+            let (x, y) = (p.x * way / (size * LEAF), p.y / (size * LEAF));
+            let turn = pt(
+                (time * 4.3 - x + 0.6 * y).sin() + 0.4 * (time * 7.1 - 1.7 * x).sin(),
+                (time * 5.2 - 0.8 * x - y).sin(),
+            );
+            p + pt(lean * far.powf(1.5), 0.0) + turn * (much * far)
+        }
     }
 
     /// Where a point of it goes in a breeze that only stirs a few leaves now and then; `None`
@@ -448,8 +481,7 @@ pub fn person_above() -> Grown {
         part((-38.0, -1.0), (-36.0, -9.0), [8.0, 7.0]),
         round((25.0, 0.0), (7.5, 7.5)),
     ];
-    let nose = part((0.0, -8.0), (0.0, -11.5), [5.0, 2.5]);
-    let head = vec![round((0.0, -1.0), (8.5, 9.5)), nose];
+    let head = vec![round((0.0, -1.0), (8.5, 9.5))];
     let hand = vec![
         part((25.0, -2.0), (28.0, -5.0), [10.0, 9.0]),
         round((28.0, -6.0), (7.0, 4.5)),
@@ -469,8 +501,7 @@ pub fn child_above() -> Grown {
         part((-23.5, -2.0), (-22.0, -8.0), [7.0, 6.0]),
         part((18.0, 0.0), (32.0, -2.0), [9.0, 8.0]),
     ];
-    let nose = part((0.0, -9.0), (0.0, -12.5), [4.5, 2.5]);
-    let head = vec![round((0.0, -0.5), (11.0, 10.5)), nose];
+    let head = vec![round((0.0, -0.5), (11.0, 10.5))];
     let hand = vec![
         part((33.0, -2.0), (35.5, -5.0), [7.0, 6.0]),
         round((35.5, -5.5), (4.5, 4.0)),
@@ -494,8 +525,7 @@ pub fn sitting_above() -> Grown {
         body.push(part((21.0, 20.0 * side), (42.0, 23.0 * side), [12.0, 9.0]));
         body.push(part((42.0, 23.0 * side), (70.0, 13.0 * side), [9.0, 6.0]));
     }
-    let nose = part((33.0, 0.0), (36.5, 0.0), [5.0, 2.5]);
-    let head = vec![round((26.0, 0.0), (9.0, 7.8)), nose];
+    let head = vec![round((26.0, 0.0), (9.0, 7.8))];
     Grown::of(&[chair, shoes, legs, body, head])
 }
 
@@ -655,6 +685,21 @@ mod tests {
         let to = Leaves::of(d.get(id).unwrap()).unwrap().sway(-1.0, 0.0, 2.0);
         assert_eq!(to(pt(250.0, -449.0)), pt(250.0, -449.0));
         assert!(to(pt(0.0, -2000.0)).x < -10.0);
+        // Before a fan its leaves flutter, gently, and as long as it blows.
+        let leaves = Leaves::of(d.get(id).unwrap()).unwrap();
+        let tip = pt(200.0, -1900.0);
+        assert_eq!(leaves.flutter(0.0, 2.0)(tip), tip);
+        let at = |i: i32| leaves.flutter(0.5, f64::from(i) * 0.05)(tip);
+        assert_eq!(
+            leaves.flutter(0.5, 2.0)(pt(250.0, -449.0)),
+            pt(250.0, -449.0)
+        );
+        let (mut least, mut most) = (f64::MAX, f64::MIN);
+        for i in 0..200 {
+            assert!(at(i).dist(tip) < 170.0 && at(i).dist(at(i + 1)) < 20.0);
+            (least, most) = (least.min(at(i).x), most.max(at(i).x));
+        }
+        assert!(most - least > 30.0, "{least} {most}");
     }
 
     fn style() -> crate::drawing::Style {

@@ -132,7 +132,7 @@ impl Play {
             return Some(o.shape.flat().map(to));
         }
         let animal = self.animals.iter().find(|a| a.id == o.id)?;
-        Some(animal.seen(&o.shape))
+        animal.seen(&o.shape)
     }
 
     /// A tree that rustles, as someone climbs it.
@@ -164,7 +164,7 @@ impl Play {
 
     /// Strokes an animal, or picks it up if it was stroked before.
     pub(super) fn stroke(&mut self, figure: &mut Figure, id: ObjectId) {
-        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        let animal = self.animals.iter().find(|a| a.id == id);
         let Some((x, animal)) = self
             .world
             .bodies
@@ -177,10 +177,19 @@ impl Play {
         let Some(at) = self.world.bodies.get(animal.body).map(|b| b.translation()) else {
             return;
         };
-        if !animal.is_stroked() {
+        let middle = f64::from(at.x);
+        // At the side where they are, close enough for the hand to be on its head.
+        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
+        let (body, half) = (animal.body, animal.half);
+        let Some(is_right) = self.free_side(figure, middle, off, x > middle) else {
+            self.greet_sitter(figure);
+            return;
+        };
+        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        if !animal.is_some_and(Animal::is_stroked) {
             let carried = Carried {
-                body: animal.body,
-                half: animal.half,
+                body,
+                half,
                 at,
                 now: Held::Goes(0.0),
                 is_blown: false,
@@ -188,10 +197,6 @@ impl Play {
             self.act(figure, Deed::Carry(carried));
             return;
         }
-        let middle = f64::from(at.x);
-        // At the side where they are, close enough for the hand to be on its head.
-        let is_right = x > middle;
-        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
         figure.spot = Some(Spot {
             x: middle + if is_right { off } else { -off },
             looks_left: is_right,
@@ -290,10 +295,13 @@ impl Play {
                 figure.carries = Some(carried);
                 if let Some(x) = self.x_of(figure) {
                     // As far as the arms reach, on the side where they are.
-                    let is_right = x > f64::from(carried.at.x);
+                    let middle = f64::from(carried.at.x);
                     let off = REACHES * figure.height() + carried.wider();
+                    let is_right = x > middle;
+                    let free = self.free_side(figure, middle, off, is_right);
+                    let is_right = free.unwrap_or(is_right);
                     figure.spot = Some(Spot {
-                        x: f64::from(carried.at.x) + if is_right { off } else { -off },
+                        x: middle + if is_right { off } else { -off },
                         looks_left: is_right,
                     });
                 }
