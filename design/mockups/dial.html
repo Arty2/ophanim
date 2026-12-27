@@ -140,7 +140,7 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <svg id="square" class="real" viewBox="0 0 500 1000" role="img" aria-label="L-shaped square, 0.5 by 1 metre, to drag"><path d="M3 3H57V943H497V997H3z" fill="#000" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M100 1000v-26M200 1000v-26M300 1000v-26M400 1000v-26M0 900h26M0 800h26M0 700h26M0 600h26M0 500h26M0 400h26M0 300h26M0 200h26M0 100h26" stroke="#fff" stroke-width="4"/><g fill="#fff" font-size="44"><text x="76" y="44">1 m</text><text x="494" y="925" text-anchor="end">0.5 m</text></g></svg>
 <svg id="card" class="real" viewBox="0 0 210 297" role="img" aria-label="Card, an A4 sheet to drag"><path d="M3 3H157L207 53V294H3z" fill="#000" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><path d="M157 3V53H207" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/><text x="105" y="172" text-anchor="middle" font-size="64" fill="#fff">A4</text></svg>
 <svg id="dial" viewBox="-316 -222 632 472" role="img" aria-label="The dial"></svg>
-<aside id="notes" aria-label="Post-its" hidden></aside><button id="side"></button>
+<aside id="notes" aria-label="Notes" hidden></aside><button id="side"></button>
 </div>
 <h2>Menu of an object</h2>
 <p>Holding the drag button still on an object opens it. Arrange, Transform, Picture and Motion open their own rows. Pivot turns furniture about its upright axis, and only furniture has it.</p>
@@ -152,8 +152,8 @@ li{break-inside:avoid;padding:8px 0;border-top:1px solid var(--line);color:var(-
 <li><b>Top view</b> is the map at the top right. With the map hidden, the plan icon takes its place. The icon hides after 10 seconds without the pointer moving. Click it to see the map.</li>
 <li><b>Settings, Calibrate, Controls, Debug and Full screen</b> fan out of Dictionary. The first four are at the top left too.</li>
 <li><b>Dimensions, Areas and Card</b> fan out of Measure. Card shows an A4 sheet and an L-shaped square of 0.5 by 1 m, both to drag. The square also takes the place of the bars in Calibrate.</li>
-<li><b>3D text and Post-it</b> fan out of Text. A Post-it is 76 mm, its true size. Dropped on an object, it goes with it. Gravity leaves it alone; fire, a tsunami and a tornado don't.</li>
-<li><b>The Post-its' list</b> opens at the right, from the icon at the bottom right. Texts can be edited there, and Export saves them with where each one is. In full screen both are hidden.</li>
+<li><b>3D text and Annotate</b> fan out of Text. A note is 76 mm, the true size of a sticky note. Dropped on an object, it goes with it. Gravity leaves it alone; fire, a tsunami and a tornado don't.</li>
+<li><b>The list of notes</b> opens at the right, from the icon at the bottom right. Texts can be edited there, and Export saves them with where each one is. In full screen both are hidden.</li>
 <li><b>Units and Remote</b> are only in Settings.</li>
 <li><b>Squares</b> covers the wall in large squares named A1, B2 and so on, to copy a drawing by hand.</li>
 <li><b>Person and Sitting person</b> are in Stencil, with the other objects.</li>
@@ -175,7 +175,7 @@ const words={hand:['Jittery','Wobbly','Clean'],style:['Clay','Cell','Line']};
 const main=[
  tool('square--outline','Rectangle',{kids:[tool('circle--outline','Circle'),tool('hexagon--outline','Hexagon'),tool('triangle--outline','Triangle')]}),
  tool('cursor--1','Select',{kids:[tool('lasso','Lasso'),T('select--01','Select all')]}),
- tool('text--creation','Text',{kids:[tool('3D-software','3D text'),tool('stickies','Post-it')]}),
+ tool('text--creation','Text',{kids:[tool('3D-software','3D text'),tool('stickies','Annotate')]}),
  T('terminal','Dictionary',{kids:[flip('maximize','Full screen'),T('debug','Debug'),T('help','Controls'),T('calibrate','Calibrate'),T('settings','Settings')]}),
  T('person','Stencil'),
  tool('ruler--alt','Measure',{kids:[flip('document--blank','Card'),flip('area','Areas'),flip('ruler','Dimensions')]}),
@@ -190,7 +190,7 @@ const el=document.getElementById('dial'),card=document.getElementById('card'),st
 const svg=n=>`<svg class="ic" viewBox="0 0 32 32" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 let open=false;
 // The sidebar and its button are away in full screen.
-const sides=()=>{const full=s.flips.has('Full screen');panel.hidden=full||!open;side.hidden=full;const n=open?'Hide the Post-its':'Show the Post-its';side.innerHTML=svg(open?'right-panel--close':'right-panel--open');side.title=n;side.setAttribute('aria-label',n)};
+const sides=()=>{const full=s.flips.has('Full screen');panel.hidden=full||!open;side.hidden=full;const n=open?'Hide the notes':'Show the notes';side.innerHTML=svg(open?'right-panel--close':'right-panel--open');side.title=n;side.setAttribute('aria-label',n)};
 const s={tool:'Pen',was:'Rectangle',mode:0,dash:1,hand:'Clean',style:'Line',flips:new Set(['Dimensions','Grid','Snap objects','Card']),now:'#fa4d56',alt:'#ffffff',w:5,hot:{k:'out',i:3},fan:6,sub:false};
 const hue=d=>{const c=o=>{const k=(o+d/30)%12;return Math.round((.65-.35*Math.max(-1,Math.min(1,Math.min(k-3,9-k))))*255)};return `rgb(${c(0)},${c(8)},${c(4)})`};
 const rgb=c=>'RGB '+(c[0]==='#'?[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)):c.match(/\d+/g)).join(' ');
@@ -260,7 +260,7 @@ const act=()=>{
  if(t.swap)take(s.was);
  else if(t.flip)s.flips.has(t.flip)?s.flips.delete(t.flip):s.flips.add(t.flip);
  else if(t.mode!=null){s.mode=t.mode;take('Pen')}
- else if(t.tool){take(t.tool);if(t.tool==='Post-it'){open=true;addNote();s.hot=null;s.fan=null}}
+ else if(t.tool){take(t.tool);if(t.tool==='Annotate'){open=true;addNote();s.hot=null;s.fan=null}}
 };
 const widths=[.5,1,2,3,5,7,10,15,20,30];let grab=null;
 const wider=n=>{s.w=widths[Math.max(0,Math.min(widths.length-1,widths.indexOf(s.w)+n))]};
@@ -286,7 +286,7 @@ corner.addEventListener('click',()=>{map=!map;showMap();wake()});showMap();
 const REST=10000;let rest;
 const wake=()=>{clearTimeout(rest);const idle=on=>{const b=document.getElementById('plan');if(b)b.classList.toggle('idle',on)};idle(false);rest=setTimeout(()=>idle(true),REST)};
 for(const n of['pointermove','pointerdown','keydown','focusin'])addEventListener(n,wake);wake();
-// Post-its at true size. On an object they go with it; elsewhere they stay by themselves.
+// Notes at true size. On an object they go with it; elsewhere they stay by themselves.
 let notes=[],last=0,held=null;
 const mm=()=>parseFloat(getComputedStyle(square).width)/500||stool.getBoundingClientRect().width/300;
 const spot=e=>{const c=getComputedStyle(e);return[parseFloat(c.left),parseFloat(c.top)]};
@@ -294,7 +294,7 @@ const put=(e,x,y)=>{const b=stage.getBoundingClientRect(),c=e.getBoundingClientR
 const over=n=>{const a=n.el.getBoundingClientRect(),b=stool.getBoundingClientRect(),x=a.x+a.width/2,y=a.y+a.height/2;return x>b.left&&x<b.right&&y>b.top&&y<b.bottom};
 const place=n=>{if(n.on)return'On Stool 12';const a=n.el.getBoundingClientRect(),b=stage.getBoundingClientRect(),m=v=>(v/mm()/1000).toFixed(2)+' m';return`${m(a.x-b.x)} across, ${m(b.bottom-a.bottom)} up`};
 const mark=n=>notes.forEach(q=>q.el.classList.toggle('on',q===n));
-const list0=()=>{panel.innerHTML=`<header><b>Post-its</b><button id="out">${svg('export')}Export</button></header>`+notes.map(n=>`<section data-id="${n.id}"><textarea aria-label="Text of Post-it ${n.id}"></textarea><button title="Show it on the canvas"></button></section>`).join('');notes.forEach(n=>{panel.querySelector(`[data-id="${n.id}"] textarea`).value=n.text});places()};
+const list0=()=>{panel.innerHTML=`<header><b>Notes</b><button id="out">${svg('export')}Export</button></header>`+notes.map(n=>`<section data-id="${n.id}"><textarea aria-label="Text of note ${n.id}"></textarea><button title="Show it on the canvas"></button></section>`).join('');notes.forEach(n=>{panel.querySelector(`[data-id="${n.id}"] textarea`).value=n.text});places()};
 const places=()=>notes.forEach(n=>{const b=panel.querySelector(`[data-id="${n.id}"] button`);if(b)b.textContent=place(n)});
 const make=(text,x,y)=>{const n={id:++last,text,el:document.createElement('div')};n.el.className='real note';n.el.textContent=text;n.el.dataset.note=n.id;stage.append(n.el);put(n.el,x,y);n.on=over(n);notes.push(n);return n};
 function addNote(){const k=notes.length,n=make('',stage.clientWidth*.3+k*10,stage.clientHeight*.8);list0();mark(n);sides();const t=panel.querySelector(`[data-id="${n.id}"] textarea`);t.placeholder='Write here';t.focus({preventScroll:true})}
@@ -302,8 +302,8 @@ const byId=e=>notes.find(n=>n.id===+e.closest('[data-id]').dataset.id);
 panel.addEventListener('input',e=>{const n=byId(e.target);n.text=e.target.value;n.el.textContent=n.text});
 panel.addEventListener('focusin',e=>{if(e.target.closest('[data-id]'))mark(byId(e.target))});
 panel.addEventListener('click',e=>{if(!e.target.closest('#out'))return;
- const q=v=>`"${String(v).replace(/"/g,'""')}"`,rows=[['Post-it','Text','Where'],...notes.map(n=>[n.id,n.text,place(n)])].map(l=>l.map(q).join(',')).join('\r\n');
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows],{type:'text/csv'}));a.download='Untitled Post-its.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+ const q=v=>`"${String(v).replace(/"/g,'""')}"`,rows=[['Note','Text','Where'],...notes.map(n=>[n.id,n.text,place(n)])].map(l=>l.map(q).join(',')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows],{type:'text/csv'}));a.download='Untitled notes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
 side.addEventListener('click',()=>{open=!open;sides()});
 {const[x,y]=spot(stool),k=mm();make('Sand the seat',x+112*k,y+90*k);make('Socket behind here',x+430*k,y+130*k);list0()}
 stage.addEventListener('pointerdown',e=>{const t=e.target.closest('.real');if(!t)return;const n=notes.find(n=>n.el===t),[x,y]=spot(t);held={t,n,dx:e.clientX-x,dy:e.clientY-y};if(n)mark(n);t.setPointerCapture(e.pointerId)});

@@ -86,4 +86,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 ## Next action
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
-2. Build [the dial, shapes, and Post-its](proposals/dial.md), in its order. The mockup is agreed.
+2. Build [the dial, shapes, and notes](proposals/dial.md), in its order. The mockup is agreed.

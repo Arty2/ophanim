@@ -1,4 +1,4 @@
-# The dial, shapes, and Post-its
+# The dial, shapes, and notes
 
 Asked for on 2026-12-26 and 27. Not built yet: this is the plan for the next session. The
 [mockup](../../design/mockups/dial.html) is what was agreed, and shows how each part looks and moves; this says what the
@@ -20,7 +20,7 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   |---|---|
   | Rectangle | Circle, Hexagon, Triangle |
   | Select | Lasso, Select all |
-  | Text | 3D text, Post-it |
+  | Text | 3D text, Annotate |
   | Dictionary (was Command Palette) | Full screen, Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
   | Measure | Card, Areas, Dimensions |
@@ -79,10 +79,10 @@ Narrower, and no row wraps. Arrange, Transform, Picture and Motion open their ro
 
 Done when: a real sheet of A4 and a tape agree with both after calibrating, on a wall. Only a person can check this.
 
-## 6. Post-its
+## 6. Notes
 
-A Post-it is a note of 76 × 76 mm at true size, whatever the zoom of the drawing's scale. It's yellow with black text,
-which shrinks to fit.
+Annotate puts down notes, as sticky ones: 76 × 76 mm at true size, whatever the scale. They're yellow with black text,
+which shrinks to fit. The list is called Notes.
 
 - **Placing**: with the tool, a press puts one there, opens the list and starts typing.
 - **Dragging**: one whose middle is dropped on an object belongs to it: it moves, turns, is copied and is deleted with it.
@@ -90,12 +90,12 @@ which shrinks to fit.
 - **Play**: gravity, kicks and people leave it alone, but it goes along with its object. Fire burns it; a tsunami and a
   tornado carry it off. When Play stops, all is as before, as for anything else.
 - **The list** is a sidebar at the right, over the drawing, so nothing on the wall moves. The icon at the bottom right
-  opens and closes it. In full screen both are hidden, and a new Post-it is typed on the canvas.
+  opens and closes it. In full screen both are hidden, and a new note is typed on the canvas.
 - In the list each has its text, to edit, and where it is: the object's name and number, or how far across and up from
-  the floor, in the drawing's units. Pressing that shows the Post-it. Edits are undone as any other.
+  the floor, in the drawing's units. Pressing that shows the note. Edits are undone as any other.
 - **Export** in the list saves a CSV file, which spreadsheets open: number, text, object, its number, across and up. Text
   that starts with `=`, `+`, `-` or `@` is written so that a spreadsheet doesn't run it.
-- Drawings exported as PNG or SVG include the Post-its.
+- Drawings exported as PNG or SVG include the notes.
 
 It's a new `Shape::Note { text, at, on: Option<ObjectId> }` in `core/drawing.rs`; `core/notes.rs` holds the list and the
 CSV, `app/notes.rs` the sidebar. `SCHEMA_VERSION` becomes 8, and older drawings still open. `ObjectId` is already unique in
@@ -120,7 +120,7 @@ Takes the place of Invert in a picture's menu: a plain color around what's in a 
 inwards. Pictures inverted in saved drawings stay so. It's last, as it's the least certain: it does nothing for photos of
 a busy room, and says so.
 
-## To decide
+## Names and icons
 
-- What the Post-it's tool is called: "Post-it" is a trademark of 3M, so an app that's given away may want "Note".
-- The icon of 3D text: Carbon has none, so it's now `3D-software`, a cube with a plus.
+- Annotate, not Post-it, which is a trademark of 3M.
+- Carbon has no icon for 3D text: it's `3D-software`, a cube with a plus.
