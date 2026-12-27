@@ -17,7 +17,11 @@ shows black as nothing.
 > Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
 > nor the Wii Remote has been tried with a real projector and a real remote.
 
-<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall, at 1:2: a door of 900 by 2100 mm, a standing person with a raised hand, a person sitting on a chair, a car, a red ball, a table and a chair, with their sizes beside them"></a></p>
+<p align="center"><a href="./docs/screenshots/window.png"><img src="./docs/screenshots/window.png" width="820" alt="The whole window with the first drawing, in white lines on black: a fan, a plant with a ball before its pot, a person sitting on a chair, a cat, and a person with a raised hand before an easel. The map and the dial's button are at the top right"></a></p>
+
+| Line | Cell | Clay |
+| --- | --- | --- |
+| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as if made of clay, in soft light"></a> |
 
 | The dial | A stroke as drawn, and as a shape |
 | --- | --- |

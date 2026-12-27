@@ -55,6 +55,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Styles: looked at on Linux with a software graphics card, whose speed says nothing. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX from another
   program was only tried as made-up files, text and binary; 6,000 damaged files were read without a crash.
+- Shadows in Cell and Clay: from someone who jumps far in front of something they can be streaky.
 - The eye at the Wii Remote: only in unit tests.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the

@@ -136,9 +136,9 @@ pub fn cover(things: &[Seen<'_>]) -> HashMap<ObjectId, Covered> {
             let bounds = thing.shape.bounds();
             let near: Vec<_> = hiding
                 .iter()
-                .filter(|h| h.around.meets(&bounds, 0.0))
+                .filter(|h| h.around.meets(&bounds, EDGE))
                 .flat_map(|h| &h.pieces)
-                .filter(|(b, _)| b.meets(&bounds, 0.0))
+                .filter(|(b, _)| b.meets(&bounds, EDGE))
                 .collect();
             if let Some(left) = left_of(thing, &near) {
                 covered.insert(thing.id, left);
@@ -184,7 +184,7 @@ fn divide(
         Some((is, part)) if *is == is_hidden => part.push(b),
         _ => parts.push((is_hidden, vec![a, b])),
     };
-    let mut inside: Vec<(f64, f64)> = Vec::new();
+    let mut inside: Vec<([f64; 2], [f64; 2])> = Vec::new();
     for w in line.windows(2) {
         let [p, q] = [w[0], w[1]];
         let (around, long) = (Bounds::of(p, q), p.dist(q));
@@ -192,18 +192,49 @@ fn divide(
             continue;
         }
         inside.clear();
-        let meets = near.iter().filter(|(b, _)| b.meets(&around, 0.0));
-        inside.extend(meets.filter_map(|(_, piece)| part_inside(p, q, piece, -EDGE)));
-        inside.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // Two pieces that meet each leave out a little beside their common edge.
+        // Those it only runs along the edge of, by the side they're on.
+        let mut beside: [Vec<[f64; 2]>; 2] = Default::default();
+        for (_, piece) in near.iter().filter(|(b, _)| b.meets(&around, EDGE)) {
+            let Some((first, last)) = part_inside(p, q, piece, EDGE) else {
+                continue;
+            };
+            if let Some((start, end)) = part_inside(p, q, piece, -EDGE) {
+                inside.push(([start, end], [first, last]));
+            } else if (last - first) * long > SHORTEST {
+                let d = q - p;
+                let side: f64 = piece
+                    .iter()
+                    .map(|c| d.x * (c.y - p.y) - d.y * (c.x - p.x))
+                    .sum();
+                beside[usize::from(side > 0.0)].push([first, last]);
+            }
+        }
+        // Between two of them it's behind both.
+        for [a, b] in &beside[0] {
+            for [c, d] in &beside[1] {
+                let both = [a.max(*c), b.min(*d)];
+                if both[0] < both[1] {
+                    inside.push((both, both));
+                }
+            }
+        }
+        inside.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        // Two pieces that meet each leave out a little beside their common edge: much of a line
+        // that's nearly along it. There's none between them once both are a hair larger.
         let gap = SHORTEST / long;
-        let mut from = 0.0;
-        for (start, end) in &inside {
+        let (mut from, mut closes) = (0.0, 0.0_f64);
+        for ([start, end], [first, last]) in &inside {
             let (start, mut end) = (*start, *end);
+            let is_seam = from > 0.0 && *first <= closes;
+            closes = closes.max(*last);
             if end <= from {
                 continue;
             }
-            let start = if start - from > gap { start } else { from };
+            let start = if start - from > gap && !is_seam {
+                start
+            } else {
+                from
+            };
             if 1.0 - end <= gap {
                 end = 1.0;
             }
@@ -309,5 +340,24 @@ mod tests {
             model(Kind::Riser, View::Front, wide),
         ]);
         assert!(covered.is_empty(), "{covered:?}");
+    }
+
+    #[test]
+    fn nothing_shows_through_the_seams_of_what_is_round() {
+        // Up and down behind a ball, and nearly so.
+        for i in 0..97 {
+            let x = -100.0 + f64::from(i) * 2.0;
+            for aside in [0.0, 0.7, 3.0] {
+                let line = Shape::Line {
+                    a: pt(x, -500.0),
+                    b: pt(x + aside, 0.0),
+                };
+                let ball = Model::new(Kind::Ball, View::Front, pt(0.0, 0.0), 0);
+                let (ids, covered) = covers(vec![line, Shape::Model(ball)]);
+                let shown = covered[&ids[0]].shown.lines();
+                // Above it, and at most under it.
+                assert!(shown.len() <= 2, "{x} {aside}: {shown:?}");
+            }
+        }
     }
 }
