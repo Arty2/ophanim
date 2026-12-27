@@ -48,11 +48,11 @@ pub enum Wrong {
 
 /// What a file says: corners, right, near and up, and the sides between them.
 #[derive(Debug, Default)]
-struct Raw {
-    spots: Vec<Spot>,
-    sides: Vec<Vec<u32>>,
+pub(crate) struct Raw {
+    pub spots: Vec<Spot>,
+    pub sides: Vec<Vec<u32>>,
     /// How many centimetres one of its units is, if it says so.
-    unit: Option<f64>,
+    pub unit: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +86,7 @@ impl Form {
         })
     }
 
-    fn of(raw: Raw) -> Result<Self, Wrong> {
+    pub(crate) fn of(raw: Raw) -> Result<Self, Wrong> {
         let Raw { spots, sides, unit } = raw;
         let is_good = |c: &u32| {
             let spot = spots.get(*c as usize);

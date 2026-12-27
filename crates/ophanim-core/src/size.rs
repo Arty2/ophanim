@@ -28,6 +28,12 @@ pub fn next_aspect(size: Pt) -> f64 {
     w / h
 }
 
+/// The usual proportions a size has: `16:9`.
+pub fn proportions(size: Pt) -> Option<String> {
+    let (w, h) = ASPECTS[aspect(size)?];
+    Some(format!("{w}:{h}"))
+}
+
 fn aspect(size: Pt) -> Option<usize> {
     let ratio = size.x / size.y.max(1e-9);
     ASPECTS
@@ -46,8 +52,8 @@ pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
             let b = shape.frame();
             let size = pt(b.width(), b.height());
             let diagonal = inches(size.len());
-            Some(match aspect(size).map(|i| ASPECTS[i]) {
-                Some((w, h)) => format!("{diagonal} · {w}:{h}"),
+            Some(match proportions(size) {
+                Some(wide) => format!("{diagonal} · {wide}"),
                 None => diagonal,
             })
         }
@@ -161,7 +167,7 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
     let b = shape.frame();
     let turn = shape.turn();
     match shape {
-        Shape::Stroke { .. } => None,
+        Shape::Stroke { .. } | Shape::Note { .. } => None,
         Shape::Line { a, b } => Some(Shape::Line {
             a: *a,
             b: line_end(*a, *b, text, unit)?,

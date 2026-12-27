@@ -433,7 +433,10 @@ impl Play {
 
     fn add_body(&mut self, o: &Object, room: &mut usize) -> Option<RigidBodyHandle> {
         let is_line = matches!(o.traits.motion, Motion::Spring | Motion::Rope);
-        if o.traits.locked || is_line || matches!(o.shape, Shape::Measure { .. }) {
+        if o.traits.locked
+            || is_line
+            || matches!(o.shape, Shape::Measure { .. } | Shape::Note { .. })
+        {
             return None;
         }
         let home = o.shape.frame().center();
@@ -978,6 +981,17 @@ impl Play {
             };
             Some((self.drawn(figure)?, o.traits, paint))
         });
+        for (id, (home, pose, is_mirrored)) in &moved {
+            let is_lifted = |o: &Object| self.lifted(*id, &o.shape).is_some();
+            let Some(now) = drawing.get(*id).filter(|o| !is_lifted(o)) else {
+                continue;
+            };
+            // Not what nobody moved, or went out of the world.
+            if self.before.get(*id).is_some_and(|o| o.shape != now.shape) {
+                let f = |p| goes(*home, pose, *is_mirrored, p);
+                drawing.lead_notes(&self.before, *id, f);
+            }
+        }
         drawing.replace_each(|o| looked_at(o, self.eye));
         drawing
     }
@@ -1066,8 +1080,7 @@ fn posed(
     pose: &Pose,
     is_mirrored: bool,
 ) -> Option<(Shape, Traits, Option<Paint>)> {
-    let at = to_mm(pose.translation);
-    let turn = upright(-f64::from(pose.rotation.angle()).to_degrees());
+    let (at, turn) = pose_of(pose);
     // What went out of the world stays at its edge.
     if !at.is_within(crate::drawing::REACH / 2.0) || !turn.is_finite() {
         return None;
@@ -1076,14 +1089,7 @@ fn posed(
     if turn == 0.0 && !is_mirrored && at.dist(home) < UNMOVED {
         return Some((o.shape.clone(), o.traits, o.paint.clone()));
     }
-    let mirrored = |p: Pt| {
-        if is_mirrored {
-            pt(2.0 * home.x - p.x, p.y)
-        } else {
-            p
-        }
-    };
-    let f = |p: Pt| mirrored(p).turned(turn, home) + at - home;
+    let f = |p: Pt| goes(home, pose, is_mirrored, p);
     let shape = if is_mirrored {
         o.shape.flipped(false, home)
     } else {
@@ -1094,6 +1100,23 @@ fn posed(
         o.traits.map(f),
         o.painted(f),
     ))
+}
+
+/// Where a body is, millimetres, and how far it's turned, degrees clockwise.
+fn pose_of(pose: &Pose) -> (Pt, f64) {
+    let turn = upright(-f64::from(pose.rotation.angle()).to_degrees());
+    (to_mm(pose.translation), turn)
+}
+
+/// Where a point on something is that was at `home`.
+fn goes(home: Pt, pose: &Pose, is_mirrored: bool, p: Pt) -> Pt {
+    let (at, turn) = pose_of(pose);
+    let p = if is_mirrored {
+        pt(2.0 * home.x - p.x, p.y)
+    } else {
+        p
+    };
+    p.turned(turn, home) + at - home
 }
 
 /// Whether it bounces and rolls.
@@ -1162,7 +1185,7 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
             hull(&points)
         }
         // A block, or it would be made of thousands of lines.
-        Shape::Model(model) if model.kind() == Kind::Form => {
+        Shape::Model(model) if matches!(model.kind(), Kind::Form | Kind::Text) => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }
@@ -1755,5 +1778,62 @@ mod tests {
             let objects = kept.objects().iter().map(|o| (**o).clone()).collect();
             assert!(Drawing::from_objects(objects).is_some());
         }
+    }
+
+    fn note_at(d: &Drawing) -> Pt {
+        crate::notes::all(d)[0].at
+    }
+
+    #[test]
+    fn a_note_has_no_weight_but_goes_with_what_falls() {
+        let note = |at, on| Shape::Note {
+            text: "x".to_owned(),
+            at,
+            on,
+            side: Default::default(),
+        };
+        let mut d = Drawing::default();
+        let shape = rect(0.0, -3000.0, 500.0, 500.0);
+        let boxed = d.add_with(STYLE, shape, moving(Motion::Loose));
+        // In the middle, and one by itself in the way.
+        let on = d.add(STYLE, note(pt(250.0, -2750.0), Some(boxed)));
+        let free = d.add(STYLE, note(pt(260.0, -1500.0), None));
+        let mut play = Play::new(&d, false, None);
+        for _ in 0..180 {
+            play.advance(
+                1.0 / 60.0,
+                [Controls::default(); PLAYERS],
+                &Forces::default(),
+            );
+        }
+        let now = play.posed();
+        let all = crate::notes::all(&now);
+        assert_eq!((all[0].id, all[1].id), (on, free));
+        let middle = now.get(boxed).unwrap().shape.bounds().center();
+        assert!(middle.y > -300.0, "{middle:?}");
+        assert!(all[0].at.dist(middle) < 0.01, "{:?} {middle:?}", all[0].at);
+        assert_eq!(all[1].at, pt(260.0, -1500.0));
+        // As it was when it stops, or where it is now if that's kept.
+        assert_eq!(note_at(&d), pt(250.0, -2750.0));
+        assert!(note_at(&play.kept()).dist(middle) < 0.01);
+    }
+
+    #[test]
+    fn a_3d_text_falls_in_one_piece() {
+        let mut d = Drawing::default();
+        let text = Model::of_text("Hi there", View::Front, pt(0.0, -2000.0), 400.0).unwrap();
+        let id = d.add_with(STYLE, Shape::Model(text), moving(Motion::Loose));
+        let was = d.get(id).unwrap().shape.bounds();
+        let mut play = Play::new(&d, false, None);
+        for _ in 0..180 {
+            play.advance(
+                1.0 / 60.0,
+                [Controls::default(); PLAYERS],
+                &Forces::default(),
+            );
+        }
+        let now = play.posed().get(id).unwrap().shape.bounds();
+        assert!(now.max.y.abs() < 10.0, "{now:?}");
+        assert!((now.width() - was.width()).abs() < 5.0, "{now:?} {was:?}");
     }
 }

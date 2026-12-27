@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
+use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool, Way};
 use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
@@ -19,6 +19,7 @@ use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
 use ophanim_core::hand;
 use ophanim_core::model::Glass;
+use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
 use ophanim_core::pen;
@@ -86,7 +87,7 @@ impl Map {
         }
     }
 
-    /// The same place with another view, as for the check card.
+    /// The same place with another view, as for the card.
     pub fn with_view(self, view: View) -> Self {
         Self { view, ..self }
     }
@@ -420,6 +421,21 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 seen = (time - since) / RETURNS;
             }
             seen *= sweeping::seen(app.sweeping.as_ref(), o.id);
+            if let drawing::Shape::Note { text, at, on, .. } = &o.shape {
+                if let Some(on) = on {
+                    // It's gone with what it's on.
+                    seen = seen.min(presence(*on));
+                    seen *= f64::from(burning::seen(app.burning.as_ref(), *on));
+                }
+                seen *= f64::from(burning::seen(app.burning.as_ref(), o.id));
+                if o.traits.faded {
+                    seen *= FADED;
+                }
+                if seen > 0.0 {
+                    note(&painter, &map, text, *at, seen as f32);
+                }
+                continue;
+            }
             if seen <= 0.0 {
                 continue;
             }
@@ -514,7 +530,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     size_label(app, &painter, pointer);
     let cursor = match app.board.tool() {
         _ if app.board.is_panning() => CursorIcon::Grabbing,
-        _ if pan_key => CursorIcon::Grab,
+        _ if pan_key || app.board.handling().is_some() => CursorIcon::Grab,
         tool if tool == Tool::Eraser || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
@@ -625,6 +641,16 @@ pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
 /// The pixel of the view at a place in the window.
 pub fn pixel(app: &App, ctx: &egui::Context, at: Pos2) -> Pt {
     Map::new(app, app.window, ctx.pixels_per_point()).screen(at)
+}
+
+/// Between the drawing and the window, as it is now.
+pub fn map(app: &App, ctx: &egui::Context) -> Map {
+    Map::new(app, app.window, ctx.pixels_per_point())
+}
+
+/// Where a part of the drawing is in the window.
+pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
+    Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
 }
 
 /// All of the drawing that shows in the window.
@@ -1446,6 +1472,10 @@ fn object(
         text(painter, map, shape, words, color);
         return;
     }
+    if let drawing::Shape::Note { text, at, .. } = shape {
+        note(painter, map, text, *at, 1.0);
+        return;
+    }
     // By the width as seen, or hairlines' dots would run together.
     let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
     for line in pen::pieces(shape, style, unit, seed) {
@@ -1504,6 +1534,29 @@ fn text(
     let frame = shape.frame();
     let at = |p: Pt| map.pos(p.turned(shape.turn(), frame.center()));
     let [left_top, right_top, _, left_bottom] = frame.corners().map(at);
+    text_at(painter, words, [left_top, right_top, left_bottom], color);
+}
+
+/// A note, upright however the drawing is seen, and as large as a real one.
+fn note(painter: &egui::Painter, map: &Map, text: &str, at: Pt, seen: f32) {
+    let side = notes::SIDE * map.view.scale() * map.view.px_per_mm();
+    let corner = map.view.to_screen(at) - pt(side, side) * 0.5;
+    let on = |p: Pt| map.bend(corner + p * side);
+    let around = Rect::from_points(&[on(pt(0.0, 0.0)), on(pt(1.0, 1.0))]);
+    if !painter.clip_rect().intersects(around) {
+        return;
+    }
+    let line = |text: &str, corners, color| text_at(painter, text, corners, color);
+    crate::notes::paint(painter, text, on, line, seen);
+}
+
+/// Text in one line with its top left, top right and bottom left here.
+fn text_at(
+    painter: &egui::Painter,
+    words: &str,
+    [left_top, right_top, left_bottom]: [Pos2; 3],
+    color: egui::Color32,
+) {
     let high = left_top.distance(left_bottom);
     // Too small to read, and to lay out.
     if high < 1.0 {
@@ -1551,6 +1604,9 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
         painter.circle_stroke(map.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
     }
     outline(b);
+    if !app.board.can_scale() {
+        return;
+    }
     for c in b.corners() {
         let handle = Rect::from_center_size(map.pos(c), egui::Vec2::splat(HANDLE));
         painter.rect(handle, 0.0, theme::CANVAS, thin, egui::StrokeKind::Middle);
@@ -1559,10 +1615,19 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
 
 /// The size of what's being drawn or scaled, beside the pointer.
 fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
-    if !app.board.is_dragging() {
+    let is_waiting = app.board.handling().filter(|_| app.menu.is_none());
+    if is_waiting.is_none() && !app.board.is_dragging() {
         return;
     }
     let text = match app.board.preview() {
+        None if is_waiting.is_some() => {
+            let way = is_waiting.map(|way| match way {
+                Way::Scale => "drag-scale",
+                Way::Rotate => "drag-rotate",
+                Way::Pivot => "drag-pivot",
+            });
+            way.map(|id| app.i18n.t(id)).unwrap_or_default()
+        }
         Some(drawing::Shape::Line { a, b } | drawing::Shape::Measure { a, b }) => {
             let long = app.board.unit.text(a.dist(b));
             format!("{long} @ {:.0}°", size::angle(a, b))
@@ -1575,7 +1640,7 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
             format!("{:+.0}°", 180.0 - (turn + 180.0).rem_euclid(360.0))
         }
         None => match app.board.selection_bounds() {
-            Some(b) if app.board.marquee().is_none() => {
+            Some(b) if app.board.marquee().is_none() && app.board.can_scale() => {
                 let is_round = match app.board.selection() {
                     [id] => {
                         let o = app.board.drawing().get(*id);

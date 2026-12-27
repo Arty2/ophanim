@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use crate::drawing::{Drawing, FADED, Object, ObjectId, Rgb, Shape, Style};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
+use crate::notes::{self, Written};
 use crate::paint::Dot;
 use crate::pen;
 use crate::picture::Pictures;
@@ -287,6 +288,10 @@ fn object(
             write_text(out, text, o.shape.frame(), *turn, &color);
             return;
         }
+        Shape::Note { text, .. } => {
+            note(out, text, o.shape.frame());
+            return;
+        }
         _ => {}
     }
     let seen = covered.map_or(&o.shape, |c| &c.shown);
@@ -319,6 +324,28 @@ fn object(
     out.push_str("</g>\n");
     if let Some((text, at)) = number(&o.shape, unit) {
         write_text(out, &text, at, 0.0, &color);
+    }
+}
+
+fn note(out: &mut String, text: &str, b: Bounds) {
+    let _ = writeln!(
+        out,
+        "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"/>",
+        b.min.x,
+        b.min.y,
+        b.width(),
+        b.height(),
+        hex(notes::PAPER),
+    );
+    let ink = hex(notes::INK);
+    for (line, at) in Written::of(text).places(b.width()) {
+        write_text(
+            out,
+            line,
+            Bounds::of(b.min + at.min, b.min + at.max),
+            0.0,
+            &ink,
+        );
     }
 }
 
@@ -542,5 +569,23 @@ mod tests {
         let lines = svg(&d, &pictures, area, Behind::Black, Unit::Mm);
         assert_eq!(paths(&lines), 2 * paths(&with));
         assert!(!lines.contains("<image"));
+    }
+
+    #[test]
+    fn a_note_is_exported_with_its_text_in_lines() {
+        let mut d = Drawing::default();
+        let shape = Shape::Note {
+            text: "Refrigerators go here".to_owned(),
+            at: pt(100.0, -100.0),
+            on: None,
+            side: Default::default(),
+        };
+        d.add(STYLE, shape);
+        let at = area(&d, Unit::Mm).unwrap();
+        assert!(at.width() >= notes::SIDE);
+        let text = svg(&d, &Pictures::default(), at, Behind::Nothing, Unit::Mm);
+        assert!(text.contains("<rect x=\"62.00\" y=\"-138.00\" width=\"76.00\""));
+        assert!(text.contains(">Refrigerators</text>") && text.contains(">go here</text>"));
+        assert!(text.contains("#f1c21b"));
     }
 }

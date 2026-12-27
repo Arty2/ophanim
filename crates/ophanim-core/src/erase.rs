@@ -7,7 +7,7 @@ use crate::paint::Paint;
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
 ///
 /// Strokes and lines lose the part under the eraser; other shapes go whole when it
-/// touches their outline, or anywhere on a text or screen, and pictures stay.
+/// touches their outline, or anywhere on a text, note or screen, and pictures stay.
 pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     let circles = circles(from, to, r);
     let sights = in_sight(drawing, &circles);

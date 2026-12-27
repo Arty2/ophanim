@@ -18,7 +18,7 @@ Figures marked † are from memory or community notes and are checked in M0b.
 | Pictures | PNG, JPEG, WebP, BMP and SVG: drop or choose, then scale by corner, by typed size, or by naming a known length in the picture |
 | Text | Short notes at a real height |
 | Compare | Versions A, B, C… of a drawing, switched with one button; lock and fade a drawing or picture as a background |
-| Real size | Calibrate with a tape measure, and drag the corners to square up a skewed projection; remembered after a restart; a check card (1 m ruler and square) on one key; show at 1:1, 1:2, 1:5, 1:10, 1:20, 1:50 or a typed scale |
+| Real size | Calibrate with a tape measure, and drag the corners to square up a skewed projection; remembered after a restart; a card (a square of 1 by 0.5 m and a sheet of A4) on one key; show at 1:1, 1:2, 1:5, 1:10, 1:20, 1:50 or a typed scale |
 | Measure | Sizes stay beside lines and rectangles, or hidden, and can be typed over, also while drawing (length and angle); length, rectangle (width × height, area), free shape (perimeter, area); m, cm, mm, ft/in |
 | Guides | Dot grid on/off, snapping on/off (grid, ends, middles, edges), each with a key; numbered squares (A1, B2) to copy by hand; laser pointer whose trail fades |
 | View | Vertical (wall) or Plan (floor); full screen; hide all controls |
@@ -98,7 +98,7 @@ people are the same things in either, seen from the front or from above, and wha
 | | Vertical | Plan |
 |---|---|---|
 | Origin | The bottom of the window is the floor; heights read from it | A corner or any point |
-| The other one | A click on the round map, or Shift+G: the room tips over | The same |
+| The other one | A click on the map, or Shift+G: the room tips over | The same |
 | Turning | None | Turn the view in 90° steps, as people stand around it |
 | Tray | Everything from the front | The same from above, doors with their swing |
 
@@ -171,7 +171,7 @@ mouse ────────────────────────�
 | Line thicker, thinner | ↑, ↓ | W, S |
 | Laser pointer, while it's held | 2, or the Nunchuk's stick when the bar isn't seen | Z |
 | Play, or stop | 1; while playing, 1 and 2 are the players', − and + change them | F5 |
-| The Command Palette | Home twice | Ctrl with Shift and P |
+| The Dictionary | Home twice | Ctrl with Shift and P |
 | Walk, run, jump, crouch while playing | The Nunchuk's stick, Z, A and C; or the remote held sideways: arrows, A and down | A and D, Shift, Space, Ctrl |
 | Turn an object, in steps of 15° | A and B together on it, turning the hand | The wheel while dragging it |
 | Drag an object, or the view where there's none | A and B together | Middle, or left and right together |
@@ -220,7 +220,7 @@ for the remote; screenshots for the UI. Tape-measure and pointing checks need a 
 2. Video, and lightning that kicks things while the drawing plays.
 3. A clean canvas on the projector, with controls on the laptop.
 4. Fixed remote with an infrared pen, then two remotes, so one still sees the pen when you block the other.
-5. Patterns at real size, layers, DXF. PDF plans and an A4 sheet on the check card are built.
+5. Patterns at real size, layers, DXF. PDF plans and an A4 sheet on the card are built.
 
 The larger ideas in [`docs/proposals/`](docs/proposals/README.md) are built as far as its table says.
 

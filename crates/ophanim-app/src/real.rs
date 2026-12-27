@@ -1,0 +1,235 @@
+//! The card: a sheet of A4 and an L-shaped square at their real size, whatever the view shows,
+//! to hold real ones against and to drag about. They lie over the drawing and aren't part of it.
+
+use egui::{Align2, Event, FontId, PointerButton, Pos2, Stroke, StrokeKind};
+use egui::{CursorIcon, Painter, Rect, Shape, Ui};
+use ophanim_core::geom::{Pt, pt};
+use ophanim_core::square::{self, A4};
+use ophanim_core::view::View;
+
+use crate::app::App;
+use crate::canvas::{self, Map};
+use crate::panels::unit_name;
+use crate::theme;
+
+const LINE: f32 = 2.0;
+const MARK: f32 = 1.25;
+const TEXT: f32 = 16.0;
+/// How near a press takes one, points.
+const REACH: f32 = 6.0;
+/// The parts of the window's width and height that the square may take.
+const PART: Pt = pt(0.6, 0.75);
+/// From the window's edges and between the two at first, points.
+const FROM: f64 = 32.0;
+
+/// Where they are, millimetres on the wall from the window's bottom left; `None` until they're
+/// moved.
+#[derive(Debug, Default)]
+pub struct Real {
+    square: Option<Pt>,
+    sheet: Option<Pt>,
+    /// What's dragged, and from the pointer to it.
+    held: Option<(Which, Pt)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Which {
+    Square,
+    Sheet,
+}
+
+/// Both as they are now.
+struct Placed {
+    map: Map,
+    /// How long the square's long arm is.
+    long: f64,
+    /// Its corner.
+    square: Pt,
+    /// The sheet's top left; `None` where one doesn't fit.
+    sheet: Option<Pt>,
+    /// Millimetres in a point.
+    mm: f64,
+}
+
+fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
+    let map = canvas::map(app, ui.ctx()).with_view(View::new(app.screen.mm_per_px()));
+    let mm = app.screen.mm_per_px() * f64::from(ui.ctx().pixels_per_point());
+    let all = pt(window.width().into(), window.height().into()) * mm;
+    let long = square::longest(pt(all.x * PART.x, all.y * PART.y));
+    // All of each stays in the window.
+    let within = |p: Pt, high: f64, size: Pt| {
+        pt(
+            p.x.min(all.x - size.x).max(0.0),
+            p.y.min(high).max(size.y + high - all.y),
+        )
+    };
+    let from = FROM * mm;
+    let square = app.real.square.unwrap_or(pt(from, -from));
+    let square = within(square, 0.0, pt(long / 2.0, long));
+    let nook = square + pt(1.0, -1.0) * (square::width(long) + from / 2.0) - pt(0.0, A4.y);
+    let beside = square + pt(long / 2.0 + from / 2.0, -A4.y);
+    let fits_nook = square::width(long) + from / 2.0 + A4.x <= long / 2.0;
+    let sheet = app
+        .real
+        .sheet
+        .unwrap_or(if fits_nook { nook } else { beside });
+    let has_room = A4.x <= all.x && A4.y <= all.y;
+    Placed {
+        map,
+        long,
+        square,
+        sheet: has_room.then(|| within(sheet, -A4.y, A4)),
+        mm,
+    }
+}
+
+impl Placed {
+    fn at(&self, pos: Pos2) -> Option<(Which, Pt)> {
+        let p = self.map.world(pos);
+        let near = f64::from(REACH) * self.mm;
+        if square::is_on(self.long, p - self.square, near) {
+            return Some((Which::Square, self.square - p));
+        }
+        let sheet = self.sheet?;
+        let on = p - sheet;
+        let is_on = (0.0..=A4.x).contains(&on.x) && (0.0..=A4.y).contains(&on.y);
+        is_on.then(|| (Which::Sheet, sheet - p))
+    }
+}
+
+/// Drags them; gives whether they have the pointer, which then isn't the canvas's.
+pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
+    if !app.card {
+        app.real.held = None;
+        return false;
+    }
+    if app.board.is_dragging() || app.board.is_panning() {
+        return false;
+    }
+    let was_held = app.real.held.is_some();
+    for e in ui.input(|i| i.events.clone()) {
+        match e {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary | PointerButton::Middle,
+                pressed,
+                ..
+            } => {
+                let on = pressed.then(|| placed(app, ui, window).at(pos)).flatten();
+                app.real.held = on;
+            }
+            Event::PointerMoved(pos) => {
+                if let Some((which, by)) = app.real.held {
+                    let to = Some(placed(app, ui, window).map.world(pos) + by);
+                    match which {
+                        Which::Square => app.real.square = to,
+                        Which::Sheet => app.real.sheet = to,
+                    }
+                    // Where it was kept in the window, not where the pointer went. The sheet
+                    // stays when the square goes.
+                    let now = placed(app, ui, window);
+                    app.real.square = Some(now.square);
+                    app.real.sheet = now.sheet;
+                }
+            }
+            _ => {}
+        }
+    }
+    if app.real.held.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        return true;
+    }
+    let pressing = ui.input(|i| i.pointer.any_down());
+    let over = ui.ctx().pointer_hover_pos().filter(|_| !pressing);
+    let is_over = over.is_some_and(|p| placed(app, ui, window).at(p).is_some());
+    if is_over {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    was_held || is_over
+}
+
+pub fn show(app: &App, ui: &Ui, window: Rect) {
+    if !app.card {
+        return;
+    }
+    let now = placed(app, ui, window);
+    let painter = ui.painter_at(window);
+    let line = Stroke::new(LINE, theme::DIAL);
+    if let Some(sheet) = now.sheet {
+        let on = |p: Pt| now.map.pos(sheet + p);
+        let (outline, fold) = square::sheet();
+        painter.add(Shape::convex_polygon(
+            outline.map(on).to_vec(),
+            theme::CANVAS,
+            line,
+        ));
+        painter.add(Shape::line(fold.map(on).to_vec(), line));
+        // As large as in the sheet's drawing, but not too small to read.
+        let size = (64.0 / now.mm) as f32;
+        let font = FontId::proportional(size.clamp(TEXT * 0.75, 128.0));
+        painter.text(on(A4 * 0.5), Align2::CENTER_CENTER, "A4", font, theme::TEXT);
+    }
+    draw(
+        app,
+        &painter,
+        now.long,
+        |p| now.map.pos(now.square + p),
+        [theme::DIAL; 2],
+    );
+}
+
+/// The square, with how long its arms are: `on` says where a place of it is in the window. Its
+/// long arm and its short one each have a color.
+pub fn draw(
+    app: &App,
+    painter: &Painter,
+    long: f64,
+    on: impl Fn(Pt) -> Pos2,
+    colors: [egui::Color32; 2],
+) {
+    let outline = square::outline(long);
+    let wide = square::width(long);
+    // Two pieces, as only what's convex is filled.
+    let inner = pt(0.0, -wide);
+    for piece in [
+        [outline[0], outline[1], outline[2], inner],
+        [inner, outline[3], outline[4], outline[5]],
+    ] {
+        let piece = piece.map(&on).to_vec();
+        painter.add(Shape::convex_polygon(piece, theme::CANVAS, Stroke::NONE));
+    }
+    let [up, along] = colors.map(|color| Stroke::new(LINE, color));
+    let arms = [
+        (vec![outline[5], outline[0], outline[1], outline[2]], up),
+        (vec![outline[2], outline[3], outline[4], outline[5]], along),
+    ];
+    for (arm, line) in arms {
+        painter.add(Shape::line(arm.into_iter().map(&on).collect(), line));
+    }
+    for [a, b] in square::marks(long) {
+        painter.line_segment([on(a), on(b)], Stroke::new(MARK, theme::DIAL));
+    }
+    let name = |mm: f64| app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n);
+    let gap = egui::vec2(6.0, 6.0);
+    for (at, align, by, text) in [
+        (outline[1], Align2::LEFT_TOP, egui::vec2(gap.x, 0.0), long),
+        (
+            outline[3],
+            Align2::RIGHT_BOTTOM,
+            egui::vec2(0.0, -gap.y),
+            long / 2.0,
+        ),
+    ] {
+        let font = FontId::proportional(TEXT);
+        let text = painter.layout_no_wrap(name(text), font, theme::TEXT);
+        let place = align.anchor_size(on(at) + by, text.size());
+        painter.rect(
+            place.expand(2.0),
+            0.0,
+            theme::CANVAS,
+            Stroke::NONE,
+            StrokeKind::Middle,
+        );
+        painter.galley(place.min, text, theme::TEXT);
+    }
+}
