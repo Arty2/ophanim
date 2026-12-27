@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.3.3). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.3.4). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |

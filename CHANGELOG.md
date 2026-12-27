@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.3.3 · unreleased
+## v0.3.4 · unreleased
 
 ### New
 - One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines. New shapes fan out of Rectangle: Circle, Hexagon and Triangle; hold Shift for equal sides
