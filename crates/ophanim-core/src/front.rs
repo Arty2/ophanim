@@ -235,7 +235,10 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
     };
     let part = eased((p.y - KNEES) / (HIPS - KNEES));
     let thigh = p.x * build.hips;
-    pt(mix(round(axis, build.limbs), thigh, part), p.y)
+    let x = mix(round(axis, build.limbs), thigh, part);
+    // Thinner or thicker between the knees and the hips.
+    let between = during(p.y, KNEES - 6.0, KNEES + 4.0, HIPS - 14.0, HIPS);
+    pt(axis + (x - axis) * mix(1.0, build.thighs, between), p.y)
 }
 
 /// Where the arms begin, and the head.
@@ -454,6 +457,21 @@ mod tests {
             let whole = area(&lines(gesture, &DRAWN)[0][HAND.start() + 1..=HAND.end() + 1]);
             assert!((sum / whole - 1.0).abs() < 0.001, "{part}: {sum} {whole}");
         }
+    }
+
+    #[test]
+    fn a_child_has_thinner_thighs() {
+        // How wide the thigh under the hanging arm is, halfway up.
+        let wide = |build: &Build| {
+            let around = &lines(Gesture::default(), build)[0];
+            let across = |a: usize, b: usize, y: f64| {
+                let (a, b) = (around[a], around[b]);
+                a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
+            };
+            across(1, 2, 62.0) - across(11, 12, 62.0)
+        };
+        let part = wide(&crate::build::CHILD) / wide(&DRAWN);
+        assert!((0.8..0.95).contains(&part), "{part}");
     }
 
     #[test]

@@ -298,7 +298,7 @@ are not played wait, each in their own way, look about, use things near them, re
 who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down.
 
 In a fire, a flood, an earthquake, a thunderstorm, a tsunami or a tornado, and in heavy rain, snow or wind, people and animals who have nothing else
-to do are scared until it is over. People tremble, look left and right, duck with their arms over their head, and draw up one leg and then the other. Children crouch, cover their head and cry. Cats and dogs crouch and shiver. Lightning throws loose things about.
+to do are scared until it is over. People tremble, look left and right, duck with their arms over their head, and draw up one leg and then the other. Children stamp their feet, stretch out their arms and cry. Cats and dogs crouch and shiver. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
 player. If someone sits in the drawing, that is the second player: they get up and wave, and their chair is free. With two gamepads, each player has one, and <kbd>Menu</kbd> is for its own player. A single one is

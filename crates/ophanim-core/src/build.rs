@@ -13,6 +13,8 @@ pub struct Build {
     pub hips: f64,
     /// How thick the arms and legs are.
     pub limbs: f64,
+    /// How thick the thighs are, besides that.
+    pub thighs: f64,
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
@@ -25,6 +27,7 @@ pub const DRAWN: Build = Build {
     waist: 1.0,
     hips: 1.0,
     limbs: 1.0,
+    thighs: 1.0,
     long_hair: 0.0,
     bun: 0.0,
 };
@@ -36,6 +39,7 @@ pub(crate) const CHILD: Build = Build {
     waist: 1.1,
     hips: 0.96,
     limbs: 1.05,
+    thighs: 0.84,
     ..DRAWN
 };
 
@@ -105,6 +109,7 @@ impl Build {
             waist: mix(self.waist, other.waist, part),
             hips: mix(self.hips, other.hips, part),
             limbs: mix(self.limbs, other.limbs, part),
+            thighs: mix(self.thighs, other.thighs, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
         }

@@ -132,8 +132,8 @@ const LANDED: Pose = Pose {
 
 /// Carrying something before them, with both arms.
 const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
-/// How far to each side someone who's scared looks, degrees: who stands, and who sits there
-/// seen from the front.
+/// How far to each side someone who's scared looks, degrees: who stands, and a child or who
+/// sits there seen from the front.
 const LOOKS_ABOUT: [f64; 2] = [62.0, 18.0];
 /// Their arms over their head, and how far aside the upper arms and the forearms are.
 const COVERING: [[f64; 2]; 2] = [[146.0, 74.0], [132.0, 88.0]];
@@ -358,22 +358,19 @@ impl Pose {
         reaches.mixed(down, low)
     }
 
-    /// Ducking with the arms over the head, and so far off by trembling. Children cry, down on
-    /// the floor; the others draw up one leg and then the other.
-    fn scared(fear: &Fear, is_child: bool) -> Self {
-        /// A leg that's drawn up.
+    /// Ducking with the arms over the head, drawing up one leg and then the other, and so far
+    /// off by trembling.
+    fn scared(fear: &Fear) -> Self {
+        /// A leg that's drawn up, and how long each is, seconds.
         const UP: [f64; 3] = [92.0, 112.0, -14.0];
+        const LONG: f64 = 2.1;
         let trembles = fear.trembles();
         let hunched = Self {
             lean: 16.0,
             legs: [[14.0, 27.0, 0.0], [24.0, 33.0, 0.0]],
             ..STANDING
         };
-        let low = if is_child {
-            1.0
-        } else {
-            mix(0.4, 0.8, fear.any(4))
-        };
+        let low = mix(0.4, 0.8, fear.any(4));
         let mut pose = hunched.mixed(Self::crouching(0.0, 0.0), low);
         // Everyone covers themselves a little differently.
         let higher = mix(-14.0, 10.0, fear.any(5));
@@ -385,18 +382,46 @@ impl Pose {
         pose.aside = [[[0.0; 2]; 2], [INWARDS; 2]];
         pose.lean += mix(-4.0, 6.0, fear.any(6)) + 1.2 * trembles;
         pose.nod = 14.0 - 2.0 * trembles;
-        if is_child {
-            // The shoulders and the head go up with each sob.
-            let sobs = (fear.sobs(SOBS) * std::f64::consts::TAU).sin().max(0.0);
-            pose.breath += 0.014 * sobs;
-            pose.lean -= 5.0 * sobs;
-            pose.nod -= 9.0 * sobs;
-        } else {
-            for (leg, lifts) in pose.legs.iter_mut().zip(fear.lifts()) {
-                *leg = std::array::from_fn(|i| mix(leg[i], UP[i], lifts));
-            }
-        }
+        pose.lift_legs(UP, fear.lifts(LONG));
         pose
+    }
+
+    /// A child that cries: upright, with the arms stretched out, stamping its feet.
+    fn crying(fear: &Fear) -> Self {
+        /// A leg before it comes down, and how long each takes, seconds.
+        const UP: [f64; 3] = [62.0, 88.0, -8.0];
+        const LONG: f64 = 0.42;
+        // The shoulders and the head go up with each sob.
+        let sobs = (fear.sobs(SOBS) * std::f64::consts::TAU).sin().max(0.0);
+        let lifts = fear.lifts(LONG);
+        let out = mix(62.0, 84.0, fear.any(5)) + 6.0 * sobs;
+        let shakes = [1.0, -0.8].map(|way| 3.0 * fear.trembles() * way);
+        let mut pose = Self {
+            lean: 2.0 - 3.0 * sobs,
+            nod: -8.0 - 6.0 * sobs,
+            breath: 0.014 * sobs,
+            arms: [[16.0, 6.0], [20.0, 8.0]],
+            // Each arm goes up a little as the foot on the other side does.
+            aside: std::array::from_fn(|limb| {
+                std::array::from_fn(|i| {
+                    if limb == 0 {
+                        return [4.0, 2.0];
+                    }
+                    let upper = out + shakes[i] + 12.0 * lifts[1 - i];
+                    [upper, upper + 8.0]
+                })
+            }),
+            ..STANDING
+        };
+        pose.lift_legs(UP, lifts);
+        pose
+    }
+
+    /// Draws up each leg so far, from 0 to 1.
+    fn lift_legs(&mut self, up: [f64; 3], lifts: [f64; 2]) {
+        for (leg, lifts) in self.legs.iter_mut().zip(lifts) {
+            *leg = std::array::from_fn(|i| mix(leg[i], up[i], lifts));
+        }
     }
 
     /// Down to someone so much of their height: on one knee, or leaning on their thighs.
@@ -536,7 +561,7 @@ impl Pose {
                 .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
                 .collect();
             vec![
-                limb(hip, knee, thick([0.1, 0.062])),
+                limb(hip, knee, thick([0.1 * build.thighs, 0.062])),
                 limb(knee, ankle, thick([0.062, 0.036])),
                 hull(&foot),
             ]
@@ -1660,6 +1685,20 @@ impl Body {
         }
     }
 
+    /// How they hold themselves while they're scared.
+    fn frightened(&self) -> Pose {
+        if self.is_child {
+            Pose::crying(&self.fear)
+        } else {
+            Pose::scared(&self.fear)
+        }
+    }
+
+    /// How far to each side they look then, degrees: a child cries at us.
+    fn looks_about(&self) -> f64 {
+        LOOKS_ABOUT[usize::from(self.is_child)]
+    }
+
     /// How far they are the person as it's drawn, from 0 to 1.
     pub(crate) fn drawn(&self) -> f64 {
         eased((self.front - TURNED) / (1.0 - TURNED))
@@ -1779,12 +1818,12 @@ impl Body {
         }
         let (fear, trembles) = (self.fear.much(), self.fear.trembles());
         if fear > 0.0 {
-            pose = pose.mixed(Pose::scared(&self.fear, self.is_child), fear);
+            pose = pose.mixed(self.frightened(), fear);
         }
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
         let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let about = self.fear.looks() * mirror;
-        let mut angle = mix(ahead, LOOKS_ABOUT[0] * about, fear);
+        let mut angle = mix(ahead, self.looks_about() * about, fear);
         let part = self.rests();
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
@@ -1838,9 +1877,9 @@ impl Body {
                 rests.nod += 17.0 * self.reads * up;
             }
             if fear > 0.0 {
-                let covers = rests.mixed(Pose::scared(&self.fear, self.is_child), fear);
+                let covers = rests.mixed(self.frightened(), fear);
                 (rests.arms, rests.aside[1]) = (covers.arms, covers.aside[1]);
-                if rest.how != How::Lies {
+                if rest.how != How::Lies && !self.is_child {
                     // Down as far as one gets there.
                     rests.lean += 26.0 * fear;
                 }

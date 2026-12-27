@@ -9,8 +9,7 @@ const LOOKS: [f64; 2] = [2.3, 1.4];
 const TURNS: [f64; 4] = [0.38, 0.5, 0.88, 1.0];
 /// How often they tremble, a second: two that don't fit each other, so that it's never even.
 const TREMBLES: [f64; 2] = [7.3, 11.9];
-/// How long a leg is drawn up and put down again, seconds, and when, as parts of that.
-const LIFTS: f64 = 2.1;
+/// When a leg is drawn up and put down again, as parts of how long that takes.
 const UP: [f64; 4] = [0.2, 0.36, 0.7, 0.86];
 /// How quickly they're scared, and calm again, in a second.
 const COMES: f64 = 7.0;
@@ -78,9 +77,9 @@ impl Fear {
         hash(self.own ^ which << 40)
     }
 
-    /// How far each leg is drawn up, from 0 to 1: one after the other.
-    pub(crate) fn lifts(&self) -> [f64; 2] {
-        let turn = self.time / LIFTS + self.any(2);
+    /// How far each leg is drawn up, from 0 to 1: one after the other, each for so many seconds.
+    pub(crate) fn lifts(&self, long: f64) -> [f64; 2] {
+        let turn = self.time / long + self.any(2);
         let [from, up, ends, down] = UP;
         let lifted = during(turn.rem_euclid(1.0), from, up, ends, down);
         if turn.rem_euclid(2.0) < 1.0 {
