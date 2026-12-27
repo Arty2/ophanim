@@ -13,7 +13,8 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
 
 - No button shapes, only icons. What's on has a ring, as thick as the icons' lines. What's pointed at is black on a white
   circle of the ring's size, and never grows.
-- The name is outside the ring, on one line, with what it is now in gray: On, Off, a mode, millimeters, RGB.
+- The name goes around the outside of the ring, along it and upright, with what it is now in gray: On, Off, a mode, millimeters, RGB.
+- The dark ground is behind the ring of icons, and beyond it only behind the wedge that's open: a fan, and its words.
 - Clockwise from straight up, with each fan clockwise too:
 
   | | Fan |

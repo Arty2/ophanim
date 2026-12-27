@@ -152,11 +152,43 @@ impl Dial {
         self.fan.is_some() && self.fan != was
     }
 
+    /// What's open beside the twelve icons: the fan, and the words. The rest of the way
+    /// around, the dial goes no farther than the icons.
+    pub fn wedges(&self, fans: &Fans) -> Vec<Wedge> {
+        let Some(fan) = self.fan else {
+            return Vec::new();
+        };
+        let count = fans[fan].len();
+        let half = step(count) / 2.0;
+        let mut open = vec![Wedge {
+            turns: [
+                choice_turn(fan, count, 0) - half,
+                choice_turn(fan, count, count.saturating_sub(1)) + half,
+            ],
+            far: [EDGES[0], EDGES[1]],
+        }];
+        let words = self.words.map(|of| words(fan, count, of, &fans[fan][of]));
+        if let Some([(first, a), .., (last, b)]) = words.as_deref() {
+            open.push(Wedge {
+                turns: [first - a / 2.0, last + b / 2.0],
+                far: [EDGES[1], EDGES[2]],
+            });
+        }
+        open
+    }
+
     /// How far out it goes now.
     pub fn edge(&self) -> f64 {
         let open = usize::from(self.fan.is_some()) + usize::from(self.words.is_some());
         EDGES[open]
     }
+}
+
+/// A part of a ring: from one direction to another, clockwise, and from so far to so far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wedge {
+    pub turns: [f64; 2],
+    pub far: [f64; 2],
 }
 
 /// What's in the middle, which is turned.
@@ -365,6 +397,30 @@ mod tests {
         let next = choice_turn(6, 7, 2);
         assert_eq!(pointed(&mut dial, next, FAN), Some(Spot::Choice(2)));
         assert_eq!(dial.words, None);
+    }
+
+    #[test]
+    fn what_is_open_is_all_in_its_wedge() {
+        let mut dial = Dial::default();
+        assert!(dial.wedges(&fans()).is_empty());
+        pointed(&mut dial, 90.0, RING);
+        assert!(dial.wedges(&fans()).is_empty());
+        pointed(&mut dial, 180.0, RING);
+        pointed(&mut dial, choice_turn(6, 7, 1), FAN);
+        let open = dial.wedges(&fans());
+        let [fan, words_] = open[..] else {
+            panic!("{open:?}")
+        };
+        // Each icon with its ring.
+        let ring = (RINGED / FAN).to_degrees();
+        assert!(fan.far[0] < FAN - RINGED && fan.far[1] >= FAN + RINGED);
+        assert!(fan.turns[0] < choice_turn(6, 7, 0) - ring);
+        assert!(fan.turns[1] > choice_turn(6, 7, 6) + ring);
+        for (turn, wide) in words(6, 7, 1, &fans()[6][1]) {
+            assert!(turn - wide / 2.0 > words_.turns[0] - 1e-9);
+            assert!(turn + wide / 2.0 < words_.turns[1] + 1e-9);
+        }
+        assert_eq!(words_.far, [EDGES[1], EDGES[2]]);
     }
 
     #[test]

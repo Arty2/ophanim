@@ -1,16 +1,17 @@
 //! The puck: a round button that's parked anywhere on the wall, and opens into a dial of
 //! tools, colors and everything else. Holding the drag button still brings it to the pointer.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::epaint::TextShape;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align2, Color32, Context, CursorIcon, Event, FontId, Id, LayerId, Order, Painter};
+use egui::{
+    Align2, Color32, Context, CursorIcon, Event, FontId, Galley, Id, LayerId, Order, Painter,
+};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use ophanim_core::board::{PenMode, Tool};
 use ophanim_core::dash::Dash;
-use ophanim_core::dial::{self, Dial, Fans, ICONS, Spot, TILT};
+use ophanim_core::dial::{self, Dial, Fans, ICONS, Spot, TILT, Wedge};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::hand::Hand;
@@ -45,14 +46,14 @@ const PUCK: f32 = 30.0;
 const REACH: f32 = 6.0;
 /// The icon of the tool in hand, on the puck.
 const HELD: f32 = 28.0;
-/// The room the open dial keeps around its center, with the names beside its fans.
-const ROOM: Vec2 = vec2(316.0, 246.0);
+/// The room the open dial keeps around its center, with the names outside its fans.
+const ROOM: Vec2 = vec2(236.0, 246.0);
 const ICON: f32 = dial::ICON as f32;
 /// The ring around what's on: as thick as the icons' own lines.
 const RING: f32 = ICON / 16.0;
-/// Names, and how far outside the dial they are.
+/// Names, and how far outside the dial their middle is.
 const NAME: f32 = 18.0;
-const NAME_OFF: f64 = 5.0;
+const NAME_OFF: f64 = 14.0;
 /// Between a name and what it is now.
 const NAME_GAP: f32 = 7.0;
 /// The dark edge that keeps a name apart from the drawing behind it.
@@ -735,11 +736,16 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     };
     ui.ctx().set_cursor_icon(CursorIcon::Default);
     let items = items(app, is_full_screen(ui.ctx()));
+    let fans = fans(app, ui.ctx());
     on.painter
-        .circle_filled(on.center, on.len(dial.edge()), theme::DIAL_VEIL);
+        .circle_filled(on.center, on.len(dial::EDGES[0]), theme::DIAL_VEIL);
+    for Wedge { turns, far } in dial.wedges(&fans) {
+        let (middle, thick) = (far[0].midpoint(far[1]), far[1] - far[0]);
+        on.band(turns[0], turns[1], middle, thick, theme::DIAL_VEIL);
+    }
     icons(app, &on, &items, dial);
     if let (Some(fan), Some(of), Some(words)) = (dial.fan, dial.words, opened_words(&items, dial)) {
-        let widths = &fans(app, ui.ctx())[fan][of];
+        let widths = &fans[fan][of];
         let places = dial::words(fan, items[fan].fan.len(), of, widths);
         for (i, (word, place)) in words.all().iter().zip(places).enumerate() {
             let is_on = app.state(&word.command).0;
@@ -826,6 +832,35 @@ impl Drawn {
         icon.paint(&self.painter, Rect::from_center_size(at, side), color);
     }
 
+    /// Letters along a circle, so far from the center and with their middle that way. They're
+    /// upright at the top, and at the bottom too. In `one` color, or else each in its own.
+    fn letters(&self, text: &Galley, (middle, far): (f64, f64), by: Vec2, one: Option<Color32>) {
+        let is_low = middle.to_radians().cos() < -1e-6;
+        let (way, upright) = if is_low { (-1.0, 180.0) } else { (1.0, 0.0) };
+        // Of the letter that's next, in the whole text.
+        let mut byte = 0;
+        for glyph in text.rows.iter().flat_map(|r| &r.glyphs) {
+            // Each stands on the circle by itself.
+            let off = glyph.pos.x + glyph.advance_width / 2.0 - text.size().x / 2.0;
+            let turn = middle + way * f64::from(off / self.len(far)).to_degrees();
+            let sections = &text.job.sections;
+            let Some(section) = sections.iter().find(|s| s.byte_range.end.0 > byte) else {
+                continue;
+            };
+            let format = &section.format;
+            byte += glyph.chr.len_utf8();
+            let color = one.unwrap_or(format.color);
+            let letter =
+                self.painter
+                    .layout_no_wrap(glyph.chr.to_string(), format.font_id.clone(), color);
+            let corner = self.at(turn, far) + by - letter.size() / 2.0;
+            let angle = (turn - upright).to_radians() as f32;
+            let letter = TextShape::new(corner, letter, color);
+            self.painter
+                .add(letter.with_angle_and_anchor(angle, Align2::CENTER_CENTER));
+        }
+    }
+
     /// A word along the circle of words, at the bottom of the dial.
     fn word(&self, text: &str, (middle, wide): (f64, f64), is_hot: bool, is_on: bool) {
         // Short of the next word's, at both ends.
@@ -848,24 +883,8 @@ impl Drawn {
             theme::DIAL.gamma_multiply(DIM_WORD)
         };
         let font = FontId::proportional(WORD * self.scale);
-        let whole = self
-            .painter
-            .layout_no_wrap(text.to_owned(), font.clone(), color);
-        let glyphs = whole.rows.iter().flat_map(|r| &r.glyphs);
-        for glyph in glyphs {
-            // Each letter stands on the circle by itself.
-            let off = glyph.pos.x + glyph.advance_width / 2.0 - whole.size().x / 2.0;
-            let turn = middle - f64::from(off / self.len(dial::WORDS)).to_degrees();
-            let letter = self
-                .painter
-                .layout_no_wrap(glyph.chr.to_string(), font.clone(), color);
-            let at = self.at(turn, dial::WORDS);
-            let corner = at - letter.size() / 2.0;
-            let angle = (turn - 180.0).to_radians() as f32;
-            let letter = TextShape::new(corner, letter, color);
-            self.painter
-                .add(letter.with_angle_and_anchor(angle, Align2::CENTER_CENTER));
-        }
+        let whole = self.painter.layout_no_wrap(text.to_owned(), font, color);
+        self.letters(&whole, (middle, dial::WORDS), Vec2::ZERO, None);
         if is_on {
             let (under, color) = if is_hot {
                 (UNDER_HOT, theme::CANVAS)
@@ -997,7 +1016,7 @@ fn line(on: &Drawn, dash: Dash, width: f64, color: Color32) {
     }
 }
 
-/// Names what's pointed at, outside the ring, with what it is now in gray.
+/// Names what's pointed at, along the outside of the dial, with what it is now in gray.
 fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
     let t = |id| app.i18n.t(id);
     let Some(hot) = dial.hot else {
@@ -1035,26 +1054,11 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
         job.append(&now, NAME_GAP * on.scale, format(theme::TEXT2));
     }
     let text = on.painter.layout_job(job);
-    let far = dial.edge() + NAME_OFF;
-    let p = dial::place(turn, far);
-    // Beside the dial, or above or below it.
-    let align = if p.x.abs() > far * 0.42 {
-        if p.x > 0.0 {
-            Align2::LEFT_CENTER
-        } else {
-            Align2::RIGHT_CENTER
-        }
-    } else if p.y < 0.0 {
-        Align2::CENTER_BOTTOM
-    } else {
-        Align2::CENTER_TOP
-    };
-    let at = align.anchor_size(on.at(turn, far), text.size()).min;
+    let at = (turn, dial.edge() + NAME_OFF);
     for i in 0..8 {
         let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
         let by = vec2(sin, cos) * HALO * on.scale;
-        let halo = TextShape::new(at + by, Arc::clone(&text), theme::CANVAS);
-        on.painter.add(halo.with_override_text_color(theme::CANVAS));
+        on.letters(&text, at, by, Some(theme::CANVAS));
     }
-    on.painter.galley(at, text, theme::DIAL);
+    on.letters(&text, at, Vec2::ZERO, None);
 }
