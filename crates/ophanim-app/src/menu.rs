@@ -224,7 +224,7 @@ fn inner_rows(app: &App, section: Section) -> Vec<Row> {
                 (Icon::PauseFilled, "pause")
             };
             let mut rows = vec![
-                row(Icon::Contrast, "invert", Command::Invert),
+                row(Icon::CutOut, "remove-background", Command::RemoveBackground),
                 row(icon, text, Command::Pause),
             ];
             if let Some(o) = app.board.only_selected() {

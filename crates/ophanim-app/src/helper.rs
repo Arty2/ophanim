@@ -17,6 +17,7 @@ use hayro_svg::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro_svg::{RenderCache, SvgRenderSettings, convert};
 use image::RgbaImage;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
+use ophanim_core::cutout;
 use ophanim_core::form::{Form, Wrong};
 use ophanim_core::plan;
 use resvg::{tiny_skia, usvg};
@@ -88,6 +89,8 @@ pub enum Task {
         size: [u32; 2],
         inverted: bool,
     },
+    /// Make its background clear.
+    CutOut,
     /// Read a 3D file of the kind with this extension.
     Form { kind: String },
     /// Count the pages of a PDF.
@@ -119,6 +122,10 @@ pub enum Refused {
     NoForm,
     /// A PDF that asks for a password.
     Locked,
+    /// It has no plain background to remove.
+    Busy,
+    /// Its background can't be removed: it moves, or it's an SVG.
+    NotStill,
 }
 
 /// What's known of a picture that was read.
@@ -214,6 +221,10 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
             }
             None => refused(Refused::Unreadable),
         },
+        Task::CutOut => match cut_out(&data) {
+            Ok((about, png)) => (Answer::Read(about), png),
+            Err(why) => refused(why),
+        },
         Task::Form { kind } => match Form::read(&data, &kind) {
             Ok(form) => (Answer::Form, form.to_bytes()),
             Err(Wrong::TooLarge) => refused(Refused::TooLarge),
@@ -296,6 +307,31 @@ fn read_bitmap(data: &[u8]) -> Result<Read, Refused> {
         inverted,
     };
     Ok(Read { about, data })
+}
+
+/// A PNG of a picture without its background.
+fn cut_out(data: &[u8]) -> Result<(About, Vec<u8>), Refused> {
+    if image::guess_format(data).is_err() || moves(data) {
+        return Err(Refused::NotStill);
+    }
+    let mut image = shrunk(decode(data)?, LARGEST).to_rgba8();
+    let wide = image.width() as usize;
+    let (pixels, _) = image.as_chunks_mut::<4>();
+    if !cutout::cut_out(pixels, wide) {
+        return Err(Refused::Busy);
+    }
+    let about = About {
+        size: [f64::from(image.width()), f64::from(image.height())],
+        real: None,
+        inverted: false,
+    };
+    let image = DynamicImage::ImageRgba8(image);
+    let mut out = std::io::Cursor::new(Vec::new());
+    let written = image.write_to(&mut out, ImageFormat::Png);
+    written.map_err(|_why| Refused::Unreadable)?;
+    // Black lines were on white, and can't be seen on nothing.
+    let inverted = is_dark(&premultiplied(&shrunk(image, JUDGED_AT).to_rgba8()));
+    Ok((About { inverted, ..about }, out.into_inner()))
 }
 
 /// Reads a bitmap within the limits, the right way up: photographs say how the camera was
@@ -1123,5 +1159,40 @@ mod tests {
         assert_eq!(png.width(), 300);
         let middle = png.to_rgba8().get_pixel(150, png.height() / 2).0;
         assert_eq!(middle, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_plain_background_is_removed_and_black_lines_are_shown_light() {
+        let on_white = |color: [u8; 3]| {
+            let inside = |x, y| (30..70).contains(&x) && (20..80).contains(&y);
+            image::RgbImage::from_fn(100, 100, |x, y| {
+                image::Rgb(if inside(x, y) { color } else { [255; 3] })
+            })
+        };
+        let encoded = |image: image::RgbImage, format| {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut data, format).unwrap();
+            data.into_inner()
+        };
+        for (color, format, dark) in [
+            ([220, 60, 40], ImageFormat::Jpeg, false),
+            ([10, 10, 10], ImageFormat::Png, true),
+        ] {
+            let (about, png) = cut_out(&encoded(on_white(color), format)).unwrap();
+            assert_eq!((about.size, about.inverted), ([100.0; 2], dark));
+            let image = decode(&png).unwrap().to_rgba8();
+            assert_eq!(image.get_pixel(5, 5).0[3], 0);
+            assert_eq!(image.get_pixel(50, 50).0[3], 255);
+        }
+        let busy = image::RgbImage::from_fn(100, 100, |x, y| {
+            image::Rgb([x * 53, y * 37, x * y * 11].map(|v| (v % 256) as u8))
+        });
+        let refused = |data: &[u8]| cut_out(data).unwrap_err();
+        assert_eq!(refused(&encoded(busy, ImageFormat::Png)), Refused::Busy);
+        assert_eq!(
+            refused(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            Refused::NotStill
+        );
+        assert_eq!(refused(b"GIF89a"), Refused::Unreadable);
     }
 }

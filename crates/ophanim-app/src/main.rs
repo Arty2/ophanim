@@ -8,6 +8,7 @@ mod calibrate;
 mod canvas;
 mod chrome;
 mod controls;
+mod cutting;
 mod data;
 mod debug;
 mod dialog;

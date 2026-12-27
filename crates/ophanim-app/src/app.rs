@@ -45,8 +45,8 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
-    aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
-    notes,
+    aiming, calibrate, canvas, chrome, cutting, debug, exporting, happening, labels, laser, link,
+    minimap, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -176,8 +176,8 @@ pub enum Command {
     Flip {
         vertical: bool,
     },
-    /// Shows a picture's dark parts light and the light ones dark.
-    Invert,
+    /// Make the background of the selected pictures clear.
+    RemoveBackground,
     ResetView,
     /// Show or hide the Debug panel.
     Debug,
@@ -281,6 +281,7 @@ pub struct App {
     pub card: bool,
     pub real: real::Real,
     pub notes: notes::Notes,
+    pub cutting: cutting::Cutting,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
     pub before: Option<panels::Before>,
@@ -383,6 +384,7 @@ impl App {
             card: false,
             real: real::Real::default(),
             notes: notes::Notes::default(),
+            cutting: cutting::Cutting::default(),
             panel: None,
             before: None,
             typing: None,
@@ -719,7 +721,7 @@ impl App {
             }
             Command::Handle(way) => self.board.handle(way),
             Command::Flip { vertical } => self.board.flip_selection(vertical),
-            Command::Invert => self.board.invert_selection(),
+            Command::RemoveBackground => cutting::start(self),
             Command::Delete => self.board.delete_selection(),
             Command::Duplicate => {
                 let by = self.view.to_mm(DUPLICATE_PX);
@@ -1044,6 +1046,8 @@ impl App {
             Refused::Elsewhere => "video-elsewhere",
             Refused::NoForm => "form-unreadable",
             Refused::Locked => "plan-locked",
+            // Only said of what's placed already.
+            Refused::Busy | Refused::NotStill => "background-failed",
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let args = [("name", name.into_owned().into())];
@@ -1512,6 +1516,7 @@ impl eframe::App for App {
         panels::show(self, &ctx);
         typing::show(self, &ctx);
         plans::show(self, &ctx);
+        cutting::poll(self, &ctx);
         link::show(self, &ctx);
         wordbox::show(self, &ctx);
         self.after(&ctx);

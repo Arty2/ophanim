@@ -13,6 +13,7 @@ pub mod build;
 pub mod calibrate;
 pub mod catalog;
 pub mod crash;
+pub mod cutout;
 pub mod dash;
 pub mod devices;
 pub mod dial;

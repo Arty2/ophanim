@@ -949,16 +949,37 @@ impl Board {
             .any(|id| is_picture(&self.drawing, *id))
     }
 
-    /// Shows the selected pictures' dark parts light and the light ones dark, or as they are.
-    pub fn invert_selection(&mut self) {
+    /// The selected pictures that aren't videos, each once.
+    pub fn selected_pictures(&self) -> Vec<PictureId> {
+        let mut all = Vec::new();
+        for id in &self.selection {
+            if let Some(Shape::Picture { picture, .. }) = self.drawing.get(*id).map(|o| &o.shape)
+                && self.pictures.video(*picture).is_none()
+                && !all.contains(picture)
+            {
+                all.push(*picture);
+            }
+        }
+        all
+    }
+
+    /// Shows another picture of the same size in place of one, in these objects. If it's
+    /// `dark`, its dark parts are shown light from now on.
+    pub fn swap_picture(&mut self, ids: &[ObjectId], was: PictureId, data: Arc<[u8]>, dark: bool) {
         self.cancel();
         let before = self.drawing.clone();
-        for id in &self.selection {
+        let new = self.pictures.add(data);
+        for id in ids {
             let Some(mut shape) = before.get(*id).map(|o| o.shape.clone()) else {
                 continue;
             };
-            if let Shape::Picture { inverted, .. } = &mut shape {
-                *inverted = !*inverted;
+            if let Shape::Picture {
+                picture, inverted, ..
+            } = &mut shape
+                && *picture == was
+            {
+                *picture = new;
+                *inverted |= dark;
                 self.drawing.set_shape(*id, shape);
             }
         }
@@ -2715,12 +2736,12 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
     matches!(shape, Some(Shape::Picture { .. }))
 }
 
-/// A text without line ends and spaces around it; `None` if nothing's left.
 /// Whether it can show something, however it's turned now.
 fn is_monitor(shape: &Shape) -> bool {
     shape.model().is_some_and(|m| m.kind() == Kind::Monitor)
 }
 
+/// A text without line ends and spaces around it; `None` if nothing's left.
 fn tidy_text(text: &str) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let text: String = text.chars().take(LONGEST_TEXT).collect();
@@ -4160,6 +4181,38 @@ mod tests {
         b.undo();
         assert_eq!(b.drawing().get(id).unwrap().shape, o.shape);
         assert!(b.drawing().get(id).unwrap().shape.model().is_some());
+    }
+
+    #[test]
+    fn a_picture_is_swapped_where_it_was_asked_for_and_back() {
+        let mut b = Board::default();
+        let around = Bounds::of(pt(0.0, 0.0), pt(100.0, 50.0));
+        let was = b.add_picture(vec![1].into(), around, false);
+        let id = b.selection()[0];
+        let other = b.add_picture(vec![1].into(), around, false);
+        assert_eq!(was, other);
+        b.select(id);
+        assert_eq!(b.selected_pictures(), [was]);
+        b.swap_picture(&[id], was, vec![2].into(), true);
+        let shows = |b: &Board| -> Vec<(PictureId, bool)> {
+            let objects = b.drawing().objects().iter();
+            let shown = objects.map(|o| match o.shape {
+                Shape::Picture {
+                    picture, inverted, ..
+                } => (picture, inverted),
+                _ => panic!("a picture"),
+            });
+            shown.collect()
+        };
+        let new = PictureId::of(&[2]);
+        assert_eq!(shows(&b), [(new, true), (was, false)]);
+        assert_eq!(b.drawing().get(id).unwrap().shape.bounds(), around);
+        b.undo();
+        assert_eq!(shows(&b), [(was, false), (was, false)]);
+        // It isn't there any more when the answer comes.
+        let undone = b.drawing().clone();
+        b.swap_picture(&[ObjectId(77)], was, vec![3].into(), false);
+        assert_eq!(*b.drawing(), undone);
     }
 
     #[test]
