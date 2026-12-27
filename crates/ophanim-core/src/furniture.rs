@@ -756,24 +756,28 @@ type Leaf = (f64, f64, f64, f64);
 type Bend = [f64; 2];
 
 /// A leaf on its stem: `edge` tells how wide it is at a part of its length, how far ahead of
-/// its midrib that is, and how much it bends over, all of its length.
+/// its midrib that is, and how much it bends over, all of its length. The stem comes out of
+/// the earth `from` beside the middle, right and near.
 fn leaf(
     m: &mut Mesh,
     i: usize,
     (way, out, high, long): Leaf,
     edge: &[(f64, f64, f64)],
     bend: Bend,
+    from: [f64; 2],
 ) {
     let (sin, cos) = way.to_radians().sin_cos();
     let foot = 4.0 + ((i * 5) % 7) as f64;
     let at = |far: f64, aside: f64, z: f64| [cos * far - sin * aside, sin * far + cos * aside, z];
     m.wire((0..=6).map(|k| {
         let part = f64::from(k) / 6.0;
-        at(
+        let [x, y, z] = at(
             foot + (out - foot) * part * part,
             0.0,
             45.0 + (high - 45.0) * part,
-        )
+        );
+        let left = (1.0 - part).powi(2);
+        [x + from[0] * left, y + from[1] * left, z]
     }));
     let mut rows = Vec::new();
     let (mut far, mut z, mut was) = (out, high, 0.0);
@@ -810,11 +814,13 @@ struct Own {
     /// How far all of it is turned, degrees, and whether left and right are swapped.
     turn: f64,
     is_swapped: bool,
+    /// The least and the most of its height each leaf has.
+    uneven: [f64; 2],
 }
 
 impl Own {
     /// One turned by as much as `turns` either way.
-    fn new(number: u64, turns: f64) -> Self {
+    fn new(number: u64, turns: f64, uneven: [f64; 2]) -> Self {
         let mut chance = Chance::new(number);
         let (turn, side) = (chance.between(-turns, turns), chance.between(0.0, 1.0));
         Self {
@@ -822,6 +828,7 @@ impl Own {
             chance,
             turn: if number == 0 { 0.0 } else { turn },
             is_swapped: number != 0 && side > 0.5,
+            uneven,
         }
     }
 
@@ -830,6 +837,8 @@ impl Own {
     fn leaf(&mut self, i: usize, kept: usize, (way, out, high, long): Leaf) -> Option<Leaf> {
         /// How many are missing, of 1.
         const MISSING: f64 = 0.25;
+        /// None starts lower than this, well above the pot's rim, centimetres.
+        const LOWEST: f64 = 64.0;
         if self.number == 0 {
             return Some((way, out, high, long));
         }
@@ -839,7 +848,7 @@ impl Own {
         let leaf = (
             if self.is_swapped { 180.0 - way } else { way } + self.turn,
             out * c.between(0.75, 1.25),
-            high * c.between(0.86, 1.12),
+            (high * c.between(self.uneven[0], self.uneven[1])).max(LOWEST.min(high)),
             long * c.between(0.82, 1.14),
         );
         (!is_missing).then_some(leaf)
@@ -852,15 +861,27 @@ fn strelitzia(m: &mut Mesh, number: u64) {
     const ARCHES: Bend = [1.15, 1.35];
     const STANDS: Bend = [1.5, 0.22];
     const LEAVES: [(Leaf, Bend); 9] = [
-        ((8.0, 34.0, 108.0, 90.0), ARCHES),
-        ((196.0, 40.0, 116.0, 84.0), ARCHES),
-        ((35.0, 26.0, 84.0, 64.0), ARCHES),
-        ((172.0, 22.0, 134.0, 78.0), ARCHES),
-        ((338.0, 24.0, 138.0, 70.0), ARCHES),
-        ((118.0, 20.0, 88.0, 56.0), ARCHES),
-        ((20.0, 9.0, 152.0, 76.0), STANDS),
-        ((205.0, 13.0, 140.0, 70.0), STANDS),
-        ((290.0, 5.0, 166.0, 72.0), STANDS),
+        ((8.0, 38.0, 92.0, 88.0), ARCHES),
+        ((196.0, 46.0, 126.0, 82.0), ARCHES),
+        ((35.0, 24.0, 66.0, 54.0), ARCHES),
+        ((172.0, 24.0, 82.0, 72.0), ARCHES),
+        ((338.0, 20.0, 148.0, 74.0), ARCHES),
+        ((118.0, 18.0, 72.0, 46.0), ARCHES),
+        ((20.0, 9.0, 124.0, 60.0), STANDS),
+        ((205.0, 15.0, 106.0, 52.0), STANDS),
+        ((290.0, 5.0, 168.0, 74.0), STANDS),
+    ];
+    // Where their stems come out of the earth: each by itself, all over the pot.
+    const FEET: [[f64; 2]; 9] = [
+        [11.0, 6.0],
+        [-15.0, 3.0],
+        [3.0, 14.0],
+        [-6.0, -11.0],
+        [14.0, -5.0],
+        [-9.0, 12.0],
+        [6.0, -3.0],
+        [-13.0, -6.0],
+        [-2.0, 2.0],
     ];
     const EDGE: [(f64, f64, f64); 9] = [
         (0.0, 0.01, 0.0),
@@ -874,10 +895,11 @@ fn strelitzia(m: &mut Mesh, number: u64) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
-    let mut own = Own::new(number, 20.0);
+    let mut own = Own::new(number, 20.0, [0.68, 1.2]);
     for (i, (of, bend)) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 2, of) {
-            leaf(m, i, of, &EDGE, bend);
+            let [x, y] = FEET[(i + number as usize % FEET.len()) % FEET.len()];
+            leaf(m, i, of, &EDGE, bend, [x, y]);
         }
     }
     // A flower looks like a bird's head: a beak, and what stands up on it.
@@ -936,10 +958,10 @@ fn monstera(m: &mut Mesh, number: u64) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
-    let mut own = Own::new(number, 180.0);
+    let mut own = Own::new(number, 180.0, [0.86, 1.12]);
     for (i, of) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 3, of) {
-            leaf(m, i, of, &EDGE, [-0.5, 0.5]);
+            leaf(m, i, of, &EDGE, [-0.5, 0.5], [0.0; 2]);
         }
     }
 }

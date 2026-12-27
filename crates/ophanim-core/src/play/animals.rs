@@ -278,6 +278,10 @@ impl Animal {
     fn poses(&self, shape: &Shape) -> Option<impl Fn(Pt) -> Pt + use<>> {
         /// How far from its back end, where it stood, the hands are that hold it, millimetres.
         const HANDS: f64 = 250.0;
+        /// How high the root of its tail is when it sits, of its height, and how steep its
+        /// back is then: the sine of the angle.
+        const RUMP: f64 = 0.03;
+        const STEEP: f64 = 0.7;
         let (sits, hangs) = (eased(self.sits) * (1.0 - self.hangs), eased(self.hangs));
         if sits + hangs < 0.002 {
             return None;
@@ -302,12 +306,12 @@ impl Animal {
             [joints.shoulder, joints.pelvis, joints.neck, joints.nose].map(joint);
         let [front, hind, tail, tip] =
             [joints.front, joints.hind, joints.tail, joints.tip].map(joint);
-        // Down to its haunches on the floor.
-        let low = pelvis.y * 0.42;
-        // With its chest up.
-        let rise = 0.24 * shoulder.y;
-        let down = ((shoulder.y + rise - low) / shoulder.dist(pelvis)).clamp(-0.9, 0.9);
-        let level = ((shoulder.y - pelvis.y) / shoulder.dist(pelvis)).asin();
+        // Its rump is on the floor, and its chest as high as its back allows, up to where it
+        // sits upright.
+        let back = shoulder.dist(tail);
+        let rise = (RUMP + STEEP * back - shoulder.y).clamp(-0.2 * shoulder.y, 0.24 * shoulder.y);
+        let down = ((shoulder.y + rise - RUMP) / back).clamp(-0.97, 0.97);
+        let level = ((shoulder.y - tail.y) / back).asin();
         let sitting = (down.asin() - level).to_degrees();
         // Up is up here: what turns by more than 0 goes counterclockwise.
         let trunk = sitting * sits + (68.0 - self.swing * 0.5) * hangs;
@@ -331,7 +335,7 @@ impl Animal {
             let folded = pt(
                 hip.x
                     + (p.x - pelvis.x) * mix(1.0, 1.7, sits)
-                    + 0.05 * sits * (1.0 - p.y / pelvis.y),
+                    + 0.16 * sits * (1.0 - p.y / pelvis.y),
                 hip.y + (p.y - pelvis.y) * short,
             );
             let to = [
@@ -644,6 +648,18 @@ mod tests {
             run(&mut play, 6.0);
             assert!(play.animals[0].sits > 0.9, "{word}");
             assert!(high(&play).max.y < 20.0);
+            // Its back end is on the floor and not in the air.
+            let lines = play.posed().get(ids[1]).unwrap().shape.lines().concat();
+            let b = high(&play);
+            for is_left in [true, false] {
+                let end = lines.iter().filter(|p| {
+                    let at = (p.x - b.min.x) / b.width();
+                    if is_left { at < 0.3 } else { at > 0.7 }
+                });
+                let low = end.map(|p| p.y).fold(f64::MIN, f64::max);
+                let is_back = play.animals[0].facing > 0.0;
+                assert!(low > -30.0 || is_left != is_back, "{word}: {low}");
+            }
             let mut act = NONE;
             act[0].act = true;
             for i in 0..3 {
