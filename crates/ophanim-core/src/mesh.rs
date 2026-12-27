@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt};
 use crate::outline::hull;
 
@@ -53,6 +54,8 @@ struct Side {
     corners: Vec<usize>,
     /// It has no inside: it's seen from both sides.
     is_sheet: bool,
+    /// Where it turns away there's an outline, however short it is.
+    is_hoop: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -69,6 +72,12 @@ pub(crate) struct Mesh {
     sides: Vec<Side>,
     edges: HashMap<(usize, usize), Edge>,
     wires: Vec<Vec<Spot>>,
+    /// Read from a file: its thin sheets are flat, and may be right behind each other.
+    is_read: bool,
+    /// Glass: seen through, and drawn only where it's shaded.
+    panes: Vec<Vec<Spot>>,
+    /// The lines along its leaves, from the stem to the tip.
+    ribs: Vec<Vec<Spot>>,
     /// How far it'll be turned, degrees, so that what's round has its outline where it's
     /// seen.
     turn: f64,
@@ -114,6 +123,17 @@ impl Mesh {
         }
     }
 
+    /// A thing that was read from a file, standing this way up.
+    pub(crate) fn read(&mut self, form: &Form, way: u8) {
+        self.is_read = true;
+        self.spots.extend(form.spots(way));
+        self.edges.reserve(form.sides().len() * 2);
+        for side in form.sides() {
+            let corners = side.corners.iter().map(|c| *c as usize).collect();
+            self.side(corners, side.is_sheet, |i| side.sharp & 1 << i != 0);
+        }
+    }
+
     fn side(&mut self, corners: Vec<usize>, is_sheet: bool, is_sharp: impl Fn(usize) -> bool) {
         let side = self.sides.len();
         for (i, a) in corners.iter().enumerate() {
@@ -122,7 +142,11 @@ impl Mesh {
             edge.sides.push(side);
             edge.is_sharp |= is_sharp(i);
         }
-        self.sides.push(Side { corners, is_sheet });
+        self.sides.push(Side {
+            corners,
+            is_sheet,
+            is_hoop: false,
+        });
     }
 
     /// A solid with no hollows, of sides given by their corners.
@@ -210,7 +234,11 @@ impl Mesh {
 
     /// A round bar.
     pub(crate) fn tube(&mut self, a: Spot, b: Spot, r: f64) {
-        const SIDES: usize = 8;
+        self.pipe(a, b, r, 8);
+    }
+
+    /// A round bar of so many sides.
+    pub(crate) fn pipe(&mut self, a: Spot, b: Spot, r: f64, sides: usize) {
         let along = unit(less(b, a));
         let other = if along[2].abs() > 0.9 {
             [1.0, 0.0, 0.0]
@@ -220,9 +248,9 @@ impl Mesh {
         let u = unit(cross(along, other));
         let v = cross(along, u);
         let ring = |at: Spot| -> Vec<Spot> {
-            (0..SIDES)
+            (0..sides)
                 .map(|i| {
-                    let (sin, cos) = (i as f64 / SIDES as f64 * std::f64::consts::TAU).sin_cos();
+                    let (sin, cos) = (i as f64 / sides as f64 * std::f64::consts::TAU).sin_cos();
                     std::array::from_fn(|k| at[k] + (u[k] * cos + v[k] * sin) * r)
                 })
                 .collect()
@@ -255,6 +283,17 @@ impl Mesh {
         let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
         let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
         self.rings(&ends, true);
+    }
+
+    /// An upright hoop, open at both ends, that looks towards who looks at the wall.
+    pub(crate) fn hoop(&mut self, [x, y, z]: Spot, r: f64, wide: f64) {
+        let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
+        let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
+        let first = self.sides.len();
+        self.rings(&ends, false);
+        for side in &mut self.sides[first..] {
+            side.is_hoop = true;
+        }
     }
 
     /// The skin around rings of as many corners each, closed at its ends or not.
@@ -356,9 +395,105 @@ impl Mesh {
         self.wires.push(spots.into_iter().collect());
     }
 
+    /// A flat piece of glass, which draws no line itself.
+    pub(crate) fn pane(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        self.panes.push(spots.into_iter().collect());
+    }
+
+    /// A line along a leaf.
+    pub(crate) fn rib(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        self.ribs.push(spots.into_iter().collect());
+        self.wires.extend(self.ribs.last().cloned());
+    }
+
+    pub(crate) fn ribs(&self) -> &[Vec<Spot>] {
+        &self.ribs
+    }
+
+    /// Its sides as triangles, each corner with which way it faces: round sides are smooth.
+    pub(crate) fn triangles(&self) -> Vec<[(Spot, Spot); 3]> {
+        /// Sides that meet at less than this are one round side: the cosine of the angle, a
+        /// little more than a pipe of six sides has.
+        const ROUND: f64 = 0.45;
+        let faces: Vec<Spot> = self.sides.iter().map(|s| self.normal(&s.corners)).collect();
+        let units: Vec<Spot> = faces.iter().map(|n| unit(*n)).collect();
+        // Corners in the same place are one, as at the top of a ball.
+        let place = |c: usize| self.spots[c].map(|v| (v / SAME).round() as i64);
+        let mut at: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        for (i, side) in self.sides.iter().enumerate() {
+            for c in &side.corners {
+                at.entry(place(*c)).or_default().push(i);
+            }
+        }
+        let mut triangles = Vec::new();
+        for (i, side) in self.sides.iter().enumerate() {
+            let corner = |c: usize| {
+                let mut sum = [0.0; 3];
+                let near = at.get(&place(c)).into_iter().flatten();
+                for k in near.filter(|k| dot(units[**k], units[i]) > ROUND) {
+                    for (s, v) in sum.iter_mut().zip(faces[*k]) {
+                        *s += v;
+                    }
+                }
+                (self.spots[c], unit(sum))
+            };
+            let corners: Vec<_> = side.corners.iter().map(|c| corner(*c)).collect();
+            for w in corners.windows(2).skip(1) {
+                triangles.push([corners[0], w[0], w[1]]);
+            }
+        }
+        triangles
+    }
+
+    /// The edges of its hoops, which are too thin to be seen from in front of them.
+    pub(crate) fn rims(&self) -> Vec<[Spot; 2]> {
+        let is_hoop = |edge: &Edge| edge.sides.iter().all(|s| self.sides[*s].is_hoop);
+        let edges = self.edges.iter().filter(|(_, e)| e.is_sharp && is_hoop(e));
+        edges
+            .map(|((a, b), _)| [self.spots[*a], self.spots[*b]])
+            .collect()
+    }
+
+    pub(crate) fn glass(&self) -> &[Vec<Spot>] {
+        &self.panes
+    }
+
+    /// Takes the lines away that are on no side, as a stem: they'd be a thin tube.
+    pub(crate) fn take_wires(&mut self) -> Vec<Vec<Spot>> {
+        /// How near a line is to the side it's drawn on, centimetres.
+        const ON: f64 = 0.6;
+        let sides: Vec<(Spot, Spot, &Side)> = self
+            .sides
+            .iter()
+            .map(|s| (self.spots[s.corners[0]], unit(self.normal(&s.corners)), s))
+            .collect();
+        let is_on_side = |p: Spot| {
+            sides.iter().any(|(at, faces, side)| {
+                let off = dot(less(p, *at), *faces);
+                off.abs() < ON
+                    && (0..side.corners.len()).all(|i| {
+                        let a = self.spots[side.corners[i]];
+                        let b = self.spots[side.corners[(i + 1) % side.corners.len()]];
+                        dot(cross(less(b, a), less(p, a)), *faces) >= -ON
+                    })
+            })
+        };
+        let wires = std::mem::take(&mut self.wires);
+        let (drawn, free): (Vec<_>, Vec<_>) = wires.iter().cloned().partition(|wire| {
+            self.ribs.contains(wire)
+                || wire
+                    .windows(2)
+                    .all(|w| is_on_side(std::array::from_fn(|i| (w[0][i] + w[1][i]) / 2.0)))
+        });
+        self.wires = drawn;
+        free
+    }
+
     /// Everything where `f` says.
     pub(crate) fn map(&mut self, f: impl Fn(Spot) -> Spot, is_mirrored: bool) {
-        for spot in self.spots.iter_mut().chain(self.wires.iter_mut().flatten()) {
+        let lines = self.wires.iter_mut().chain(&mut self.panes);
+        let lines = lines.chain(&mut self.ribs);
+        for spot in self.spots.iter_mut().chain(lines.flatten()) {
             *spot = f(*spot);
         }
         if is_mirrored {
@@ -378,6 +513,16 @@ impl Mesh {
             }
         }
         extent
+    }
+
+    /// The nearest it touches what it stands on: a plant's leaves are nearer than its pot.
+    pub(crate) fn stands_at(&self) -> f64 {
+        /// What's this near its lowest point stands on the floor too, centimetres.
+        const ON_FLOOR: f64 = 1.0;
+        let floor = self.extent()[0][2] + ON_FLOOR;
+        let spots = self.spots.iter().chain(self.wires.iter().flatten());
+        let on = spots.filter(|s| s[2] <= floor).map(|s| s[1]);
+        on.fold(f64::MIN, f64::max)
     }
 
     /// Its lines, and the pieces of what it hides, all without hollows.
@@ -402,10 +547,38 @@ impl Mesh {
             }
         }
         let (mut lines, mut folds) = (Vec::new(), Vec::new());
-        let keep = |a: Spot, b: Spot, own: &[usize], lines: &mut Vec<_>| {
+        let mut cells = Cells::new(hiding.iter().map(|s| s.around));
+        for side in &hiding {
+            cells.add(side.around);
+        }
+        let keep = |a: Spot, b: Spot, own: &[usize], out: Pt, lines: &mut Vec<[Pt; 2]>| {
             let ((p, near), (q, far)) = (view.see(a), view.see(b));
             if p.dist(q) > SAME {
-                shown(p, q, [near, far], &hiding, own, lines);
+                let (p, q) = (p + out, q + out);
+                let by = cells.near(Bounds::of(p, q));
+                let by = by.into_iter().filter_map(|i| hiding.get(i));
+                let from = lines.len();
+                shown(p, q, [near, far], by, own, lines);
+                for p in lines[from..].iter_mut().flatten() {
+                    *p = *p - out;
+                }
+            }
+        };
+        // Of a round thing with many sides, what's just in front of its outline reaches as far
+        // as that. So it's looked at a hair outside of it.
+        let beside = |a: usize, b: usize, sides: &[usize]| {
+            /// Centimetres.
+            const HAIR: f64 = 0.05;
+            let see = |i: usize| view.see(self.spots[i]).0;
+            let (p, q) = (see(a), see(b));
+            let corners = sides.iter().flat_map(|s| &self.sides[*s].corners);
+            let inside = corners.fold(Pt::default(), |sum, c| sum + (see(*c) - p));
+            let along = q - p;
+            let aside = pt(-along.y, along.x) * (HAIR / along.len().max(1e-9));
+            if aside.x * inside.x + aside.y * inside.y > 0.0 {
+                aside * -1.0
+            } else {
+                aside
             }
         };
         let mut edges: Vec<_> = self.edges.iter().collect();
@@ -414,17 +587,32 @@ impl Mesh {
         for ((a, b), edge) in edges {
             let is_outline = || match edge.sides[..] {
                 [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
+                // Where more meet, or one's gone as it was made coarser, it's as between two.
+                _ if self.is_read && !edge.is_sharp => {
+                    let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
+                    let first = sides.next();
+                    sides.any(|is| Some(is) != first)
+                }
                 _ => true,
             };
-            if edge.sides.iter().any(|s| is_seen(*s)) && (edge.is_sharp || is_outline()) {
-                let is_fold = !edge.is_sharp && edge.sides.iter().all(|s| self.sides[*s].is_sheet);
+            // The outline of a wall that's nearly flat is between two sides seen from their edge.
+            let is_wall = self.is_read && edge.sides.iter().any(|s| faces[*s] > 0.0);
+            let is_there = is_wall || edge.sides.iter().any(|s| is_seen(*s));
+            if is_there && (edge.is_sharp || is_outline()) {
+                let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
+                let is_fold = !edge.is_sharp && edge.sides.iter().all(is_curve);
                 let lines = if is_fold { &mut folds } else { &mut lines };
-                keep(self.spots[*a], self.spots[*b], &edge.sides, lines);
+                let out = if self.is_read && is_outline() {
+                    beside(*a, *b, &edge.sides)
+                } else {
+                    Pt::default()
+                };
+                keep(self.spots[*a], self.spots[*b], &edge.sides, out, lines);
             }
         }
         for wire in &self.wires {
             for w in wire.windows(2) {
-                keep(w[0], w[1], &[], &mut lines);
+                keep(w[0], w[1], &[], Pt::default(), &mut lines);
             }
         }
         for fold in joined(&once(folds)) {
@@ -433,8 +621,8 @@ impl Mesh {
                 lines.extend(fold.windows(2).map(|w| [w[0], w[1]]));
             }
         }
-        let pieces = hiding.into_iter().map(|s| s.corners).collect();
-        (joined(&once(lines)), pieces)
+        let pieces: Vec<_> = hiding.into_iter().map(|s| s.corners).collect();
+        (joined(&once(lines)), fewer(pieces))
     }
 
     fn seen_side(&self, i: usize, side: &Side, view: View) -> Option<Seen> {
@@ -459,8 +647,11 @@ impl Mesh {
             corners: (corners.len() > 2).then_some(corners)?,
             near: (middle, deep, pt(-right / near, -down / near)),
             // A steep side is far nearer or farther only a hair beside its edge.
-            slack: if side.is_sheet { BEHIND_CURVED } else { BEHIND }
-                + pt(right / near, down / near).len() * SAME,
+            slack: if side.is_sheet && !self.is_read {
+                BEHIND_CURVED
+            } else {
+                BEHIND
+            } + pt(right / near, down / near).len() * SAME,
             side: i,
         })
     }
@@ -515,8 +706,180 @@ pub(crate) fn part_inside(p: Pt, q: Pt, piece: &[Pt], slack: f64) -> Option<(f64
     Some((from, to))
 }
 
+/// Where things are, by the cells of a grid they're in, so that only what's near something is
+/// looked at.
+struct Cells {
+    min: Pt,
+    size: Pt,
+    n: usize,
+    cells: Vec<Vec<u32>>,
+    many: u32,
+}
+
+impl Cells {
+    /// For so many things, with what's around each.
+    fn new(all: impl ExactSizeIterator<Item = Bounds>) -> Self {
+        /// Fewer than this are looked at one by one.
+        const FEW: usize = 200;
+        const MOST: f64 = 256.0;
+        let n = if all.len() < FEW {
+            1
+        } else {
+            (all.len() as f64 / 4.0).sqrt().min(MOST) as usize
+        };
+        let around = all.reduce(Bounds::union);
+        let around = around.unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default()));
+        Self {
+            min: around.min,
+            size: pt(around.width().max(SAME), around.height().max(SAME)) * (1.0 / n as f64),
+            n,
+            cells: vec![Vec::new(); n * n],
+            many: 0,
+        }
+    }
+
+    /// The cells that are at least partly in there, with a little around it.
+    fn within(&self, b: Bounds) -> impl Iterator<Item = usize> + use<> {
+        let (min, size, n) = (self.min, self.size, self.n);
+        // What's beside the grid is in the cells at its edge.
+        let at = move |v: f64, from: f64, size: f64| {
+            ((v - from) / size).clamp(0.0, (n - 1) as f64) as usize
+        };
+        let x = [
+            at(b.min.x - SAME * 2.0, min.x, size.x),
+            at(b.max.x + SAME * 2.0, min.x, size.x),
+        ];
+        let y = [
+            at(b.min.y - SAME * 2.0, min.y, size.y),
+            at(b.max.y + SAME * 2.0, min.y, size.y),
+        ];
+        (y[0]..=y[1]).flat_map(move |y| (x[0]..=x[1]).map(move |x| y * n + x))
+    }
+
+    /// Puts the next thing there.
+    fn add(&mut self, b: Bounds) {
+        for i in self.within(b) {
+            self.cells[i].push(self.many);
+        }
+        self.many += 1;
+    }
+
+    /// Which things may be there, each once, in the order they were put.
+    fn near(&self, b: Bounds) -> Vec<usize> {
+        let mut near: Vec<usize> = self
+            .within(b)
+            .flat_map(|i| &self.cells[i])
+            .map(|i| *i as usize)
+            .collect();
+        if self.n > 1 {
+            near.sort_unstable();
+            near.dedup();
+        }
+        near
+    }
+}
+
+/// The same area in fewer pieces, if they're very many: those at its edges as they are, and
+/// rectangles for all between them.
+fn fewer(pieces: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
+    /// So many are no trouble.
+    const FEW: usize = 400;
+    /// The cells along the longer side, and the points looked at along each cell.
+    const CELLS: f64 = 120.0;
+    const FINE: usize = 4;
+    let around = Bounds::around(pieces.iter().flatten().copied());
+    let Some(around) = around.filter(|_| pieces.len() > FEW) else {
+        return pieces;
+    };
+    let cell = around.width().max(around.height()) / CELLS;
+    let [w, h] = [around.width(), around.height()].map(|v| (v / cell).ceil().max(1.0) as usize);
+    let step = cell / FINE as f64;
+    let (wide, high) = (w * FINE + 1, h * FINE + 1);
+    let mut is_in = vec![false; wide * high];
+    let place = |v: f64, from: f64, most: usize| ((v - from) / step).clamp(0.0, most as f64);
+    for piece in &pieces {
+        let Some(b) = Bounds::around(piece.iter().copied()) else {
+            continue;
+        };
+        let x = place(b.min.x, around.min.x, wide - 1).ceil() as usize
+            ..=place(b.max.x, around.min.x, wide - 1) as usize;
+        for row in place(b.min.y, around.min.y, high - 1).ceil() as usize
+            ..=place(b.max.y, around.min.y, high - 1) as usize
+        {
+            for column in x.clone() {
+                let p = around.min + pt(column as f64, row as f64) * step;
+                let inside = (0..piece.len()).all(|i| {
+                    let (a, b) = (piece[i], piece[(i + 1) % piece.len()]);
+                    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0.0
+                });
+                is_in[row * wide + column] |= inside;
+            }
+        }
+    }
+    let is_full = |x: usize, y: usize| {
+        let mut rows = y * FINE..=(y + 1) * FINE;
+        rows.all(|row| {
+            is_in[row * wide + x * FINE..=row * wide + (x + 1) * FINE]
+                .iter()
+                .all(|v| *v)
+        })
+    };
+    let full: Vec<bool> = (0..w * h).map(|i| is_full(i % w, i / w)).collect();
+    let mut kept: Vec<Vec<Pt>> = pieces
+        .into_iter()
+        .filter(|piece| {
+            let b = Bounds::around(piece.iter().copied());
+            // One that's seen from its edge hides nothing.
+            let is_thin = |b: &Bounds| b.width().min(b.height()) < cell / 40.0;
+            b.filter(|b| !is_thin(b)).is_some_and(|b| {
+                let at = |v: f64, from: f64, most: usize| {
+                    ((v - from) / cell).clamp(0.0, (most - 1) as f64) as usize
+                };
+                let mut rows = at(b.min.y, around.min.y, h)..=at(b.max.y, around.min.y, h);
+                rows.any(|y| {
+                    (at(b.min.x, around.min.x, w)..=at(b.max.x, around.min.x, w))
+                        .any(|x| !full[y * w + x])
+                })
+            })
+        })
+        .collect();
+    // As high as they go, of what's as wide in each row.
+    let mut open: HashMap<(usize, usize), usize> = HashMap::new();
+    for y in 0..=h {
+        let mut runs = Vec::new();
+        let mut x = 0;
+        while y < h && x < w {
+            let from = x;
+            while x < w && full[y * w + x] {
+                x += 1;
+            }
+            if x > from {
+                runs.push((from, x));
+            }
+            x += 1;
+        }
+        let mut done: Vec<_> = open.extract_if(|run, _| !runs.contains(run)).collect();
+        done.sort_unstable();
+        for ((from, to), top) in done {
+            let at = |x: usize, y: usize| around.min + pt(x as f64, y as f64) * cell;
+            kept.push(vec![at(from, top), at(to, top), at(to, y), at(from, y)]);
+        }
+        for run in runs {
+            open.entry(run).or_insert(y);
+        }
+    }
+    kept
+}
+
 /// Keeps the parts of a line that nothing hides.
-fn shown(p: Pt, q: Pt, near: [f64; 2], hiding: &[Seen], own: &[usize], lines: &mut Vec<[Pt; 2]>) {
+fn shown<'a>(
+    p: Pt,
+    q: Pt,
+    near: [f64; 2],
+    hiding: impl Iterator<Item = &'a Seen>,
+    own: &[usize],
+    lines: &mut Vec<[Pt; 2]>,
+) {
     let around = Bounds::of(p, q);
     let mut hidden: Vec<(f64, f64)> = Vec::new();
     for side in hiding {
@@ -559,12 +922,14 @@ fn shown(p: Pt, q: Pt, near: [f64; 2], hiding: &[Seen], own: &[usize], lines: &m
 /// The lines without the parts that are there already.
 fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
     let mut kept: Vec<[Pt; 2]> = Vec::with_capacity(lines.len());
+    let mut cells = Cells::new(lines.iter().map(|[p, q]| Bounds::of(*p, *q)));
     for [p, q] in lines {
         let d = q - p;
         let long = d.len();
         let way = d * (1.0 / long);
         let mut there = Vec::new();
-        for [a, b] in &kept {
+        let near = cells.near(Bounds::of(p, q));
+        for [a, b] in near.into_iter().filter_map(|i| kept.get(i)) {
             let [a, b] =
                 [*a - p, *b - p].map(|v| (v.x * way.x + v.y * way.y, v.y * way.x - v.x * way.y));
             if a.1.abs() < SAME && b.1.abs() < SAME {
@@ -575,7 +940,9 @@ fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
         let mut from = 0.0;
         for (start, end) in there.into_iter().chain([(long, long)]) {
             if start.min(long) - from > SAME * 2.0 {
-                kept.push([p + way * from, p + way * start.min(long)]);
+                let part = [p + way * from, p + way * start.min(long)];
+                cells.add(Bounds::of(part[0], part[1]));
+                kept.push(part);
             }
             from = f64::max(from, end);
         }
@@ -657,6 +1024,42 @@ mod tests {
     fn long(lines: &[Vec<Pt>]) -> f64 {
         let of = |l: &Vec<Pt>| l.windows(2).map(|w| (w[1] - w[0]).len()).sum::<f64>();
         lines.iter().map(of).sum()
+    }
+
+    #[test]
+    fn very_many_pieces_become_fewer_and_cover_the_same() {
+        // A ring of small ones, so that there's a hole.
+        let cell = |x: i32, y: i32| {
+            let at = |x: i32, y: i32| pt(f64::from(x), f64::from(y));
+            hull(&[at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)])
+        };
+        let is_ring = |x: i32, y: i32| (20..45).contains(&(x * x + y * y).isqrt());
+        let all: Vec<_> = (-50..50)
+            .flat_map(|x| (-50..50).map(move |y| (x, y)))
+            .filter(|(x, y)| is_ring(*x, *y))
+            .map(|(x, y)| cell(x, y))
+            .collect();
+        let less = fewer(all.clone());
+        assert!(
+            less.len() * 3 < all.len(),
+            "{} of {}",
+            less.len(),
+            all.len()
+        );
+        let is_in = |pieces: &[Vec<Pt>], p: Pt| {
+            pieces.iter().any(|c| {
+                (0..c.len()).all(|i| {
+                    let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= -1e-9
+                })
+            })
+        };
+        for i in 0..100 {
+            for k in 0..100 {
+                let p = pt(f64::from(i) - 49.63, f64::from(k) - 49.63);
+                assert_eq!(is_in(&all, p), is_in(&less, p), "{p:?}");
+            }
+        }
     }
 
     #[test]

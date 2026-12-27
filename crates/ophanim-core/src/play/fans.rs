@@ -1,7 +1,6 @@
 //! Fans that are turned on: they turn from side to side, and blow at what's before them.
 
 use super::*;
-use crate::model::Model;
 
 /// How long a fan takes to be at its full speed, and to stop, seconds.
 const STARTS: f64 = 1.6;
@@ -18,14 +17,15 @@ const MIDDLE: f64 = 0.836;
 /// How it pushes what floats, and what's small, metres a second each second, and how large
 /// that is at most, metres.
 const FLOATING: f64 = 4.0;
-const SMALL: f64 = 2.4;
+const SMALL: f64 = 0.2;
 const SMALLEST: f32 = 0.45;
 
 #[derive(Debug)]
 pub(super) struct Fan {
     pub(super) id: ObjectId,
-    /// The middle of its blades, millimetres.
+    /// The middle of its blades, millimetres, and where that was before it was pushed.
     at: Pt,
+    home: Pt,
     /// How it was turned, degrees.
     yaw: f64,
     is_on: bool,
@@ -84,14 +84,22 @@ impl Play {
             return;
         }
         if let Some(model) = self.before.get(id).and_then(|o| o.shape.model()) {
+            let at = model.foot() - pt(0.0, model.size()[2] * MIDDLE);
+            // It turns to the nearest plant first.
+            let plants = self.before.objects().iter();
+            let plants = plants.filter(|o| crate::grown::Leaves::of(o).is_some());
+            let off = plants.map(|o| o.shape.bounds().center().x - at.x);
+            let off = off.min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            let is_right = off.is_some_and(|off| off > 0.0 && off < REACH * 1000.0);
             self.fans.push(Fan {
                 id,
-                at: model.foot() - pt(0.0, model.size()[2] * MIDDLE),
+                at,
+                home: at,
                 yaw: model.yaw(),
                 is_on: true,
                 speed: 0.0,
                 blades: 0.0,
-                swing: 0.0,
+                swing: if is_right { 0.5 } else { 0.0 },
             });
         }
     }
@@ -99,7 +107,13 @@ impl Play {
     /// Lets the fans go on, for one step.
     pub(super) fn blow_on(&mut self) {
         let dt = 1.0 / STEPS;
-        for fan in &mut self.fans {
+        let places: Vec<Pt> = self
+            .fans
+            .iter()
+            .map(|f| self.gone_to(f.id, f.home))
+            .collect();
+        for (fan, at) in self.fans.iter_mut().zip(places) {
+            fan.at = at;
             let by = if fan.is_on { dt } else { -dt };
             fan.speed = (fan.speed + by / STARTS).clamp(0.0, 1.0);
             fan.blades = (fan.blades + TURNS * fan.speed * dt).rem_euclid(360.0);
@@ -145,10 +159,9 @@ mod tests {
     fn a_fan_blows_a_ball_and_the_plants_to_both_sides() {
         let things = [("person", -500.0), ("fan", 0.0), ("ball", 900.0)];
         let (mut play, ids) = scene(&things, None);
-        run(&mut play, 1.0, NONE);
+        // It runs from the start.
         let ball = bounds(&play, ids[2]).center();
         let still = play.posed().get(ids[1]).unwrap().shape.lines();
-        run(&mut play, 0.1, ACT);
         let plant = |x: f64| Bounds::of(pt(x - 500.0, -2200.0), pt(x + 500.0, 0.0));
         let (mut left, mut right) = (0.0_f64, 0.0_f64);
         let mut far = 0.0_f64;
@@ -160,14 +173,26 @@ mod tests {
             far = far.max(bounds(&play, ids[2]).center().x - ball.x);
         }
         assert!(left < -0.3 && right > 0.3, "{left} {right}");
-        assert!(far > 200.0, "{far}");
+        // A ball is heavy: it only rolls a little.
+        assert!((60.0..350.0).contains(&far), "{far}");
         assert_ne!(play.posed().get(ids[1]).unwrap().shape.lines(), still);
         assert_eq!(
             play.kept().get(ids[1]).unwrap().shape,
             play.before.get(ids[1]).unwrap().shape
         );
-        // Off again, it comes to rest.
-        play.turn_on(ids[1]);
+        // Pushed elsewhere, it blows from there.
+        let fan = play.movers.iter().find(|m| m.id == ids[1]).unwrap();
+        let body = &mut play.world.bodies[fan.body];
+        let to = body.translation() + Vector::new(6.0, 0.0);
+        body.set_translation(to, true);
+        run(&mut play, 0.1, NONE);
+        assert!(play.fans[0].at.x > 5900.0);
+        let fan = play.movers.iter().find(|m| m.id == ids[1]).unwrap();
+        let body = &mut play.world.bodies[fan.body];
+        body.set_translation(to - Vector::new(6.0, 0.0), true);
+        run(&mut play, 0.1, NONE);
+        // Turned off, it comes to rest.
+        run(&mut play, 0.1, ACT);
         run(&mut play, 2.0, NONE);
         assert!(play.wind_at(plant(1500.0)).abs() < 1e-9);
     }

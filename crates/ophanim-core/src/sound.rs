@@ -34,8 +34,60 @@ pub fn wav(events: &[Event]) -> Option<Vec<u8>> {
     Some(file(&sum))
 }
 
+/// What's heard once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Call {
+    Horn(Horn),
+    /// A dog's.
+    Bark,
+    /// A cat's.
+    Hiss,
+}
+
+/// How it sounds.
+pub fn call(call: Call) -> Vec<u8> {
+    match call {
+        Call::Horn(kind) => horn(kind),
+        Call::Bark => bark(),
+        Call::Hiss => hiss(),
+    }
+}
+
+/// A short tone that goes up and falls again, rough at its edges.
+fn bark() -> Vec<u8> {
+    const LONG: f64 = 0.3;
+    let mut rough = Noise::new(5);
+    let mut turn = 0.0;
+    let sample = |i: usize| {
+        let t = i as f64 / f64::from(RATE);
+        let part = t / LONG;
+        let pitch = 210.0 + 330.0 * (1.0 - (part * 1.25).min(1.0)).powi(2);
+        turn += pitch * TURN / f64::from(RATE);
+        let tones = (1..=7).map(|k| (turn * f64::from(k)).sin() / f64::from(k).powf(0.7));
+        let loud = (t * 90.0).min(1.0) * (1.0 - part).max(0.0).powf(1.3);
+        loud * (0.42 * tones.sum::<f64>() + 1.6 * rough.below(1800.0))
+    };
+    let many = (LONG * f64::from(RATE)) as usize;
+    file(&(0..many).map(sample).collect::<Vec<_>>())
+}
+
+/// Air through teeth.
+fn hiss() -> Vec<u8> {
+    const LONG: f64 = 0.85;
+    let (mut all, mut deep) = (Noise::new(9), Noise::new(9));
+    let sample = |i: usize| {
+        let t = i as f64 / f64::from(RATE);
+        let part = t / LONG;
+        let loud = (t * 22.0).min(1.0) * (1.0 - part).max(0.0).sqrt();
+        // Only what's high.
+        0.8 * loud * (all.below(9000.0) - deep.below(2600.0))
+    };
+    let many = (LONG * f64::from(RATE)) as usize;
+    file(&(0..many).map(sample).collect::<Vec<_>>())
+}
+
 /// A car's horn, or a bicycle's bell: once.
-pub fn horn(horn: Horn) -> Vec<u8> {
+fn horn(horn: Horn) -> Vec<u8> {
     let long = match horn {
         Horn::Car => 0.65,
         Horn::Bicycle => 1.0,
@@ -284,9 +336,10 @@ mod tests {
     }
 
     #[test]
-    fn a_horn_and_a_bell_are_heard_and_end() {
-        for kind in [Horn::Car, Horn::Bicycle] {
-            let heard = samples(&horn(kind));
+    fn a_horn_a_bell_a_bark_and_a_hiss_are_heard_and_end() {
+        let horns = [Horn::Car, Horn::Bicycle].map(Call::Horn);
+        for kind in horns.into_iter().chain([Call::Bark, Call::Hiss]) {
+            let heard = samples(&call(kind));
             let most = heard.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             assert!((0.1..0.98).contains(&most), "{kind:?}: {most}");
             assert!(heard[heard.len() - 20..].iter().all(|v| v.abs() < 0.03));

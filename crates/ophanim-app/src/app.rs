@@ -8,13 +8,16 @@ use ophanim_core::board::{Ask, Board, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
+use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
+use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
+use ophanim_core::tipping::Tipping;
 use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -73,6 +76,10 @@ pub enum Command {
     },
     /// Sends the lift of what's selected up or down.
     Lift,
+    /// Another shape for a plant or a tree.
+    Reroll,
+    /// Stand what was read from a 3D file up another way.
+    StandUp,
     Delete,
     Duplicate,
     SelectAll,
@@ -135,11 +142,15 @@ pub enum Command {
     Areas,
     /// Seen from above, as on a floor, or from the front.
     Plan,
+    /// How the things in the room look, and the next way round.
+    Shader(Shader),
+    NextShader,
+    /// Things in the room are seen in perspective, or not.
+    Perspective,
     /// Turn the view a quarter.
     TurnView,
     /// The next way lines look drawn by hand.
     NextHand,
-    TypeScale,
     /// Show or hide the puck and labels.
     Controls,
     Thicker,
@@ -185,6 +196,8 @@ pub struct App {
     pub view: View,
     /// How far up the view was from the other side: from the front, or from above.
     other_height: Option<f64>,
+    /// The room tips over to be seen from there.
+    pub tipping: Option<Tipping>,
     pub minimap: Minimap,
     /// Whether the texts of a drawing that was just opened are still to be measured.
     has_new_texts: bool,
@@ -238,6 +251,9 @@ pub struct App {
     pub yawn: canvas::Yawn,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
+    pub lit: crate::lit::Lit,
+    /// What's drawn, in perspective.
+    pub eyed: Eyed,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -247,7 +263,8 @@ pub struct App {
     /// The check card shows.
     pub card: bool,
     pub panel: Option<Panel>,
-    pub changes: panels::Changes,
+    /// What the settings were, while they're open.
+    pub before: Option<panels::Before>,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -300,6 +317,7 @@ impl App {
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
             other_height: None,
+            tipping: None,
             minimap: Minimap::default(),
             has_new_texts: true,
             path: None,
@@ -337,12 +355,14 @@ impl App {
             yawn: canvas::Yawn::default(),
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
+            lit: crate::lit::Lit::default(),
+            eyed: Eyed::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
             card: false,
             panel: None,
-            changes: panels::Changes::default(),
+            before: None,
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -469,18 +489,75 @@ impl App {
         const BEFORE: f64 = 0.1;
         self.board.set_plan(!self.board.is_plan());
         let now = self.view.origin.y;
-        self.view.origin.y = self.other_height.replace(now).unwrap_or(now);
+        let kept = self.other_height.replace(now);
+        self.view.origin.y = kept.unwrap_or(now);
         let sight = canvas::sight(self, ctx);
         let objects = self.board.drawing().objects().iter();
         let bounds: Vec<_> = objects.map(|o| o.shape.bounds()).collect();
+        let is_first = kept.is_none() && self.board.is_plan();
         let is_in_sight = |b: &Bounds| b.meets(&sight, 0.0);
-        if bounds.iter().any(is_in_sight) {
+        if !is_first && bounds.iter().any(is_in_sight) {
             return;
         }
-        let aside = |b: &&Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
-        let near = bounds.iter().filter(aside).map(|b| b.min.y);
-        if let Some(first) = near.min_by(f64::total_cmp) {
-            self.view.origin.y += first - sight.height() * BEFORE - sight.min.y;
+        let aside = |b: &Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
+        let near = bounds.into_iter().filter(aside).reduce(Bounds::union);
+        let Some(near) = near else {
+            return;
+        };
+        self.view.origin.y += if is_first && near.height() < sight.height() {
+            // All of it, in the middle.
+            near.center().y - sight.center().y
+        } else {
+            near.min.y - sight.height() * BEFORE - sight.min.y
+        };
+    }
+
+    /// Has the room tip over until it's seen from the other side, or be there at once if
+    /// nothing is to move.
+    fn tip(&mut self, ctx: &Context) {
+        self.end_tipping();
+        menu::close(self);
+        if self.before.is_some() {
+            // What the settings go back to is the view from here.
+            panels::close(self);
+            panels::revert(self);
+        }
+        let (from, was_plan) = (self.view, self.board.is_plan());
+        self.look_from_elsewhere(ctx);
+        self.view.raise(self.edges()[0]);
+        if !self.settings.calm {
+            self.tipping = Some(Tipping::new(from, self.view, !was_plan));
+            // Until it's halfway.
+            self.board.set_plan(was_plan);
+            self.view = from;
+        }
+    }
+
+    /// Lets the room tip on. A click has it be there at once.
+    fn go_on_tipping(&mut self, ctx: &Context) {
+        let Some(tipping) = &mut self.tipping else {
+            return;
+        };
+        let (dt, is_pressed) = ctx.input(|i| (i.stable_dt, i.pointer.any_pressed()));
+        tipping.advance(dt.into());
+        let tipping = *tipping;
+        if tipping.is_over() || is_pressed {
+            self.end_tipping();
+            return;
+        }
+        if tipping.is_plan() != self.board.is_plan() {
+            self.board.set_plan(tipping.is_plan());
+        }
+        self.view = tipping.view();
+        ctx.request_repaint();
+    }
+
+    pub fn end_tipping(&mut self) {
+        if let Some(tipping) = self.tipping.take() {
+            if tipping.goes_to_plan() != self.board.is_plan() {
+                self.board.set_plan(tipping.goes_to_plan());
+            }
+            self.view = tipping.to();
         }
     }
 
@@ -564,6 +641,12 @@ impl App {
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
             Command::Plan => (self.board.is_plan(), true),
+            Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
+            Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
+            Command::Perspective => (
+                self.settings.perspective != Perspective::Off,
+                !self.board.is_plan(),
+            ),
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -596,6 +679,8 @@ impl App {
                 }
             }
             Command::Lift => self.board.lift_selection(),
+            Command::Reroll => self.board.reroll_selection(),
+            Command::StandUp => self.board.stand_selection_up(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
@@ -659,6 +744,7 @@ impl App {
                 self.board.end_restyle();
             }
             Command::ResetView => {
+                self.end_tipping();
                 self.view = self.fresh_view();
                 self.other_height = None;
             }
@@ -675,13 +761,19 @@ impl App {
             Command::Card => self.card = !self.card,
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.look_from_elsewhere(ctx),
+            Command::Plan => self.tip(ctx),
+            Command::Shader(shader) => self.board.shader = shader,
+            Command::Perspective => {
+                self.settings.perspective = self.settings.perspective.toggled();
+                self.save_settings();
+            }
+            Command::NextShader => self.board.shader = self.board.shader.next(),
             Command::TurnView => {
+                self.end_tipping();
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.next_hand(),
-            Command::TypeScale => typing::start(self, TypedWhat::Scale),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
@@ -840,7 +932,7 @@ impl App {
         self.settings.unit = self.board.unit;
         self.settings.style = Some(self.board.style);
         self.settings.palette = self.palette.clone();
-        self.settings.puck = Some(self.puck.place());
+        self.settings.puck = self.puck.place();
         let Some(file) = &self.settings_file else {
             return;
         };
@@ -911,6 +1003,7 @@ impl App {
             Refused::TooLarge => "picture-too-large",
             Refused::TooSlow => "picture-too-slow",
             Refused::Elsewhere => "video-elsewhere",
+            Refused::NoForm => "form-unreadable",
             Refused::Locked => "plan-locked",
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -946,6 +1039,9 @@ impl App {
         self.playing = None;
         self.typing = None;
         menu::close(self);
+        // They were about the drawing before.
+        panels::revert(self);
+        self.tipping = None;
         self.board.replace(document);
         self.view = self.fresh_view();
         self.other_height = None;
@@ -1164,6 +1260,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::M, Command::Areas),
         shift(Key::Q, Command::Map),
         shift(Key::G, Command::Plan),
+        shift(Key::R, Command::NextShader),
+        shift(Key::P, Command::Perspective),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),
@@ -1309,6 +1407,9 @@ impl eframe::App for App {
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
+        // A click that ends it does nothing else.
+        let is_tipping = self.tipping.is_some();
+        self.go_on_tipping(&ctx);
         self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
@@ -1326,8 +1427,10 @@ impl eframe::App for App {
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
+        self.puck.below = minimap::bottom(self, &ctx, window);
         let had_card = self.card;
         let taken = self.asking.is_some()
+            || is_tipping
             || self.card
             || self.words.is_some()
             || self.typing.is_some()
@@ -1377,6 +1480,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        panels::revert(self);
+        self.end_tipping();
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.

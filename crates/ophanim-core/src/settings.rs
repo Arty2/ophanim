@@ -9,6 +9,7 @@ use crate::aim::Aim;
 use crate::calibrate::Calibration;
 use crate::dial::Palette;
 use crate::drawing::Style;
+use crate::eye::Perspective;
 use crate::file::write_atomic;
 use crate::play::PLAYERS;
 use crate::units::{LONGEST, Unit};
@@ -22,6 +23,10 @@ const SCHEMA_VERSION: u32 = 2;
 /// The displays calibrations are kept for; the one made longest ago goes first.
 const MOST_DISPLAYS: usize = 32;
 
+/// The smallest map that anything's to be seen on, and the largest, percent.
+pub const MAP_LEAST: f64 = 25.0;
+pub const MAP_MOST: f64 = 250.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -34,6 +39,10 @@ pub struct Settings {
     pub sounds: bool,
     /// The map of the room is shown.
     pub map: bool,
+    /// How large it is, percent.
+    pub map_size: f64,
+    /// Whose eye things in the room are seen from.
+    pub perspective: Perspective,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
     /// The settings were shown once, at the first start.
@@ -66,6 +75,8 @@ impl Default for Settings {
             calm: false,
             sounds: true,
             map: true,
+            map_size: 100.0,
+            perspective: Perspective::Off,
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
@@ -110,6 +121,9 @@ impl Settings {
             if !(0.0..=LONGEST).contains(edge) {
                 *edge = 0.0;
             }
+        }
+        if !(MAP_LEAST..=MAP_MOST).contains(&settings.map_size) {
+            settings.map_size = 100.0;
         }
         let is_part = |v: &f32| (0.0..=1.0).contains(v);
         settings.puck = settings.puck.filter(|p| p.iter().all(is_part));
@@ -179,7 +193,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map greek_keys guide_seen unit floor ceiling grid style palette players puck);
+        take!(check_updates calm sounds map map_size perspective greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

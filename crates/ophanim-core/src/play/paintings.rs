@@ -107,7 +107,8 @@ pub(super) struct Painting {
     /// As who paints it is drawn.
     style: crate::drawing::Style,
     number: usize,
-    /// The lower left corner of the canvas and its upper right one, millimetres.
+    /// The lower left corner of the canvas and its upper right one, millimetres, before the
+    /// easel was pushed.
     canvas: [Pt; 2],
     /// How far the brush went so far, seconds.
     since: f64,
@@ -214,13 +215,16 @@ impl Play {
             return;
         }
         let x = f64::from(body.translation().x);
-        let is_right = x * 1000.0 > canvas[0].x + wide / 2.0;
+        // It may have been pushed since.
+        let ends = canvas.map(|p| self.gone_to(easel, p).x);
+        let (left, right) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+        let is_right = x * 1000.0 > f64::midpoint(left, right);
         let off = BESIDE * figure.height();
         figure.spot = Some(Spot {
             x: if is_right {
-                canvas[1].x / 1000.0 + off
+                right / 1000.0 + off
             } else {
-                canvas[0].x / 1000.0 - off
+                left / 1000.0 - off
             },
             looks_left: is_right,
         });
@@ -288,12 +292,13 @@ impl Play {
             painting.since += dt;
         }
         let now = painting.so_far();
+        let tip = self.gone_to(paints.easel, now.tip);
         if now.is_done {
             stop_painting(figure);
             return;
         }
         let way = if figure.looks_left { -1.0 } else { 1.0 };
-        let off = now.tip - foot;
+        let off = tip - foot;
         let part = 1.0 / (figure.height() * 1000.0);
         figure
             .looks
@@ -310,6 +315,9 @@ impl Play {
         for painting in &self.paintings {
             let mut lines = painting.so_far().lines;
             lines.retain(|l| l.len() > 1);
+            for p in lines.iter_mut().flatten() {
+                *p = self.gone_to(painting.easel, *p);
+            }
             if !lines.is_empty() {
                 drawing.add_guest(painting.seen_as, painting.style, Shape::Figure { lines });
                 drawing.put_after(painting.seen_as, painting.easel);
@@ -386,6 +394,28 @@ mod tests {
             assert!(long(&play) < all, "something new");
             assert_eq!(play.kept().objects().len(), 2);
         }
+    }
+
+    #[test]
+    fn a_painting_goes_along_with_its_easel() {
+        let (mut play, ids) = scene(&[("person", 700.0), ("easel", 0.0)], None);
+        run(&mut play, 0.2, NONE);
+        run(&mut play, 0.1, ACT);
+        run(&mut play, 4.0, NONE);
+        let away = Controls {
+            across: 1.0,
+            ..NONE
+        };
+        run(&mut play, 0.5, away);
+        let mover = play.movers.iter().find(|m| m.id == ids[1]).unwrap();
+        let body = &mut play.world.bodies[mover.body];
+        body.set_translation(body.translation() - Vector::new(1.5, 0.0), true);
+        run(&mut play, 0.1, NONE);
+        let (easel, on) = (bounds(&play, ids[1]), bounds(&play, ObjectId(FIRST)));
+        assert!(
+            easel.max.x < 0.0 && easel.union(on) == easel,
+            "{on:?} {easel:?}"
+        );
     }
 
     #[test]

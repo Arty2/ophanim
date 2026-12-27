@@ -1,6 +1,6 @@
 # The first scene, animals, an easel, steps
 
-Asked for on 2026-12-26, for the next session. Nothing here is built yet.
+Asked for on 2026-12-26. Built in 0.3.0.
 
 ## The first scene
 

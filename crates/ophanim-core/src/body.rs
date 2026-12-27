@@ -7,7 +7,7 @@
 use crate::build::{Build, DRAWN};
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
-use crate::outline::{hull, limb, outline, triangles};
+use crate::outline::{between, hull, limb, outline};
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -21,6 +21,8 @@ const HIP: f64 = THIGH + CALF + 0.038;
 const STRIDE: f64 = 0.84;
 const RUN_STRIDE: f64 = 1.35;
 /// How far apart the hips and the shoulders are from the middle.
+/// How far around the shoulder the nearer arm runs into the body, without a line.
+const OPENING: f64 = 0.042;
 const HIPS: f64 = 0.075;
 const SHOULDERS: f64 = 0.148;
 /// How high up the back the arms are, and how much of its leaning they go against.
@@ -29,8 +31,12 @@ const ALONG: f64 = 0.4;
 /// How long someone who stopped still looks where they went, seconds.
 const HOLD: f64 = 1.2;
 /// How long they take to turn to the front, seconds, and back.
-const TO_FRONT: f64 = 0.9;
-const FROM_FRONT: f64 = 0.12;
+const TO_FRONT: f64 = 1.1;
+const FROM_FRONT: f64 = 0.16;
+/// The part of that they turn in; in the rest they become the person as it's drawn.
+const TURNED: f64 = 0.5;
+/// How thick they are to each side: the body while they move, and as it's drawn.
+const THICK: [f64; 2] = [0.085, 0.07];
 /// The part of a crouching stride that a foot is on the floor.
 const ON_FLOOR: f64 = 0.55;
 /// A crouching stride, of a walking one.
@@ -151,10 +157,31 @@ const SLEEPS: f64 = 3.0;
 /// hand, seconds.
 pub(crate) const TAKES_OUT: f64 = 1.0;
 const IN_HAND: f64 = 0.45;
+/// How far the middle of a hand that rests on a leg is from the middle of that.
+const ABOVE_LEG: f64 = 0.046;
 /// The hand, and the brush ahead of it, of which the hairs are the last part.
 const HAND: f64 = 0.04;
 const BRUSH: f64 = 0.085;
 const HAIRS: f64 = 0.024;
+
+/// How far down the head goes to someone short, and up to someone tall, degrees.
+const DOWN: f64 = 15.0;
+const UP: f64 = -17.0;
+/// How long someone sits there quietly before they take out a book, how long they have it, and
+/// how long they do without it then, seconds.
+const QUIET: f64 = 3.5;
+const READS: f64 = 27.0;
+const PAUSES: f64 = 11.0;
+/// When the book is in their hand, before them, and open; and before the end the other way round.
+const TAKEN: f64 = 0.5;
+const HELD: f64 = 1.2;
+const OPEN: f64 = 1.9;
+/// How often a page is turned, and how long that takes.
+const PAGE: f64 = 6.5;
+const TURNS: f64 = 0.8;
+/// How wide and high the book is, and how far its halves are apart, degrees.
+const BOOK: [f64; 2] = [0.082, 0.12];
+const SPREAD: f64 = 64.0;
 
 /// A leg in one stride, from when its heel comes down: at which part, the hip, the knee, the
 /// toes. As people's are measured to be.
@@ -382,14 +409,15 @@ impl Pose {
 
     /// Its parts, the nearest last as [`outline`] takes them, with its feet on the floor, or
     /// in the air by a part from 0 to 1. It looks to the right at 90 degrees, to the front at
-    /// 0 and to the left at -90.
+    /// 0 and to the left at -90. With them, where the shoulder of the nearest arm is, if that
+    /// arm is before the body.
     fn layers(
         &self,
         angle: f64,
         in_air: f64,
         rest: Option<(Rest, f64)>,
         build: &Build,
-    ) -> Vec<Vec<Vec<Pt>>> {
+    ) -> (Vec<Vec<Vec<Pt>>>, Option<Pt>) {
         let (side, front) = angle.to_radians().sin_cos();
         // What's so far forward, up and to their left, as it's seen.
         let seen = |ahead: f64, up: f64, left: f64| pt(ahead * side + left * front, up);
@@ -445,14 +473,22 @@ impl Pose {
                 (0.02, 0.012),
                 (-0.026, 0.012),
             ];
-            let foot = foot.map(|(x, y)| (x * cos - y * sin, x * sin + y * cos));
+            // Who sits lifts their toes with the heel on the floor.
+            let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
+            let (x, y) = foot[0];
+            let part = sits.map_or(0.0, |(_, part)| part);
+            let heel = (x * part, y * part);
+            let foot = foot.map(|(x, y)| {
+                let (x, y) = (x - heel.0, y - heel.1);
+                (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
+            });
             let foot: Vec<Pt> = foot
                 .iter()
                 .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
                 .collect();
             vec![
-                limb(hip, knee, thick([0.1, 0.06])),
-                limb(knee, ankle, thick([0.064, 0.036])),
+                limb(hip, knee, thick([0.1, 0.062])),
+                limb(knee, ankle, thick([0.062, 0.036])),
                 hull(&foot),
             ]
         });
@@ -468,19 +504,21 @@ impl Pose {
         let head_up = toward(180.0 - tilt, 0.0, 1.0);
         let base = neck + head_up * 0.022;
         let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
+        let shoulder = |i: usize| {
+            hip + spine * (SHOULDER + self.breath)
+                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i])
+        };
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * ALONG;
-            let shoulder = hip
-                + spine * (SHOULDER + self.breath)
-                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i]);
+            let shoulder = shoulder(i);
             let elbow = shoulder + toward(forward, upper, ways[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, ways[i]);
             let wrist = elbow + along * FOREARM;
             let hand = mix(0.04, 0.075, front.abs());
             vec![
-                limb(shoulder, elbow, thick([0.056, 0.042])),
-                limb(elbow, wrist, thick([0.044, 0.028])),
+                limb(shoulder, elbow, thick([0.056, 0.043])),
+                limb(elbow, wrist, thick([0.043, 0.028])),
                 limb(
                     wrist,
                     wrist + along * hand,
@@ -535,7 +573,8 @@ impl Pose {
             ((left_leg, left_arm), (right_leg, right_arm))
         };
         body.extend(near.0);
-        let mut layers = if side.abs() < 0.35 {
+        let is_apart = side.abs() >= 0.35;
+        let mut layers = if !is_apart {
             body.extend(far.0);
             body.extend(far.1);
             body.extend(near.1);
@@ -543,10 +582,12 @@ impl Pose {
         } else {
             vec![far.1, far.0, body, near.1]
         };
+        let placed = |p: Pt| p.turned(lies, hip) + pt(0.0, lift);
         for p in layers.iter_mut().flatten().flatten() {
-            *p = p.turned(lies, hip) + pt(0.0, lift);
+            *p = placed(*p);
         }
-        layers
+        let nearest = usize::from(side < 0.0);
+        (layers, is_apart.then(|| placed(shoulder(nearest))))
     }
 
     /// The brush in the hand of who paints. `side` is 1 if they look to the right.
@@ -580,11 +621,18 @@ impl Pose {
             let [hip, knee] = reach(pt(x, y));
             [hip, knee, 0.0]
         };
+        let (lean, legs) = (-6.0, [sits(0.25, floor), sits(0.29, floor)]);
+        // Each hand is on its thigh, shortly before the knee.
+        let on_leg = |i: usize, far: f64| {
+            let (sin, cos) = f64::to_radians(legs[i][0]).sin_cos();
+            let hand = pt(sin, -cos) * (THIGH * far) + pt(cos, sin) * ABOVE_LEG;
+            stretch_leaning(hand + pt(0.0, HIP), lean, HAND)
+        };
         let pose = Self {
-            lean: -6.0,
+            lean,
             nod: 5.0,
-            legs: [sits(0.25, floor), sits(0.29, floor)],
-            arms: [[36.0, 34.0], [40.0, 36.0]],
+            legs,
+            arms: [on_leg(0, 0.86), on_leg(1, 0.94)],
             ..STANDING
         };
         match rest.how {
@@ -659,6 +707,61 @@ pub struct Rest {
     pub sits: f64,
 }
 
+/// `lines` without what's nearer than `r` to `middle`.
+fn opened(lines: Vec<Vec<Pt>>, middle: Pt, r: f64) -> Vec<Vec<Pt>> {
+    let mut left = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.iter().all(|p| p.dist(middle) > 4.0 * r) {
+            left.push(line);
+            continue;
+        }
+        let is_closed = line.len() > 2 && line.first() == line.last();
+        let from = left.len();
+        let mut goes_on = false;
+        for w in line.windows(2) {
+            let (a, along) = (w[0] - middle, w[1] - w[0]);
+            let (long, much) = (
+                along.x * along.x + along.y * along.y,
+                a.x * along.x + a.y * along.y,
+            );
+            if long <= 0.0 {
+                continue;
+            }
+            let root = much * much - long * (a.x * a.x + a.y * a.y - r * r);
+            let [first, last] = if root > 0.0 {
+                [-1.0, 1.0].map(|way| ((way * root.sqrt() - much) / long).clamp(0.0, 1.0))
+            } else {
+                [1.0, 1.0]
+            };
+            let joins = std::mem::take(&mut goes_on);
+            for (start, to) in [(0.0, first), (last, 1.0)] {
+                if to - start < 1e-6 {
+                    continue;
+                }
+                let [p, q] = [start, to].map(|t| w[0].lerp(w[1], t));
+                match left.last_mut() {
+                    Some(line) if joins && start == 0.0 => line.push(q),
+                    _ => left.push(vec![p, q]),
+                }
+                goes_on = to == 1.0;
+            }
+        }
+        // Where a closed line starts is no end.
+        if is_closed && left.len() > from + 1 && left[from].first() == left[left.len() - 1].last() {
+            let start = left.remove(from);
+            if let Some(end) = left.last_mut() {
+                end.extend(start.into_iter().skip(1));
+            }
+        }
+    }
+    left
+}
+
+/// How long ago the book was taken out, as it's held: before it's put away it all goes back.
+fn since_taken(read: Option<f64>) -> f64 {
+    read.map_or(HELD, |since| since.min(READS - since))
+}
+
 /// How far who cycles leans forward to hold a handlebar, which is there from the hip, and how
 /// both arms are for it: the shoulder forward, the elbow bent.
 fn holding(bar: Pt) -> (f64, [f64; 2]) {
@@ -694,12 +797,12 @@ fn holding(bar: Pt) -> (f64, [f64; 2]) {
 
 /// How far who paints leans forward for the tip of their brush to be there, from their feet,
 /// and how the arm is for it, as [`holding`] has it.
-fn stretch(tip: Pt) -> (f64, [f64; 2]) {
+fn stretch(tip: Pt, past_wrist: f64) -> (f64, [f64; 2]) {
     let lean = (0..=9).map(|i| 1.0 + 4.0 * f64::from(i));
     let is_near =
-        |lean: &f64| (tip - shoulder(*lean)).len() < (UPPER_ARM + FOREARM + HAND + BRUSH) * 0.97;
+        |lean: &f64| (tip - shoulder(*lean)).len() < (UPPER_ARM + FOREARM + past_wrist) * 0.97;
     let lean = lean.clone().find(is_near).unwrap_or(37.0);
-    (lean, stretch_leaning(tip, lean))
+    (lean, stretch_leaning(tip, lean, past_wrist))
 }
 
 /// Where the shoulder of someone standing is, from their feet.
@@ -709,8 +812,8 @@ fn shoulder(lean: f64) -> Pt {
 }
 
 /// How the arm is then, leaning that far.
-fn stretch_leaning(tip: Pt, lean: f64) -> [f64; 2] {
-    let lower = FOREARM + HAND + BRUSH;
+fn stretch_leaning(tip: Pt, lean: f64, past_wrist: f64) -> [f64; 2] {
+    let lower = FOREARM + past_wrist;
     let to = tip - shoulder(lean);
     let far = to
         .len()
@@ -740,9 +843,18 @@ fn reach(ankle: Pt) -> [f64; 2] {
     ]
 }
 
-/// The letters that rise from someone who's slept so many seconds, with their head there. They
-/// can be read in a mirror too.
-fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+/// A word that's heard, to be written over the drawing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Said {
+    pub text: &'static str,
+    /// The middle of the line it stands on.
+    pub at: Pt,
+    /// How high a tall letter is.
+    pub size: f64,
+}
+
+/// The letters that rise from someone who's slept so many seconds, with their head there.
+fn sleeping(seconds: f64, head: Pt) -> Vec<Said> {
     const EVERY: f64 = 1.1;
     const RISES: f64 = 3.3;
     let letters = (0..3).filter_map(|i| {
@@ -751,65 +863,14 @@ fn sleeping(seconds: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
             return None;
         }
         let part = since.rem_euclid(RISES) / RISES;
-        let size = 0.075 * during(part, 0.0, 0.45, 0.8, 1.0);
+        let size = 0.115 * during(part, 0.0, 0.45, 0.8, 1.0);
         let sways = 0.03 * (part * 9.0).sin();
-        let at = head + pt(sways + 0.05 * part, 0.06 + 0.32 * part);
-        let corners = [(-0.5, 0.5), (0.5, 0.5), (-0.5, -0.5), (0.5, -0.5)];
-        Some(corners.map(|(x, y)| at + pt(x * mirror, y) * size).to_vec())
-    });
-    letters.collect()
-}
-
-/// A letter: the points of its one line, a small letter being 0.6 high and 0.5 wide.
-fn letter(c: char) -> &'static [(f64, f64)] {
-    match c {
-        'a' => &[
-            (0.0, 0.6),
-            (0.5, 0.6),
-            (0.5, 0.0),
-            (0.0, 0.0),
-            (0.0, 0.32),
-            (0.5, 0.32),
-        ],
-        'b' => &[(0.0, 1.0), (0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)],
-        'g' => &[
-            (0.5, 0.0),
-            (0.0, 0.0),
-            (0.0, 0.6),
-            (0.5, 0.6),
-            (0.5, -0.35),
-            (0.0, -0.35),
-        ],
-        'h' => &[(0.0, 1.0), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
-        'i' => &[(0.0, 0.6), (0.0, 0.0)],
-        'k' => &[
-            (0.0, 1.0),
-            (0.0, 0.0),
-            (0.0, 0.25),
-            (0.45, 0.6),
-            (0.15, 0.36),
-            (0.5, 0.0),
-        ],
-        'l' => &[(0.0, 1.0), (0.0, 0.0)],
-        'n' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0)],
-        'o' => &[(0.0, 0.0), (0.0, 0.6), (0.5, 0.6), (0.5, 0.0), (0.0, 0.0)],
-        'r' => &[(0.0, 0.6), (0.0, 0.0), (0.0, 0.45), (0.15, 0.6), (0.4, 0.6)],
-        _ => &[],
-    }
-}
-
-/// A word about `at`, `size` high, to be read from left to right in a mirror too.
-fn word(text: &str, at: Pt, size: f64, mirror: f64) -> Vec<Vec<Pt>> {
-    /// Between two letters.
-    const GAP: f64 = 0.3;
-    let wide = |c| letter(c).iter().map(|p| p.0).fold(0.0, f64::max);
-    let all: f64 = text.chars().map(|c| wide(c) + GAP).sum::<f64>() - GAP;
-    let mut x = -all / 2.0;
-    let letters = text.chars().map(|c| {
-        let place = |(px, py): &(f64, f64)| at + pt((x + px) * mirror, *py) * size;
-        let line = letter(c).iter().map(place).collect();
-        x += wide(c) + GAP;
-        line
+        let at = head + pt(sways + 0.05 * part, 0.02 + 0.32 * part);
+        (size > 0.001).then_some(Said {
+            text: "z",
+            at,
+            size,
+        })
     });
     letters.collect()
 }
@@ -825,7 +886,7 @@ pub enum Horn {
 const HONKS: f64 = 1.1;
 
 /// What a horn says, rising above the head: twice, one after the other.
-fn honking(horn: Horn, since: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
+fn honking(horn: Horn, since: f64, head: Pt) -> Vec<Said> {
     let (text, up) = match horn {
         // Above the car's roof.
         Horn::Car => ("honk", 0.13),
@@ -836,23 +897,24 @@ fn honking(horn: Horn, since: f64, head: Pt, mirror: f64) -> Vec<Vec<Pt>> {
         let size = 0.14 * during(part, 0.0, 0.12, 0.7, 1.0);
         // It shakes as it sounds.
         let shakes = 0.012 * (since * 70.0).sin() * (1.0 - part).max(0.0);
-        let at = head + pt((aside + shakes) * mirror, up + 0.3 * part + 0.6 * from);
-        (size > 0.001).then(|| word(text, at, size, mirror))
+        let at = head + pt(aside + shakes, up + 0.3 * part + 0.6 * from);
+        (size > 0.001).then_some(Said { text, at, size })
     });
-    words.into_iter().flatten().flatten().collect()
+    words.into_iter().flatten().collect()
 }
 
 /// What someone says, rising from their head since some seconds.
-fn saying(since: f64, head: Pt, mirror: f64, much: f64) -> Vec<Vec<Pt>> {
+fn saying(since: f64, head: Pt, much: f64) -> Vec<Said> {
     let words = SAID.iter().zip([-0.05, 0.05]).filter_map(|(from, aside)| {
         let part = (since - from) / HEARD;
         let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
-        (size > 0.001).then(|| {
-            let at = head + pt(aside * mirror, 0.05 + 0.24 * part);
-            word("blah", at, size, mirror)
+        (size > 0.001).then_some(Said {
+            text: "blah",
+            at: head + pt(aside, 0.05 + 0.24 * part),
+            size,
         })
     });
-    words.flatten().collect()
+    words.collect()
 }
 
 /// What the figure does at one moment.
@@ -874,6 +936,43 @@ pub struct Doing {
     pub is_pushing: bool,
 }
 
+/// How many pieces the legs and arms have together, which come last, and the pelvis, the
+/// chest, the throat and the head before them.
+const LIMBS: usize = 12;
+const TRUNK: usize = 4;
+
+/// The pieces of someone who looks at us, a part of the way to the person as it's drawn.
+fn nearly_drawn(body: &[Vec<Pt>], gesture: Gesture, build: &Build, part: f64) -> Vec<Vec<Pt>> {
+    /// All but there, what's lost in rounding would open the seams between the pieces.
+    const MOST: f64 = 0.995;
+    let part = part.min(MOST);
+    let scaled = |piece: Vec<Pt>| -> Vec<Pt> {
+        let piece = piece.into_iter();
+        piece.map(|p| p * (1.0 / front::TALL)).collect()
+    };
+    let (drawn, bun) = front::pieces(gesture, build);
+    // Hair and a bun come between the head and the legs.
+    let more = body.len().saturating_sub(TRUNK + LIMBS);
+    let mut pieces = Vec::with_capacity(drawn.len() + more);
+    for (own, to) in drawn {
+        let to = scaled(to);
+        let from = body.get(if own < TRUNK { own } else { own + more });
+        pieces.extend(from.map(|from| between(from, &to, part)));
+        if own == TRUNK - 1 {
+            // The hair goes where the head does.
+            let hair = body
+                .iter()
+                .skip(TRUNK)
+                .take(more - usize::from(bun.is_some() && more > 0));
+            pieces.extend(hair.map(|from| between(from, &to, part)));
+        }
+    }
+    if let (Some(from), Some(to)) = (body.get(TRUNK + more.saturating_sub(1)), bun) {
+        pieces.push(between(from, &scaled(to), part));
+    }
+    pieces
+}
+
 /// Someone's parts, the nearest last.
 struct Layers {
     parts: Vec<Vec<Vec<Pt>>>,
@@ -882,6 +981,8 @@ struct Layers {
     /// How they're on something, and how much.
     rest: Option<(Rest, f64)>,
     brush: Vec<Vec<Pt>>,
+    /// The nearer arm's, if that's before the body.
+    shoulder: Option<Pt>,
 }
 
 /// The figure over time: from one pose into the next, never at once.
@@ -932,8 +1033,17 @@ pub struct Body {
     threw: f64,
     kicked: f64,
     opened: f64,
+    /// How far the head is tilted to who they talk with, and is to be, degrees.
+    gaze: f64,
+    gazes: f64,
+    /// How long they've sat there with nothing else to do, seconds, and how much they have a
+    /// book before them, from 0 to 1.
+    quiet: f64,
+    reads: f64,
     /// Where the tip of their brush is, ahead of their feet and up, while they paint or just
-    /// did, how much they do, how long they have, seconds, and how far they lean for it.
+    /// did, how much they do, how long they have, seconds, and how far they lean for it. Without
+    /// a brush it's the tip of their hand.
+    has_brush: bool,
     tip: Pt,
     is_painting: bool,
     paints: f64,
@@ -981,6 +1091,11 @@ impl Default for Body {
             threw: THROWS,
             kicked: KICKS,
             opened: OPENS,
+            gaze: 0.0,
+            gazes: 0.0,
+            quiet: 0.0,
+            reads: 0.0,
+            has_brush: true,
             tip: Pt::default(),
             is_painting: false,
             paints: 0.0,
@@ -1087,7 +1202,38 @@ impl Body {
     /// up; or not any more.
     pub fn paint(&mut self, tip: Option<Pt>) {
         self.is_painting = tip.is_some();
+        self.has_brush |= tip.is_some();
         self.tip = tip.unwrap_or(self.tip);
+    }
+
+    /// They hold their hand there, as [`Self::paint`] has it; or not any more.
+    pub fn touch(&mut self, tip: Option<Pt>) {
+        self.is_painting = tip.is_some();
+        if let Some(tip) = tip {
+            self.has_brush = false;
+            self.tip = tip;
+        }
+    }
+
+    /// They look down to someone who's shorter, up to someone who's taller, or neither.
+    pub(crate) fn look_at(&mut self, is_shorter: Option<bool>) {
+        self.gazes = is_shorter.map_or(0.0, |is| if is { DOWN } else { UP });
+    }
+
+    /// How long they've had the book, seconds, if they do.
+    fn read(&self) -> Option<f64> {
+        let since = (self.quiet - QUIET).rem_euclid(READS + PAUSES);
+        (self.quiet > QUIET && since < READS).then_some(since)
+    }
+
+    /// Whether they have a book in their hands.
+    pub fn is_reading(&self) -> bool {
+        self.reads > 0.5
+    }
+
+    /// How far ahead the hand reaches past the forearm.
+    fn past_wrist(&self) -> f64 {
+        HAND + if self.has_brush { BRUSH } else { 0.0 }
     }
 
     /// Lets the arm down that said hello.
@@ -1174,11 +1320,23 @@ impl Body {
         to(&mut self.paints, self.is_painting, 9.0);
         if self.is_painting {
             self.painted += dt;
-            let leans = stretch(self.tip).0;
+            let leans = stretch(self.tip, self.past_wrist()).0;
             self.reaches += (leans - self.reaches) * (1.0 - (-dt * 6.0).exp());
         } else if self.paints < 0.01 {
             (self.painted, self.reaches) = (0.0, 0.0);
         }
+        self.gaze += (self.gazes - self.gaze) * (1.0 - (-dt * 4.0).exp());
+        let sits = doing
+            .rest
+            .is_some_and(|r| matches!(r.how, How::Sits | How::SitsFront));
+        let is_quiet = sits && self.rests >= 1.0 && !self.is_waving() && !self.is_chatting;
+        if is_quiet {
+            self.quiet += dt;
+        } else if self.reads < 0.01 {
+            self.quiet = 0.0;
+        }
+        let has_book = is_quiet && self.read().is_some();
+        to(&mut self.reads, has_book, 7.0);
         if self.is_busy() || self.is_chatting || self.is_painting || doing.is_carrying {
             // Turned to what they do.
             self.still = 0.0;
@@ -1210,51 +1368,160 @@ impl Body {
         }
     }
 
+    /// The book before them, as its two halves and the page that's turned are seen, for who sits
+    /// there in that pose. It's as deep in the room as it's wide.
+    fn book(&self, pose: &Pose, angle: f64, rest: Option<(Rest, f64)>) -> Vec<Vec<Pt>> {
+        /// How thick a half is, and how far it leans back from upright, degrees.
+        const THICK: f64 = 0.007;
+        const LEANS: f64 = 38.0;
+        let since = since_taken(self.read());
+        let (side, front) = angle.to_radians().sin_cos();
+        let up = rest.map_or(HIP, |(rest, _)| rest.up);
+        let toward = |angle: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            pt(sin, -cos)
+        };
+        // Between the hands: where the further one is.
+        let [forward, bent] = pose.arms[1];
+        let forward = forward - pose.lean * ALONG;
+        let (sin, cos) = pose.lean.to_radians().sin_cos();
+        let elbow = pt(sin, cos) * SHOULDER + toward(forward) * UPPER_ARM;
+        let hand = elbow + toward(forward + bent) * (FOREARM + HAND * 0.6);
+        let (tilt_sin, tilt_cos) = LEANS.to_radians().sin_cos();
+        // So far up the page, aside, and off it towards who reads.
+        let seen = |along: f64, aside: f64, off: f64| {
+            let ahead = hand.x + along * tilt_sin - off * tilt_cos;
+            let high = hand.y + along * tilt_cos + off * tilt_sin;
+            pt(ahead * side + aside * front, high + up)
+        };
+        let half = |angle: f64, thick: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let [wide, high] = BOOK;
+            let corners = [0.0, 1.0].into_iter().flat_map(|out| {
+                [-0.3, 0.7]
+                    .into_iter()
+                    .flat_map(move |up| [0.0, thick].map(move |off| (up * high, out * wide, off)))
+            });
+            let corners = corners.map(|(along, out, off)| {
+                seen(
+                    along,
+                    out * sin - off * cos * sin.signum(),
+                    out * cos + off * sin.abs(),
+                )
+            });
+            hull(&corners.collect::<Vec<_>>())
+        };
+        let spread = mix(4.0, SPREAD, eased((since - HELD) / (OPEN - HELD)));
+        let mut book = vec![half(spread, THICK), half(-spread, THICK)];
+        let time = self.read().unwrap_or(0.0);
+        let turned = (time.rem_euclid(PAGE) - (PAGE - TURNS)) / TURNS;
+        if turned > 0.0 && since > OPEN {
+            book.push(half(mix(spread, -spread, eased(turned)), THICK * 0.2));
+        }
+        book
+    }
+
     /// Its lines: x to the right of its middle, y up from its feet.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
+        let (mut lines, beside) = self.own_lines();
+        lines.extend(beside);
+        lines
+    }
+
+    /// The lines of itself, and those of what it has in its hand.
+    pub(crate) fn own_lines(&self) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
         let mirror = self.mirror();
         let Some(Layers {
             parts,
-            angle,
-            rest,
             brush,
+            shoulder,
+            ..
         }) = self.layers()
         else {
-            return self.facing_us();
+            return (self.facing_us(), Vec::new());
         };
         let mut lines = outline(&parts);
+        if let Some(shoulder) = shoulder {
+            lines = opened(lines, shoulder, OPENING * self.build.limbs);
+        }
+        let own = lines.len();
         lines.extend(brush);
-        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
-            let side = angle.to_radians().sin().signum();
-            lines.extend(sleeping(
-                self.settled - SLEEPS,
-                pt(-0.4 * side, rest.up + 0.1),
-                mirror,
-            ));
-        }
-        if let Some(since) = self.talks().filter(|_| self.chats > 0.01) {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(saying(since, head, mirror, self.chats));
-            }
-        }
-        if let Some((horn, since)) = self.horn {
-            let head = lines.iter().flatten().copied();
-            if let Some(head) = head.max_by(|a, b| a.y.total_cmp(&b.y)) {
-                lines.extend(honking(horn, since, head, mirror));
-            }
-        }
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;
         }
-        lines
+        let beside = lines.split_off(own);
+        (lines, beside)
+    }
+
+    /// What it says, asleep too, or its horn does: above its head.
+    pub(crate) fn says(&self) -> Vec<Said> {
+        let talks = self.talks().filter(|_| self.chats > 0.01);
+        let sleeps = self.settled > SLEEPS;
+        if talks.is_none() && self.horn.is_none() && !sleeps {
+            return Vec::new();
+        }
+        let Some(Layers { angle, rest, .. }) = self.layers() else {
+            return Vec::new();
+        };
+        let mut said = Vec::new();
+        if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
+            let side = angle.to_radians().sin().signum() * self.mirror();
+            let head = pt(-0.4 * side, rest.up + 0.1);
+            said.extend(sleeping(self.settled - SLEEPS, head));
+        }
+        let lines = self.lines();
+        let points = lines.iter().flatten().copied();
+        let Some(head) = points.max_by(|a, b| a.y.total_cmp(&b.y)) else {
+            return said;
+        };
+        if let Some(since) = talks {
+            said.extend(saying(since, head, self.chats));
+        }
+        if let Some((horn, since)) = self.horn {
+            said.extend(honking(horn, since, head));
+        }
+        said
+    }
+
+    /// Its parts for the shaders, each with how near its middle is and how thick it's at
+    /// most to each side: first who's farthest.
+    pub(crate) fn parts(&self) -> Vec<(Vec<Vec<Pt>>, [f64; 2])> {
+        /// The far arm and leg, the body with the leg before it, and the near arm.
+        const APART: [[f64; 2]; 4] = [[-0.13, 0.03], [-0.06, 0.05], [0.0, THICK[0]], [0.1, 0.03]];
+        const HELD_OUT: [f64; 2] = [0.09, 0.01];
+        let Some(Layers { mut parts, .. }) = self.layers() else {
+            return vec![(self.pieces(), [0.0, THICK[1]])];
+        };
+        let mirror = self.mirror();
+        for p in parts.iter_mut().flatten().flatten() {
+            p.x *= mirror;
+        }
+        let places: &[[f64; 2]] = match parts.len() {
+            1 => &APART[2..3],
+            2 => &[APART[2], HELD_OUT],
+            4 => &APART,
+            _ => &[APART[0], APART[1], APART[2], HELD_OUT, APART[3]],
+        };
+        let mut parts: Vec<_> = parts.into_iter().zip(places.iter().copied()).collect();
+        if let [(_, [_, deep])] = &mut *parts {
+            *deep = mix(THICK[0], THICK[1], self.drawn());
+        }
+        parts
     }
 
     /// What it hides, in pieces without hollows, where its lines are.
     pub fn pieces(&self) -> Vec<Vec<Pt>> {
         let Some(Layers { parts, .. }) = self.layers() else {
-            let lines = self.facing_us();
-            return lines.first().map(|l| triangles(l)).unwrap_or_default();
+            // The same pieces however they move: with a hand on the hip the outline crosses
+            // itself.
+            let (drawn, bun) = front::pieces(self.gesture(), &self.build);
+            let mirror = self.mirror();
+            let place = |p: &Pt| pt(p.x * mirror, p.y) * (1.0 / front::TALL);
+            let pieces = drawn.iter().map(|(_, piece)| piece).chain(&bun);
+            return pieces
+                .map(|piece| hull(&piece.iter().map(place).collect::<Vec<_>>()))
+                .filter(|piece| piece.len() > 2)
+                .collect();
         };
         let mirror = self.mirror();
         let mut pieces: Vec<_> = parts.into_iter().flatten().collect();
@@ -1274,6 +1541,11 @@ impl Body {
         } else {
             Gesture::waiting(self.rested)
         }
+    }
+
+    /// How far they are the person as it's drawn, from 0 to 1.
+    pub(crate) fn drawn(&self) -> f64 {
+        eased((self.front - TURNED) / (1.0 - TURNED))
     }
 
     /// Its lines as it looks at us.
@@ -1375,8 +1647,12 @@ impl Body {
         if self.paints > 0.001 {
             // From the pocket behind them up to the canvas.
             let up = eased((self.painted - IN_HAND) / (TAKES_OUT - IN_HAND));
-            let [forward, bent] = stretch_leaning(self.tip, self.reaches);
-            let (forward, bent) = (mix(-38.0, forward, up), mix(52.0, bent, up));
+            let [forward, bent] = stretch_leaning(self.tip, self.reaches, self.past_wrist());
+            let (forward, bent, up) = if self.has_brush {
+                (mix(-38.0, forward, up), mix(52.0, bent, up), up)
+            } else {
+                (forward, bent, 1.0)
+            };
             pose.lean = mix(pose.lean, self.reaches * up, self.paints);
             pose.nod = mix(pose.nod, -0.4 * self.reaches * up, self.paints);
             pose.arms[1] = [
@@ -1385,7 +1661,7 @@ impl Body {
             ];
         }
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
-        let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front * 1.5));
+        let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let part = self.rests();
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
@@ -1416,16 +1692,44 @@ impl Body {
                     1.0
                 },
             );
+            if self.reads > 0.001 {
+                // From beside them up before the chest, where both hands have it.
+                let up = eased((since_taken(self.read()) - TAKEN) / (HELD - TAKEN));
+                rests.arms = [
+                    [
+                        mix(rests.arms[0][0], 27.0, self.reads * up),
+                        mix(rests.arms[0][1], 76.0, self.reads * up),
+                    ],
+                    [
+                        mix(rests.arms[1][0], mix(-34.0, 33.0, up), self.reads),
+                        mix(rests.arms[1][1], mix(48.0, 72.0, up), self.reads),
+                    ],
+                ];
+                rests.nod += 17.0 * self.reads * up;
+            }
             pose = pose.mixed(rests, part);
             if rest.how == How::SitsFront {
                 angle *= 1.0 - part;
             }
         }
-        let is_in_hand = self.painted > IN_HAND && self.paints > 0.3;
+        pose.nod += self.gaze * (1.0 - eased(self.front));
+        let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
+        let since = since_taken(self.read());
+        let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
+        if let ([body], true) = (&mut *parts, self.drawn() > 0.0) {
+            let gesture = gesture.risen(eased(self.front));
+            *body = nearly_drawn(body, gesture, &self.build, self.drawn());
+        }
+        if self.reads > 0.3 && since > TAKEN && part >= 1.0 {
+            // Behind the arm that's nearer to us.
+            let last = parts.len() - usize::from(parts.len() > 1);
+            parts.insert(last, self.book(&pose, angle, rest));
+        }
         Some(Layers {
-            parts: pose.layers(angle, self.in_air, rest, &self.build),
+            parts,
             angle,
             rest,
+            shoulder,
             brush: if is_in_hand {
                 pose.brush(angle.to_radians().sin())
             } else {
@@ -1439,10 +1743,58 @@ impl Body {
 mod tests {
     use super::*;
     use crate::build::BUILDS;
+    use crate::geom::Bounds;
 
     fn width(lines: &[Vec<Pt>], from: f64) -> f64 {
         let x = lines.iter().flatten().filter(|p| p.y > from).map(|p| p.x);
         x.clone().fold(f64::MIN, f64::max) - x.fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn who_taps_a_foot_moves_nothing_else() {
+        let rest = Rest {
+            how: How::Sits,
+            up: 0.25,
+            pedals: Pt::default(),
+            bar: Pt::default(),
+            sits: 0.0,
+        };
+        let mut pose = Pose::resting(rest, 0.0);
+        let [still, tapping] = [0.0, 9.0].map(|toes| {
+            pose.legs[1][2] = toes;
+            pose.layers(90.0, 0.0, Some((rest, 1.0)), &DRAWN).0
+        });
+        let mut moved = 0;
+        for (a, b) in still.iter().flatten().zip(tapping.iter().flatten()) {
+            let far = a.iter().zip(b).map(|(a, b)| a.dist(*b));
+            moved += usize::from(far.fold(0.0, f64::max) > 1e-9);
+        }
+        assert_eq!(moved, 1);
+        let low = |parts: &[Vec<Vec<Pt>>]| {
+            let points = parts.iter().flatten().flatten();
+            points.map(|p| p.y).fold(f64::MAX, f64::min)
+        };
+        assert!((low(&still) - low(&tapping)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn who_sits_has_their_hands_on_their_legs() {
+        for up in [0.2, 0.25, 0.3] {
+            let rest = Rest {
+                how: How::Sits,
+                up,
+                pedals: Pt::default(),
+                bar: Pt::default(),
+                sits: 0.0,
+            };
+            let pose = Pose::resting(rest, 0.0);
+            let (parts, _) = pose.layers(90.0, 0.0, Some((rest, 1.0)), &DRAWN);
+            let hand = Bounds::around(parts[3][2].iter().copied()).unwrap();
+            let thigh = Bounds::around(parts[2][4].iter().copied()).unwrap();
+            let gap = hand.min.y - thigh.max.y;
+            assert!((-0.06..0.012).contains(&gap), "{up}: {gap}");
+            assert!(hand.center().x > thigh.center().x && hand.max.x < thigh.max.x + 0.05);
+        }
     }
 
     #[test]
@@ -1545,7 +1897,7 @@ mod tests {
     #[test]
     fn the_head_is_never_flat_while_they_turn() {
         for angle in (-90..=90).step_by(5) {
-            let lines = outline(&STANDING.layers(f64::from(angle), 0.0, None, &DRAWN));
+            let lines = outline(&STANDING.layers(f64::from(angle), 0.0, None, &DRAWN).0);
             assert!(width(&lines, 0.9) > 0.085, "{angle}");
         }
     }
@@ -1581,6 +1933,45 @@ mod tests {
     }
 
     #[test]
+    fn nobody_changes_their_shape_at_once_when_they_stop() {
+        /// How much of what's in a grid over them is in one and not in the other.
+        fn differs(a: &[Vec<Pt>], b: &[Vec<Pt>]) -> usize {
+            let is_in = |of: &[Vec<Pt>], p| of.iter().any(|h| crate::outline::is_in(h, p));
+            let grid = (0..125 * 80).map(|i| pt(f64::from(i % 80) - 40.0, f64::from(i / 80)));
+            let grid = grid.map(|p| p * 0.01 + pt(0.003, 0.004));
+            grid.filter(|p| is_in(a, *p) != is_in(b, *p)).count()
+        }
+        for (i, build) in BUILDS.iter().enumerate() {
+            let mut body = Body {
+                build: *build,
+                ..Body::default()
+            };
+            let mut before = Vec::new();
+            for step in 0..260 {
+                let is_moving = step < 60;
+                body.advance(
+                    1.0 / 60.0,
+                    Doing {
+                        gone: if is_moving { 0.01 } else { 0.0 },
+                        is_moving,
+                        is_grounded: true,
+                        ..Doing::default()
+                    },
+                );
+                let pieces = body.pieces();
+                if step > 62 {
+                    let off = differs(&before, &pieces);
+                    // Turning round takes more than becoming the one that's drawn.
+                    let most = if body.front > TURNED { 200 } else { 320 };
+                    assert!(off < most, "{i} at {step}, {}: {off}", body.front);
+                }
+                before = pieces;
+            }
+            assert_eq!(body.front, 1.0);
+        }
+    }
+
+    #[test]
     fn who_stops_looks_ahead_a_moment_and_then_to_the_front() {
         let mut body = Body::default();
         let walks = Doing {
@@ -1605,5 +1996,50 @@ mod tests {
             body.advance(1.0 / 60.0, stands);
         }
         assert_eq!(body.front, 1.0);
+    }
+
+    #[test]
+    fn whoever_turns_and_waits_has_no_holes_and_no_seams() {
+        let mut body = Body::default();
+        let walks = Doing {
+            gone: 0.01,
+            is_moving: true,
+            is_grounded: true,
+            ..Doing::default()
+        };
+        for _ in 0..60 {
+            body.advance(1.0 / 60.0, walks);
+        }
+        let stands = Doing {
+            is_grounded: true,
+            ..Doing::default()
+        };
+        let long = |lines: &[Vec<Pt>]| -> f64 {
+            let all = lines.iter().flat_map(|l| l.windows(2));
+            all.map(|w| w[0].dist(w[1])).sum()
+        };
+        // How much of a grid is covered.
+        let covers = |pieces: &[Vec<Pt>]| {
+            let spots = (0..60).flat_map(|x| (0..110).map(move |y| (x, y)));
+            let spots = spots.map(|(x, y)| pt(f64::from(x) - 30.0, f64::from(y)) * 0.0125);
+            let is_covered = |p: &Pt| pieces.iter().any(|a| crate::outline::is_in(a, *p));
+            spots.filter(is_covered).count() as f64
+        };
+        let mut had: Option<(f64, f64)> = None;
+        for frame in 0..60 * 19 {
+            body.advance(1.0 / 60.0, stands);
+            // Every frame while they turn, and some after that.
+            if body.front == 0.0 || body.front >= 1.0 && frame % 6 != 0 {
+                continue;
+            }
+            let (lines, _) = body.own_lines();
+            let now = (long(&lines), covers(&body.pieces()));
+            if let Some(had) = had {
+                let at = f64::from(frame) / 60.0;
+                assert!((now.0 / had.0 - 1.0).abs() < 0.25, "{at}: {now:?} {had:?}");
+                assert!((now.1 / had.1 - 1.0).abs() < 0.12, "{at}: {now:?} {had:?}");
+            }
+            had = Some(now);
+        }
     }
 }

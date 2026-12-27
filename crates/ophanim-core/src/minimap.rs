@@ -1,30 +1,38 @@
-//! A small round map of the room from above, whatever the drawing is seen from: the outlines
-//! of all that stands there, as far as the map goes.
+//! A small round map of the room from the other side.
+//!
+//! It's from above while the drawing is seen from the front, and from the front while it's seen from above. It has the outlines of all
+//! that stands there, as far as the map goes.
 
 use std::collections::HashMap;
 
 use crate::drawing::{Drawing, Object, ObjectId, Shape};
 use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::View;
 use crate::model::{Kind, Model};
 use crate::outline::is_in;
 
-/// How much farther the map goes than what's in sight, and how far it goes at least,
-/// millimetres: zoomed in, it still shows what's around.
-const FARTHER: f64 = 1.4;
-const LEAST: f64 = 2500.0;
-/// Where the wall is when that's what is looked at: so far up from the middle, of the way to
-/// the edge.
-const WALL: f64 = 0.6;
+/// How fast it glides, a second, and how near is there, of how far
+/// the map goes.
+const GLIDES: f64 = 8.0;
+const THERE: f64 = 1e-3;
+/// How much further it goes than what's there.
+const ROOM: f64 = 1.08;
+/// How far the map goes at least, millimetres, so that there's always one.
+const LEAST: f64 = 1.0;
 /// The shortest stroke that's worth drawing, of the way from the middle to the edge.
 const FINEST: f64 = 0.01;
 /// The most parts one stroke of a thing is looked at in, however large it is.
 const MOST_PARTS: f64 = 60.0;
 
-/// The lines of what stands on the wall as they are from above, kept from one frame to the
+/// The lines of what's in the room as they are from the other side, kept from one frame to the
 /// next, as working them out takes a while.
 #[derive(Debug, Default)]
 pub struct Minimap {
     known: HashMap<ObjectId, (Model, Vec<Vec<Pt>>)>,
+    /// From where: a model counts as the same one from either side.
+    from: Option<View>,
+    /// Its middle, across and down, and how far it goes from there.
+    fit: Option<[f64; 3]>,
 }
 
 /// What's played, for the map.
@@ -46,79 +54,107 @@ pub struct Map {
     pub reach: f64,
     /// The lines of all that's there, cut off where the map ends.
     pub lines: Vec<Vec<Pt>>,
-    /// The part that's in sight: from the wall on, when that's what is looked at.
-    pub sight: Bounds,
-    /// The wall, when that's what is looked at.
-    pub wall: Option<[Pt; 2]>,
+    /// It still glides to the middle of what's there.
+    pub is_moving: bool,
 }
 
 impl Minimap {
-    /// Of what's drawn `now`. `sight` is the part of the drawing in the window.
-    pub fn look(&mut self, now: &Drawing, played: &Played, is_plan: bool, sight: Bounds) -> Map {
-        let at = sight.center();
-        let seen = if is_plan {
-            sight.width().hypot(sight.height())
-        } else {
-            sight.width()
-        };
-        let reach = (seen / 2.0 * FARTHER).max(LEAST);
-        let mut map = Map {
-            middle: pt(at.x, if is_plan { at.y } else { reach * WALL }),
-            reach,
-            lines: Vec::new(),
-            sight,
-            wall: None,
-        };
-        if !is_plan {
-            let far = map.middle.y + reach;
-            map.sight = Bounds::of(pt(sight.min.x, 0.0), pt(sight.max.x, far));
-            map.wall = map.cut([pt(at.x - reach, 0.0), pt(at.x + reach, 0.0)]);
+    /// Of what's drawn `now`, seen from above if it `is_plan`, and from the front on the map
+    /// then. `sight` is the part of the drawing in the window, and `dt` how long ago it was
+    /// looked at last, seconds.
+    ///
+    /// All of the room is on it, in its middle. It glides there as things come and go.
+    pub fn look(
+        &mut self,
+        now: &Drawing,
+        played: &Played,
+        is_plan: bool,
+        sight: Bounds,
+        dt: f64,
+    ) -> Map {
+        let view = View::of(!is_plan);
+        if self.from.replace(view) != Some(view) {
+            self.known.clear();
+            self.fit = None;
         }
+        let mut all: Vec<Vec<Pt>> = Vec::new();
         let mut known = HashMap::new();
         for o in now.objects().iter().filter(|o| is_there(o)) {
-            let model = if is_plan {
-                o.shape.model().cloned()
-            } else {
-                let was = match played.room {
-                    // Whoever came later is no part of the room.
-                    Some(room) => match room.get(o.id) {
-                        Some(was) if played.walker != Some(o.id) => was,
-                        _ => continue,
-                    },
-                    None => o,
-                };
-                standing(o, was, &played.sitters)
+            let was = match played.room {
+                // Whoever came later is no part of the room.
+                Some(room) => match room.get(o.id) {
+                    Some(was) if played.walker != Some(o.id) => was,
+                    _ => continue,
+                },
+                None => o,
             };
-            let Some(model) = model else {
-                if is_plan {
-                    let lines = o.shape.lines();
-                    lines.iter().for_each(|l| map.draw(l, Pt::default()));
-                } else {
-                    // Flat on the wall, it's a line along it.
-                    let b = o.shape.bounds();
-                    map.draw(&[pt(b.min.x, 0.0), pt(b.max.x, 0.0)], Pt::default());
-                }
+            let Some(model) = standing(o, was, &played.sitters) else {
+                // Flat on the wall, or on the floor, it's a line along it.
+                let b = o.shape.bounds();
+                all.push(vec![pt(b.min.x, 0.0), pt(b.max.x, 0.0)]);
                 continue;
             };
-            let foot = pt(model.foot().x, model.from_wall());
-            // As it is wherever it stands and however far it's lifted or tumbled over.
+            let model = model.aimed(view);
+            let foot = model.foot();
+            // As it is wherever it stands.
             let model = model.at_rest();
             let lines = match self.known.remove(&o.id) {
                 Some((same, lines)) if same == model => lines,
                 _ => around(&model),
             };
-            for line in &lines {
-                map.draw(line, foot);
-            }
+            all.extend(lines.iter().map(|l| l.iter().map(|p| *p + foot).collect()));
             known.insert(o.id, (model, lines));
         }
         self.known = known;
+        let to = match self.fit {
+            // Things that fly about while it's played don't take the map along.
+            Some(kept) if played.room.is_some() => kept,
+            _ => fit(&all, is_plan, sight),
+        };
+        let was = self.fit.unwrap_or(to);
+        let is_moving = (0..3).any(|i| (to[i] - was[i]).abs() > THERE * to[2]);
+        let part = 1.0 - (-dt.max(0.0) * GLIDES).exp();
+        let now = if is_moving {
+            std::array::from_fn(|i| was[i] + (to[i] - was[i]) * part)
+        } else {
+            to
+        };
+        self.fit = Some(now);
+        let [x, y, reach] = now;
+        let mut map = Map {
+            middle: pt(x, y),
+            reach,
+            lines: Vec::new(),
+            is_moving,
+        };
+        if is_plan {
+            let end = pt(map.reach, 0.0);
+            let floor = pt(map.middle.x, 0.0);
+            map.draw(&[floor - end, floor + end]);
+        }
+        all.iter().for_each(|line| map.draw(line));
         map
     }
 }
 
-/// A thing's outline without the lines inside it, which are too fine for a map: of those
-/// that are seen, what has the floor on one side.
+/// The middle of the smallest map with all of these `lines` on it, and how far it goes. The
+/// floor, seen from the front, is there too.
+fn fit(lines: &[Vec<Pt>], is_front: bool, sight: Bounds) -> [f64; 3] {
+    let points = || lines.iter().flatten().copied();
+    let Some(mut all) = Bounds::around(points()) else {
+        return [sight.center().x, 0.0, (sight.width() / 2.0).max(LEAST)];
+    };
+    if is_front {
+        let x = all.center().x;
+        all = all.union(Bounds::of(pt(x, 0.0), pt(x, 0.0)));
+    }
+    let middle = all.center();
+    let far = points().map(|p| p.dist(middle)).fold(0.0, f64::max);
+    [middle.x, middle.y, (far * ROOM).max(LEAST)]
+}
+
+/// A thing's outline: of the lines that are seen, what has the floor on one side. Most of those
+/// inside it are too fine for a map; the few that say what it is are drawn with it.
 fn around(model: &Model) -> Vec<Vec<Pt>> {
     /// How finely a line is looked along, and how far to its sides, millimetres.
     const PART: f64 = 60.0;
@@ -167,6 +203,13 @@ fn around(model: &Model) -> Vec<Vec<Pt>> {
             }
         }
     }
+    if model.view() == View::Front {
+        return kept;
+    }
+    kept.extend(model.marks().into_iter().map(|line| {
+        let foot = model.foot();
+        line.into_iter().map(|p| foot + p).collect()
+    }));
     kept
 }
 
@@ -190,16 +233,22 @@ fn standing(o: &Object, was: &Object, sitters: &[ObjectId]) -> Option<Model> {
         Some(_) => Some(before.clone()),
         // Its lines are drawn as it moves.
         None => {
-            let by = o.shape.bounds().center().x - was.shape.bounds().center().x;
-            Some(before.map(|p| p + pt(by, 0.0)))
+            let by = o.shape.bounds().center() - was.shape.bounds().center();
+            // On the wall they only go aside.
+            let deep = if before.view() == View::Above {
+                by.y
+            } else {
+                0.0
+            };
+            Some(before.map(|p| p + pt(by.x, deep)))
         }
     }
 }
 
 impl Map {
-    fn draw(&mut self, line: &[Pt], from: Pt) {
+    fn draw(&mut self, line: &[Pt]) {
         let least = self.reach * FINEST;
-        let mut points = line.iter().map(|p| *p + from);
+        let mut points = line.iter().copied();
         let Some(mut a) = points.next() else {
             return;
         };
@@ -242,11 +291,10 @@ impl Map {
 mod tests {
     use super::*;
     use crate::board::Board;
-    use crate::mesh::View;
     use crate::start;
 
     fn sight() -> Bounds {
-        Bounds::of(pt(0.0, -2400.0), pt(3840.0, 0.0))
+        Bounds::of(pt(0.0, -2400.0), pt(5600.0, 0.0))
     }
 
     fn bounds(map: &Map) -> Bounds {
@@ -257,32 +305,54 @@ mod tests {
     fn the_wall_shows_the_room_from_above() {
         let drawing = start::scene().versions.remove(0);
         let mut minimap = Minimap::default();
-        let map = minimap.look(&drawing, &Played::default(), false, sight());
-        // From the wall on, and all of what's in sight.
-        assert!(bounds(&map).min.y > -100.0 && bounds(&map).max.y > 1500.0);
-        assert_eq!((map.sight.min, map.sight.max.x), (pt(0.0, 0.0), 3840.0));
-        // The wall goes on to the map's edges.
-        let [left, right] = map.wall.unwrap();
-        assert!(left.x < -100.0 && right.x > 3940.0 && left.y == 0.0);
+        let map = minimap.look(&drawing, &Played::default(), false, sight(), 0.0);
+        // From the wall on, all of the room, in the middle.
+        let seen = bounds(&map);
+        assert!(seen.min.y > -100.0 && seen.max.y > 1500.0);
+        assert!((seen.center().y - map.middle.y).abs() < 1.0);
+        assert!((seen.center().x - map.middle.x).abs() < 1.0);
+        for p in map.lines.iter().flatten() {
+            assert!(p.dist(map.middle) < map.reach * 0.95);
+        }
         assert_eq!(minimap.known.len(), drawing.objects().len());
         // The same again, from what's kept.
         assert_eq!(
             map,
-            minimap.look(&drawing, &Played::default(), false, sight())
+            minimap.look(&drawing, &Played::default(), false, sight(), 0.0)
         );
     }
 
     #[test]
-    fn it_is_the_same_room_from_above() {
-        let mut drawing = start::scene().versions.remove(0);
+    fn the_floor_shows_the_room_from_the_front() {
+        let front = start::scene().versions.remove(0);
+        let mut above = front.clone();
+        above.aim(View::Above);
+        let floor = Bounds::of(pt(0.0, -500.0), pt(5600.0, 2500.0));
         let mut minimap = Minimap::default();
-        let wall = minimap.look(&drawing, &Played::default(), false, sight());
-        drawing.aim(View::Above);
-        let above = Bounds::of(pt(0.0, -500.0), pt(3840.0, 2500.0));
-        let floor = minimap.look(&drawing, &Played::default(), true, above);
-        let (a, b) = (bounds(&wall), bounds(&floor));
-        assert!(a.min.dist(b.min) < 1.0 && a.max.dist(b.max) < 1.0);
-        assert_eq!((floor.sight, floor.wall), (above, None));
+        minimap.look(&front, &Played::default(), false, sight(), 0.0);
+        let map = minimap.look(&above, &Played::default(), true, floor, 0.0);
+        // All of it stands on the floor, and nobody's head is missing.
+        let seen = bounds(&map);
+        assert!(seen.max.y.abs() < 60.0 && seen.min.y < -1700.0, "{seen:?}");
+        assert!((seen.center().y - map.middle.y).abs() < 60.0);
+        // The floor goes from edge to edge.
+        for p in &map.lines[0] {
+            assert!(p.y == 0.0 && (map.middle.dist(*p) - map.reach).abs() < 1.0);
+        }
+        // Once something else is there, it glides until that's on it too, but not in Play.
+        let mut more = above.clone();
+        let away = Model::new(Kind::Table, View::Above, pt(12_000.0, 900.0), 0);
+        more.add(Board::default().style, Shape::Model(away));
+        let played = Played {
+            room: Some(&more),
+            ..Played::default()
+        };
+        let still = minimap.look(&more, &played, true, floor, 0.05);
+        assert!(!still.is_moving && still.reach == map.reach);
+        let mut look = || minimap.look(&more, &Played::default(), true, floor, 0.05);
+        assert!(look().is_moving);
+        let last = (0..200).map(|_| look()).last().unwrap();
+        assert!(!last.is_moving && last.middle.x + last.reach > 12_500.0);
     }
 
     #[test]
@@ -304,11 +374,40 @@ mod tests {
             drawing.add(style, shape);
         }
         for is_plan in [true, false] {
-            let near = Bounds::of(pt(900.0, 0.0), pt(900.0, 0.0));
-            let map = Minimap::default().look(&drawing, &Played::default(), is_plan, near);
-            assert!(!map.lines.is_empty() && map.reach == LEAST);
+            let near = Bounds::of(pt(0.0, -900.0), pt(1800.0, 0.0));
+            let map = Minimap::default().look(&drawing, &Played::default(), is_plan, near, 0.0);
+            assert!(!map.lines.is_empty());
             for p in map.lines.iter().flatten() {
                 assert!(p.dist(map.middle) < map.reach + 1.0, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_thing_has_its_marks_inside_its_outline() {
+        for kind in Kind::ALL {
+            for yaw in [0.0, 20.0, 200.0] {
+                let model = Model::new(kind, View::Front, Pt::default(), 0).spun(yaw);
+                let model = model.aimed(View::Above).at_rest();
+                let around = Shape::Model(model.clone()).bounds();
+                let marks = model.marks();
+                for p in marks.iter().flatten() {
+                    assert!(
+                        around.meets(&Bounds::of(*p, *p), 1.0),
+                        "{kind:?} {yaw}: {p:?}"
+                    );
+                }
+                let is_marked = matches!(
+                    kind,
+                    Kind::Car
+                        | Kind::Person
+                        | Kind::Sitting
+                        | Kind::Child
+                        | Kind::Chair
+                        | Kind::Sofa
+                        | Kind::Bed
+                );
+                assert!(!is_marked || !marks.is_empty(), "{kind:?}");
             }
         }
     }
@@ -331,8 +430,9 @@ mod tests {
                 b: pt(900.0, 0.0),
             },
         );
-        let map = Minimap::default().look(&drawing, &Played::default(), true, sight());
-        assert!(map.lines.is_empty());
+        let map = Minimap::default().look(&drawing, &Played::default(), true, sight(), 0.0);
+        // Only the floor.
+        assert_eq!(map.lines.len(), 1);
     }
 
     #[test]
@@ -353,7 +453,7 @@ mod tests {
                 walker: None,
                 sitters,
             };
-            Minimap::default().look(now, &played, false, sight())
+            Minimap::default().look(now, &played, false, sight(), 0.0)
         };
         let before = look(&room, vec![]);
         assert_eq!(look(&now, vec![sitter.id]), before);

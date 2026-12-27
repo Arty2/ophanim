@@ -150,7 +150,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                             asked.push(command);
                         }
                         if icon == Icon::Calibrate && !is_calibrated {
-                            let corner = resp.rect.center() + Vec2::splat(ICON / 2.0);
+                            let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
                             ui.painter().circle_filled(corner, DOT, theme::WARNING);
                         }
                     }

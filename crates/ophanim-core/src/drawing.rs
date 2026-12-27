@@ -6,13 +6,14 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::dash::Dash;
+use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
 use crate::hand::Hand;
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::outline::is_in;
 use crate::paint::{self, Paint};
-use crate::picture::PictureId;
+use crate::picture::{PictureId, Pictures};
 use crate::symbol::Symbol;
 
 /// A color, red, green and blue.
@@ -116,6 +117,8 @@ pub enum Use {
     Paint,
     /// A fan to turn on and off.
     Blow,
+    /// A plant whose leaves are there to pet.
+    Pet,
 }
 
 /// What an object is for, and the line on it where that's done: a seat, a table's top.
@@ -558,6 +561,17 @@ impl Shape {
             return self.frame();
         }
         Bounds::around(self.lines().into_iter().flatten()).unwrap_or_else(|| self.frame())
+    }
+
+    /// The rectangle around its lines as they're drawn: in perspective, some go further than
+    /// where it stands.
+    pub fn drawn(&self) -> Bounds {
+        let bounds = self.bounds();
+        if self.model().is_none() {
+            return bounds;
+        }
+        let lines = Bounds::around(self.lines().into_iter().flatten());
+        lines.map_or(bounds, |lines| bounds.union(lines))
     }
 
     /// The rectangle around it as it was before it was turned: its own width and height.
@@ -1316,6 +1330,15 @@ impl Drawing {
         }
     }
 
+    /// Puts others in the place of objects, for which `f` gives them.
+    pub(crate) fn replace_each(&mut self, mut f: impl FnMut(&Arc<Object>) -> Option<Arc<Object>>) {
+        for o in &mut self.objects {
+            if let Some(new) = f(o) {
+                *o = new;
+            }
+        }
+    }
+
     /// The frontmost object with its outline at `p`, give or take `slack`, or that has solid
     /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
@@ -1333,10 +1356,40 @@ impl Drawing {
 
     /// The pictures it shows. One shown twice is there twice.
     pub fn pictures(&self) -> impl Iterator<Item = PictureId> {
-        self.objects.iter().filter_map(|o| match o.shape {
-            Shape::Picture { picture, .. } => Some(picture),
+        self.objects.iter().filter_map(|o| match &o.shape {
+            Shape::Picture { picture, .. } => Some(*picture),
+            Shape::Model(model) => model.form(),
             _ => None,
         })
+    }
+
+    /// Gives what was read from 3D files what their bytes say. Gives the objects it can't.
+    pub(crate) fn link(
+        &mut self,
+        pictures: &Pictures,
+        known: &mut std::collections::HashMap<PictureId, Option<Arc<Form>>>,
+    ) -> Vec<ObjectId> {
+        let mut lost = Vec::new();
+        self.replace_each(|o| {
+            let Shape::Model(model) = &o.shape else {
+                return None;
+            };
+            let id = model.form()?;
+            let form = known.entry(id).or_insert_with(|| {
+                let bytes = pictures.get(id)?;
+                Form::from_bytes(bytes).map(Arc::new)
+            });
+            let Some(form) = form else {
+                lost.push(o.id);
+                return None;
+            };
+            let mut model = model.clone();
+            model.link(Arc::clone(form));
+            let mut new = Object::clone(o);
+            new.shape = Shape::Model(model);
+            Some(Arc::new(new))
+        });
+        lost
     }
 
     /// The rectangle around these objects; `None` if none of them is there.

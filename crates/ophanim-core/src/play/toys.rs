@@ -6,7 +6,6 @@ use super::walker::{BURSTS, burst};
 use super::*;
 use crate::body::{REACHES, eased, mix};
 use crate::mesh::View;
-use crate::model::{Kind, Model};
 
 /// What's carried twice before something else is done with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,9 +380,9 @@ impl Play {
     }
 
     /// Something on its lift as high as it is now.
-    pub(super) fn lifted(&self, o: &Object) -> Option<Shape> {
-        let lift = self.lifts.iter().find(|l| l.id == o.id)?;
-        let model = o.shape.model()?.clone();
+    pub(super) fn lifted(&self, id: ObjectId, shape: &Shape) -> Option<Shape> {
+        let lift = self.lifts.iter().find(|l| l.id == id)?;
+        let model = shape.model()?.clone();
         Some(Shape::Model(model.lifted(lift.now)))
     }
 }

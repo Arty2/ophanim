@@ -3,9 +3,12 @@
 //!
 //! Centimetres, y up from the floor. Angles are in degrees.
 
+use std::sync::LazyLock;
+
 use crate::body::{during, eased, mix};
 use crate::build::Build;
 use crate::geom::{Pt, pt};
+use crate::outline::triangles;
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -25,6 +28,8 @@ const HANGING: std::ops::RangeInclusive<usize> = 16..=23;
 const NECK: std::ops::RangeInclusive<usize> = 26..=35;
 const HEAD: std::ops::RangeInclusive<usize> = 28..=33;
 const LIFTED: std::ops::RangeInclusive<usize> = 37..=47;
+/// The hand of the raised arm, from wrist to wrist.
+const HAND: std::ops::RangeInclusive<usize> = 38..=46;
 /// The height of the waist: what's above it breathes and stretches.
 const WAIST: f64 = 113.0;
 
@@ -40,8 +45,6 @@ pub struct Gesture {
     tilt: f64,
     /// The weight to one side, centimetres at the shoulders.
     sway: f64,
-    /// How far the mouth is open, from 0 to 1.
-    mouth: f64,
 }
 
 impl Gesture {
@@ -62,8 +65,15 @@ impl Gesture {
             stretch: 0.012 * breath,
             tilt: 7.0 * looks,
             sway: -3.0 * hip + 0.4 * breath,
-            mouth: 0.0,
         }
+    }
+
+    /// The same with the raised arm only a part of the way up, from 0 to 1.
+    pub(crate) fn risen(mut self, part: f64) -> Self {
+        let [turn, bend] = &mut self.arms[1];
+        *turn = mix(2.0 - RAISED, *turn, part);
+        *bend = mix(-8.0, *bend, part);
+        self
     }
 
     /// So many seconds into waving with the raised arm.
@@ -81,7 +91,7 @@ impl Gesture {
     pub fn yawning(seconds: f64) -> Self {
         let up = during(seconds, 0.2, 1.7, 2.9, 4.4);
         let wide = during(seconds, 1.2, 2.1, 2.6, 3.6);
-        let mouth = during(seconds, 0.7, 1.5, 2.7, 3.4);
+        let back = during(seconds, 0.7, 1.5, 2.7, 3.4);
         // Muscles shake a little at full stretch.
         let shakes = wide * (seconds * 40.0).sin();
         Self {
@@ -90,9 +100,8 @@ impl Gesture {
                 [-20.0 * wide + 0.7 * shakes, 22.0 * wide],
             ],
             stretch: 0.05 * eased(up),
-            tilt: -11.0 * mouth,
+            tilt: -11.0 * back,
             sway: -2.0 * wide,
-            mouth,
         }
     }
 }
@@ -167,7 +176,6 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         stretch,
         tilt,
         sway,
-        mouth,
     } = gesture;
     let on_neck = |p: Pt| p.turned(-tilt, THROAT);
     // Around a belly the arm hangs further out.
@@ -182,9 +190,21 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         let p = p.turned(bend * way, elbow);
         p.turned(turn * way, shoulder)
     };
-    let place = |i: usize| {
+    let drawn = |i: usize| {
         let (x, y) = STANDING[i];
         built(i, pt(x, y), build)
+    };
+    // As the raised arm comes down, its hand turns over, so that the thumb stays inwards.
+    let over = eased(-lifted[0] / RAISED);
+    let place = |i: usize| {
+        let p = drawn(i);
+        if !HAND.contains(&i) {
+            return p;
+        }
+        let wrists = drawn(*HAND.start()).x + drawn(*HAND.end()).x;
+        // The outline goes on the same way round, from the other end.
+        let other = drawn(HAND.start() + HAND.end() - i);
+        p.lerp(pt(wrists - other.x, other.y), over)
     };
     // A corner beside the shoulder, at its place on it.
     let on_shoulder = |x: f64, y: f64| pt(x * build.shoulders, y);
@@ -215,14 +235,6 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         }
     }
     let mut lines = vec![points];
-    if mouth > 0.02 {
-        let around = |i: u8| {
-            let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 8.0).sin_cos();
-            let at = pt(-0.5, 169.5 - 1.2 * mouth);
-            on_neck(at + pt(2.6 * cos * mix(0.6, 1.0, mouth), 3.6 * sin * mouth))
-        };
-        lines.push((0..=8).map(around).collect());
-    }
     if build.bun > 0.02 {
         let r = BUN * build.bun;
         let top = THROAT.y + (TALL - THROAT.y) * build.head();
@@ -240,6 +252,72 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         p.y += above * stretch;
     }
     lines
+}
+
+/// The parts of the person, as corners of `STANDING`, each with the piece of the body that
+/// moves which becomes it: the pelvis, the chest, the throat and the head, then the thigh, the
+/// calf and the foot of the leg under the hanging arm and of the other one, and the upper arm,
+/// the forearm and the hand of the raised arm and of the hanging one.
+/// The raised arm's hand is in pieces that fit however far it's turned over.
+const PARTS: [(usize, &[usize]); 21] = [
+    (0, &[14, 50, 51, 0, 13]),
+    (1, &[14, 15, 25, 26, 35, 36, 49, 50]),
+    (2, &[26, 27, 34, 35]),
+    (3, &[27, 28, 29, 30, 31, 32, 33, 34]),
+    (4, &[13, 0, 1, 2, 11, 12]),
+    (5, &[11, 2, 3, 4, 9, 10]),
+    (6, &[9, 4, 5, 6, 7, 8]),
+    (7, &[0, 51, 52, 53, 62, 63]),
+    (8, &[62, 53, 54, 55, 60, 61]),
+    (9, &[60, 55, 56, 57, 58, 59]),
+    (10, &[36, 37, 47, 48, 49]),
+    (11, &[37, 38, 46, 47]),
+    (12, &[38, 41, 43, 46]),
+    (12, &[38, 39, 41]),
+    (12, &[39, 40, 41]),
+    (12, &[41, 42, 43]),
+    (12, &[43, 44, 45]),
+    (12, &[43, 45, 46]),
+    (13, &[15, 16, 23, 24, 25]),
+    (14, &[16, 17, 22, 23]),
+    (15, &[17, 18, 19, 20, 21, 22]),
+];
+
+/// The same as triangles between the corners of what [`lines`] gives.
+static TRIANGLES: LazyLock<Vec<(usize, [usize; 3])>> = LazyLock::new(|| {
+    let mut all = Vec::new();
+    for (part, corners) in PARTS {
+        let around: Vec<Pt> = corners
+            .iter()
+            .map(|i| pt(STANDING[*i].0, STANDING[*i].1))
+            .collect();
+        for t in triangles(&around) {
+            let number = |p: &Pt| {
+                let i = around.iter().position(|c| c == p).unwrap_or_default();
+                // `lines` has one more, at the raised shoulder.
+                corners[i] + usize::from(corners[i] > 36)
+            };
+            if let [a, b, c] = &*t {
+                all.push((part, [number(a), number(b), number(c)]));
+            }
+        }
+    }
+    all
+});
+
+/// A piece with the number of its part in [`PARTS`].
+type Numbered = (usize, Vec<Pt>);
+
+/// What [`lines`] go around, in pieces without hollows that are always the same ones, with
+/// their number in [`PARTS`]; and the bun, if there's one.
+pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Option<Vec<Pt>>) {
+    let mut lines = lines(gesture, build).into_iter();
+    let around = lines.next().unwrap_or_default();
+    let corner = |i: usize| around.get(i).copied().unwrap_or_default();
+    let pieces = TRIANGLES
+        .iter()
+        .map(|(part, t)| (*part, t.map(corner).to_vec()));
+    (pieces.collect(), lines.next())
 }
 
 #[cfg(test)]
@@ -263,6 +341,48 @@ mod tests {
                 assert!(there, "{x} {y}");
             }
         }
-        assert_eq!(lines(Gesture::yawning(2.2), &DRAWN).len(), 2);
+        // Nobody has a face, not even at the widest.
+        assert_eq!(lines(Gesture::yawning(2.2), &DRAWN).len(), 1);
+    }
+
+    #[test]
+    fn the_parts_fill_the_whole_person_and_no_more() {
+        let area = |around: &[Pt]| {
+            let next = around.iter().cycle().skip(1);
+            let twice: f64 = around
+                .iter()
+                .zip(next)
+                .map(|(a, b)| a.x * b.y - a.y * b.x)
+                .sum();
+            twice.abs() / 2.0
+        };
+        let (all, bun) = pieces(Gesture::default(), &DRAWN);
+        assert!(bun.is_none());
+        let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
+        let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
+        assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
+        // The hand too, however far it's turned over.
+        for part in [0.0, 0.3, 0.5, 0.8, 1.0] {
+            let gesture = Gesture::default().risen(part);
+            let (all, _) = pieces(gesture, &DRAWN);
+            let sum: f64 = all
+                .iter()
+                .filter(|(p, _)| *p == 12)
+                .map(|(_, t)| area(t))
+                .sum();
+            // One further on, past the raised shoulder.
+            let whole = area(&lines(gesture, &DRAWN)[0][HAND.start() + 1..=HAND.end() + 1]);
+            assert!((sum / whole - 1.0).abs() < 0.001, "{part}: {sum} {whole}");
+        }
+    }
+
+    #[test]
+    fn the_thumb_is_inwards_with_the_arm_up_and_down() {
+        // How far the hand goes to each side of the wrist, near it.
+        for (part, thumb) in [(1.0, 40), (0.0, 44)] {
+            let around = &lines(Gesture::default().risen(part), &DRAWN)[0];
+            let wrist = around[HAND.start() + 1].lerp(around[HAND.end() + 1], 0.5);
+            assert!(around[thumb + 1].x < wrist.x - 7.0, "{part}");
+        }
     }
 }

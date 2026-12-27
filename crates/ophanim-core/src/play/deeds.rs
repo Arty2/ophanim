@@ -128,18 +128,30 @@ impl Play {
         if self.is_away(o.id) {
             return self.balloon(o);
         }
+        if let Some(to) = self.petted(o.id) {
+            return Some(o.shape.flat().map(to));
+        }
         let animal = self.animals.iter().find(|a| a.id == o.id)?;
-        Some(animal.seen(&o.shape))
+        let Shape::Figure { mut lines } = animal.seen(&o.shape)? else {
+            return None;
+        };
+        self.behind_legs(animal, &mut lines);
+        Some(Shape::Figure { lines })
     }
 
     /// A tree that rustles, as someone climbs it.
     pub(super) fn rustled(&self, o: &Object) -> Option<Shape> {
+        Some(o.shape.flat().map(self.rustles(o)?))
+    }
+
+    /// Where its leaves are then.
+    pub(super) fn rustles(&self, o: &Object) -> Option<impl Fn(Pt) -> Pt + use<>> {
         let mut figures = self.figures.iter().flatten();
         let f = figures.find(|f| f.climbs() == Some(o.id))?;
         let much = 0.9 * f.looks.moves();
         let time = self.steps as f64 / STEPS;
         let leaves = crate::grown::Leaves::of(o).filter(|_| much > 0.01)?;
-        Some(o.shape.flat().map(leaves.sway(much, 0.0, time * 2.0)))
+        Some(leaves.sway(much, 0.0, time * 2.0))
     }
 
     pub(super) fn open(&mut self, id: ObjectId) {
@@ -156,7 +168,7 @@ impl Play {
 
     /// Strokes an animal, or picks it up if it was stroked before.
     pub(super) fn stroke(&mut self, figure: &mut Figure, id: ObjectId) {
-        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        let animal = self.animals.iter().find(|a| a.id == id);
         let Some((x, animal)) = self
             .world
             .bodies
@@ -169,10 +181,19 @@ impl Play {
         let Some(at) = self.world.bodies.get(animal.body).map(|b| b.translation()) else {
             return;
         };
-        if !animal.is_stroked() {
+        let middle = f64::from(at.x);
+        // At the side where they are, close enough for the hand to be on its head.
+        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
+        let (body, half) = (animal.body, animal.half);
+        let Some(is_right) = self.free_side(figure, middle, off, x > middle) else {
+            self.greet_sitter(figure);
+            return;
+        };
+        let animal = self.animals.iter_mut().find(|a| a.id == id);
+        if !animal.is_some_and(Animal::is_stroked) {
             let carried = Carried {
-                body: animal.body,
-                half: animal.half,
+                body,
+                half,
                 at,
                 now: Held::Goes(0.0),
                 is_blown: false,
@@ -180,10 +201,6 @@ impl Play {
             self.act(figure, Deed::Carry(carried));
             return;
         }
-        let middle = f64::from(at.x);
-        // At the side where they are, close enough for the hand to be on its head.
-        let is_right = x > middle;
-        let off = f64::from(animal.half.x) * 0.9 + 0.24 * figure.scale();
         figure.spot = Some(Spot {
             x: middle + if is_right { off } else { -off },
             looks_left: is_right,
@@ -191,7 +208,13 @@ impl Play {
         figure.looks.stroke();
     }
 
-    fn x_of(&self, figure: &Figure) -> Option<f64> {
+    /// Whether an animal is glad to be stroked, rather than wanting to be picked up.
+    pub(super) fn lets_stroke(&self, id: ObjectId) -> bool {
+        let animal = self.animals.iter().find(|a| a.id == id);
+        animal.is_some_and(Animal::lets_stroke)
+    }
+
+    pub(super) fn x_of(&self, figure: &Figure) -> Option<f64> {
         let body = self.world.bodies.get(figure.body)?;
         Some(f64::from(body.translation().x))
     }
@@ -276,10 +299,13 @@ impl Play {
                 figure.carries = Some(carried);
                 if let Some(x) = self.x_of(figure) {
                     // As far as the arms reach, on the side where they are.
-                    let is_right = x > f64::from(carried.at.x);
+                    let middle = f64::from(carried.at.x);
                     let off = REACHES * figure.height() + carried.wider();
+                    let is_right = x > middle;
+                    let free = self.free_side(figure, middle, off, is_right);
+                    let is_right = free.unwrap_or(is_right);
                     figure.spot = Some(Spot {
-                        x: f64::from(carried.at.x) + if is_right { off } else { -off },
+                        x: middle + if is_right { off } else { -off },
                         looks_left: is_right,
                     });
                 }
@@ -713,12 +739,10 @@ mod tests {
         let (mut play, cat) = beside("cat", 500.0);
         let was = bounds(&play, cat);
         run(&mut play, 0.1, ACT);
-        let mut up = 0.0_f64;
-        for _ in 0..60 {
-            run(&mut play, 1.0 / 59.0, NONE);
-            up = up.max(was.max.y - bounds(&play, cat).max.y);
-        }
-        assert!(up > 20.0, "{up}");
+        // It puts its back and its tail up, and stays on its feet.
+        run(&mut play, 1.0, NONE);
+        let is = bounds(&play, cat);
+        assert!(is.min.y < was.min.y - 10.0 && is.max.y > -10.0, "{is:?}");
         // Stroked twice, it's picked up the third time, and put down on its feet.
         run(&mut play, 1.6, NONE);
         run(&mut play, 0.1, ACT);
@@ -731,7 +755,9 @@ mod tests {
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.5, NONE);
         assert!(play.figures[0].as_ref().unwrap().carries.is_none());
-        assert!(bounds(&play, cat).max.y > -100.0);
+        let cat = &play.animals[0];
+        let feet = play.world.bodies[cat.body].translation().y - cat.half.y;
+        assert!(feet < 0.05, "{feet}");
         assert!(!play.world.bodies[play.animals[0].body].is_dynamic());
     }
 
@@ -742,11 +768,12 @@ mod tests {
         run(&mut play, 0.5, NONE);
         run(&mut play, 0.1, ACT);
         run(&mut play, 1.6, NONE);
-        // Words are above the head, which is as high as they are.
         let talks = |play: &Play| {
+            let words = play.words();
+            assert!(words.iter().all(|(_, said)| said.text == "blah"));
             [0, 1].map(|i| {
-                let f = play.figures[i].as_ref().unwrap();
-                play.drawn(f).unwrap().bounds().height() > f.height() * 1040.0
+                let id = play.figures[i].as_ref().unwrap().seen_as;
+                words.iter().any(|(who, _)| *who == id)
             })
         };
         assert_eq!(talks(&play), [false; 2]);

@@ -1,0 +1,328 @@
+//! Cell and Clay: which things in the room are lit, and in which pose they're held. What's
+//! drawn by hand, text, sizes and pictures are as they are in Line.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use eframe::egui_wgpu::RenderState;
+use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
+use ophanim_core::eye::Eye;
+use ophanim_core::geom::{Pt, pt};
+use ophanim_core::model::Model;
+use ophanim_core::outline::triangles;
+use ophanim_core::solid::{self, Drawn, Shader, Solid};
+
+use crate::graphics::{self, Bodies};
+
+/// How thick something is that has no body of its own while it's bent, of its height.
+const FLAT: f64 = 0.06;
+
+/// How dark the seams of what's built are in clay, as those between a door and the rest.
+const SEAM: f32 = 0.3;
+
+pub type Bends = HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>>;
+
+/// What tells how something is lit now.
+pub struct Now<'a> {
+    pub shader: Shader,
+    pub is_plan: bool,
+    /// The eye it's seen from, in perspective.
+    pub eye: Option<Eye>,
+    pub drawing: &'a Drawing,
+    /// As it's drawn, before it's played.
+    pub before: &'a Drawing,
+    /// How leaves are bent by the wind.
+    pub swaying: &'a Bends,
+    /// Shapes for a moment, as of someone who yawns.
+    pub moved: &'a HashMap<ObjectId, Shape>,
+    pub pose: u64,
+    pub is_calm: bool,
+    /// What comes or goes, or burns: it's lines until it's all there.
+    pub partly: Vec<ObjectId>,
+    /// What someone who plays hides.
+    pub pieces: &'a dyn Fn(ObjectId) -> Option<Vec<Vec<Pt>>>,
+}
+
+#[derive(Default)]
+pub struct Lit {
+    render: Option<RenderState>,
+    /// Bodies from their foot, of the things as they are.
+    known: HashMap<ObjectId, (Model, Arc<Solid>)>,
+    drawn: Arc<HashMap<ObjectId, Drawn>>,
+    bodies: Arc<Bodies>,
+    /// Of this drawing, in this pose and look, but for these.
+    of: Option<(Drawing, u64, Shader, Vec<ObjectId>)>,
+    /// In Play, the drawing at the start of this pose.
+    posed: Option<(u64, Drawing)>,
+    /// Those who had a body of their own then.
+    bent: HashMap<ObjectId, Solid>,
+    /// Seen from above, and whose eye it's seen from. Models are the same from wherever
+    /// they're seen.
+    from: (bool, Option<Eye>),
+}
+
+impl Lit {
+    pub fn start(&mut self, render: Option<&RenderState>) {
+        self.render = render.filter(|r| graphics::start(r)).cloned();
+    }
+
+    /// Whether there's a graphics card that can do it.
+    pub fn is_able(&self) -> bool {
+        self.render.is_some()
+    }
+
+    pub fn render(&self) -> Option<&RenderState> {
+        self.render.as_ref()
+    }
+
+    pub fn drawn(&self) -> Arc<HashMap<ObjectId, Drawn>> {
+        Arc::clone(&self.drawn)
+    }
+
+    pub fn bodies(&self) -> Arc<Bodies> {
+        Arc::clone(&self.bodies)
+    }
+
+    /// Nothing is lit.
+    pub fn rest(&mut self) {
+        if self.of.is_some() || !self.drawn.is_empty() {
+            let render = self.render.take();
+            let bodies = Bodies {
+                number: self.bodies.number + 1,
+                ..Bodies::default()
+            };
+            *self = Self {
+                render,
+                bodies: Arc::new(bodies),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// The drawing that's played with the things in the room held in their pose, while the
+    /// others go on.
+    pub fn held(
+        &mut self,
+        drawing: &Drawing,
+        pose: u64,
+        solids: impl FnOnce() -> HashMap<ObjectId, Solid>,
+    ) -> Drawing {
+        let is_new = self.posed.as_ref().is_none_or(|(was, _)| *was != pose);
+        if is_new {
+            self.posed = Some((pose, drawing.clone()));
+            self.bent = solids();
+            return drawing.clone();
+        }
+        let mut held = drawing.clone();
+        if let Some((_, was)) = &self.posed {
+            held.repose(|o| {
+                if !self.drawn.contains_key(&o.id) {
+                    return None;
+                }
+                let was = was.get(o.id)?;
+                Some((was.shape.clone(), o.traits, was.paint.clone()))
+            });
+        }
+        held
+    }
+
+    /// Play is over: what's drawn is where it is.
+    pub fn let_go(&mut self) {
+        if self.posed.take().is_some() {
+            self.bent.clear();
+            self.of = None;
+        }
+    }
+
+    /// Makes the bodies anew if something changed; gives whether that was so.
+    pub fn make(&mut self, now: &Now<'_>) -> bool {
+        if self.from != (now.is_plan, now.eye) {
+            self.from = (now.is_plan, now.eye);
+            self.of = None;
+        }
+        let is_same = self
+            .of
+            .as_ref()
+            .is_some_and(|(drawing, pose, shader, partly)| {
+                *shader == now.shader
+                && *pose == now.pose
+                && *partly == now.partly
+                // In Play all that's lit is held.
+                && (self.posed.is_some() || drawing == now.drawing)
+            });
+        if is_same {
+            return false;
+        }
+        let partly = now.partly.clone();
+        self.of = Some((now.drawing.clone(), now.pose, now.shader, partly));
+        let mut known = HashMap::new();
+        let mut drawn = HashMap::new();
+        let objects = now.drawing.objects();
+        let mut bodies = Bodies {
+            number: self.bodies.number + 1,
+            ..Bodies::default()
+        };
+        let many = objects.len().max(1) as f32;
+        for (i, o) in objects.iter().enumerate() {
+            if now.partly.contains(&o.id) {
+                continue;
+            }
+            let Some(mut solid) = self.solid(o, now, &mut known) else {
+                continue;
+            };
+            let Some([far, near]) = solid.reach() else {
+                continue;
+            };
+            if now.shader == Shader::Clay && self.is_uneven(now) {
+                solid.uneven(now.pose.wrapping_add(o.id.0.wrapping_mul(7)));
+            }
+            let [r, g, b] = o.style.color.0;
+            let ink = [r, g, b, 255];
+            let long = (near - far).max(1.0);
+            // What comes later in the drawing is in front of all that comes before.
+            let order = |at: f32| (i as f32 + 0.05 + 0.9 * (at - far) / long) / many;
+            for c in &solid.corners {
+                // What's faint is glass: it hides nothing.
+                let to = if o.traits.faded {
+                    &mut bodies.glass
+                } else {
+                    &mut bodies.solid
+                };
+                Bodies::add(to, c, ink, order(c.at[2]));
+            }
+            for c in &solid.glass {
+                Bodies::add(&mut bodies.glass, c, ink, order(c.at[2]));
+            }
+            let mut pieces = Vec::new();
+            if !o.traits.faded {
+                pieces = (now.pieces)(o.id).unwrap_or_else(|| o.shape.pieces());
+                if let Some(to) = now.swaying.get(&o.id) {
+                    pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
+                }
+            }
+            let is_built = o
+                .shape
+                .model()
+                .is_some_and(|m| !m.kind().is_known_by_height());
+            let (lines, dark) = match now.shader {
+                // What's faint has hardly a body, so its lines tell what it is.
+                _ if o.traits.faded => (solid.lines, 1.0),
+                Shader::Line | Shader::Cell => (solid.lines, 1.0),
+                Shader::Clay if is_built => (solid.lines, SEAM),
+                Shader::Clay => (Vec::new(), 0.0),
+            };
+            let beside = (!solid.beside.is_empty()).then_some(solid.beside);
+            let made = Drawn {
+                lines: Shape::Figure { lines },
+                dark,
+                beside: beside.map(|lines| Shape::Figure { lines }),
+                pieces,
+            };
+            drawn.insert(o.id, made);
+        }
+        self.known = known;
+        self.drawn = Arc::new(drawn);
+        self.bodies = Arc::new(bodies);
+        true
+    }
+
+    /// Clay is only touched while it moves.
+    fn is_uneven(&self, now: &Now<'_>) -> bool {
+        !now.is_calm && self.posed.is_some()
+    }
+
+    fn solid(
+        &self,
+        o: &Object,
+        now: &Now<'_>,
+        known: &mut HashMap<ObjectId, (Model, Arc<Solid>)>,
+    ) -> Option<Solid> {
+        if let Some(solid) = self.bent.get(&o.id) {
+            return Some(solid.clone());
+        }
+        let shape = now
+            .moved
+            .get(&o.id)
+            .filter(|_| !now.swaying.contains_key(&o.id));
+        let shape = shape.unwrap_or(&o.shape);
+        if let Shape::Model(model) = shape {
+            let bare = model.bare();
+            let made = match self.known.get(&o.id) {
+                Some((was, made)) if *was == bare && was.is_eyed_as(&bare) => Arc::clone(made),
+                _ => Arc::new(Solid::of(&bare)),
+            };
+            let mut solid = Solid::clone(&made).placed(model);
+            known.insert(o.id, (bare, made));
+            if let Some(to) = now.swaying.get(&o.id) {
+                solid.bend(to);
+            }
+            return Some(solid);
+        }
+        if let Some(solid) = solid::of_symbol(shape) {
+            return Some(solid);
+        }
+        // Something in the room that's bent for a moment is as thick as a board.
+        let model = now.before.get(o.id)?.shape.model()?;
+        let lines = shape.lines();
+        let closed = lines.iter().filter(|l| l.first() == l.last());
+        let pieces = closed.flat_map(|l| triangles(l)).collect();
+        let half = shape.bounds().height() * FLAT;
+        Some(Solid::flat(&lines, pieces, model.stands()[2], half))
+    }
+}
+
+/// From the drawing to pixels and back, row by row, out of where three points of it go
+/// before the window is squared up, and what does that.
+pub fn sight(
+    to: impl Fn(Pt) -> Pt,
+    warp: Option<&ophanim_core::calibrate::Warp>,
+    shifted: Pt,
+) -> ([f64; 9], [f64; 9]) {
+    let (o, x, y) = (to(Pt::default()), to(pt(1.0, 0.0)), to(pt(0.0, 1.0)));
+    let (x, y) = (x - o, y - o);
+    let flat = [x.x, y.x, o.x, x.y, y.y, o.y, 0.0, 0.0, 1.0];
+    let there = warp.map_or(flat, |w| w.times(&flat));
+    let shift = [1.0, 0.0, shifted.x, 0.0, 1.0, shifted.y, 0.0, 0.0, 1.0];
+    let there = times(&shift, &there);
+    (there, inverse(&there))
+}
+
+fn times(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+    std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum())
+}
+
+fn inverse(m: &[f64; 9]) -> [f64; 9] {
+    let part = |a: usize, b: usize, c: usize, d: usize| m[a] * m[b] - m[c] * m[d];
+    let across = [
+        part(4, 8, 5, 7),
+        part(2, 7, 1, 8),
+        part(1, 5, 2, 4),
+        part(5, 6, 3, 8),
+        part(0, 8, 2, 6),
+        part(2, 3, 0, 5),
+        part(3, 7, 4, 6),
+        part(1, 6, 0, 7),
+        part(0, 4, 1, 3),
+    ];
+    let size = m[0] * across[0] + m[1] * across[3] + m[2] * across[6];
+    across.map(|v| v / size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sight_goes_there_and_back() {
+        let to = |p: Pt| pt(p.x * 0.3 + 12.0, p.y * 0.3 - 40.0);
+        let (there, back) = sight(to, None, pt(0.0, 900.0));
+        let through = |m: &[f64; 9], p: Pt| {
+            let [x, y, w] = [0, 3, 6].map(|i| m[i] * p.x + m[i + 1] * p.y + m[i + 2]);
+            pt(x / w, y / w)
+        };
+        let p = pt(1234.0, -567.0);
+        let px = through(&there, p);
+        assert!(px.dist(to(p) + pt(0.0, 900.0)) < 1e-9);
+        assert!(through(&back, px).dist(p) < 1e-6);
+    }
+}

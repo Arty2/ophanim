@@ -72,7 +72,10 @@ impl Session {
             document.background = None;
             lost += 1;
         }
-        for drawing in &mut document.versions {
+        let unread = document.link();
+        for (drawing, unread) in document.versions.iter_mut().zip(unread) {
+            lost += unread.len();
+            drawing.remove(&unread);
             let gone: Vec<_> = drawing
                 .objects()
                 .iter()
@@ -117,6 +120,7 @@ impl Session {
                 versions: self.document.versions.clone(),
                 pictures: self.document.pictures.without_data(),
                 plan: self.document.plan,
+                shader: self.document.shader,
                 background: self.document.background,
             })?,
         };

@@ -109,6 +109,11 @@ pub const THINGS: &[Thing] = &[
     room("thing-child", &["child", "kid"], Kind::Child),
     room("thing-chair", &["chair", "seat"], Kind::Chair),
     room(
+        "thing-stacking-chair",
+        &["stacking chair", "stackable chair", "metal chair"],
+        Kind::StackingChair,
+    ),
+    room(
         "thing-lounge",
         &["lounge chair", "armchair", "swan chair"],
         Kind::Lounge,
@@ -143,6 +148,11 @@ pub const THINGS: &[Thing] = &[
         "thing-riser",
         &["stage riser", "riser", "stage", "podium"],
         Kind::Riser,
+    ),
+    room(
+        "thing-steps",
+        &["steps", "stairs", "stepladder", "library steps"],
+        Kind::Steps,
     ),
     room("thing-door", &["door", "swing door"], Kind::Door),
     room(
@@ -252,10 +262,7 @@ pub type Size = Option<(f64, Option<f64>)>;
 impl Thing {
     /// Whether no two of it are the same.
     pub fn varies(&self) -> bool {
-        matches!(
-            self.made,
-            Made::Model(Kind::Tree | Kind::Strelitzia | Kind::Monstera)
-        )
+        self.kind().is_some_and(Kind::varies)
     }
 
     /// What it is in the room; `None` for one that's flat.

@@ -17,7 +17,11 @@ shows black as nothing.
 > Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
 > nor the Wii Remote has been tried with a real projector and a real remote.
 
-<p align="center"><a href="./docs/screenshots/drawing.png"><img src="./docs/screenshots/drawing.png" width="820" alt="A drawing on a black wall, at 1:2: a door of 900 by 2100 mm, a standing person with a raised hand, a person sitting on a chair, a car, a red ball, a table and a chair, with their sizes beside them"></a></p>
+<p align="center"><a href="./docs/screenshots/window.png"><img src="./docs/screenshots/window.png" width="820" alt="The whole window with the first drawing, in white lines on black: a fan, a plant with a ball before its pot, a person sitting on a chair, a cat, and a person with a raised hand before an easel. The map and the dial's button are at the top right"></a></p>
+
+| Line | Cell | Clay |
+| --- | --- | --- |
+| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as if made of clay, in soft light"></a> |
 
 | The dial | A stroke as drawn, and as a shape |
 | --- | --- |
@@ -170,12 +174,12 @@ length. A PDF that needs a password cannot be read. The drawing keeps only the c
 
 ### Place objects
 
-<kbd>O</kbd> opens the tray, with 28 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
+<kbd>O</kbd> opens the tray, with 30 ready-made objects at usual sizes. Furniture, cars, plants, people and most other
 objects are the same thing on the wall and on the floor: from the front they stand on the wall, and in the view
 from above they lie as a plan. What is in front hides what is behind it. The hidden part of a person is
-dashed. Every tree and plant that is placed looks different, and trees and plants sway in wind, rain and
+dashed. Every tree and plant that is placed looks different, and **Reroll** in its menu gives it another shape. Trees and plants sway in wind, rain and
 earthquakes. Now and then a breeze stirs a few leaves. For objects of your own, put files in the
-folder that the tray opens: `.ophanim` drawings, SVGs, and pictures. A height at the end of a name,
+folder that the tray opens: `.ophanim` drawings, SVGs, pictures, and OBJ and FBX models. A height at the end of a name,
 as in `poster 700mm.png`, sets the size.
 
 A text file of the same name, such as `shelf.toml` beside `shelf.svg`, can say more:
@@ -187,6 +191,33 @@ play = "stand"                # falls, swings, turns, slides, flies, behind or s
 ```
 
 With `behind`, people pass in front of it; with `stand`, they can also jump onto it.
+
+### Place 3D models
+
+Drop an OBJ or FBX file on the window, and the model stands on the floor. It can be turned, hides what is behind it, and is drawn
+in each of the styles below. Its outline and its sharp edges become the lines. Colors, pictures and lights in the file are left out,
+and so are curved NURBS surfaces. A figure with bones stands as it was modelled.
+
+If the file does not state its unit, Ophanim takes the likeliest of metres, centimetres and millimetres. Click the size to type another
+one. If the model lies on its side, choose **Stand up another way** in its menu until it stands. A model with more than 20,000 sides
+is made coarser. The model is kept in the drawing. In Play it is a solid block.
+
+### Choose a style
+
+<kbd>Shift</kbd>+<kbd>R</kbd>, or **Style** in Settings, changes how the things in the room look. Each drawing keeps its own style.
+
+- **Line** shows their lines.
+- **Cell** paints them in flat tones with hard shadows, like an animated cartoon.
+- **Clay** shows them as clay, with soft light.
+
+In Cell and Clay, things move in 12 poses a second while the drawing plays. What is drawn by hand, text and pictures look the same in all
+three. An SVG is always exported in lines; a PNG has the style of the window.
+
+### See it in perspective
+
+<kbd>Shift</kbd>+<kbd>P</kbd>, or **Perspective** in Settings, shows the room as it looks to a person who stands 5 m from the wall.
+Everything keeps its place on the floor, and what is farther away is not drawn higher up. With **Wii Remote**, the eye is where the
+remote is, and the room changes as the remote moves. It is off at first, and does not apply to the view from above.
 
 ### Command Palette
 
@@ -225,18 +256,20 @@ it. **Use** does what is nearest:
   until it rises like a balloon, pops and comes back.
 - Climbs a tree and sits in it, and climbs down again. In the tree, <kbd>W</kbd> and <kbd>S</kbd> go up and
   down, and jumping leaps off.
-- Takes hold of a movable wall, to push and pull it.
 - Paints at the easel, one picture after the other. Walking away leaves the picture as it is.
-- Turns the fan on or off. It turns from side to side, and blows at plants, balloons and small loose things.
+- Strokes the leaves of a plant.
+- Turns the fan on or off. It turns from side to side, moves the leaves of plants it blows at, and pushes balloons and small loose things.
 - Raises or lowers the screen of the Monitor.
-- Opens or closes a door, or slaps hands with another person.
+- Opens or closes a door, slaps hands with another person who stands, or waves at one who sits.
 - Strokes the cat or the dog. The third time picks it up, and once more puts it down.
+
+Held beside a movable wall, the steps or other furniture, **Use** pushes and pulls it until the button is let go.
 
 In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
 words of people who talk do.
 
-Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. People who
-are not played wait, look about, and wave at a player who comes near. Two people
+Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A cat now and then jumps onto a chair, a table or something else that is flat and near, stays there for a while and jumps down again. A dog lies down and rests its head on its paws. Sometimes a dog barks at a cat, the cat hisses, and the dog chases it until the cat jumps onto something or both stop. A dog may also jump up and bark in front of a standing person, and a cat may walk in and out between their legs. A player who stops right before someone who sits takes a step aside. People who
+are not played wait, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
 who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
 
 <kbd>2</kbd>, on the keyboard or the remote, or <kbd>Menu</kbd> on the gamepad brings a second
@@ -249,8 +282,8 @@ player wave. Held, it fills the player with air until they burst and are gone.
 thinner, men and women. They change whoever <kbd>1</kbd> or <kbd>2</kbd> called last. On the gamepad,
 <kbd>LB</kbd> and <kbd>RB</kbd> change its own player. The choice is remembered.
 
-Stopping puts everything back where it was. **Keep** keeps the new places, as one step
-that can be undone.
+Stopping puts everything back where it was. <kbd>Shift</kbd>+<kbd>F5</kbd> stops too, but
+keeps the new places, as one step that can be undone.
 
 ### Turn and scale
 
@@ -289,7 +322,7 @@ can connect.
 
 ### Work with sizes
 
-Sizes stand beside lines and shapes, in the unit chosen with <kbd>U</kbd>. To change one, click it with the Select
+Sizes stand beside lines and shapes, in the unit chosen with <kbd>U</kbd>. Circles, balls and other round things have their diameter, as `Ø 220`. To change one, click it with the Select
 tool and type. Sizes can also be typed while drawing:
 
 | Type | To get |
@@ -301,14 +334,14 @@ tool and type. Sizes can also be typed while drawing:
 
 <kbd>Shift</kbd>+<kbd>M</kbd> writes the area and the way around in closed shapes.
 
-The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typed. Choose it under
-**Scale** in Settings. Sizes always read
+The drawing can be shown smaller. **Scale** in Settings is a slider from 1:1 to 1:100, with a field beside it where any
+scale can be typed, such as 1:25. Sizes always read
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
-to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
+to a view from above and back, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows the room from above, with the outlines of everything in it. The lighter part is what
-is in sight. Click on the map to go there.
-<kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
+The round map at the top right shows the whole drawing from the other side: from above, or from the front while the drawing is
+seen from above. Click on the map to switch between the two; the room tips over, or changes at once with **Reduce motion**. If the drawing
+plays, this stops it. **Map** in Settings makes the map smaller or larger, and 0 hides it. <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing
 onto the wall by hand.
@@ -325,14 +358,14 @@ on the background picture, or on a transparent background.
 
 ### Settings
 
-The gear at the top left opens the settings: calibration, the Wii Remote, units, the scale, the floor and the ceiling, the grid, and the check for updates.
-Changes count once they're saved.
+The gear at the top left opens the settings: calibration and the Wii Remote; units, the scale, the grid, the floor and the ceiling; the style, the perspective and the map; and switches for sounds, less motion and the check for updates.
+Changes show at once behind the box. **OK** keeps them, and **Cancel** puts everything back to how it was when the box was opened.
 
 **Floor** is how far the floor is above the bottom of the window, and **Ceiling** how far the ceiling is below its top. Both
-are 0 at first. Measure them on the wall and type them, or drag the number. The floor moves with the view, as the drawing
+are 0 at first. Measure them on the wall and type them, or move the slider, which goes up to 1 m in steps of 1 cm. The floor moves with the view, as the drawing
 does, and `Ctrl+0` puts it back. The ceiling stays where it is. Neither is used in the view from above.
 
-**Grid** is how far apart the grid's dots are. **Automatic** follows the view. When a grid of your own size
+**Grid** is how far apart the grid's dots are. The slider goes from 5 cm to 1 m in steps of 5 cm, and any other length can be typed. **Auto** follows the view. When a grid of your own size
 would be too dense to see, only some of its dots are shown.
 
 What is drawn snaps to a ceiling that is lowered. While the drawing plays, what flies or jumps stops there, except what is
@@ -340,7 +373,7 @@ higher than the room, starts above the ceiling or hangs on something.
 
 **Action sounds**
 turns the sounds of rain, thunder and other events on or off. **Reduce motion** stops leaves from stirring, earthquakes from shaking, lightning from
-flashing, and hand-drawn lines from moving while the drawing plays. 
+flashing, and hand-drawn lines from moving while the drawing plays. The view from above then comes at once.
 
 The keyboard icon beside the gear opens **Controls**. It lists the keys, and shows what each button of the Wii Remote, the
 Nunchuk and a gamepad does: white while drawing, and in the accent color while the drawing plays.
@@ -379,6 +412,7 @@ report. It contains no names of people, computers or drawings.
 | Play | <kbd>F5</kbd> play or stop, <kbd>Shift</kbd>+<kbd>F5</kbd> stop and keep |
 | Command Palette | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
 | Show or hide | <kbd>M</kbd> sizes, <kbd>Shift</kbd>+<kbd>M</kbd> areas, <kbd>G</kbd> grid, <kbd>Q</kbd> numbered squares, <kbd>Shift</kbd>+<kbd>Q</kbd> map, <kbd>H</kbd> puck and labels |
+| Look | <kbd>Shift</kbd>+<kbd>R</kbd> next style, <kbd>Shift</kbd>+<kbd>P</kbd> perspective |
 | View | Wheel to zoom, <kbd>Space</kbd> and drag to move, <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset, <kbd>Shift</kbd>+<kbd>G</kbd> from above, <kbd>Shift</kbd>+<kbd>T</kbd> turn, <kbd>F11</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> full screen, <kbd>Shift</kbd>+<kbd>F11</kbd> all displays |
 | While drawing | <kbd>Shift</kbd> for steps of 15°, squares, or to keep proportions; <kbd>N</kbd> turns snapping on or off |
 | Files | <kbd>Ctrl</kbd>+<kbd>N</kbd> new, <kbd>Ctrl</kbd>+<kbd>O</kbd> open, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> save as, <kbd>Ctrl</kbd>+<kbd>E</kbd> export |
@@ -390,6 +424,7 @@ report. It contains no names of people, computers or drawings.
   does not connect or points badly, **Record** in its panel saves a file that helps to
   find out why.
 - The remote points only while it sees the sensor bar. There is no tracking by its gyroscope.
+- In Cell and Clay, a picture cannot be in front of one thing in the room and behind another where these overlap.
 - Exports show a video as a still picture. Which videos play depends on what Windows can decode; MP4 with H.264 does.
 - Windows only, 11 24H2 or later, x64.
 - Windows may say the program is unknown, as it isn't signed: choose <kbd>More info</kbd>, then
@@ -408,6 +443,6 @@ for people and coding agents alike.
 
 Copyright © 2026 Heracles Papatheodorou. Ophanim is free software: you can redistribute
 it and/or modify it under the terms of the [GNU General Public License, version 3](LICENSE).
-It comes with no warranty. Bundled icons: IBM Carbon (Apache-2.0).
+It comes with no warranty. Bundled icons: IBM Carbon (Apache-2.0). Bundled font: IBM Plex Mono (OFL-1.1).
 
 *Dialectic Acheiropoieton of Heracles Papatheodorou and Claude.*

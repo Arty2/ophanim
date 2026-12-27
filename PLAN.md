@@ -98,6 +98,7 @@ people are the same things in either, seen from the front or from above, and wha
 | | Vertical | Plan |
 |---|---|---|
 | Origin | The bottom of the window is the floor; heights read from it | A corner or any point |
+| The other one | A click on the round map, or Shift+G: the room tips over | The same |
 | Turning | None | Turn the view in 90° steps, as people stand around it |
 | Tray | Everything from the front | The same from above, doors with their swing |
 

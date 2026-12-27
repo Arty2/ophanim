@@ -1,12 +1,13 @@
 //! Things made by rule instead of point by point: a tree, that's never the same twice, and
 //! people and animals from above. Centimetres, y up.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use crate::drawing::{Object, Shape, Use};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::hash;
 use crate::mesh::View;
+use crate::model::Kind;
 use crate::outline::{hull, limb, outline};
 
 /// Numbers that look random, the same for the same tree or plant.
@@ -32,7 +33,7 @@ pub struct Grown {
 
 impl Grown {
     /// Pieces in layers, the nearest last.
-    fn of(layers: &[Vec<Vec<Pt>>]) -> Self {
+    pub(crate) fn of(layers: &[Vec<Vec<Pt>>]) -> Self {
         Self {
             lines: outline(layers),
             pieces: layers.iter().flatten().cloned().collect(),
@@ -284,7 +285,7 @@ pub fn tree_above(number: u64) -> Grown {
     grown
 }
 
-fn ring(at: Pt, r: Pt, sides: i32) -> Vec<Pt> {
+pub(crate) fn ring(at: Pt, r: Pt, sides: i32) -> Vec<Pt> {
     let corner = |i: i32| {
         let angle = (f64::from(i % sides) + 0.5) / f64::from(sides) * TAU;
         at + pt(r.x * angle.cos(), r.y * angle.sin())
@@ -332,14 +333,49 @@ impl Leaves {
         sway(self.bounds, self.is_above, wind, quake, time)
     }
 
+    /// Where its leaves grow from.
+    fn stem(&self) -> Stem {
+        let b = self.bounds;
+        Stem {
+            at: if self.is_above {
+                b.center()
+            } else {
+                pt(b.center().x, b.max.y)
+            },
+            size: b.width().max(b.height()).max(1.0),
+            is_above: self.is_above,
+        }
+    }
+
+    /// Where a point of it goes while a fan blows at it so strongly, of 1, and to the left if
+    /// that's less than 0: it leans a little, and each leaf swings slowly for itself.
+    pub fn flutter(&self, blown: f64, time: f64) -> impl Fn(Pt) -> Pt + use<> {
+        /// How far the tips lean, of the whole, and how far they swing, degrees.
+        const LEANS: f64 = 0.035;
+        const SWINGS: f64 = 1.9;
+        /// How quickly, radians a second.
+        const QUICK: f64 = 1.9;
+        let stem = self.stem();
+        let blown = blown.clamp(-1.0, 1.0);
+        let lean = stem.size * LEANS * blown;
+        // Even a little air moves leaves.
+        let much = SWINGS * blown.abs().sqrt() * blown.abs().min(0.1) * 10.0;
+        move |p| {
+            let (far, angle) = stem.place(p);
+            let to = p.turned(much * far * swing(angle, time * QUICK), stem.at);
+            to + pt(lean * far.powf(1.5), 0.0)
+        }
+    }
+
     /// Where a point of it goes in a breeze that only stirs a few leaves now and then; `None`
     /// while it's still. `own` tells one plant from another.
     pub fn stir(&self, own: u64, time: f64) -> Option<impl Fn(Pt) -> Pt + use<>> {
-        /// How many places move at a time, and how large each is, of the whole.
-        const PLACES: u64 = 3;
-        const LARGE: f64 = 0.13;
-        /// How far a leaf goes at most, of the whole.
-        const FAR: f64 = 0.011;
+        /// How many leaves move at a time, and how wide each is as seen from where it grows,
+        /// radians.
+        const LEAVES: u64 = 3;
+        const WIDE: f64 = 0.28;
+        /// How far a leaf swings at most, degrees.
+        const SWINGS: f64 = 2.0;
         /// The part of them that a breeze leaves alone.
         const SPARED: f64 = 0.35;
         let (number, since) = breeze(time);
@@ -349,37 +385,60 @@ impl Leaves {
         if random(1) < SPARED || !(0.0..STIR).contains(&at) {
             return None;
         }
-        let much = (at / STIR * std::f64::consts::PI).sin();
-        let b = self.bounds;
-        let size = b.width().max(b.height()).max(1.0);
-        let places: [Pt; PLACES as usize] = std::array::from_fn(|i| {
+        let much = SWINGS * (at / STIR * PI).sin().powi(2);
+        let stem = self.stem();
+        // From the side they grow up, and from above all around.
+        let around = if self.is_above { TAU } else { 2.0 };
+        let leaves: [(f64, f64); LEAVES as usize] = std::array::from_fn(|i| {
             let i = i as u64;
-            // Among the leaves, not at the stem's foot.
-            pt(
-                b.min.x + b.width() * (0.1 + 0.8 * random(10 + i)),
-                b.min.y + b.height() * (0.08 + 0.55 * random(20 + i)),
-            )
+            let swings = (at * (2.6 + 0.5 * i as f64) + TAU * random(20 + i)).sin();
+            (around * (random(10 + i) - 0.5), much * swings)
         });
         Some(move |p: Pt| {
-            let mut to = p;
-            for (i, place) in places.iter().enumerate() {
-                let near = p.dist(*place) / (size * LARGE);
-                if near < 3.0 {
-                    let turn = at * (8.0 + 1.7 * i as f64) + i as f64;
-                    let by = pt(turn.sin(), 0.7 * (turn * 0.8 + 1.0).sin());
-                    to = to + by * (size * FAR * much * (-near * near).exp());
-                }
-            }
-            to
+            let (far, angle) = stem.place(p);
+            let turns = leaves.iter().map(|(leaf, swings)| {
+                let off = (angle - leaf + PI).rem_euclid(TAU) - PI;
+                swings * (-(off / WIDE).powi(2)).exp()
+            });
+            // Where two meet it's no more than one.
+            let turn = turns.sum::<f64>().clamp(-SWINGS, SWINGS);
+            p.turned(far * turn, stem.at)
         })
     }
 }
 
+/// What leaves grow from: they swing about it, each as a whole and the more the farther out.
+#[derive(Debug, Clone, Copy)]
+struct Stem {
+    at: Pt,
+    size: f64,
+    is_above: bool,
+}
+
+impl Stem {
+    /// How far out a point is, of the whole, and which way, radians from straight up.
+    fn place(&self, p: Pt) -> (f64, f64) {
+        let off = (p - self.at) * (1.0 / self.size);
+        let angle = off.x.atan2(-off.y);
+        if self.is_above {
+            return (off.len(), angle);
+        }
+        // What hangs beside the pot moves less, and the pot not at all.
+        (off.len() * (-off.y * 4.0).clamp(0.0, 1.0), angle)
+    }
+}
+
+/// How the leaf that grows this way swings, from about -1 to 1: its neighbours a little later.
+fn swing(angle: f64, turn: f64) -> f64 {
+    // Whole numbers, so that it meets itself all around.
+    0.7 * (turn - 3.0 * angle).sin() + 0.3 * (turn * 1.62 + 5.0 * angle).sin()
+}
+
 /// How often a breeze comes, how long it is until it's over everywhere, and how long one plant
 /// stirs in it, seconds.
-const EVERY: f64 = 6.5;
-const STIRS: f64 = 2.8;
-const STIR: f64 = 1.9;
+const EVERY: f64 = 7.5;
+const STIRS: f64 = 4.6;
+const STIR: f64 = 3.6;
 
 /// Which breeze it is, and how long ago it began.
 fn breeze(time: f64) -> (u64, f64) {
@@ -415,8 +474,13 @@ pub fn sway(
     let gust = 0.55 + 0.3 * (time * 1.3 + own).sin() + 0.15 * (time * 2.9 + own * 3.0).sin();
     let shake = (time * 31.0 + own).sin() + 0.6 * (time * 47.0).sin();
     let sway = size * (0.045 * wind * gust + 0.012 * quake * shake);
-    let rustle = size * (0.0035 * wind + 0.004 * quake);
+    let rustle = size * 0.004 * quake;
     let middle = b.center();
+    let stem = Leaves {
+        bounds: b,
+        is_above,
+    }
+    .stem();
     move |p| {
         let far = if is_above {
             p.dist(middle) / size * 0.6
@@ -428,7 +492,9 @@ pub fn sway(
             (time * 7.0 + leaf.0).sin() + 0.5 * (time * 11.0 + leaf.1).sin(),
             (time * 6.0 + leaf.1).sin(),
         );
-        p + pt(sway * far.powf(1.7), 0.0) + flutter * (rustle * far)
+        let (out, angle) = stem.place(p);
+        let to = p.turned(1.1 * wind * out * swing(angle, time * 3.2 + own), stem.at);
+        to + pt(sway * far.powf(1.7), 0.0) + flutter * (rustle * far)
     }
 }
 
@@ -447,8 +513,7 @@ pub fn person_above() -> Grown {
         part((-38.0, -1.0), (-36.0, -9.0), [8.0, 7.0]),
         round((25.0, 0.0), (7.5, 7.5)),
     ];
-    let nose = part((0.0, -8.0), (0.0, -11.5), [5.0, 2.5]);
-    let head = vec![round((0.0, -1.0), (8.5, 9.5)), nose];
+    let head = vec![round((0.0, -1.0), (8.5, 9.5))];
     let hand = vec![
         part((25.0, -2.0), (28.0, -5.0), [10.0, 9.0]),
         round((28.0, -6.0), (7.0, 4.5)),
@@ -468,8 +533,7 @@ pub fn child_above() -> Grown {
         part((-23.5, -2.0), (-22.0, -8.0), [7.0, 6.0]),
         part((18.0, 0.0), (32.0, -2.0), [9.0, 8.0]),
     ];
-    let nose = part((0.0, -9.0), (0.0, -12.5), [4.5, 2.5]);
-    let head = vec![round((0.0, -0.5), (11.0, 10.5)), nose];
+    let head = vec![round((0.0, -0.5), (11.0, 10.5))];
     let hand = vec![
         part((33.0, -2.0), (35.5, -5.0), [7.0, 6.0]),
         round((35.5, -5.5), (4.5, 4.0)),
@@ -493,9 +557,22 @@ pub fn sitting_above() -> Grown {
         body.push(part((21.0, 20.0 * side), (42.0, 23.0 * side), [12.0, 9.0]));
         body.push(part((42.0, 23.0 * side), (70.0, 13.0 * side), [9.0, 6.0]));
     }
-    let nose = part((33.0, 0.0), (36.5, 0.0), [5.0, 2.5]);
-    let head = vec![round((26.0, 0.0), (9.0, 7.8)), nose];
+    let head = vec![round((26.0, 0.0), (9.0, 7.8))];
     Grown::of(&[chair, shoes, legs, body, head])
+}
+
+/// The outline of the head of someone, or of an animal, as it's drawn from above.
+pub(crate) fn head_above(kind: Kind) -> Option<Vec<Pt>> {
+    let mut head = match kind {
+        Kind::Person => round((0.0, -1.0), (8.5, 9.5)),
+        Kind::Child => round((0.0, -0.5), (11.0, 10.5)),
+        Kind::Sitting => round((26.0, 0.0), (9.0, 7.8)),
+        Kind::Cat => round((37.0, 0.0), (5.2, 5.0)),
+        Kind::Dog => round((69.0, 0.0), (8.5, 7.4)),
+        _ => return None,
+    };
+    head.push(*head.first()?);
+    Some(head)
 }
 
 /// A cat looking right.
@@ -551,7 +628,7 @@ pub fn dog_above() -> Grown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Kind, Model};
+    use crate::model::Model;
 
     #[test]
     fn no_two_trees_are_the_same_but_each_is_a_tree() {
@@ -613,7 +690,8 @@ mod tests {
                     let points = o.shape.lines().concat();
                     let far = points.iter().map(|p| to(*p).dist(*p));
                     let far = far.fold(0.0, f64::max);
-                    assert!(far < 100.0, "{kind:?}: {far}");
+                    let size = leaves.stem().size;
+                    assert!(far < 0.045 * size, "{kind:?}: {far} of {size}");
                     moving += usize::from(far > 5.0);
                     if view == View::Front {
                         // Its foot stays.
@@ -640,6 +718,21 @@ mod tests {
         let to = Leaves::of(d.get(id).unwrap()).unwrap().sway(-1.0, 0.0, 2.0);
         assert_eq!(to(pt(250.0, -449.0)), pt(250.0, -449.0));
         assert!(to(pt(0.0, -2000.0)).x < -10.0);
+        // Before a fan its leaves flutter, gently, and as long as it blows.
+        let leaves = Leaves::of(d.get(id).unwrap()).unwrap();
+        let tip = pt(200.0, -1900.0);
+        assert_eq!(leaves.flutter(0.0, 2.0)(tip), tip);
+        let at = |i: i32| leaves.flutter(0.5, f64::from(i) * 0.05)(tip);
+        assert_eq!(
+            leaves.flutter(0.5, 2.0)(pt(250.0, -449.0)),
+            pt(250.0, -449.0)
+        );
+        let (mut least, mut most) = (f64::MAX, f64::MIN);
+        for i in 0..200 {
+            assert!(at(i).dist(tip) < 170.0 && at(i).dist(at(i + 1)) < 20.0);
+            (least, most) = (least.min(at(i).x), most.max(at(i).x));
+        }
+        assert!(most - least > 30.0, "{least} {most}");
     }
 
     fn style() -> crate::drawing::Style {

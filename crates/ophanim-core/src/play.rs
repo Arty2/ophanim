@@ -4,33 +4,47 @@
 //! Inside, lengths are metres and up is up; the drawing's are millimetres and down. Physics
 //! is [Rapier](https://rapier.rs)'s.
 
+use std::sync::Arc;
+
 use rapier2d::prelude::{
     ColliderBuilder, ColliderHandle, Group, InteractionGroups, InteractionTestMode, PhysicsWorld,
     Pose, RevoluteJointBuilder, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, RopeJointBuilder,
     SharedShape, SpringJointBuilder, Vector,
 };
 
-use crate::body::Horn;
+use crate::body::Said;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use, carried};
+use crate::eye::{Eye, looked_at};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
+use crate::model::{Kind, Model};
 use crate::outline::hull;
 use crate::paint::Paint;
+use crate::sound::Call;
 use crate::symbol::Symbol;
 
 mod animals;
+mod antics;
+mod bodies;
+
 mod bystanders;
 mod deeds;
 mod fans;
+mod idling;
+mod manners;
 mod paintings;
+mod petting;
 mod toys;
 mod walker;
 
 use animals::Animal;
+use antics::Antic;
+
 use bystanders::Talk;
 use deeds::Door;
 use fans::Fan;
 use paintings::Painting;
+use petting::Petted;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
@@ -53,6 +67,8 @@ const MOST_PIECES: usize = 20_000;
 const BEHIND: u128 = 1;
 /// Turns this near to a quarter count as one, degrees: a pixel over the longest thing.
 const NEARLY: f64 = 0.05;
+/// What's this near to where it was hasn't moved, millimetres.
+const UNMOVED: f64 = 0.01;
 /// The most corners of what one stands on.
 const MOST_CORNERS: usize = 500;
 /// What covers less than this is only lines, square millimetres.
@@ -61,6 +77,9 @@ const FLAT: f64 = 1.0;
 const HOLDS: f64 = 30.0;
 /// Who's moved less than this stays where they were drawn, millimetres.
 const STAYED: f64 = 1.0;
+/// How far above the floor they were drawn on people walk at most, as the physics need it,
+/// millimetres.
+const HOVERS: f64 = 25.0;
 /// The group of the ceiling alone.
 const CEILING: Group = Group::GROUP_2;
 /// The second player's figure, which isn't in the drawing. Others are numbered from 1.
@@ -178,6 +197,8 @@ struct Link {
 pub struct Play {
     world: PhysicsWorld,
     before: Drawing,
+    /// Whose eye it's seen from, in perspective.
+    eye: Option<Eye>,
     is_plan: bool,
     movers: Vec<Mover>,
     links: Vec<Link>,
@@ -202,6 +223,8 @@ pub struct Play {
     talks: Vec<Talk>,
     fans: Vec<Fan>,
     paintings: Vec<Painting>,
+    /// The plants whose leaves were touched.
+    petted: Vec<Petted>,
     /// Where a guest comes, if nobody else is there.
     middle: Pt,
     /// The ceiling and its height, millimetres.
@@ -212,8 +235,11 @@ pub struct Play {
     was_slippery: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
-    /// How many times a horn or bell sounded, and the last of them.
-    horns: (u32, Horn),
+    /// How many times something called out, and the last of that.
+    calls: (u32, Call),
+    /// What an animal is up to with another or with someone, and when the next one is.
+    antic: Option<Antic>,
+    antics_at: f64,
 }
 
 impl std::fmt::Debug for Play {
@@ -248,6 +274,7 @@ fn is_only_seen(what: Use) -> bool {
             | Use::Lift
             | Use::Paint
             | Use::Blow
+            | Use::Pet
     )
 }
 
@@ -258,6 +285,17 @@ fn to_metres(p: Pt) -> Vector {
 fn to_mm(v: Vector) -> Pt {
     pt(f64::from(v.x) * 1000.0, f64::from(v.y) * -1000.0)
 }
+
+impl Play {
+    /// Where what was drawn at `p`, on something, is now that this moved, millimetres.
+    fn gone_to(&self, id: ObjectId, p: Pt) -> Pt {
+        let mover = self.movers.iter().find(|m| m.id == id);
+        mover.map_or(p, |m| to_mm(self.now(id, m.body, Bounds::of(p, p), p)))
+    }
+}
+
+/// How much a ball on the floor is held back: it comes to rest, as a heavy one does.
+const ROLLS: f64 = 1.2;
 
 impl Play {
     /// Starts to play `drawing`. Seen from above there's no gravity. The first player walks
@@ -273,6 +311,7 @@ impl Play {
         let mut play = Self {
             world,
             before: drawing.clone(),
+            eye: None,
             is_plan,
             movers: Vec::new(),
             links: Vec::new(),
@@ -290,13 +329,16 @@ impl Play {
             talks: Vec::new(),
             fans: Vec::new(),
             paintings: Vec::new(),
+            petted: Vec::new(),
             middle: Pt::default(),
             ceiling: None,
             left: 0.0,
             steps: 0,
             was_slippery: false,
             struck: None,
-            horns: (0, Horn::Car),
+            calls: (0, Call::Bark),
+            antic: None,
+            antics_at: antics::FIRST,
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -333,13 +375,18 @@ impl Play {
         }
         for o in drawing.objects().iter().filter(|o| !o.traits.locked) {
             play.link(o, &bodies);
+            // Fans run when it starts.
+            let is_fan = o.traits.role.is_some_and(|r| r.what == Use::Blow);
+            if is_fan && !is_plan && o.traits.motion == Motion::Fixed {
+                play.turn_on(o.id);
+            }
         }
         play
     }
 
-    /// How many times a horn or bell sounded so far, and which the last one was.
-    pub fn horn(&self) -> (u32, Horn) {
-        self.horns
+    /// How many times something called out so far, and what the last one was.
+    pub fn call(&self) -> (u32, Call) {
+        self.calls
     }
 
     /// Puts walls around what's in `sight`, and around everything drawn, so that nobody walks
@@ -396,6 +443,7 @@ impl Play {
         let damping = match o.traits.motion {
             Motion::Propeller => (AIR, 4.0),
             _ if self.is_plan => (DRAG, DRAG),
+            _ if is_round(&o.shape) => (0.0, ROLLS),
             _ => (0.0, 0.1),
         };
         let kind = match o.traits.motion {
@@ -444,7 +492,9 @@ impl Play {
                 self.add_top(o, body, role, home);
             }
         }
-        let is_driven = role.is_some_and(|r| matches!(r.what, Use::Drive | Use::Ride | Use::Push));
+        let is_driven = role.is_some_and(|r| matches!(r.what, Use::Drive | Use::Ride));
+        let is_pushed =
+            !moves && !self.is_plan && o.shape.model().is_some_and(|m| m.is_pushed().is_some());
         // One that's drawn as loose only falls.
         let is_animal = !moves && role.is_some_and(|r| r.what == Use::Stroke);
         if let Some(role) = role.filter(|_| is_animal) {
@@ -455,7 +505,7 @@ impl Play {
                 body.lock_rotations(true, true);
             }
         }
-        if moves || is_driven || is_animal {
+        if moves || is_driven || is_pushed || is_animal {
             let b = o.shape.bounds();
             self.movers.push(Mover {
                 id: o.id,
@@ -485,7 +535,10 @@ impl Play {
                     .take(MOST_CORNERS)
                     .collect()
             }
-            _ => vec![role.from, role.to],
+            _ => match o.shape.model().and_then(Model::stairs) {
+                Some(stairs) => stairs,
+                None => vec![role.from, role.to],
+            },
         };
         line.sort_by(|a, b| a.x.total_cmp(&b.x));
         let line: Vec<Vector> = line.iter().map(|p| to_metres(*p - home)).collect();
@@ -632,6 +685,11 @@ impl Play {
         self.strike(forces.strike);
         for (i, controls) in controls.into_iter().enumerate() {
             if let Some(mut figure) = self.figures[i].take() {
+                if controls != Controls::default() || figure.leaving_or_full() {
+                    figure.idles.stop();
+                } else {
+                    self.idle(&mut figure, true);
+                }
                 self.move_on(&mut figure, controls, gravity, forces);
                 self.figures[i] = (!figure.is_gone()).then_some(figure);
             }
@@ -639,6 +697,7 @@ impl Play {
         self.live(gravity, forces);
         self.chat();
         self.paint();
+        self.pet();
         self.blow_on();
         self.pass_time();
         self.lift();
@@ -746,6 +805,7 @@ impl Play {
             || !self.balloons.is_empty()
             || !self.emptied.is_empty()
             || !self.fans.is_empty()
+            || !self.petted.is_empty()
             || is_climbed;
         if is_changed {
             drawing.repose(|o| {
@@ -769,6 +829,42 @@ impl Play {
         drawing
     }
 
+    /// Has it seen from there: only how it looks changes.
+    pub fn look_from(&mut self, eye: Option<Eye>) {
+        if self.eye != eye {
+            self.eye = eye;
+            // What stands still is then worked out once and not at every step.
+            self.before.replace_each(|o| looked_at(o, eye));
+        }
+    }
+
+    /// The words that are heard now, each with who or what says it: they're written over the
+    /// drawing.
+    pub fn words(&self) -> Vec<(ObjectId, Said)> {
+        let mut words = Vec::new();
+        for figure in self.figures.iter().flatten() {
+            let is_whole = figure.above.is_none() && figure.air == 0.0 && figure.leaving.is_none();
+            let Some(place) = self.placed(figure).filter(|_| is_whole) else {
+                continue;
+            };
+            let size = figure.height * 1000.0;
+            words.extend(figure.looks.says().into_iter().map(|said| {
+                let said = Said {
+                    at: place(said.at),
+                    size: said.size * size,
+                    ..said
+                };
+                (figure.seen_as, said)
+            }));
+        }
+        for animal in &self.animals {
+            let o = self.one_moved(animal.id);
+            let said = o.and_then(|o| animal.says(&o.shape));
+            words.extend(said.map(|said| (animal.id, said)));
+        }
+        words
+    }
+
     /// Puts who's on something right in front of it, and what they carry in front of them.
     fn arrange(&self, drawing: &mut Drawing) {
         for figure in self.figures.iter().flatten() {
@@ -784,13 +880,63 @@ impl Play {
                 drawing.put_after(held.id, id);
             }
         }
+        for animal in &self.animals {
+            if let Some((who, _)) = animal.rubs {
+                drawing.put_after(animal.id, who);
+            }
+        }
     }
 
-    /// What a figure hides, in pieces without hollows; `None` if it's no figure's.
+    /// What someone hides, or what's bent out of its shape, in pieces without hollows; `None` if
+    /// it's what its shape tells.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         let mut figures = self.figures.iter().flatten();
-        let figure = figures.find(|f| f.seen_as == id)?;
-        Some(self.hides(figure).unwrap_or_default())
+        if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            return Some(self.hides(figure).unwrap_or_default());
+        }
+        let bent = |o: &Object, to: &dyn Fn(Pt) -> Pt| {
+            let mut bent = Vec::new();
+            for piece in o.shape.pieces() {
+                // In triangles, as a bent piece may have hollows.
+                for w in piece.windows(2).skip(1) {
+                    bent.push(hull(&[to(piece[0]), to(w[0]), to(w[1])]));
+                }
+            }
+            bent.retain(|piece| piece.len() > 2);
+            bent
+        };
+        if let Some(animal) = self.animals.iter().find(|a| a.id == id) {
+            let o = self.one_moved(id)?;
+            return Some(self.before_legs(animal, animal.pieces(&o.shape)));
+        }
+        if let Some(to) = self.petted(id) {
+            return Some(bent(&*self.one_moved(id)?, &to));
+        }
+        let o = self.before.get(id)?;
+        let to = self.rustles(o)?;
+        Some(bent(o, &to))
+    }
+
+    /// Whether this is someone, a guest too.
+    pub fn is_someone(&self, id: ObjectId) -> bool {
+        self.figures.iter().flatten().any(|f| f.seen_as == id)
+    }
+
+    /// Something that isn't someone, where it is now.
+    fn one_moved(&self, id: ObjectId) -> Option<Arc<Object>> {
+        let o = self.before.get(id)?;
+        let Some(mover) = self.movers.iter().find(|m| m.id == id) else {
+            return Some(Arc::new(o.clone()));
+        };
+        let pose = self.world.bodies.get(mover.body)?.position();
+        let (shape, traits, paint) = posed(o, mover.home, pose, mover.is_mirrored)?;
+        let new = Arc::new(Object {
+            shape,
+            traits,
+            paint,
+            ..o.clone()
+        });
+        Some(looked_at(&new, self.eye).unwrap_or(new))
     }
 
     fn moved(&self) -> Drawing {
@@ -808,11 +954,12 @@ impl Play {
                 return None;
             }
             if let Some((home, pose, is_mirrored)) = moved.get(&o.id) {
-                return posed(o, *home, pose, *is_mirrored);
-            }
-            if let Some(shape) = self.lifted(o) {
-                let paint = o.painted(|p| carried(&o.shape, &shape, p));
-                return Some((shape, o.traits, paint));
+                let (shape, traits, paint) = posed(o, *home, pose, *is_mirrored)?;
+                let Some(up) = self.lifted(o.id, &shape) else {
+                    return Some((shape, traits, paint));
+                };
+                let paint = paint.map(|p| p.map(|p| carried(&shape, &up, p)));
+                return Some((up, traits, paint));
             }
             if let Some(link) = links.get(&o.id) {
                 return Some((self.linked(link, &o.shape), o.traits, o.paint.clone()));
@@ -831,6 +978,7 @@ impl Play {
             };
             Some((self.drawn(figure)?, o.traits, paint))
         });
+        drawing.replace_each(|o| looked_at(o, self.eye));
         drawing
     }
 
@@ -858,13 +1006,18 @@ impl Play {
             drawing.repose(|o| {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
-                let by = foot - pt(b.center().x, b.max.y);
+                let mut by = foot - pt(b.center().x, b.max.y);
+                if by.y.abs() < HOVERS {
+                    by.y = 0.0;
+                }
                 if by.len() < STAYED {
                     return Some((o.shape.clone(), o.traits, o.paint.clone()));
                 }
                 Some((o.shape.map(|p| p + by), o.traits, o.painted(|p| p + by)))
             });
         }
+        // Whose eye saw it is no part of the drawing.
+        drawing.replace_each(|o| looked_at(o, None));
         drawing
     }
 
@@ -918,6 +1071,10 @@ fn posed(
     // What went out of the world stays at its edge.
     if !at.is_within(crate::drawing::REACH / 2.0) || !turn.is_finite() {
         return None;
+    }
+    // What nobody moved is exactly where it was, not where rounding put it.
+    if turn == 0.0 && !is_mirrored && at.dist(home) < UNMOVED {
+        return Some((o.shape.clone(), o.traits, o.paint.clone()));
     }
     let mirrored = |p: Pt| {
         if is_mirrored {
@@ -1001,6 +1158,11 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
         Shape::Polygon { points } if is_convex(points) => hull(points),
         // What moves is one lump: its lines alone would weigh nothing.
         Shape::Figure { .. } | Shape::Symbol { .. } | Shape::Model(_) if moves => {
+            let points: Vec<Pt> = lines.iter().flatten().copied().collect();
+            hull(&points)
+        }
+        // A block, or it would be made of thousands of lines.
+        Shape::Model(model) if model.kind() == Kind::Form => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }

@@ -1,6 +1,7 @@
 //! How the things in the room are made, in centimetres: x to the right, y towards who looks
 //! at the wall, z up, as they stand before they're turned.
 
+use crate::beast;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
 use crate::mesh::{Mesh, Spot, arc};
@@ -24,45 +25,9 @@ pub(crate) const DOOR_LEAF: f64 = 210.0 - DOOR_FRAME;
 pub(crate) struct Cutout {
     pub(crate) front: Grown,
     pub(crate) above: Grown,
+    /// What of it a small map shows besides its outline, from above.
+    pub(crate) marks: Vec<Vec<Pt>>,
 }
-
-/// What a cat and a dog hide: their outlines, closed.
-const CAT_WHOLE: &[(f64, f64)] = &[
-    (10.0, 0.0),
-    (10.0, 16.0),
-    (6.0, 25.0),
-    (34.0, 25.0),
-    (37.0, 30.0),
-    (36.0, 38.0),
-    (39.0, 35.0),
-    (43.0, 35.0),
-    (46.0, 38.0),
-    (46.0, 29.0),
-    (42.0, 25.0),
-    (37.0, 18.0),
-    (37.0, 0.0),
-    (32.0, 0.0),
-    (32.0, 14.0),
-    (15.0, 14.0),
-    (15.0, 0.0),
-];
-const DOG_WHOLE: &[(f64, f64)] = &[
-    (12.0, 0.0),
-    (12.0, 28.0),
-    (8.0, 48.0),
-    (58.0, 50.0),
-    (66.0, 66.0),
-    (80.0, 66.0),
-    (92.0, 59.0),
-    (90.0, 53.0),
-    (76.0, 52.0),
-    (68.0, 34.0),
-    (66.0, 0.0),
-    (58.0, 0.0),
-    (58.0, 28.0),
-    (22.0, 28.0),
-    (20.0, 0.0),
-];
 
 /// A child with one hand up, in the manner of the grown person.
 const CHILD: &[(f64, f64)] = &[
@@ -123,46 +88,6 @@ const CHILD: &[(f64, f64)] = &[
     (1.0, 50.0),
 ];
 
-const CAT: &[&[(f64, f64)]] = &[
-    &[
-        (10.0, 0.0),
-        (10.0, 16.0),
-        (6.0, 25.0),
-        (2.0, 46.0),
-        (0.0, 46.0),
-    ],
-    &[(6.0, 25.0), (34.0, 25.0), (37.0, 30.0)],
-    &[
-        (37.0, 30.0),
-        (36.0, 38.0),
-        (39.0, 35.0),
-        (43.0, 35.0),
-        (46.0, 38.0),
-        (46.0, 29.0),
-        (42.0, 25.0),
-        (37.0, 18.0),
-        (37.0, 0.0),
-    ],
-    &[(15.0, 0.0), (15.0, 14.0), (32.0, 14.0), (32.0, 0.0)],
-];
-
-const DOG: &[&[(f64, f64)]] = &[
-    &[(12.0, 0.0), (12.0, 28.0), (8.0, 48.0), (0.0, 62.0)],
-    &[(8.0, 48.0), (58.0, 50.0), (66.0, 66.0)],
-    &[
-        (66.0, 66.0),
-        (62.0, 52.0),
-        (70.0, 68.0),
-        (80.0, 66.0),
-        (92.0, 59.0),
-        (90.0, 53.0),
-        (76.0, 52.0),
-        (68.0, 34.0),
-        (66.0, 0.0),
-    ],
-    &[(20.0, 0.0), (22.0, 28.0), (58.0, 28.0), (58.0, 0.0)],
-];
-
 fn drawn(lines: &[&[(f64, f64)]]) -> Vec<Vec<Pt>> {
     let line = |l: &&[(f64, f64)]| l.iter().map(|(x, y)| pt(*x, *y)).collect();
     lines.iter().map(line).collect()
@@ -186,29 +111,35 @@ fn placed(mut grown: Grown, is_above: bool) -> Grown {
     grown
 }
 
-/// Lines that hide what's inside those that are closed, and inside `whole`.
-fn hiding(lines: Vec<Vec<Pt>>, whole: &[(f64, f64)]) -> Grown {
-    let whole: Vec<Pt> = whole.iter().map(|(x, y)| pt(*x, *y)).collect();
+/// Lines that hide what's inside those that are closed.
+fn hiding(lines: Vec<Vec<Pt>>) -> Grown {
     let closed = lines.iter().filter(|l| l.first() == l.last());
-    let pieces = closed.chain([&whole]).flat_map(|l| triangles(l)).collect();
+    let pieces = closed.flat_map(|l| triangles(l)).collect();
     Grown { lines, pieces }
 }
 
 /// The two drawings of what has them.
+pub(crate) fn is_cutout(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Person | Kind::Sitting | Kind::Child | Kind::Cat | Kind::Dog | Kind::Tree
+    )
+}
+
 pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
     let symbol = |symbol: Symbol| {
         let mut lines = symbol.lines(symbol.standing_at(0.0));
         for p in lines.iter_mut().flatten() {
             *p = pt(p.x, -p.y) * 0.1;
         }
-        hiding(lines, &[])
+        hiding(lines)
     };
     let (front, above) = match kind {
         Kind::Person => (symbol(Symbol::Person), grown::person_above()),
         Kind::Sitting => (symbol(Symbol::Sitting), grown::sitting_above()),
-        Kind::Child => (hiding(drawn(&[CHILD]), &[]), grown::child_above()),
-        Kind::Cat => (hiding(drawn(CAT), CAT_WHOLE), grown::cat_above()),
-        Kind::Dog => (hiding(drawn(DOG), DOG_WHOLE), grown::dog_above()),
+        Kind::Child => (hiding(drawn(&[CHILD])), grown::child_above()),
+        Kind::Cat => (beast::standing(kind)?, grown::cat_above()),
+        Kind::Dog => (beast::standing(kind)?, grown::dog_above()),
         Kind::Tree => {
             let mut front = grown::tree(number);
             front.lines = open_below(&front.lines);
@@ -226,9 +157,16 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
         }
         _ => return None,
     };
+    // Marked in the same coordinates as it's drawn in, so it's placed with it.
+    let lines = above.lines.len();
+    let mut above = above;
+    above.lines.extend(grown::head_above(kind));
+    let mut above = placed(above, true);
+    let marks = above.lines.split_off(lines);
     Some(Cutout {
         front: placed(front, false),
-        above: placed(above, true),
+        above,
+        marks,
     })
 }
 
@@ -265,8 +203,16 @@ fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
 /// many degrees. The number tells one plant from another.
 pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
     match kind {
-        Kind::Person | Kind::Sitting | Kind::Child | Kind::Cat | Kind::Dog | Kind::Tree => {}
+        Kind::Person
+        | Kind::Sitting
+        | Kind::Child
+        | Kind::Cat
+        | Kind::Dog
+        | Kind::Tree
+        | Kind::Form => {}
         Kind::Chair => chair(m),
+        Kind::StackingChair => stacking(m),
+        Kind::Steps => steps(m),
         Kind::Stool => stool(m),
         Kind::Table => table(m),
         Kind::Sofa => sofa(m),
@@ -286,6 +232,58 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Balloon => balloon(m),
         Kind::Fan => fan(m, state),
         Kind::Rocket => rocket(m),
+    }
+}
+
+/// The lines that say what it is on a small map, besides its outline, from above: x and y. What
+/// isn't named here is known by its outline, or drawn with a [`Cutout`].
+pub(crate) fn marks(kind: Kind) -> Vec<Vec<(f64, f64)>> {
+    let frame =
+        |[x, to]: [f64; 2], [y, low]: [f64; 2]| vec![(x, y), (to, y), (to, low), (x, low), (x, y)];
+    let across = |x: f64, half: f64| vec![(x, -half), (x, half)];
+    match kind {
+        // The windows, and the roof between them.
+        Kind::Car => vec![
+            frame([108.0, 355.0], [-68.0, 68.0]),
+            across(160.0, 68.0),
+            across(266.0, 68.0),
+            across(1.8, 70.0),
+        ],
+        Kind::Chair => vec![across(9.0, 25.0)],
+        Kind::StackingChair => vec![vec![
+            (4.0, -24.0),
+            (10.0, -18.0),
+            (11.0, 0.0),
+            (10.0, 18.0),
+            (4.0, 24.0),
+        ]],
+        Kind::Lounge => vec![vec![
+            (-25.0, 12.0),
+            (-25.0, -6.0),
+            (-16.0, -20.0),
+            (0.0, -24.0),
+            (16.0, -20.0),
+            (25.0, -6.0),
+            (25.0, 12.0),
+        ]],
+        // The arms, the pillows behind and those one sits on.
+        Kind::Sofa => vec![
+            across(20.0, 37.0),
+            across(190.0, 37.0),
+            vec![(20.0, -18.75), (190.0, -18.75)],
+            vec![(105.0, -34.75), (105.0, 39.25)],
+        ],
+        Kind::Bed => vec![frame([18.0, 58.0], [-31.0, 31.0])],
+        // Its two doors.
+        Kind::Shelf => vec![
+            vec![(0.0, 25.0), (110.0, 25.0)],
+            vec![(55.0, 25.0), (55.0, 33.0)],
+        ],
+        Kind::Fan => vec![frame([-22.0, 22.0], [2.0, 14.0])],
+        Kind::Steps => vec![across(20.5, 24.0), across(41.0, 24.0)],
+        // The canvas on it.
+        Kind::Easel => vec![frame([-HALF_CANVAS, HALF_CANVAS], [-6.0, 14.0])],
+        _ => Vec::new(),
     }
 }
 
@@ -495,14 +493,15 @@ fn wall(m: &mut Mesh) {
     castors(m, [66.0, 30.0], 12.0);
 }
 
-/// The profile of the car's roof and windows, and how high the glass begins.
+/// How high the car's body goes, up to its windows.
 const BELT: f64 = 90.0;
 
-/// A small hatchback, 398 long, 158 wide and 137 high, as few lines as it's told by.
+/// A small hatchback, 398 long, 158 wide and 137 high, as few lines as it's told by. Its windows
+/// are open: what's in it shows.
 fn car(m: &mut Mesh) {
     let half = 79.0;
     m.along(&[
-        (0.0, [34.0, 56.0], [70.0, 70.0], false),
+        (1.8, [34.0, 56.0], [70.0, 70.0], false),
         (6.0, [28.0, 70.0], [75.0, 75.0], false),
         (50.0, [24.0, 79.0], [half, half], false),
         (108.0, [24.0, BELT], [half, half], false),
@@ -510,42 +509,107 @@ fn car(m: &mut Mesh) {
         (384.0, [26.0, 87.0], [76.0, 76.0], false),
         (397.8, [36.0, 62.0], [72.0, 72.0], false),
     ]);
-    // The cabin, as wide at its roof: leaning in, its windows would show from above.
+    // The roof is as wide as the cabin: leaning in, its windows would show from above.
     let cabin = 68.0;
+    // Thin where it goes over into the posts.
     let roof = [
-        (108.0, 90.2, false),
-        (162.0, 130.5, true),
-        (182.0, 136.0, false),
-        (206.0, 137.0, false),
-        (238.0, 135.0, false),
-        (264.0, 129.0, true),
-        (355.0, 92.0, false),
+        (160.0, 129.5, 0.8),
+        (170.0, 132.7, 4.0),
+        (184.0, 136.0, 5.0),
+        (206.0, 137.0, 5.0),
+        (236.0, 135.2, 5.0),
+        (254.0, 131.4, 4.0),
+        (266.0, 128.0, 0.8),
     ];
     let sections: Vec<_> = roof
         .iter()
-        .map(|(x, z, is_sharp)| (*x, [BELT - 1.0, *z], [cabin, cabin], *is_sharp))
+        .map(|(x, z, thick)| (*x, [z - thick, *z], [cabin, cabin], false))
         .collect();
     m.along(&sections);
     for side in [-1.0, 1.0] {
-        // The windows, and the post between them.
-        let window = |points: &[(f64, f64)]| -> Vec<Spot> {
-            let at = |(x, z): &(f64, f64)| [*x, side * (cabin + 0.2), *z];
-            points.iter().map(at).collect()
-        };
-        m.wire(window(&[
-            (124.0, 93.0),
-            (166.0, 126.0),
-            (206.0, 131.0),
-            (260.0, 124.0),
-            (322.0, 97.0),
-            (318.0, 93.0),
-            (124.0, 93.0),
-        ]));
-        m.wire(window(&[(206.0, 93.0), (206.0, 131.0)]));
+        let deep = [side * (cabin - 5.0), side * cabin];
+        // Beside the windscreen, between the doors and behind the last window.
+        m.slab(
+            &[(108.0, BELT), (117.0, BELT), (168.0, 128.8), (160.0, 129.5)],
+            deep,
+        );
+        m.slab(
+            &[(203.0, BELT), (210.0, BELT), (209.0, 132.0), (204.0, 132.0)],
+            deep,
+        );
+        m.slab(
+            // Down into the body, which slopes there.
+            &[(316.0, BELT), (355.0, 84.0), (266.0, 128.0), (257.0, 127.5)],
+            deep,
+        );
         // 245.5 apart.
         for x in [74.0, 319.5] {
             m.wheel([x, side * 71.0, 28.0], 28.0, 17.0);
             m.wire(arc(x, side * (half + 0.8), 28.0, 15.0, [0.0, 360.0]));
+        }
+        // The seats, whose backs lean: what's below the windows nobody sees.
+        for (x, high) in [(196.0, 0.0), (244.0, 5.0)] {
+            let y = [side * 34.0 - 22.0, side * 34.0 + 22.0];
+            m.slab(
+                &[
+                    (x, 86.0),
+                    (x + 9.0, 86.0),
+                    (x + 17.0, 111.0 - high),
+                    (x + 9.0, 112.0 - high),
+                ],
+                y,
+            );
+            let y = [side * 34.0 - 11.0, side * 34.0 + 11.0];
+            m.slab(
+                &[(11.0, 113.0), (17.0, 112.5), (20.0, 122.0), (15.0, 123.0)]
+                    .map(|(by, z)| (x + by, z - high)),
+                y,
+            );
+        }
+    }
+    // The wheel, on the car's left.
+    let rim = (0..=20).map(|i| {
+        let (sin, cos) = (f64::from(i) / 20.0 * std::f64::consts::TAU).sin_cos();
+        [148.0 + 6.5 * sin, -34.0 + 17.0 * cos, 105.5 + 13.5 * sin]
+    });
+    m.wire(rim);
+    // The front and back windows' edges on the body, and all the glass.
+    for x in [108.0, 355.0] {
+        m.wire([[x, -cabin, BELT + 0.2], [x, cabin, BELT + 0.2]]);
+    }
+    let across = |x: f64, z: f64| [[x, -cabin, z], [x, cabin, z]];
+    for [low, high] in [
+        [across(108.0, BELT), across(160.0, 129.0)],
+        [across(355.0, BELT), across(266.0, 127.6)],
+    ] {
+        m.pane([low[0], low[1], high[1], high[0]]);
+    }
+    for side in [-1.0, 1.0] {
+        let at = |(x, z): (f64, f64)| [x, side * (cabin - 2.0), z];
+        // Up behind the roof, so that no gap is left.
+        m.pane(
+            [
+                (116.0, BELT),
+                (204.0, BELT),
+                (204.0, 134.0),
+                (184.0, 133.0),
+                (166.0, 129.0),
+            ]
+            .map(at),
+        );
+        m.pane(
+            [
+                (209.0, BELT),
+                (317.0, BELT),
+                (257.0, 129.0),
+                (236.0, 132.5),
+                (209.0, 134.0),
+            ]
+            .map(at),
+        );
+        // Two lamps at each side of the front.
+        for (y, r) in [(56.0, 7.5), (38.0, 6.0)] {
+            m.pipe([0.0, side * y, 46.0], [2.5, side * y, 46.0], r, 20);
         }
     }
 }
@@ -621,6 +685,7 @@ type Bend = [f64; 2];
 
 /// A leaf on its stem: `edge` tells how wide it is at a part of its length, how far ahead of
 /// its midrib that is, and how much it bends over, all of its length.
+/// All stems come out of the earth at about the same spot.
 fn leaf(
     m: &mut Mesh,
     i: usize,
@@ -629,7 +694,7 @@ fn leaf(
     bend: Bend,
 ) {
     let (sin, cos) = way.to_radians().sin_cos();
-    let foot = 4.0 + ((i * 5) % 7) as f64;
+    let foot = 1.0 + ((i * 5) % 7) as f64 * 0.4;
     let at = |far: f64, aside: f64, z: f64| [cos * far - sin * aside, sin * far + cos * aside, z];
     m.wire((0..=6).map(|k| {
         let part = f64::from(k) / 6.0;
@@ -660,7 +725,7 @@ fn leaf(
                 .to_vec(),
         );
     }
-    m.wire(rows.iter().map(|r: &Vec<Spot>| {
+    m.rib(rows.iter().map(|r: &Vec<Spot>| {
         let [x, y, z] = r[1];
         [x, y, z + 0.2]
     }));
@@ -674,11 +739,13 @@ struct Own {
     /// How far all of it is turned, degrees, and whether left and right are swapped.
     turn: f64,
     is_swapped: bool,
+    /// The least and the most of its height each leaf has.
+    uneven: [f64; 2],
 }
 
 impl Own {
     /// One turned by as much as `turns` either way.
-    fn new(number: u64, turns: f64) -> Self {
+    fn new(number: u64, turns: f64, uneven: [f64; 2]) -> Self {
         let mut chance = Chance::new(number);
         let (turn, side) = (chance.between(-turns, turns), chance.between(0.0, 1.0));
         Self {
@@ -686,6 +753,7 @@ impl Own {
             chance,
             turn: if number == 0 { 0.0 } else { turn },
             is_swapped: number != 0 && side > 0.5,
+            uneven,
         }
     }
 
@@ -694,6 +762,8 @@ impl Own {
     fn leaf(&mut self, i: usize, kept: usize, (way, out, high, long): Leaf) -> Option<Leaf> {
         /// How many are missing, of 1.
         const MISSING: f64 = 0.25;
+        /// None starts lower than this, well above the pot's rim, centimetres.
+        const LOWEST: f64 = 64.0;
         if self.number == 0 {
             return Some((way, out, high, long));
         }
@@ -703,7 +773,7 @@ impl Own {
         let leaf = (
             if self.is_swapped { 180.0 - way } else { way } + self.turn,
             out * c.between(0.75, 1.25),
-            high * c.between(0.86, 1.12),
+            (high * c.between(self.uneven[0], self.uneven[1])).max(LOWEST.min(high)),
             long * c.between(0.82, 1.14),
         );
         (!is_missing).then_some(leaf)
@@ -716,15 +786,15 @@ fn strelitzia(m: &mut Mesh, number: u64) {
     const ARCHES: Bend = [1.15, 1.35];
     const STANDS: Bend = [1.5, 0.22];
     const LEAVES: [(Leaf, Bend); 9] = [
-        ((8.0, 34.0, 108.0, 90.0), ARCHES),
-        ((196.0, 40.0, 116.0, 84.0), ARCHES),
-        ((35.0, 26.0, 84.0, 64.0), ARCHES),
-        ((172.0, 22.0, 134.0, 78.0), ARCHES),
-        ((338.0, 24.0, 138.0, 70.0), ARCHES),
-        ((118.0, 20.0, 88.0, 56.0), ARCHES),
-        ((20.0, 9.0, 152.0, 76.0), STANDS),
-        ((205.0, 13.0, 140.0, 70.0), STANDS),
-        ((290.0, 5.0, 166.0, 72.0), STANDS),
+        ((8.0, 38.0, 92.0, 88.0), ARCHES),
+        ((196.0, 46.0, 126.0, 82.0), ARCHES),
+        ((35.0, 24.0, 66.0, 54.0), ARCHES),
+        ((172.0, 24.0, 82.0, 72.0), ARCHES),
+        ((338.0, 20.0, 148.0, 74.0), ARCHES),
+        ((118.0, 18.0, 72.0, 46.0), ARCHES),
+        ((20.0, 9.0, 124.0, 60.0), STANDS),
+        ((205.0, 15.0, 106.0, 52.0), STANDS),
+        ((290.0, 5.0, 168.0, 74.0), STANDS),
     ];
     const EDGE: [(f64, f64, f64); 9] = [
         (0.0, 0.01, 0.0),
@@ -738,7 +808,7 @@ fn strelitzia(m: &mut Mesh, number: u64) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
-    let mut own = Own::new(number, 20.0);
+    let mut own = Own::new(number, 20.0, [0.68, 1.2]);
     for (i, (of, bend)) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 2, of) {
             leaf(m, i, of, &EDGE, bend);
@@ -754,7 +824,7 @@ fn strelitzia(m: &mut Mesh, number: u64) {
         };
         let (sin, cos) = f64::to_radians(way).sin_cos();
         let at = |far: f64, z: f64| [cos * far, sin * far, z];
-        m.wire([at(5.0, 45.0), at(out * 0.5, high * 0.7), at(out, high)]);
+        m.wire([at(2.0, 45.0), at(out * 0.5, high * 0.7), at(out, high)]);
         m.wire([
             at(out, high),
             at(out + 19.0, high + 4.0),
@@ -800,7 +870,7 @@ fn monstera(m: &mut Mesh, number: u64) {
         (1.0, 0.005, 0.0),
     ];
     pot(m);
-    let mut own = Own::new(number, 180.0);
+    let mut own = Own::new(number, 180.0, [0.86, 1.12]);
     for (i, of) in LEAVES.into_iter().enumerate() {
         if let Some(of) = own.leaf(i, 3, of) {
             leaf(m, i, of, &EDGE, [-0.5, 0.5]);
@@ -858,28 +928,104 @@ pub(crate) fn glass(lift: f64) -> [Spot; 4] {
 pub(crate) const CANVAS: [f64; 2] = [68.0, 166.0];
 pub(crate) const HALF_CANVAS: f64 = 30.0;
 
-/// On castors: a pad on a board that leans back on two posts, with a tray for the pens.
+/// On castors: two posts and a taller one between them, on which a clamp comes down to hold the
+/// canvas on its tray. It all leans back.
 fn easel(m: &mut Mesh) {
-    // Everything on the posts leans back with them.
-    let lean = |z: f64| 10.0 - (z - 10.0) * 0.085;
-    for x in [-24.0, 24.0] {
-        m.block([x - 2.5, x + 2.5], [-30.0, 30.0], [5.0, 10.0]);
-        m.bar([x, lean(10.0), 10.0], [x, lean(172.0), 172.0], [4.0, 4.0]);
+    let lean = |z: f64| 8.0 - (z - 10.0) * 0.1;
+    for x in [-23.0, 23.0] {
+        m.block([x - 2.5, x + 2.5], [-36.0, 30.0], [6.0, 11.0]);
+        m.bar([x, lean(11.0), 11.0], [x, lean(148.0), 148.0], [4.0, 4.0]);
+        // What holds the posts up from behind.
+        m.bar([x, -32.0, 11.0], [x, lean(88.0) - 4.0, 88.0], [3.0, 3.0]);
     }
-    m.block([-21.5, 21.5], [-28.0, -23.0], [5.0, 10.0]);
-    castors(m, [24.0, 26.0], 5.0);
+    for y in [[-34.0, -29.0], [14.0, 19.0]] {
+        m.block([-20.5, 20.5], y, [6.0, 11.0]);
+    }
+    castors(m, [23.0, 27.0], 6.0);
+    let across = |m: &mut Mesh, half: f64, z: f64, high: f64| {
+        let y = lean(z);
+        m.block([-half, half], [y - 2.0, y + 2.0], [z, z + high]);
+    };
+    across(m, 21.0, 36.0, 5.0);
+    across(m, 21.0, 140.0, 5.0);
+    m.bar(
+        [0.0, lean(36.0), 41.0],
+        [0.0, lean(190.0), 190.0],
+        [5.0, 4.0],
+    );
     let row = |z: f64| {
-        let y = lean(z) + 2.0;
+        let y = lean(z) + 2.5;
         [
             [-HALF_CANVAS, y, z],
             [HALF_CANVAS, y, z],
-            [HALF_CANVAS, y + 2.0, z],
-            [-HALF_CANVAS, y + 2.0, z],
+            [HALF_CANVAS, y + 2.5, z],
+            [-HALF_CANVAS, y + 2.5, z],
         ]
     };
     m.between_floors(row(CANVAS[0]), row(CANVAS[1]));
     let y = lean(66.0) + 2.0;
-    m.block([-30.0, 30.0], [y, y + 11.0], [64.0, 68.0]);
+    m.block([-30.0, 30.0], [y, y + 10.0], [64.0, CANVAS[0]]);
+    // The clamp.
+    let y = lean(CANVAS[1]);
+    m.block(
+        [-5.0, 5.0],
+        [y - 3.0, y + 6.5],
+        [CANVAS[1], CANVAS[1] + 6.0],
+    );
+}
+
+/// The steps from the lowest up: from which x to which, and how high.
+pub(crate) const STEPS: [([f64; 2], f64); 3] = [
+    ([0.0, 26.0], 19.5),
+    ([20.5, 46.5], 39.0),
+    ([41.0, 78.0], 58.5),
+];
+
+/// Three steps on castors, up to the right: 78 deep, 51.5 wide and 170 high. Bent tubes hold
+/// them at both sides, and go on as rails about the top one.
+fn steps(m: &mut Mesh) {
+    const TUBE: f64 = 1.5;
+    let half = 51.5 / 2.0 - TUBE;
+    for ([from, to], high) in STEPS {
+        m.block([from, to], [-half + TUBE, half - TUBE], [high - 2.5, high]);
+    }
+    for side in [-1.0, 1.0] {
+        let y = side * half;
+        let mut bent = |points: &[(f64, f64)]| {
+            for w in points.windows(2) {
+                m.tube([w[0].0, y, w[0].1], [w[1].0, y, w[1].1], TUBE);
+            }
+        };
+        // Along the floor and up the slope under the steps.
+        bent(&[
+            (76.5, 9.5),
+            (2.5, 9.5),
+            (2.5, 17.0),
+            (43.0, 56.0),
+            (76.5, 56.0),
+        ]);
+        // The rail, whose corners are bent.
+        bent(&[
+            (76.5, 9.5),
+            (76.5, 162.0),
+            (74.2, 167.0),
+            (69.0, 168.5),
+            (51.0, 168.5),
+            (45.8, 166.3),
+            (43.5, 161.0),
+            (43.5, 9.5),
+        ]);
+        bent(&[(43.5, 70.0), (76.5, 70.0)]);
+    }
+    for z in [70.0, 118.0, 162.0] {
+        m.tube([76.5, -half, z], [76.5, half, z], TUBE);
+    }
+    let r = 4.0;
+    for x in [r, 78.0 - r] {
+        for side in [-1.0, 1.0] {
+            m.wheel([x, side * half, r], r, 2.4);
+        }
+    }
 }
 
 /// A lounge chair of one white shell, whose back and sides are wings, on a star of four.
@@ -987,32 +1133,108 @@ fn balloon(m: &mut Mesh) {
     ]);
 }
 
-/// On a round foot, 134 high, blowing towards us.
+/// On a round foot, 134 high, blowing towards us: three blades about their motor in an open hoop,
+/// through which one sees.
 fn fan(m: &mut Mesh, turned: f64) {
     let (high, r) = (112.0, 22.0);
     m.round(0.0, 0.0, 32, &[(19.0, 0.0, true), (19.0, 3.0, true)]);
-    m.round(0.0, 0.0, 12, &[(1.6, 3.0, true), (1.6, high, true)]);
-    m.block([-5.0, 5.0], [-9.0, 3.0], [high - 5.0, high + 5.0]);
-    // The cage, with three blades about their middle.
-    m.wheel([0.0, 8.0, high], r, 10.0);
-    let y = 13.2;
-    m.wire(arc(0.0, y, high, 4.0, [0.0, 360.0]));
+    m.round(0.0, 0.0, 12, &[(1.6, 3.0, true), (1.6, high - 3.0, true)]);
+    // The hoop: a thin cylinder with nothing in it.
+    m.hoop([0.0, 8.0, high], r, 12.0);
+    // The motor, and what holds the hoop on it.
+    m.wheel([0.0, 1.0, high], 4.5, 9.0);
+    for angle in [30.0_f64, 150.0, 270.0] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let at = |far: f64| [far * cos, 2.5, high + far * sin];
+        m.wire([at(4.5), at(r - 0.8)]);
+    }
+    m.wheel([0.0, 9.0, high], 3.2, 6.0);
     for i in 0..3 {
         let turn = f64::from(i) * 120.0 + turned;
-        let at = |far: f64, angle: f64| {
-            let (sin, cos) = (turn + angle).to_radians().sin_cos();
-            [far * cos, y, high + far * sin]
-        };
+        let rows: Vec<Vec<Spot>> = (0..=9)
+            .map(|k| {
+                // From its root out, round at its end.
+                let part = f64::from(k) / 9.0;
+                let far = 3.0 + 17.0 * part;
+                let half = 7.2 * ((0.05 + 0.92 * part) * std::f64::consts::PI).sin().sqrt();
+                (0..=4)
+                    .map(|k| {
+                        let aside = f64::from(k) / 2.0 - 1.0;
+                        let angle = (turn + 90.0).to_radians() + aside * half / far;
+                        let (sin, cos) = angle.sin_cos();
+                        [far * cos, 8.5 - aside * half * 0.4, high + far * sin]
+                    })
+                    .collect()
+            })
+            .collect();
+        m.sheet(&rows);
+    }
+}
+
+/// One of steel rod with a shell for the seat and one for the back, facing right. Many go on top
+/// of each other.
+fn stacking(m: &mut Mesh) {
+    // Across a shell from one side to the other: how far to the side, of 1.
+    let across = |of: &dyn Fn(f64) -> Spot| -> Vec<Spot> {
+        (0..=8).map(|k| of(f64::from(k) / 4.0 - 1.0)).collect()
+    };
+    // From behind, where it goes up a little, to its front edge, that's rolled down: x, z and half
+    // as wide.
+    let seat: Vec<_> = [
+        (8.5, 49.5, 14.0),
+        (9.5, 47.6, 19.0),
+        (12.5, 45.6, 22.0),
+        (18.0, 44.4, 23.3),
+        (28.0, 43.8, 23.8),
+        (39.0, 44.2, 23.8),
+        (46.0, 44.6, 23.3),
+        (50.0, 43.8, 22.2),
+        (52.0, 41.8, 20.5),
+        (52.6, 39.6, 17.5),
+    ]
+    .iter()
+    .map(|(x, z, half)| across(&|k| [*x, k * half, z + 0.7 * k * k]))
+    .collect();
+    m.sheet(&seat);
+    // The back curves around who sits there, and is widest in its lower part.
+    let back: Vec<_> = [
+        (8.6, 55.0, 12.5),
+        (8.0, 56.2, 16.5),
+        (6.8, 59.5, 20.0),
+        (5.4, 64.0, 22.4),
+        (3.8, 69.0, 22.6),
+        (2.3, 74.0, 21.4),
+        (1.2, 77.8, 19.4),
+        (0.7, 79.4, 16.5),
+        (0.6, 80.0, 12.5),
+    ]
+    .iter()
+    .map(|(x, z, half)| across(&|k| [x + 4.0 * k * k * (half / 22.6), k * half, *z]))
+    .collect();
+    m.sheet(&back);
+    for side in [-1.0, 1.0] {
+        // One rod: from the back down behind the seat, along under it, down in front, along the
+        // floor, and up again to the seat's corner behind.
         m.wire([
-            at(4.0, 70.0),
-            at(11.0, 57.0),
-            at(18.0, 62.0),
-            at(19.5, 85.0),
-            at(18.0, 108.0),
-            at(11.0, 116.0),
-            at(4.0, 110.0),
+            [7.6, side * 18.5, 70.0],
+            [8.8, side * 19.6, 62.0],
+            [10.2, side * 20.6, 54.0],
+            [10.0, side * 21.6, 49.0],
+            [12.0, side * 22.4, 44.8],
+            [16.0, side * 23.0, 43.0],
+            [43.0, side * 23.4, 42.8],
+            [46.4, side * 23.4, 41.8],
+            [47.8, side * 23.4, 39.0],
+            [50.8, side * 24.2, 4.0],
+            [50.2, side * 24.3, 1.6],
+            [48.0, side * 24.4, 0.6],
+            [6.0, side * 24.4, 0.6],
+            [3.8, side * 24.3, 1.6],
+            [3.6, side * 24.2, 4.0],
+            [13.0, side * 23.2, 43.0],
         ]);
     }
+    m.wire([[49.6, -23.9, 18.0], [49.6, 23.9, 18.0]]);
 }
 
 fn rocket(m: &mut Mesh) {

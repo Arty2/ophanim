@@ -17,6 +17,7 @@ use hayro_svg::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro_svg::{RenderCache, SvgRenderSettings, convert};
 use image::RgbaImage;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
+use ophanim_core::form::{Form, Wrong};
 use ophanim_core::plan;
 use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
@@ -74,7 +75,7 @@ const CLEAR: f64 = 0.05;
 const DARK: f64 = 0.3;
 
 /// What to do with the picture.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Task {
     /// Check it, and make it smaller if it's very large.
     Read,
@@ -87,6 +88,8 @@ pub enum Task {
         size: [u32; 2],
         inverted: bool,
     },
+    /// Read a 3D file of the kind with this extension.
+    Form { kind: String },
     /// Count the pages of a PDF.
     Pages,
     /// Make an SVG of a page of a PDF, counted from nothing.
@@ -112,6 +115,8 @@ pub enum Refused {
     TooSlow,
     /// A video on another computer.
     Elsewhere,
+    /// A 3D file with nothing in it that can be read.
+    NoForm,
     /// A PDF that asks for a password.
     Locked,
 }
@@ -132,6 +137,8 @@ pub enum Answer {
     Refused(Refused),
     /// The picture's bytes, if they aren't the ones that were given.
     Read(About),
+    /// What a 3D file has in it, as a drawing keeps it.
+    Form,
     /// How many pages there are.
     Pages(usize),
     /// The page's SVG.
@@ -206,6 +213,11 @@ fn answer(task: Task, data: Vec<u8>) -> (Answer, Vec<u8>) {
                 (Answer::Drawn { size, moves: false }, bytes([image]))
             }
             None => refused(Refused::Unreadable),
+        },
+        Task::Form { kind } => match Form::read(&data, &kind) {
+            Ok(form) => (Answer::Form, form.to_bytes()),
+            Err(Wrong::TooLarge) => refused(Refused::TooLarge),
+            Err(Wrong::Unreadable | Wrong::Empty) => refused(Refused::NoForm),
         },
         Task::Pages => match open_pdf(data) {
             Ok(pdf) => (Answer::Pages(pdf.pages().len()), Vec::new()),

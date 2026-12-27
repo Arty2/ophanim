@@ -1,15 +1,20 @@
 //! Playing the drawing: loose things fall, doors swing, and the chosen figure walks. When it
 //! ends, everything is where it was, unless it's kept.
 
+use std::collections::HashMap;
+
 use egui::{Context, Key};
-use ophanim_core::body::Horn;
+use ophanim_core::body::Said;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
+use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::grown::Leaves;
 use ophanim_core::pad::{Button, Pad};
 use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
 use ophanim_core::seats::Seats;
+use ophanim_core::solid::Solid;
+use ophanim_core::sound;
 
 use crate::app::App;
 use crate::{canvas, happening, menu, puck, theme};
@@ -105,9 +110,28 @@ impl Playing {
         &self.drawing
     }
 
-    /// What a figure hides; `None` for anything else.
+    /// What someone hides, or what's bent; `None` for what hides what its shape does.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         self.play.pieces(id)
+    }
+
+    pub fn is_someone(&self, id: ObjectId) -> bool {
+        self.play.is_someone(id)
+    }
+
+    /// Has it seen from there.
+    pub fn look_from(&mut self, eye: Option<Eye>) {
+        self.play.look_from(eye);
+    }
+
+    /// The bodies of those who move, for the shaders.
+    pub fn solids(&self) -> HashMap<ObjectId, Solid> {
+        self.play.solids()
+    }
+
+    /// Whether something moves so fast that a few poses a second aren't enough.
+    pub fn is_quick(&self) -> bool {
+        self.play.is_quick()
     }
 
     /// Where each player is.
@@ -130,8 +154,13 @@ impl Playing {
     }
 
     /// How many horns and bells sounded, and the last of them.
-    pub fn horn(&self) -> (u32, Horn) {
-        self.play.horn()
+    pub fn call(&self) -> (u32, sound::Call) {
+        self.play.call()
+    }
+
+    /// The words that are heard now, and who says them.
+    pub fn words(&self) -> Vec<(ObjectId, Said)> {
+        self.play.words()
     }
 
     /// Whether two play.
@@ -144,15 +173,16 @@ impl Playing {
         self.play.presence(id)
     }
 
-    /// How strongly a plant is blown at, by a fan or by someone passing, as the wind blows: to
-    /// the left if it's less than 0.
-    pub fn blows(&self, plant: &Object) -> f64 {
-        /// Of the usual wind.
+    /// How a plant moves as someone passed it, of the usual wind.
+    pub fn passed(&self, plant: ObjectId) -> f64 {
         const PASSES: f64 = 0.7;
-        const FAN: f64 = 3.0;
-        let found = self.rustling.iter().find(|(id, _)| *id == plant.id);
-        let passed = found.map_or(0.0, |(_, much)| *much);
-        PASSES * passed + FAN * self.play.wind_at(plant.shape.bounds())
+        let found = self.rustling.iter().find(|(id, _)| *id == plant);
+        found.map_or(0.0, |(_, much)| PASSES * *much)
+    }
+
+    /// How strongly fans blow at a plant, of 1: to the left if it's less than 0.
+    pub fn fanned(&self, plant: &Object) -> f64 {
+        self.play.wind_at(plant.shape.bounds())
     }
 
     fn rustle(&mut self, dt: f64) {
@@ -198,6 +228,7 @@ pub fn toggle(app: &mut App, ctx: &Context) {
 /// Starts with `walker`, or whoever is selected if that's none.
 pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
+    app.end_tipping();
     app.board.cancel();
     let drawing = app.board.drawing().clone();
     let selected = app

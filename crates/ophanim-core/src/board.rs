@@ -11,6 +11,7 @@ use crate::drawing::{
 };
 use crate::erase::{erase, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
+use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::history::History;
@@ -21,6 +22,7 @@ use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
 use crate::size;
 use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
+use crate::solid::Shader;
 use crate::symbol::Symbol;
 use crate::units::Unit;
 use crate::view::grid_step;
@@ -286,6 +288,14 @@ impl Stamp {
         }
     }
 
+    /// What was read from a 3D file.
+    pub fn of_form(data: Arc<[u8]>, form: Arc<Form>) -> Self {
+        let mut pictures = Pictures::default();
+        let id = pictures.add(data);
+        let model = Model::of_form(id, form, View::Front, Pt::default());
+        Self::of_picture(Shape::Model(model), pictures)
+    }
+
     /// The objects of a drawing's first version, standing at the middle of their bottom edge.
     pub fn of(mut document: Document) -> Self {
         let view = View::of(document.plan);
@@ -506,6 +516,8 @@ pub struct Board {
     pub areas: bool,
     /// Seen from above, as on a floor: nothing stands on the bottom edge.
     plan: bool,
+    /// How the things in the room look. As with where it's seen from, another one is no change.
+    pub shader: Shader,
     /// The height of the ceiling to snap to, if there is one.
     pub ceiling: Option<f64>,
     pub background: Option<Background>,
@@ -566,6 +578,7 @@ impl Board {
             unit: Unit::default(),
             areas: false,
             plan: false,
+            shader: Shader::Line,
             ceiling: None,
             background: None,
             stamp: Stamp::default(),
@@ -610,6 +623,7 @@ impl Board {
             unit: self.unit,
             areas: self.areas,
             plan: document.plan,
+            shader: document.shader,
             background: document.background,
             stamp: std::mem::take(&mut self.stamp),
             ..Self::new(document.versions)
@@ -743,6 +757,7 @@ impl Board {
             versions: versions.collect(),
             pictures: Pictures::default(),
             plan: self.plan,
+            shader: self.shader,
             background: self.background,
         };
         document.pictures = self.pictures.only(document.shown());
@@ -762,6 +777,38 @@ impl Board {
         self.selection = vec![self.drawing.add(self.style, shape)];
         self.keep(before);
         picture
+    }
+
+    /// Puts what was read from a 3D file on the floor, standing there or seen from above as
+    /// the drawing is, and selects it.
+    pub fn add_form(&mut self, data: Arc<[u8]>, form: Arc<Form>, foot: Pt) {
+        self.set_tool(Tool::Select);
+        let before = self.drawing.clone();
+        let id = self.pictures.add(data);
+        let model = Model::of_form(id, form, View::of(self.plan), foot);
+        self.selection = vec![self.drawing.add(self.style, Shape::Model(model))];
+        self.keep(before);
+    }
+
+    /// Whether something read from a 3D file is selected.
+    pub fn can_stand_up(&self) -> bool {
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected
+            .any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind() == Kind::Form))
+    }
+
+    /// Stands what was read from 3D files up the next way.
+    pub fn stand_selection_up(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id).filter(|o| !o.traits.locked)
+                && let Some(model) = o.shape.model().and_then(Model::stood_up)
+            {
+                self.drawing.reshape(*id, Shape::Model(model));
+            }
+        }
+        self.keep(before);
     }
 
     /// Lays a plan behind everything, faint and locked, to be drawn over and seen from above.
@@ -911,6 +958,26 @@ impl Board {
             let lift = if lift < 0.5 { 1.0 } else { 0.0 };
             let shape = Shape::Model(model.clone().lifted(lift));
             self.drawing.reshape(id, shape);
+        }
+        self.keep(before);
+    }
+
+    /// Whether something made by chance is selected, as a tree.
+    pub fn can_reroll(&self) -> bool {
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().varies()))
+    }
+
+    /// Takes another shape for what's made by chance: same place, height and turn.
+    pub fn reroll_selection(&mut self) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.selection {
+            if let Some(o) = before.get(*id).filter(|o| !o.traits.locked)
+                && let Some(model) = o.shape.model().filter(|m| m.kind().varies())
+            {
+                self.drawing.reshape(*id, Shape::Model(model.another()));
+            }
         }
         self.keep(before);
     }
@@ -3276,6 +3343,35 @@ mod tests {
         b.mark_saved(file);
         b.fit_texts(|_| 1.0 / 0.7);
         assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn a_plant_is_rerolled_where_it_stands() {
+        for plan in [false, true] {
+            let things = [
+                ("strelitzia", 0.0, 0.0),
+                ("tree", 4000.0, 0.0),
+                ("table", 9000.0, 0.0),
+            ];
+            let (mut b, ids) = room(plan, &things);
+            b.selection = vec![ids[2]];
+            assert!(!b.can_reroll());
+            b.selection = ids.clone();
+            assert!(b.can_reroll());
+            let was = b.drawing().clone();
+            b.reroll_selection();
+            for (i, id) in ids.iter().enumerate() {
+                let [old, new] = [&was, b.drawing()].map(|d| d.get(*id).unwrap());
+                let [a, z] = [old, new].map(|o| o.shape.model().unwrap());
+                assert_eq!(old.shape == new.shape, i == 2);
+                assert!((a.size()[2] - z.size()[2]).abs() < 1e-6);
+                assert_eq!(a.yaw(), z.yaw());
+                let by = old.shape.bounds().center() - new.shape.bounds().center();
+                assert!(plan || by.y.abs() < 1.0, "{by:?}");
+            }
+            b.undo();
+            assert_eq!(b.drawing().objects(), was.objects());
+        }
     }
 
     #[test]
