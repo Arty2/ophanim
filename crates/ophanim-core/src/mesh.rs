@@ -1027,6 +1027,42 @@ mod tests {
     }
 
     #[test]
+    fn very_many_pieces_become_fewer_and_cover_the_same() {
+        // A ring of small ones, so that there's a hole.
+        let cell = |x: i32, y: i32| {
+            let at = |x: i32, y: i32| pt(f64::from(x), f64::from(y));
+            hull(&[at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)])
+        };
+        let is_ring = |x: i32, y: i32| (20..45).contains(&(x * x + y * y).isqrt());
+        let all: Vec<_> = (-50..50)
+            .flat_map(|x| (-50..50).map(move |y| (x, y)))
+            .filter(|(x, y)| is_ring(*x, *y))
+            .map(|(x, y)| cell(x, y))
+            .collect();
+        let less = fewer(all.clone());
+        assert!(
+            less.len() * 3 < all.len(),
+            "{} of {}",
+            less.len(),
+            all.len()
+        );
+        let is_in = |pieces: &[Vec<Pt>], p: Pt| {
+            pieces.iter().any(|c| {
+                (0..c.len()).all(|i| {
+                    let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= -1e-9
+                })
+            })
+        };
+        for i in 0..100 {
+            for k in 0..100 {
+                let p = pt(f64::from(i) - 49.63, f64::from(k) - 49.63);
+                assert_eq!(is_in(&all, p), is_in(&less, p), "{p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_block_shows_its_front_and_what_is_behind_it_does_not() {
         let mut m = Mesh::new(0.0);
         m.block([0.0, 10.0], [0.0, 5.0], [0.0, 20.0]);

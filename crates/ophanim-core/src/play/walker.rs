@@ -2454,6 +2454,28 @@ mod tests {
     }
 
     #[test]
+    fn what_play_keeps_is_not_seen_from_anywhere() {
+        let mut d = Drawing::default();
+        let style = STYLE;
+        for (kind, x) in [
+            (Kind::Chair, 0.0),
+            (Kind::Person, 900.0),
+            (Kind::Ball, 2000.0),
+        ] {
+            let shape = Shape::Model(Model::new(kind, View::Front, pt(x, 0.0), 0));
+            let traits = Traits::default().of(&shape);
+            d.add_with(style, shape, traits);
+        }
+        let mut play = Play::new(&d, false, None);
+        play.look_from(Some(crate::eye::Eye::standing(0.0)));
+        run(&mut play, 0.5, NONE);
+        for (kept, was) in play.kept().objects().iter().zip(d.objects()) {
+            let (kept, was) = (kept.shape.model().unwrap(), was.shape.model().unwrap());
+            assert!(kept.is_eyed_as(was), "{:?}", was.kind());
+        }
+    }
+
+    #[test]
     fn furniture_is_dragged_while_the_button_is_held_and_a_car_stays() {
         let mut far = Vec::new();
         for word in ["steps", "chair", "sofa", "bed", "fan", "car"] {

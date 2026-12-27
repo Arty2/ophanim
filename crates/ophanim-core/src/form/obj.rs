@@ -8,7 +8,8 @@ pub(super) fn read(data: &[u8]) -> Result<Raw, Wrong> {
     let mut raw = Raw::default();
     let mut read = 0;
     let mut whole = Vec::new();
-    for line in data.split(|b| matches!(b, b'\n' | b'\r')) {
+    for line in data.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
         // A line may go on in the next.
         if let Some(start) = line.strip_suffix(b"\\") {
             whole.extend_from_slice(start);

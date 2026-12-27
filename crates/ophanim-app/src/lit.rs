@@ -205,6 +205,8 @@ impl Lit {
                 .model()
                 .is_some_and(|m| !m.kind().is_known_by_height());
             let (lines, dark) = match now.shader {
+                // What's faint has hardly a body, so its lines tell what it is.
+                _ if o.traits.faded => (solid.lines, 1.0),
                 Shader::Line | Shader::Cell => (solid.lines, 1.0),
                 Shader::Clay if is_built => (solid.lines, SEAM),
                 Shader::Clay => (Vec::new(), 0.0),

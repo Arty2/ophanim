@@ -529,7 +529,7 @@ pub fn add_beside<'a>(seen: &mut Vec<Seen<'a>>, bodies: &'a HashMap<ObjectId, Dr
 
 /// The number of what's beside something with a body: no object has one as large.
 pub fn beside(id: ObjectId) -> ObjectId {
-    ObjectId(u64::MAX / 2 + id.0)
+    ObjectId((u64::MAX / 2).wrapping_add(id.0))
 }
 
 /// What's painted one after the other: the objects by their place, and all bodies at once as

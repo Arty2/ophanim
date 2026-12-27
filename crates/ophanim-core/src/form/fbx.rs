@@ -173,6 +173,7 @@ impl<'a> Bytes<'a> {
             if is_needed(&name) && deep < DEEPEST {
                 self.nodes = self.nodes.checked_sub(1).ok_or(Wrong::TooLarge)?;
                 let mut values = Vec::new();
+                self.numbers = self.numbers.checked_sub(many).ok_or(Wrong::TooLarge)?;
                 for _ in 0..many {
                     values.push(self.value()?);
                 }

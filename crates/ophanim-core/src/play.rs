@@ -914,6 +914,8 @@ impl Play {
                 Some((o.shape.map(|p| p + by), o.traits, o.painted(|p| p + by)))
             });
         }
+        // Whose eye saw it is no part of the drawing.
+        drawing.replace_each(|o| looked_at(o, None));
         drawing
     }
 

@@ -311,7 +311,11 @@ impl Card {
         }
         queue.write_buffer(&self.view, 0, &sight.bytes(is_linear));
         if self.corners.as_ref().map(|c| c.0) != Some(bodies.number) {
-            let of = [&bodies.solid, &bodies.glass];
+            // More than fits in one ends the app; as many whole triangles as do are drawn.
+            let triangle = CORNER as usize * 3;
+            let most = usize::try_from(device.limits().max_buffer_size).unwrap_or(usize::MAX);
+            let most = most / triangle * triangle;
+            let of = [&bodies.solid, &bodies.glass].map(|b| &b[..b.len().min(most)]);
             let buffers = of.map(|bytes| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("lit"),

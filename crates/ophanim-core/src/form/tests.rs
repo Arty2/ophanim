@@ -70,6 +70,9 @@ fn a_chair_has_its_size_whatever_its_unit_and_way_up() {
         Form::read(turned.as_bytes(), "obj").unwrap(),
     );
     assert_eq!(one, other);
+    // Lines that go on in the next, with the line ends of Windows.
+    let long = chair(1.0).replace(' ', " \\\n").replace('\n', "\r\n");
+    assert_eq!(Form::read(long.as_bytes(), "obj").unwrap(), one);
     let said = format!("# File units = millimeters\n{}", chair(3000.0));
     assert!(is_near(size(&said, "obj"), [1500.0, 1500.0, 2700.0]));
 }

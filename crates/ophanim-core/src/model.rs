@@ -334,7 +334,7 @@ impl Model {
     pub fn stood_up(&self) -> Option<Self> {
         let mut new = self.clone();
         let placed = new.form.as_mut()?;
-        placed.way = (placed.way + 1) % WAYS;
+        placed.way = (placed.way % WAYS + 1) % WAYS;
         let (was, is) = (self.natural(), new.natural());
         let k = self.size[2] / was.size[2];
         new.size = is.size.map(|v| v * k);
