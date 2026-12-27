@@ -52,13 +52,14 @@ run on Windows, with a real Wii Remote or with a projector.**
   No architect's PDF was tried yet.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
   Foundation opened, decoded and rewound a file, but Wine can't turn frames into RGB, so that step is untried.
-- Styles: looked at on Linux with a software graphics card, whose speed says nothing. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics.
+- Styles: looked at on Linux with a software graphics card, whose speed says nothing but that shadows as seen from the light cost
+  a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
+  *Style* with how long the card takes: aim for at most 16 ms while something moves.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
-  compared with the OBJ beside it in the files that test the `ufbx` library: all 100 that aren't bent have the same shape, from Maya, 3ds Max 6 to 2023,
+  compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
   big-endian files aren't read. 6,000 damaged files were read without a crash.
-- Shadows in Cell and Clay: from someone who jumps far in front of something they can be streaky.
-- The eye at the Wii Remote: only in unit tests.
+- The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.

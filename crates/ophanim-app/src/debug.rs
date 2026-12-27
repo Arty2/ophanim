@@ -133,6 +133,9 @@ fn write_report(s: &mut String, app: &App, ctx: &Context) -> std::fmt::Result {
     let threads = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
     writeln!(s, "Processor threads: {threads}")?;
     writeln!(s, "Graphics: {}", app.graphics)?;
+    if let Some(speed) = app.lit.render().and_then(crate::graphics::speed) {
+        writeln!(s, "Style: {speed}")?;
+    }
 
     writeln!(s, "\n[Last run]")?;
     let last = &app.last_run;

@@ -12,6 +12,8 @@ struct View {
     pose: f32,
     // Whether the window's colors are written as light and not as they're seen.
     is_linear: f32,
+    // What the light meets: left, top, and one by the width and height of its picture.
+    casts: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -45,6 +47,23 @@ fn body(c: Corner) -> Spot {
     return s;
 }
 
+// ---- What the light meets first
+
+// How far and near things are at most, millimetres, for depths from 0 to 1.
+const FAR = 50000.0;
+
+// Moved along the light until it's on the wall: what's on one ray of it is in one place.
+fn cast_at(at: vec3f) -> vec3f {
+    let q = (at.xy - LIGHT.xy / LIGHT.z * at.z - view.casts.xy) * view.casts.zw;
+    return vec3f(q, (at.z + FAR) / (2.0 * FAR));
+}
+
+@vertex
+fn casting(c: Corner) -> @builtin(position) vec4f {
+    let q = cast_at(c.at);
+    return vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, q.z, 1.0);
+}
+
 struct Seen {
     @location(0) ink: vec4f,
     @location(1) faces: vec2f,
@@ -65,6 +84,8 @@ fn surface(s: Spot) -> Seen {
 @group(1) @binding(0) var inks: texture_2d<f32>;
 @group(1) @binding(1) var faces: texture_2d<f32>;
 @group(1) @binding(2) var nears: texture_2d<f32>;
+@group(1) @binding(3) var casts: texture_depth_2d;
+@group(1) @binding(4) var compares: sampler_comparison;
 
 // From the top left and the viewer's side.
 const LIGHT = vec3f(-0.485, -0.606, 0.63);
@@ -115,39 +136,50 @@ fn lumps(p: vec2f) -> f32 {
     return mix(a, b, f.y) * 2.0 - 1.0;
 }
 
-// How much of the light something nearer to it takes, along `reach` millimetres. What's in
-// front is known only as thin as it's seen: it takes light that comes out through its front.
-fn shadow(from_at: vec3f, reach: f32, steps: i32, jitter: f32) -> f32 {
-    for (var k = 0; k < steps; k++) {
-        let part = (f32(k) + jitter) / f32(steps);
-        let far = reach * part * mix(0.2, 1.0, part) + 4.0;
-        let p = from_at + LIGHT * far;
-        let s = near_at(p.xy);
-        if s.y == 0.0 || s.x - p.z < 9.0 {
+// How much of the light something nearer to it takes.
+fn shadow(at: vec3f) -> f32 {
+    let q = cast_at(at);
+    if any(q.xy < vec2f(0.0)) || any(q.xy > vec2f(1.0)) {
+        return 0.0;
+    }
+    return textureSampleCompareLevel(casts, compares, q.xy, q.z);
+}
+
+// The same with soft edges, softer the farther away what takes it is, and then it takes less.
+fn soft_shadow(at: vec3f, turn: f32) -> f32 {
+    let q = cast_at(at);
+    let size = vec2f(textureDimensions(casts));
+    // How far away it is, of what's looked at about there.
+    var far = 0.0;
+    var many = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let a = (f32(k) + turn) * 1.5708;
+        let p = q.xy + vec2f(cos(a), sin(a)) * 24.0 * view.casts.zw;
+        if any(p < vec2f(0.0)) || any(p >= vec2f(1.0)) {
             continue;
         }
-        // Where the light would come out, if its front were flat, and there again: that's
-        // what gives the shadow the outline of the thing.
-        var out = p;
-        var is_out = true;
-        var front = s.x;
-        for (var i = 0; i < 2; i++) {
-            out = from_at + LIGHT * ((front - from_at.z) / LIGHT.z);
-            let next = near_at(out.xy);
-            is_out = is_out && next.y > 0.0;
-            front = next.x;
-        }
-        if is_out && abs(front - out.z) < 260.0 {
-            return 1.0 - 0.5 * part;
+        let near = textureLoad(casts, vec2i(p * size), 0) * 2.0 * FAR - FAR;
+        if near > at.z {
+            far += near - at.z;
+            many += 1.0;
         }
     }
-    return 0.0;
+    far = select(0.0, far / many, many > 0.0);
+    let wide = 3.0 + min(far * 0.03, 30.0);
+    var taken = 0.0;
+    for (var k = 0; k < 6; k++) {
+        let a = (f32(k) + turn) * 2.39996;
+        let r = wide * sqrt((f32(k) + 0.5) / 6.0);
+        // Moved along with where it is in the drawing.
+        taken += shadow(at + vec3f(cos(a) * r, sin(a) * r, 0.0));
+    }
+    return taken / 6.0 * (1.0 - 0.5 * min(far / 820.0, 1.0));
 }
 
 fn anime(ink: vec4f, n: vec3f, at: vec3f) -> vec3f {
     let d = dot(n, LIGHT);
     var tone = select(select(0.4, 0.66, d > 0.06), 0.96, d > 0.4);
-    if d > 0.06 && shadow(at + n * 9.0, 1500.0, 64, 0.5) > 0.0 {
+    if d > 0.06 && shadow(at + n * 9.0) > 0.5 {
         tone = min(tone, 0.5);
     }
     // Shade is a little colder than light.
@@ -186,7 +218,7 @@ fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
     let open = clamp(1.0 - hidden / f32(taps) * 4.4, 0.1, 1.0);
 
     let d = dot(n, LIGHT);
-    let taken = shadow(at + faces * 9.0, 1300.0, 32, turn);
+    let taken = soft_shadow(at + faces * 9.0, turn);
     let direct = smoothstep(-0.2, 1.12, d) * (1.0 - 0.8 * smoothstep(0.0, 0.7, taken));
     let sky = 0.2 - 0.12 * n.y;
     // White ink is light, warm clay; other inks are clay of that color.

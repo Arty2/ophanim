@@ -123,6 +123,13 @@ fn gpu_options() -> WgpuConfiguration {
     };
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::from_env().unwrap_or(default);
+    // Its own clock, if it has one, for the report.
+    let usual = std::sync::Arc::clone(&setup.device_descriptor);
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let mut device = usual(adapter);
+        device.required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        device
+    });
     WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..Default::default()
