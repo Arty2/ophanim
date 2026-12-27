@@ -5,6 +5,7 @@ use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::board::Board;
 use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
+use ophanim_core::settings::{MAP_LEAST, MAP_MOST};
 use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
 use ophanim_core::view::SCALES;
@@ -227,7 +228,8 @@ pub struct Changes {
     perspective: Option<Perspective>,
     sounds: Option<bool>,
     calm: Option<bool>,
-    map: Option<bool>,
+    /// Percent; 0 hides it.
+    map: Option<f64>,
     check_updates: Option<bool>,
     scale: Option<f64>,
     /// The floor's and the ceiling's heights.
@@ -243,7 +245,13 @@ fn save(app: &mut App, ctx: &Context) {
     app.settings.perspective = changes.perspective.unwrap_or(app.settings.perspective);
     app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
     app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
-    app.settings.map = changes.map.unwrap_or(app.settings.map);
+    if let Some(size) = changes.map {
+        app.settings.map = size > 0.0;
+        if app.settings.map {
+            // Hidden, it keeps the size it had.
+            app.settings.map_size = size.max(MAP_LEAST);
+        }
+    }
     if let Some(on) = changes.check_updates {
         app.run(ctx, Command::CheckAtStart(on));
     }
@@ -368,6 +376,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         app.changes.edges = Some(edges);
     }
     grid_row(app, ui, unit);
+    map_row(app, ui);
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
@@ -379,7 +388,6 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         ..
     } = app;
     for (id, change, was, is_shown) in [
-        ("map", &mut changes.map, settings.map, true),
         ("sounds", &mut changes.sounds, settings.sounds, true),
         ("calm", &mut changes.calm, settings.calm, true),
         (
@@ -425,6 +433,43 @@ fn scale_row(app: &mut App, ui: &mut Ui) {
             app.run(&ctx, Command::TypeScale);
         }
     });
+}
+
+/// How large the map is, or that there's none.
+fn map_row(app: &mut App, ui: &mut Ui) {
+    let own = if app.settings.map {
+        app.settings.map_size
+    } else {
+        0.0
+    };
+    let was = app.changes.map.unwrap_or(own);
+    let mut size = was;
+    dialog::choice(ui, app.i18n.t("map-size"), |ui| {
+        let hidden = app.i18n.t("map-hidden");
+        let field = egui::DragValue::new(&mut size)
+            .range(0.0..=MAP_MOST)
+            .speed(1.0)
+            .update_while_editing(false)
+            .custom_formatter(|size, _| {
+                if size > 0.0 {
+                    format!("{size:.0} %")
+                } else {
+                    hidden.to_string()
+                }
+            })
+            .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse().ok());
+        ui.add_sized(vec2(SET_UP, ui.spacing().interact_size.y), field);
+    });
+    if size != was {
+        // Smaller than the smallest is on the way to none.
+        let least = MAP_LEAST;
+        app.changes.map = Some(match size {
+            s if s >= least => s.round(),
+            _ if was >= least => 0.0,
+            s if s > 0.0 => least,
+            _ => 0.0,
+        });
+    }
 }
 
 /// How far apart the grid's dots are, or that there are none.

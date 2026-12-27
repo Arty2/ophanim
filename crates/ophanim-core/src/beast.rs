@@ -16,8 +16,13 @@ const ON_FLOOR: f64 = 0.62;
 const GAIT: [[f64; 2]; 2] = [[0.0, 0.5], [0.72, 0.22]];
 /// In how many pieces a tail bends.
 const BENDS: u32 = 9;
+/// In how many the back and the neck do.
+const CURVES: u32 = 5;
 /// How far the head is turned to who looks, of a quarter turn: both ears show.
 const GLANCES: f64 = 0.38;
+
+/// How far the snout hangs from the front, in parts of the skull's height.
+const SNOUT: f64 = 0.7;
 
 /// How they hold themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,6 +38,8 @@ struct Pose {
     ankles: [Pt; 2],
     /// Which way the toes go: 0 is ahead.
     toes: [f64; 2],
+    /// How far the back is arched.
+    arch: f64,
     /// Which way the tail goes where it begins, in its middle and where it ends: 90 is up,
     /// 180 behind them.
     tail: [f64; 3],
@@ -43,12 +50,21 @@ struct Pose {
 struct Beast {
     stands: Pose,
     sits: Pose,
+    /// Lying with the head up, and with it on the paws.
+    lies: [Pose; 2],
+    /// Glad to be stroked.
+    glad: Pose,
+    /// Jumping: at which part of the time, from and to `stands`, and how high it jumps where
+    /// it stands.
+    leaps: [(f64, Pose); 5],
+    hops: f64,
     /// How high they are, and how long their body is when it hangs from someone's hands.
     high: f64,
     trunk: f64,
     /// Around the pelvis and the chest.
     round: [f64; 2],
-    neck: [f64; 2],
+    /// The neck at the head.
+    neck: f64,
     /// From the pelvis to the hip and from the chest to the shoulder.
     joints: [Pt; 2],
     /// How far apart the legs are, to each side.
@@ -71,7 +87,8 @@ enum Face {
     /// from the front, the cheek, an ear's tip, beside it, then the same on the other side,
     /// and the chin.
     Cat([[Pt; 7]; 2]),
-    /// Around the skull; from its middle to the end of the muzzle, and how thick that is.
+    /// Around the skull; from its middle to the end of the muzzle, and how thick the face is
+    /// at both.
     Dog {
         skull: Pt,
         muzzle: Pt,
@@ -79,31 +96,114 @@ enum Face {
     },
 }
 
+const CAT_STANDS: Pose = Pose {
+    chest: pt(31.5, 23.5),
+    pelvis: pt(12.5, 23.8),
+    head: pt(41.0, 32.0),
+    heels: [pt(8.6, 1.4), pt(33.0, 1.4)],
+    apart: [7.0, -6.6],
+    ankles: [pt(-2.2, 5.6), pt(-0.6, 3.0)],
+    toes: [0.0, 0.0],
+    arch: 0.6,
+    tail: [150.0, 112.0, 70.0],
+};
+
 const CAT: Beast = Beast {
-    stands: Pose {
-        chest: pt(31.5, 23.5),
-        pelvis: pt(12.5, 23.8),
-        head: pt(41.0, 32.0),
-        heels: [pt(8.6, 1.4), pt(33.0, 1.4)],
-        apart: [7.0, -6.6],
-        ankles: [pt(-2.2, 5.6), pt(-0.6, 3.0)],
-        toes: [0.0, 0.0],
-        tail: [150.0, 112.0, 70.0],
+    stands: CAT_STANDS,
+    // Only dogs lie down.
+    lies: [CAT_STANDS; 2],
+    // The back goes up under the hand, and the tail straight up.
+    glad: Pose {
+        chest: pt(30.5, 24.6),
+        pelvis: pt(13.0, 25.4),
+        head: pt(41.0, 33.4),
+        arch: 3.4,
+        tail: [112.0, 94.0, 66.0],
+        ..CAT_STANDS
     },
+    // All of it at once: low, off with the hind legs, long, and down on the front paws.
+    leaps: [
+        (
+            0.22,
+            Pose {
+                chest: pt(31.0, 14.6),
+                pelvis: pt(13.0, 15.4),
+                head: pt(41.4, 24.6),
+                arch: 1.6,
+                tail: [176.0, 168.0, 150.0],
+                ..CAT_STANDS
+            },
+        ),
+        (
+            TAKES_OFF,
+            Pose {
+                chest: pt(32.0, 31.0),
+                pelvis: pt(18.0, 20.0),
+                head: pt(39.6, 41.6),
+                heels: [pt(7.0, 1.4), pt(40.0, 17.0)],
+                apart: [2.0, -3.0],
+                ankles: [pt(-1.6, 5.8), pt(-2.0, 2.6)],
+                toes: [0.0, -40.0],
+                arch: 0.2,
+                tail: [206.0, 204.0, 192.0],
+            },
+        ),
+        (
+            0.5,
+            Pose {
+                chest: pt(33.0, 27.6),
+                pelvis: pt(14.0, 25.4),
+                head: pt(43.0, 34.0),
+                heels: [pt(-3.6, 13.0), pt(47.6, 13.0)],
+                apart: [3.0, -4.0],
+                ankles: [pt(3.8, 4.4), pt(-2.2, 2.4)],
+                toes: [-140.0, -30.0],
+                arch: 0.0,
+                tail: [182.0, 172.0, 156.0],
+            },
+        ),
+        (
+            LANDS,
+            Pose {
+                chest: pt(32.6, 20.6),
+                pelvis: pt(15.4, 29.6),
+                head: pt(43.0, 27.4),
+                heels: [pt(17.4, 13.4), pt(36.0, 1.4)],
+                apart: [3.0, -4.6],
+                ankles: [pt(-2.4, 5.4), pt(-0.6, 3.0)],
+                toes: [-34.0, 0.0],
+                arch: 2.6,
+                tail: [128.0, 102.0, 80.0],
+            },
+        ),
+        (
+            0.78,
+            Pose {
+                chest: pt(31.0, 16.6),
+                pelvis: pt(13.4, 18.0),
+                head: pt(41.0, 25.0),
+                arch: 2.8,
+                tail: [150.0, 122.0, 90.0],
+                ..CAT_STANDS
+            },
+        ),
+    ],
+    hops: 13.0,
     sits: Pose {
-        chest: pt(27.0, 22.5),
+        chest: pt(25.6, 25.7),
         pelvis: pt(15.5, 6.4),
-        head: pt(33.0, 34.0),
-        heels: [pt(21.0, 1.4), pt(30.0, 1.4)],
-        apart: [2.2, 2.6],
+        head: pt(32.0, 37.0),
+        heels: [pt(20.0, 1.4), pt(28.0, 1.4)],
+        apart: [0.0, 2.4],
         ankles: [pt(-4.0, 0.8), pt(-0.4, 3.0)],
         toes: [0.0, 0.0],
+        arch: 5.0,
         tail: [186.0, 180.0, 158.0],
     },
     high: 46.0,
     trunk: 20.0,
     round: [5.2, 5.6],
-    neck: [8.4, 5.6],
+    neck: 5.8,
     joints: [pt(-0.6, -1.0), pt(0.4, -2.0)],
     aside: [2.9, 2.5],
     bones: [[9.6, 9.8], [9.4, 10.2]],
@@ -134,31 +234,127 @@ const CAT: Beast = Beast {
     ]),
 };
 
+const DOG_STANDS: Pose = Pose {
+    chest: pt(53.0, 41.0),
+    pelvis: pt(18.0, 42.0),
+    head: pt(71.0, 59.5),
+    heels: [pt(11.6, 2.0), pt(55.0, 2.0)],
+    apart: [11.0, -10.0],
+    ankles: [pt(-3.4, 10.5), pt(-1.0, 6.0)],
+    toes: [0.0, 0.0],
+    arch: 0.8,
+    tail: [152.0, 128.0, 98.0],
+};
+
+/// The front paws before it, and the hind ones under it.
+const DOG_LIES: Pose = Pose {
+    chest: pt(50.0, 13.6),
+    pelvis: pt(19.0, 10.0),
+    head: pt(64.0, 34.0),
+    heels: [pt(42.0, 2.0), pt(68.0, 2.0)],
+    apart: [0.0, 4.0],
+    ankles: [pt(-9.0, 1.2), pt(-6.0, 0.6)],
+    toes: [0.0, 0.0],
+    arch: 1.6,
+    tail: [186.0, 180.0, 170.0],
+};
+
 const DOG: Beast = Beast {
-    stands: Pose {
-        chest: pt(53.0, 41.0),
-        pelvis: pt(18.0, 42.0),
-        head: pt(71.0, 59.5),
-        heels: [pt(11.6, 2.0), pt(55.0, 2.0)],
-        apart: [11.0, -10.0],
-        ankles: [pt(-3.4, 10.5), pt(-1.0, 6.0)],
-        toes: [0.0, 0.0],
-        tail: [152.0, 128.0, 98.0],
-    },
+    stands: DOG_STANDS,
+    lies: [
+        DOG_LIES,
+        Pose {
+            head: pt(70.0, 11.6),
+            ..DOG_LIES
+        },
+    ],
+    glad: DOG_STANDS,
+    // The front goes down first, then up on the hind legs with the paws before the chest,
+    // down on the front, and a little up again.
+    leaps: [
+        (
+            0.17,
+            Pose {
+                chest: pt(50.0, 23.0),
+                pelvis: pt(17.0, 43.0),
+                head: pt(66.0, 35.0),
+                heels: [pt(11.6, 2.0), pt(64.0, 2.0)],
+                ankles: [pt(-3.4, 10.5), pt(-3.0, 5.0)],
+                arch: -0.6,
+                tail: [120.0, 100.0, 82.0],
+                ..DOG_STANDS
+            },
+        ),
+        (
+            TAKES_OFF,
+            Pose {
+                chest: pt(41.0, 63.0),
+                pelvis: pt(22.0, 36.0),
+                head: pt(54.0, 84.0),
+                heels: [pt(15.0, 2.0), pt(60.0, 52.0)],
+                apart: [7.0, -5.0],
+                ankles: [pt(-3.4, 10.5), pt(-4.0, 5.0)],
+                toes: [0.0, -60.0],
+                arch: 1.6,
+                tail: [206.0, 196.0, 176.0],
+            },
+        ),
+        (
+            0.5,
+            Pose {
+                chest: pt(43.0, 62.0),
+                pelvis: pt(22.0, 38.0),
+                head: pt(58.0, 81.0),
+                heels: [pt(12.0, 5.0), pt(64.0, 56.0)],
+                apart: [7.0, 4.0],
+                ankles: [pt(-1.6, 10.8), pt(-5.0, 4.0)],
+                toes: [-46.0, -50.0],
+                arch: 0.8,
+                tail: [186.0, 170.0, 146.0],
+            },
+        ),
+        (
+            LANDS,
+            Pose {
+                chest: pt(53.0, 35.0),
+                pelvis: pt(19.0, 43.0),
+                head: pt(70.0, 50.0),
+                heels: [pt(13.0, 2.0), pt(58.0, 2.0)],
+                arch: 1.0,
+                tail: [146.0, 124.0, 104.0],
+                ..DOG_STANDS
+            },
+        ),
+        (
+            0.8,
+            Pose {
+                chest: pt(50.0, 50.0),
+                pelvis: pt(18.6, 41.0),
+                head: pt(66.0, 69.0),
+                heels: [pt(12.0, 2.0), pt(60.0, 19.0)],
+                ankles: [pt(-3.4, 10.5), pt(-3.0, 5.4)],
+                toes: [0.0, -40.0],
+                tail: [160.0, 140.0, 116.0],
+                ..DOG_STANDS
+            },
+        ),
+    ],
+    hops: 8.0,
     sits: Pose {
-        chest: pt(46.0, 39.0),
+        chest: pt(42.5, 45.2),
         pelvis: pt(23.0, 10.5),
-        head: pt(60.0, 62.0),
-        heels: [pt(35.0, 2.0), pt(51.0, 2.0)],
-        apart: [3.4, 4.2],
+        head: pt(56.0, 67.0),
+        heels: [pt(34.0, 2.0), pt(47.0, 2.0)],
+        apart: [0.0, 4.0],
         ankles: [pt(-9.0, 1.4), pt(-0.8, 6.0)],
         toes: [0.0, 0.0],
+        arch: 5.0,
         tail: [186.0, 178.0, 160.0],
     },
     high: 66.0,
     trunk: 34.0,
     round: [8.4, 10.6],
-    neck: [14.0, 10.4],
+    neck: 10.0,
     joints: [pt(-1.4, -2.0), pt(1.0, -4.0)],
     aside: [4.6, 4.4],
     bones: [[16.0, 16.4], [16.0, 17.6]],
@@ -170,9 +366,20 @@ const DOG: Beast = Beast {
     face: Face::Dog {
         skull: pt(7.4, 6.8),
         muzzle: pt(14.6, -3.2),
-        snout: [9.2, 5.6],
+        snout: [12.6, 5.6],
     },
 };
+
+/// When in a jump they leave the ground and are on it again.
+pub(crate) const TAKES_OFF: f64 = 0.36;
+pub(crate) const LANDS: f64 = 0.64;
+
+/// Where they jump: up and down, or along with whoever moves them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Leap {
+    Here,
+    Away,
+}
 
 /// What they do now.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -183,6 +390,11 @@ pub(crate) struct Stance {
     pub(crate) steps: f64,
     pub(crate) walks: f64,
     pub(crate) treads: f64,
+    /// How far they lie, and with the head down too, how glad they are to be stroked, and how
+    /// far on they are with a jump, which is where they stand or to somewhere; from 0 to 1.
+    pub(crate) lies: [f64; 2],
+    pub(crate) glad: f64,
+    pub(crate) leaps: Option<(f64, Leap)>,
     /// How far they sit, and hang in someone's hands, from 0 to 1.
     pub(crate) sits: f64,
     pub(crate) hangs: f64,
@@ -201,6 +413,9 @@ impl Stance {
         steps: 0.0,
         walks: 0.0,
         treads: 0.0,
+        lies: [0.0; 2],
+        glad: 0.0,
+        leaps: None,
         sits: 0.0,
         hangs: 0.0,
         hands: 0.0,
@@ -239,8 +454,7 @@ fn joint(a: Pt, b: Pt, [upper, lower]: [f64; 2], is_knee: bool) -> Pt {
     let on = (upper * upper - lower * lower + far * far) / (2.0 * far);
     let off = (upper * upper - on * on).max(0.0).sqrt();
     let aside = pt(-along.y, along.x) * off;
-    let ahead = if is_knee { aside.x + aside.y } else { -aside.x };
-    a + along * on + if ahead < 0.0 { aside * -1.0 } else { aside }
+    a + along * on + if is_knee { aside } else { aside * -1.0 }
 }
 
 impl Pose {
@@ -255,6 +469,7 @@ impl Pose {
             apart: of(self.apart, other.apart),
             ankles: two(self.ankles, other.ankles),
             toes: of(self.toes, other.toes),
+            arch: mix(self.arch, other.arch, part),
             tail: std::array::from_fn(|i| mix(self.tail[i], other.tail[i], part)),
         }
     }
@@ -292,13 +507,48 @@ impl Beast {
             apart: [0.05 * k, 0.05 * k],
             ankles: [ankle, pt(-0.03, 0.07) * k],
             toes: [-62.0, -58.0],
+            arch: 0.05 * k,
             tail: [262.0, 266.0 - swing * 0.9, 250.0 - swing * 1.6],
         }
+    }
+
+    /// In a jump, `at` a part of its time from and back to `rest`.
+    fn leaping(&self, rest: Pose, at: f64, how: Leap) -> Pose {
+        /// So far before and after they're on their way too, so that nothing stops at once.
+        const NEAR: f64 = 0.045;
+        let posed = |at: f64| {
+            let (mut from, mut last) = (0.0, rest);
+            for (to, next) in self.leaps.into_iter().chain([(1.0, rest)]) {
+                if at < to {
+                    return last.mixed(next, ((at - from) / (to - from)).max(0.0));
+                }
+                (from, last) = (to, next);
+            }
+            rest
+        };
+        let mut pose = posed(at - NEAR)
+            .mixed(posed(at + NEAR), 0.5)
+            .mixed(posed(at), 1.0 / 3.0);
+        if how == Leap::Here {
+            let part = ((at - TAKES_OFF) / (LANDS - TAKES_OFF)).clamp(0.0, 1.0);
+            let up = pt(0.0, self.hops * 4.0 * part * (1.0 - part));
+            for p in [&mut pose.chest, &mut pose.pelvis, &mut pose.head] {
+                *p = *p + up;
+            }
+            pose.heels = pose.heels.map(|p| p + up);
+        }
+        pose
     }
 
     fn pose(&self, now: &Stance) -> Pose {
         let hangs = eased(now.hangs);
         let mut pose = self.stands.mixed(self.sits, eased(now.sits));
+        pose = pose.mixed(self.glad, eased(now.glad));
+        let [lies, naps] = now.lies.map(eased);
+        pose = pose.mixed(self.lies[0].mixed(self.lies[1], naps), lies);
+        if let Some((at, how)) = now.leaps {
+            pose = self.leaping(pose, at, how);
+        }
         // Up and down twice a step, and the head goes along a little later.
         let bobs = (now.steps * std::f64::consts::TAU * 2.0).sin() * now.walks * self.high;
         pose.chest.y += 0.008 * bobs;
@@ -326,7 +576,7 @@ impl Beast {
 
     fn seen(&self, now: &Stance) -> Seen {
         let pose = self.pose(now);
-        let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs));
+        let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs)) * (1.0 - now.lies[0]);
         let middle = self.middle();
         // They turn about their middle, which stays where it is.
         let look = |way: f64| {
@@ -353,7 +603,13 @@ impl Beast {
             let lifted = (step.y / (0.1 * self.high)).clamp(0.0, 1.0);
             let ankle = heel + pose.ankles[i].turned(-34.0 * lifted, Pt::default());
             let from = [pose.pelvis, pose.chest][i] + self.joints[i];
-            let knee = joint(from, ankle, self.bones[i], i == 0);
+            let mut knee = joint(from, ankle, self.bones[i], i == 0);
+            // Lying, the elbows are on the floor and the knees not above the back.
+            let most = pose.pelvis.y + 0.4 * self.round[0];
+            let flat = knee
+                .y
+                .clamp(self.thick[i][1] / 2.0, most.max(self.thick[i][1]));
+            knee.y = mix(knee.y, flat, eased(now.lies[0]));
             // What's too far off isn't reached.
             let long: f64 = self.bones[i].iter().sum();
             let ankle = from + (ankle - from) * (long / from.dist(ankle).max(1e-6)).min(1.0);
@@ -373,24 +629,17 @@ impl Beast {
             }
         };
         let tail = self.tail(&pose, now, &at);
-        let trunk = vec![
-            hull(&ring(
-                at(pose.pelvis, 0.0),
-                pt(1.0, 1.0) * self.round[0],
-                12,
-            )),
-            hull(&ring(
-                at(pose.chest, 0.0),
-                pt(1.0, 1.08) * self.round[1],
-                12,
-            )),
-            limb(
-                at(pose.pelvis, 0.0),
-                at(pose.chest, 0.0),
-                self.round.map(|r| r * 1.86),
-            ),
-        ];
-        let head = self.head(&pose, now.way, &at);
+        // The neck goes on where the back ends, so that both are one line.
+        let back = pose.chest - pose.pelvis;
+        let up = pt(-back.y, back.x) * (1.0 / back.x.hypot(back.y).max(1e-6));
+        let arch = pose.pelvis.lerp(pose.chest, 0.5) + up * (2.0 * pose.arch);
+        let on = pose.chest - arch;
+        let nape = on * (0.4 * pose.chest.dist(pose.head) / on.x.hypot(on.y).max(1e-6));
+        let [hips, ribs] = self.round.map(|r| r * 1.96);
+        let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
+        let neck = [pose.chest, pose.chest + nape, pose.head];
+        trunk.extend(bent(neck, [ribs, self.neck], &at));
+        let head = self.head(at(pose.head, 0.0), now.way);
         let ahead = |p: Pt| place(p, 0.0).1;
         let parts = vec![
             Part {
@@ -461,11 +710,9 @@ impl Beast {
         pieces
     }
 
-    /// The neck, the head and its ears.
-    fn head(&self, pose: &Pose, way: f64, at: &impl Fn(Pt, f64) -> Pt) -> Vec<Vec<Pt>> {
-        let nape = pose.chest + (pose.head - pose.chest) * 0.25;
-        let middle = at(pose.head, 0.0);
-        let mut pieces = vec![limb(at(nape, 0.0), middle, self.neck)];
+    /// The head around its middle with the ears and the snout, as one.
+    fn head(&self, middle: Pt, way: f64) -> Vec<Vec<Pt>> {
+        let mut pieces = Vec::new();
         match self.face {
             Face::Cat([side, front]) => {
                 let cos = way.to_radians().cos();
@@ -492,10 +739,13 @@ impl Beast {
                 let (sin, cos) = turned.to_radians().sin_cos();
                 let local = |p: Pt, right: f64| middle + pt(p.x * cos - right * sin, p.y);
                 pieces.push(hull(&ring(middle, skull, 12)));
-                pieces.push(limb(local(muzzle * 0.3, 0.0), local(muzzle, 0.0), snout));
+                // From the front it's short, and hangs a little under the face. The face runs
+                // into it without a corner.
+                let low = pt(0.0, -SNOUT * skull.y * sin);
+                pieces.push(rounded(middle, local(muzzle + low, 0.0), snout));
                 for side in [-1.0, 1.0] {
                     pieces.push(limb(
-                        local(pt(-1.6, skull.y * 0.72), side * skull.x * 0.72),
+                        local(pt(-1.6, skull.y * 0.5), side * skull.x * 0.68),
                         local(pt(-3.6, -skull.y * 0.6), side * skull.x * 1.2),
                         [5.6, 3.8],
                     ));
@@ -504,6 +754,33 @@ impl Beast {
         }
         pieces
     }
+}
+
+/// A limb with round ends, so that one that goes on from it has no corner there.
+fn rounded(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
+    let [mut points, end] =
+        [(a, wide[0]), (b, wide[1])].map(|(at, wide)| ring(at, pt(1.0, 1.0) * (wide / 2.0), 16));
+    points.extend(end);
+    hull(&points)
+}
+
+/// A curve from the first point to the last, bent towards the one between them, so thick at
+/// its ends.
+fn bent(
+    [from, over, to]: [Pt; 3],
+    [thick, thin]: [f64; 2],
+    at: &impl Fn(Pt, f64) -> Pt,
+) -> Vec<Vec<Pt>> {
+    let on = |i: u32| {
+        let part = f64::from(i) / f64::from(CURVES);
+        let p = from.lerp(over, part).lerp(over.lerp(to, part), part);
+        (at(p, 0.0), mix(thick, thin, 1.0 - (1.0 - part).powf(1.4)))
+    };
+    let piece = |i| {
+        let ((a, wide), (b, narrow)) = (on(i), on(i + 1));
+        rounded(a, b, [wide, narrow])
+    };
+    (0..CURVES).map(piece).collect()
 }
 
 /// How far they get in a step, in parts of how high they are.
@@ -568,7 +845,21 @@ mod tests {
     #[test]
     fn nothing_jumps_while_they_walk_turn_sit_and_wag() {
         let still = Stance::STILL;
-        let ways: [fn(f64) -> Stance; 5] = [
+        let ways: [fn(f64) -> Stance; 8] = [
+            |t| Stance {
+                leaps: Some((t, Leap::Here)),
+                ..Stance::STILL
+            },
+            |t| Stance {
+                sits: 1.0,
+                lies: [t, 0.0],
+                ..Stance::STILL
+            },
+            |t| Stance {
+                sits: 1.0,
+                lies: [1.0, t],
+                ..Stance::STILL
+            },
             |t| Stance {
                 walks: 1.0,
                 steps: t,
@@ -615,7 +906,7 @@ mod tests {
                 for i in 0..100 {
                     // On the floor, and not in it.
                     let (now, next) = (points(i), points(i + 1));
-                    if n < 4 {
+                    if n < 7 {
                         assert!(
                             now.iter().all(|b| b.min.y > -0.12 * high / 10.0),
                             "{kind:?} {n} {i} {now:?}"
@@ -624,7 +915,7 @@ mod tests {
                     for (a, b) in now.iter().zip(&next) {
                         let off = a.min.dist(b.min).max(a.max.dist(b.max));
                         // Which side is the near one changes at half a turn.
-                        let is_turned = n == 1 && (48..=51).contains(&i);
+                        let is_turned = n == 4 && (48..=51).contains(&i);
                         assert!(off < high * 0.07 || is_turned, "{kind:?} {n} {i}: {off}");
                     }
                 }

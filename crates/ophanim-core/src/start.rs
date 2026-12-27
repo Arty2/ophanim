@@ -20,6 +20,9 @@ const SCENE: [(Kind, f64, f64); 7] = [
     (Kind::Person, 4150.0, 1500.0),
 ];
 
+/// How far the easel is turned to who stands before it, degrees: its side is seen too.
+const EASEL: f64 = 40.0;
+
 /// Someone sits by a plant that a fan blows at, with a ball before its pot, and looks at
 /// someone who stands before an easel. A cat is between them.
 pub fn scene() -> Document {
@@ -29,8 +32,9 @@ pub fn scene() -> Document {
         let thing = THINGS.iter().find(|t| t.kind() == Some(kind));
         let placed = thing.map(|t| t.placed_as(pt(x, 0.0), None, 0, View::Front));
         for (shape, traits) in placed.into_iter().flatten() {
+            let turn = if kind == Kind::Easel { EASEL } else { 0.0 };
             let shape = match shape {
-                Shape::Model(model) => Shape::Model(model.put_from_wall(from_wall)),
+                Shape::Model(model) => Shape::Model(model.spun(turn).put_from_wall(from_wall)),
                 flat => flat,
             };
             drawing.add_with(style, shape, traits);

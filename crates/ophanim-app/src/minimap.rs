@@ -12,8 +12,9 @@ use crate::chrome::MARGIN;
 use crate::screen::is_full_screen;
 use crate::{canvas, labels, playing, theme};
 
-/// From its middle to its edge, points.
-const RADIUS: f32 = 76.0;
+/// From its middle to its edge at 100 %, points, and at most, of the window's shorter side.
+const RADIUS: f32 = 152.0;
+const MOST: f32 = 0.4;
 /// Every line of it, its edge too, points.
 const WIDTH: f32 = 1.25;
 /// A player, points.
@@ -21,13 +22,18 @@ const DOT: f32 = 3.5;
 /// How long a player's dot is there, and isn't, seconds.
 const BLINKS: f64 = 0.35;
 
-fn center(ctx: &Context, window: Rect) -> Pos2 {
+fn radius(app: &App, window: Rect) -> f32 {
+    let wanted = RADIUS * app.settings.map_size as f32 / 100.0;
+    wanted.min(window.size().min_elem() * MOST)
+}
+
+fn center(ctx: &Context, window: Rect, radius: f32) -> Pos2 {
     let top = if is_full_screen(ctx) {
         MARGIN
     } else {
         labels::TOP
     };
-    window.right_top() + vec2(-MARGIN - RADIUS, top + RADIUS)
+    window.right_top() + vec2(-MARGIN - radius, top + radius)
 }
 
 fn is_shown(app: &App) -> bool {
@@ -41,8 +47,9 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return false;
     }
     let ctx = ui.ctx();
-    let center = center(ctx, window);
-    let is_on = |p: &Pos2| p.distance(center) <= RADIUS;
+    let radius = radius(app, window);
+    let center = center(ctx, window, radius);
+    let is_on = |p: &Pos2| p.distance(center) <= radius;
     let clicked = ui.input(|i| {
         i.events.iter().find_map(|e| match e {
             Event::PointerButton {
@@ -58,20 +65,20 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         let sight = canvas::sight(app, ctx);
         let now = sight.center();
         let map = look(app, ctx);
-        let v = (at - center) / RADIUS;
+        let v = (at - center) / radius;
         let to = map.goes_to(pt(f64::from(v.x), f64::from(v.y)), now);
         let by = app.view.to_screen(now) - app.view.to_screen(to);
         app.view.pan(by);
         return true;
     }
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
-    takes(center, began, ctx.pointer_hover_pos())
+    takes((center, radius), began, ctx.pointer_hover_pos())
 }
 
 /// Whether the pointer is the map's. What `began` on the canvas, as moving the view, goes on
 /// across it.
-fn takes(center: Pos2, began: Option<Pos2>, now: Option<Pos2>) -> bool {
-    let is_on = |p: Pos2| p.distance(center) <= RADIUS;
+fn takes((center, radius): (Pos2, f32), began: Option<Pos2>, now: Option<Pos2>) -> bool {
+    let is_on = |p: Pos2| p.distance(center) <= radius;
     began.is_none_or(is_on) && now.is_some_and(is_on)
 }
 
@@ -97,20 +104,20 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         return;
     }
     let map = look(app, ui.ctx());
-    let center = center(ui.ctx(), window);
+    let radius = radius(app, window);
+    let center = center(ui.ctx(), window, radius);
     let painter = ui.painter();
     let pos = |p: Pt| {
         let v = (p - map.middle) * (1.0 / map.reach);
-        center + Vec2::new(v.x as f32, v.y as f32) * RADIUS
+        center + Vec2::new(v.x as f32, v.y as f32) * radius
     };
-    painter.circle_filled(center, RADIUS, theme::PANEL);
-    let wall = map.wall.iter().map(<[Pt; 2]>::as_slice);
-    for line in map.lines.iter().map(Vec::as_slice).chain(wall) {
+    painter.circle_filled(center, radius, theme::PANEL);
+    for line in &map.lines {
         let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
         painter.line(line, Stroke::new(WIDTH, theme::TEXT));
     }
     players(app, painter, &map, pos);
-    painter.circle_stroke(center, RADIUS, Stroke::new(WIDTH, theme::TEXT));
+    painter.circle_stroke(center, radius, Stroke::new(WIDTH, theme::TEXT));
 }
 
 /// The players, blinking.
@@ -152,13 +159,13 @@ mod tests {
     fn moving_the_view_goes_on_across_the_map() {
         let center = pos2(500.0, 100.0);
         let (on, off) = (pos2(510.0, 110.0), pos2(100.0, 400.0));
-        assert!(takes(center, None, Some(on)));
-        assert!(takes(center, Some(on), Some(on)));
-        assert!(!takes(center, Some(off), Some(on)));
-        assert!(!takes(center, None, Some(off)));
-        assert!(!takes(center, None, None));
+        assert!(takes((center, RADIUS), None, Some(on)));
+        assert!(takes((center, RADIUS), Some(on), Some(on)));
+        assert!(!takes((center, RADIUS), Some(off), Some(on)));
+        assert!(!takes((center, RADIUS), None, Some(off)));
+        assert!(!takes((center, RADIUS), None, None));
         // Round: its corners are the canvas's.
         let corner = center + Vec2::splat(RADIUS * 0.9);
-        assert!(!takes(center, None, Some(corner)));
+        assert!(!takes((center, RADIUS), None, Some(corner)));
     }
 }

@@ -268,7 +268,7 @@ Held beside a movable wall, the steps or other furniture, **Use** pushes and pul
 In the car, the jump button honks instead, and on the bicycle it rings. The words show above the driver, as the
 words of people who talk do.
 
-Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A player who stops right before someone who sits takes a step aside. People who
+Cats and dogs walk about when they are left alone, come to a person who looks at them, and greet each other. They turn round through the front, sit down, and wag their tails. A cat now and then jumps onto a chair, a table or something else that is flat and near, stays there for a while and jumps down again. A dog lies down and rests its head on its paws. A player who stops right before someone who sits takes a step aside. People who
 are not played wait, look about, use things near them, read a book while they sit, and wave at a player who comes near. Two people
 who are close and face each other start to talk. To talk with a child, a grown-up kneels or leans down. Lightning throws loose things about.
 
@@ -339,7 +339,7 @@ The drawing can be shown smaller, at 1:2, 1:5, 1:10, 1:20, 1:50 or any scale typ
 as they are in the real world. For a projection on the floor, <kbd>Shift</kbd>+<kbd>G</kbd> switches
 to a view from above, and <kbd>Shift</kbd>+<kbd>T</kbd> turns it by a quarter.
 
-The round map at the top right shows the room from above, with the outlines of what is in sight. Click on the map to go there.
+The round map at the top right shows the room from above, with the outlines of what is in sight. Click on the map to go there. **Map** in Settings makes it smaller or larger, and 0 hides it.
 <kbd>Shift</kbd>+<kbd>Q</kbd> shows or hides it.
 
 A dot grid and snapping help to line things up. Furniture snaps edge to edge. Numbered squares (A1, B2) help to copy a drawing

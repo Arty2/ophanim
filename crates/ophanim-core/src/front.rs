@@ -3,9 +3,12 @@
 //!
 //! Centimetres, y up from the floor. Angles are in degrees.
 
+use std::sync::LazyLock;
+
 use crate::body::{during, eased, mix};
 use crate::build::Build;
 use crate::geom::{Pt, pt};
+use crate::outline::triangles;
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -61,6 +64,14 @@ impl Gesture {
             tilt: 7.0 * looks,
             sway: -3.0 * hip + 0.4 * breath,
         }
+    }
+
+    /// The same with the raised arm only a part of the way up, from 0 to 1.
+    pub(crate) fn risen(mut self, part: f64) -> Self {
+        let [turn, bend] = &mut self.arms[1];
+        *turn = mix(2.0 - RAISED, *turn, part);
+        *bend = mix(-8.0, *bend, part);
+        self
     }
 
     /// So many seconds into waving with the raised arm.
@@ -229,6 +240,66 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     lines
 }
 
+/// The parts of the person, as corners of `STANDING`, each with the piece of the body that
+/// moves which becomes it: the pelvis, the chest, the throat and the head, then the thigh, the
+/// calf and the foot of the leg under the hanging arm and of the other one, and the upper arm,
+/// the forearm and the hand of the raised arm and of the hanging one.
+const PARTS: [(usize, &[usize]); 16] = [
+    (0, &[14, 50, 51, 0, 13]),
+    (1, &[14, 15, 25, 26, 35, 36, 49, 50]),
+    (2, &[26, 27, 34, 35]),
+    (3, &[27, 28, 29, 30, 31, 32, 33, 34]),
+    (4, &[13, 0, 1, 2, 11, 12]),
+    (5, &[11, 2, 3, 4, 9, 10]),
+    (6, &[9, 4, 5, 6, 7, 8]),
+    (7, &[0, 51, 52, 53, 62, 63]),
+    (8, &[62, 53, 54, 55, 60, 61]),
+    (9, &[60, 55, 56, 57, 58, 59]),
+    (10, &[36, 37, 47, 48, 49]),
+    (11, &[37, 38, 46, 47]),
+    (12, &[38, 39, 40, 41, 42, 43, 44, 45, 46]),
+    (13, &[15, 16, 23, 24, 25]),
+    (14, &[16, 17, 22, 23]),
+    (15, &[17, 18, 19, 20, 21, 22]),
+];
+
+/// The same as triangles between the corners of what [`lines`] gives.
+static TRIANGLES: LazyLock<Vec<(usize, [usize; 3])>> = LazyLock::new(|| {
+    let mut all = Vec::new();
+    for (part, corners) in PARTS {
+        let around: Vec<Pt> = corners
+            .iter()
+            .map(|i| pt(STANDING[*i].0, STANDING[*i].1))
+            .collect();
+        for t in triangles(&around) {
+            let number = |p: &Pt| {
+                let i = around.iter().position(|c| c == p).unwrap_or_default();
+                // `lines` has one more, at the raised shoulder.
+                corners[i] + usize::from(corners[i] > 36)
+            };
+            if let [a, b, c] = &*t {
+                all.push((part, [number(a), number(b), number(c)]));
+            }
+        }
+    }
+    all
+});
+
+/// A piece with the number of its part in [`PARTS`].
+type Numbered = (usize, Vec<Pt>);
+
+/// What [`lines`] go around, in pieces without hollows that are always the same ones, with
+/// their number in [`PARTS`]; and the bun, if there's one.
+pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Option<Vec<Pt>>) {
+    let mut lines = lines(gesture, build).into_iter();
+    let around = lines.next().unwrap_or_default();
+    let corner = |i: usize| around.get(i).copied().unwrap_or_default();
+    let pieces = TRIANGLES
+        .iter()
+        .map(|(part, t)| (*part, t.map(corner).to_vec()));
+    (pieces.collect(), lines.next())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +323,23 @@ mod tests {
         }
         // Nobody has a face, not even at the widest.
         assert_eq!(lines(Gesture::yawning(2.2), &DRAWN).len(), 1);
+    }
+
+    #[test]
+    fn the_parts_fill_the_whole_person_and_no_more() {
+        let area = |around: &[Pt]| {
+            let next = around.iter().cycle().skip(1);
+            let twice: f64 = around
+                .iter()
+                .zip(next)
+                .map(|(a, b)| a.x * b.y - a.y * b.x)
+                .sum();
+            twice.abs() / 2.0
+        };
+        let (pieces, bun) = pieces(Gesture::default(), &DRAWN);
+        assert!(bun.is_none());
+        let sum: f64 = pieces.iter().map(|(_, t)| area(t)).sum();
+        let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
+        assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
     }
 }

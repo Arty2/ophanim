@@ -7,7 +7,7 @@
 use crate::build::{Build, DRAWN};
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
-use crate::outline::{hull, limb, outline, triangles};
+use crate::outline::{between, hull, limb, outline, triangles};
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -31,8 +31,12 @@ const ALONG: f64 = 0.4;
 /// How long someone who stopped still looks where they went, seconds.
 const HOLD: f64 = 1.2;
 /// How long they take to turn to the front, seconds, and back.
-const TO_FRONT: f64 = 0.9;
-const FROM_FRONT: f64 = 0.12;
+const TO_FRONT: f64 = 1.1;
+const FROM_FRONT: f64 = 0.16;
+/// The part of that they turn in; in the rest they become the person as it's drawn.
+const TURNED: f64 = 0.5;
+/// How thick they are to each side: the body while they move, and as it's drawn.
+const THICK: [f64; 2] = [0.085, 0.07];
 /// The part of a crouching stride that a foot is on the floor.
 const ON_FLOOR: f64 = 0.55;
 /// A crouching stride, of a walking one.
@@ -153,6 +157,8 @@ const SLEEPS: f64 = 3.0;
 /// hand, seconds.
 pub(crate) const TAKES_OUT: f64 = 1.0;
 const IN_HAND: f64 = 0.45;
+/// How far the middle of a hand that rests on a leg is from the middle of that.
+const ABOVE_LEG: f64 = 0.046;
 /// The hand, and the brush ahead of it, of which the hairs are the last part.
 const HAND: f64 = 0.04;
 const BRUSH: f64 = 0.085;
@@ -607,11 +613,18 @@ impl Pose {
             let [hip, knee] = reach(pt(x, y));
             [hip, knee, 0.0]
         };
+        let (lean, legs) = (-6.0, [sits(0.25, floor), sits(0.29, floor)]);
+        // Each hand is on its thigh, shortly before the knee.
+        let on_leg = |i: usize, far: f64| {
+            let (sin, cos) = f64::to_radians(legs[i][0]).sin_cos();
+            let hand = pt(sin, -cos) * (THIGH * far) + pt(cos, sin) * ABOVE_LEG;
+            stretch_leaning(hand + pt(0.0, HIP), lean, HAND)
+        };
         let pose = Self {
-            lean: -6.0,
+            lean,
             nod: 5.0,
-            legs: [sits(0.25, floor), sits(0.29, floor)],
-            arms: [[36.0, 34.0], [40.0, 36.0]],
+            legs,
+            arms: [on_leg(0, 0.86), on_leg(1, 0.94)],
             ..STANDING
         };
         match rest.how {
@@ -954,6 +967,40 @@ pub struct Doing {
     /// They carry something before them, or push what's in the way.
     pub is_carrying: bool,
     pub is_pushing: bool,
+}
+
+/// How many pieces the legs and arms have together, which come last, and the pelvis, the
+/// chest, the throat and the head before them.
+const LIMBS: usize = 12;
+const TRUNK: usize = 4;
+
+/// The pieces of someone who looks at us, a part of the way to the person as it's drawn.
+fn nearly_drawn(body: &[Vec<Pt>], gesture: Gesture, build: &Build, part: f64) -> Vec<Vec<Pt>> {
+    let scaled = |piece: Vec<Pt>| -> Vec<Pt> {
+        let piece = piece.into_iter();
+        piece.map(|p| p * (1.0 / front::TALL)).collect()
+    };
+    let (drawn, bun) = front::pieces(gesture, build);
+    // Hair and a bun come between the head and the legs.
+    let more = body.len().saturating_sub(TRUNK + LIMBS);
+    let mut pieces = Vec::with_capacity(drawn.len() + more);
+    for (own, to) in drawn {
+        let to = scaled(to);
+        let from = body.get(if own < TRUNK { own } else { own + more });
+        pieces.extend(from.map(|from| between(from, &to, part)));
+        if own == TRUNK - 1 {
+            // The hair goes where the head does.
+            let hair = body
+                .iter()
+                .skip(TRUNK)
+                .take(more - usize::from(bun.is_some() && more > 0));
+            pieces.extend(hair.map(|from| between(from, &to, part)));
+        }
+    }
+    if let (Some(from), Some(to)) = (body.get(TRUNK + more.saturating_sub(1)), bun) {
+        pieces.push(between(from, &scaled(to), part));
+    }
+    pieces
 }
 
 /// Someone's parts, the nearest last.
@@ -1461,10 +1508,10 @@ impl Body {
     /// most to each side: first who's farthest.
     pub(crate) fn parts(&self) -> Vec<(Vec<Vec<Pt>>, [f64; 2])> {
         /// The far arm and leg, the body with the leg before it, and the near arm.
-        const APART: [[f64; 2]; 4] = [[-0.13, 0.03], [-0.06, 0.05], [0.0, 0.085], [0.1, 0.03]];
+        const APART: [[f64; 2]; 4] = [[-0.13, 0.03], [-0.06, 0.05], [0.0, THICK[0]], [0.1, 0.03]];
         const HELD_OUT: [f64; 2] = [0.09, 0.01];
         let Some(Layers { mut parts, .. }) = self.layers() else {
-            return vec![(self.pieces(), [0.0, 0.07])];
+            return vec![(self.pieces(), [0.0, THICK[1]])];
         };
         let mirror = self.mirror();
         for p in parts.iter_mut().flatten().flatten() {
@@ -1476,7 +1523,11 @@ impl Body {
             4 => &APART,
             _ => &[APART[0], APART[1], APART[2], HELD_OUT, APART[3]],
         };
-        parts.into_iter().zip(places.iter().copied()).collect()
+        let mut parts: Vec<_> = parts.into_iter().zip(places.iter().copied()).collect();
+        if let [(_, [_, deep])] = &mut *parts {
+            *deep = mix(THICK[0], THICK[1], self.drawn());
+        }
+        parts
     }
 
     /// What it hides, in pieces without hollows, where its lines are.
@@ -1503,6 +1554,11 @@ impl Body {
         } else {
             Gesture::waiting(self.rested)
         }
+    }
+
+    /// How far they are the person as it's drawn, from 0 to 1.
+    fn drawn(&self) -> f64 {
+        eased((self.front - TURNED) / (1.0 - TURNED))
     }
 
     /// Its lines as it looks at us.
@@ -1618,7 +1674,7 @@ impl Body {
             ];
         }
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
-        let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front * 1.5));
+        let mut angle = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let part = self.rests();
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
@@ -1673,6 +1729,10 @@ impl Body {
         let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
         let since = since_taken(self.read());
         let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
+        if let ([body], true) = (&mut *parts, self.drawn() > 0.0) {
+            let gesture = gesture.risen(eased(self.front));
+            *body = nearly_drawn(body, gesture, &self.build, self.drawn());
+        }
         if self.reads > 0.3 && since > TAKEN && part >= 1.0 {
             // Behind the arm that's nearer to us.
             let last = parts.len() - usize::from(parts.len() > 1);
@@ -1696,10 +1756,31 @@ impl Body {
 mod tests {
     use super::*;
     use crate::build::BUILDS;
+    use crate::geom::Bounds;
 
     fn width(lines: &[Vec<Pt>], from: f64) -> f64 {
         let x = lines.iter().flatten().filter(|p| p.y > from).map(|p| p.x);
         x.clone().fold(f64::MIN, f64::max) - x.fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn who_sits_has_their_hands_on_their_legs() {
+        for up in [0.2, 0.25, 0.3] {
+            let rest = Rest {
+                how: How::Sits,
+                up,
+                pedals: Pt::default(),
+                bar: Pt::default(),
+                sits: 0.0,
+            };
+            let pose = Pose::resting(rest, 0.0);
+            let (parts, _) = pose.layers(90.0, 0.0, Some((rest, 1.0)), &DRAWN);
+            let hand = Bounds::around(parts[3][2].iter().copied()).unwrap();
+            let thigh = Bounds::around(parts[2][4].iter().copied()).unwrap();
+            let gap = hand.min.y - thigh.max.y;
+            assert!((-0.06..0.012).contains(&gap), "{up}: {gap}");
+            assert!(hand.center().x > thigh.center().x && hand.max.x < thigh.max.x + 0.05);
+        }
     }
 
     #[test]
@@ -1834,6 +1915,45 @@ mod tests {
                 assert!((0.93..1.35).contains(&high), "{i} at {step}: {high}");
                 assert!(width(&lines, 0.9) > 0.08, "{i} at {step}");
             }
+        }
+    }
+
+    #[test]
+    fn nobody_changes_their_shape_at_once_when_they_stop() {
+        /// How much of what's in a grid over them is in one and not in the other.
+        fn differs(a: &[Vec<Pt>], b: &[Vec<Pt>]) -> usize {
+            let is_in = |of: &[Vec<Pt>], p| of.iter().any(|h| crate::outline::is_in(h, p));
+            let grid = (0..125 * 80).map(|i| pt(f64::from(i % 80) - 40.0, f64::from(i / 80)));
+            let grid = grid.map(|p| p * 0.01 + pt(0.003, 0.004));
+            grid.filter(|p| is_in(a, *p) != is_in(b, *p)).count()
+        }
+        for (i, build) in BUILDS.iter().enumerate() {
+            let mut body = Body {
+                build: *build,
+                ..Body::default()
+            };
+            let mut before = Vec::new();
+            for step in 0..260 {
+                let is_moving = step < 60;
+                body.advance(
+                    1.0 / 60.0,
+                    Doing {
+                        gone: if is_moving { 0.01 } else { 0.0 },
+                        is_moving,
+                        is_grounded: true,
+                        ..Doing::default()
+                    },
+                );
+                let pieces = body.pieces();
+                if step > 62 {
+                    let off = differs(&before, &pieces);
+                    // Turning round takes more than becoming the one that's drawn.
+                    let most = if body.front > TURNED { 200 } else { 320 };
+                    assert!(off < most, "{i} at {step}, {}: {off}", body.front);
+                }
+                before = pieces;
+            }
+            assert_eq!(body.front, 1.0);
         }
     }
 

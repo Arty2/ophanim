@@ -30,6 +30,12 @@ pub fn hull(points: &[Pt]) -> Vec<Pt> {
     around
 }
 
+/// A convex piece on its way from `a` to `b`: without hollows and corners that jump.
+pub(crate) fn between(a: &[Pt], b: &[Pt], part: f64) -> Vec<Pt> {
+    let corners = a.iter().flat_map(|a| b.iter().map(|b| a.lerp(*b, part)));
+    hull(&corners.collect::<Vec<_>>())
+}
+
 /// A polygon that may have hollows as triangles, each going round as a [`hull`] does. One
 /// that crosses itself becomes what can be made of it.
 pub fn triangles(around: &[Pt]) -> Vec<Vec<Pt>> {

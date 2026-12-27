@@ -4,8 +4,8 @@
 use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
-use crate::beast::{self, STEP, Seen, Stance};
-use crate::body::{during, eased};
+use crate::beast::{self, LANDS, Leap, STEP, Seen, Stance, TAKES_OFF};
+use crate::body::eased;
 use crate::solid::{Layer, Solid};
 
 /// How long an animal is glad, seconds.
@@ -33,6 +33,22 @@ const TURNS: f64 = 0.55;
 const TREADS: f64 = 1.9;
 /// How long one stands before it sits down, seconds.
 const SITS_AFTER: f64 = 2.2;
+/// How often a cat that could jumps onto something, of 1, how high and how far that is at
+/// most, metres, and how much room it needs there, in parts of how long it is.
+const JUMPS: f64 = 0.6;
+const HIGHEST: f64 = 1.25;
+const FARTHEST: f64 = 1.5;
+const ROOM: f64 = 0.62;
+/// How long it's getting ready for that, and is landing, seconds.
+const GATHERS: f64 = 0.5;
+const SETTLES: f64 = 0.4;
+/// How long it stays up there, seconds: at least that, and up to so much more.
+const STAYS: [f64; 2] = [6.0, 10.0];
+/// How often a dog lies down when it could walk on, of 1, for how long, and after how long its
+/// head goes down too, seconds.
+const LIES: f64 = 0.45;
+const LONG: [f64; 2] = [9.0, 9.0];
+const NAPS: f64 = 4.0;
 /// What hangs from someone's hands: how hard it swings back, how soon it's still, and how far
 /// it lags behind when it's carried on, degrees.
 const SWINGS_BACK: f64 = 34.0;
@@ -72,6 +88,18 @@ pub(super) struct Animal {
     ignores: f64,
     /// How long it has lain still since it was let go of.
     rests: f64,
+    /// Cats jump onto things, and dogs lie down.
+    kind: Kind,
+    leap: Option<Jump>,
+    perch: Option<Perch>,
+    /// Until when it lies, how far it does, with its head up and down, and since when.
+    lies_until: f64,
+    lies: [f64; 2],
+    lain: f64,
+    /// How glad it is to be stroked, from 0 to 1.
+    purrs: f64,
+    /// How long it has been jumping for joy, seconds: once it began it goes on to the end.
+    hops: f64,
     /// How long it has stood, seconds, how far it has sat down, and how much it hangs in
     /// someone's hands, from 0 to 1.
     stood: f64,
@@ -87,6 +115,62 @@ pub(super) struct Animal {
     wagged: f64,
 }
 
+/// A jump to somewhere else.
+#[derive(Debug, Clone, Copy)]
+struct Jump {
+    /// From where to where its feet go, metres.
+    from: Vector,
+    to: Vector,
+    /// How long it's been jumping, seconds: that begins once it has turned there.
+    since: f64,
+    onto: Option<Perch>,
+}
+
+/// What it's on: a thing, and where on that its feet are, metres.
+#[derive(Debug, Clone, Copy)]
+struct Perch {
+    body: RigidBodyHandle,
+    at: Vector,
+}
+
+impl Jump {
+    /// How far it goes above the higher end, metres.
+    const OVER: f64 = 0.1;
+
+    /// How long it's in the air, and how fast it goes up at first.
+    fn flight(&self) -> (f64, f64) {
+        let up = f64::from(self.to.y - self.from.y);
+        let top = up.max(0.0) + Self::OVER;
+        let falls = |far: f64| (2.0 * far / GRAVITY).sqrt();
+        (falls(top) + falls(top - up), (2.0 * GRAVITY * top).sqrt())
+    }
+
+    /// How far on it is, as a part of the whole; more than 1 once it's over.
+    fn part(&self) -> f64 {
+        let (flies, _) = self.flight();
+        let since = self.since - GATHERS;
+        if since < 0.0 {
+            TAKES_OFF * self.since / GATHERS
+        } else if since < flies {
+            TAKES_OFF + (LANDS - TAKES_OFF) * since / flies
+        } else {
+            LANDS + (1.0 - LANDS) * (since - flies) / SETTLES
+        }
+    }
+
+    /// Where its feet are.
+    fn at(&self) -> Vector {
+        let (flies, fast) = self.flight();
+        let since = (self.since - GATHERS).clamp(0.0, flies);
+        if since >= flies {
+            return self.to;
+        }
+        let up = fast * since - GRAVITY * since * since / 2.0;
+        let x = f64::from(self.from.x) + f64::from(self.to.x - self.from.x) * since / flies;
+        Vector::new(real(x), self.from.y + real(up))
+    }
+}
+
 /// Someone it looks at.
 #[derive(Debug, Clone, Copy)]
 struct Met {
@@ -95,6 +179,16 @@ struct Met {
     /// How far from there it stops.
     off: f64,
     is_animal: bool,
+}
+
+/// A cat or a dog; one that's drawn is what it looks like more.
+fn kind(shape: &Shape) -> Kind {
+    let b = shape.bounds();
+    match shape.model() {
+        Some(model) => model.kind(),
+        None if b.width() > b.height() * 1.2 => Kind::Dog,
+        None => Kind::Cat,
+    }
 }
 
 impl Animal {
@@ -124,6 +218,14 @@ impl Animal {
             greets: 0.0,
             ignores: 0.0,
             rests: 0.0,
+            kind: kind(&o.shape),
+            leap: None,
+            perch: None,
+            lies_until: 0.0,
+            lies: [0.0; 2],
+            lain: 0.0,
+            purrs: 0.0,
+            hops: GLAD,
             stood: SITS_AFTER * hash(o.id.0 ^ 7),
             sits: 0.0,
             hangs: 0.0,
@@ -171,12 +273,18 @@ impl Animal {
         let Some(met) = met else {
             self.greets = 0.0;
             if self.to.is_none() && self.time > self.next {
+                if self.kind == Kind::Dog && self.lies_until < self.time && self.any() < LIES {
+                    self.lies_until = self.time + LONG[0] + LONG[1] * self.any();
+                    self.next = self.lies_until + 0.5;
+                    return;
+                }
                 let to = self.home + (self.any() * 2.0 - 1.0) * ROAMS;
                 self.to = ((to - x).abs() > 0.15).then_some(to);
                 self.next = self.time + 1.0;
             }
             return;
         };
+        self.lies_until = 0.0;
         self.looks_right = met.x > x;
         let off = (met.x - x).abs() - met.off;
         let is_far = off > 0.12 || self.to.is_some() && off > 0.02;
@@ -205,7 +313,7 @@ impl Animal {
             self.looks_right = to > x;
             let way = if self.looks_right { 1.0 } else { -1.0 };
             // Once it has turned there, and got up.
-            if self.facing * way > 0.6 && self.sits < 0.25 {
+            if self.facing * way > 0.6 && self.is_up() && self.hops >= GLAD {
                 gone = way * (PACE * dt).min((to - x).abs());
             }
             if (to - x).abs() < 0.01 {
@@ -215,7 +323,12 @@ impl Animal {
         }
         // Glad to see someone, it only wags its tail while it sits.
         let is_stroked = self.since < GLAD;
-        self.stood = if self.to.is_some() || is_stroked || self.greets > 0.0 || self.is_held {
+        self.stood = if self.to.is_some()
+            || self.leap.is_some()
+            || is_stroked
+            || self.greets > 0.0
+            || self.is_held
+        {
             0.0
         } else {
             self.stood + dt
@@ -223,10 +336,30 @@ impl Animal {
         let nears = |now: &mut f64, is: bool, rate: f64| {
             *now += (f64::from(u8::from(is)) - *now) * (1.0 - (-dt * rate).exp());
         };
-        nears(&mut self.sits, self.stood > SITS_AFTER, 6.0);
+        if is_stroked || self.is_held {
+            self.lies_until = 0.0;
+        }
+        let lies = self.time < self.lies_until;
+        // It sits down first.
+        nears(&mut self.sits, self.stood > SITS_AFTER || lies, 6.0);
+        nears(&mut self.lies[0], lies && self.sits > 0.8, 3.5);
+        self.lain = if self.lies[0] > 0.9 {
+            self.lain + dt
+        } else {
+            0.0
+        };
+        nears(&mut self.lies[1], self.lain > NAPS, 2.5);
+        let purrs = is_stroked && self.kind == Kind::Cat;
+        nears(&mut self.purrs, purrs, 7.0);
         nears(&mut self.hangs, self.is_held, 4.0);
+        self.hops += dt;
+        // Stroked, a cat puts its back up instead.
+        let is_free = !self.is_held && self.leap.is_none() && !purrs;
+        if self.glad < 0.5 && self.hops >= GLAD && self.is_up() && is_free {
+            self.hops = 0.0;
+        }
         let is_glad = self.glad < GLAD;
-        let wags = is_glad || self.is_content();
+        let wags = is_glad || self.is_content() && self.lies[1] < 0.5;
         nears(&mut self.wags, wags, 5.0);
         // Slowly when it only stands there, and quicker the gladder it is.
         self.wagged += dt * (1.8 + if is_glad { 9.0 } else { 5.5 * self.wags });
@@ -254,6 +387,11 @@ impl Animal {
         turn.fract() * EACH < LONG && hash(self.id.0 ^ turn as u64 ^ 0x7a11) < OFTEN
     }
 
+    /// Whether it's on its feet, and not about to sit or lie.
+    fn is_up(&self) -> bool {
+        self.sits < 0.25 && self.lies[0] < 0.2
+    }
+
     fn stays(&mut self) {
         self.to = None;
         self.next = self.time + 1.0;
@@ -269,23 +407,23 @@ impl Animal {
         /// How far from its back end, where it stood, the hands are that hold it, millimetres.
         const HANDS: f64 = 250.0;
         let b = shape.bounds();
-        let kind = match shape.model() {
-            Some(model) => model.kind(),
-            None if b.width() > b.height() * 1.2 => Kind::Dog,
-            None => Kind::Cat,
-        };
+        let kind = self.kind;
         let drawn = beast::standing(kind)?;
         let whole = Bounds::around(drawn.lines.into_iter().flatten())?;
         let (across, up) = (b.width() / whole.width(), b.height() / whole.height());
-        let glad = during(self.glad, 0.3, 0.5, GLAD - 0.3, GLAD);
-        let hops = (self.glad * std::f64::consts::TAU * 1.3).sin().abs();
-        let hop = b.height() * 0.16 * hops * glad * (1.0 - self.sits) * (1.0 - self.hangs);
+        let leaps = match &self.leap {
+            Some(jump) => Some((jump.part().min(1.0), Leap::Away)),
+            None => (self.hops < GLAD).then(|| (self.hops / GLAD, Leap::Here)),
+        };
         let now = Stance {
             // Slowly at first and at the end.
             way: 180.0 * eased((1.0 - self.facing) / 2.0),
             steps: self.steps,
             walks: self.moves,
             treads: self.treads,
+            lies: self.lies,
+            glad: self.purrs,
+            leaps,
             sits: self.sits,
             hangs: self.hangs,
             hands: HANDS / across.max(1e-6),
@@ -294,7 +432,7 @@ impl Animal {
             wagged: self.wagged,
         };
         // Looking left it's as far from its middle as looking right.
-        let (from, to) = (whole.center().x, pt(b.center().x, b.max.y - hop));
+        let (from, to) = (whole.center().x, pt(b.center().x, b.max.y));
         let middle = beast::middle(kind)?;
         let aside = (middle - from) * (now.way.to_radians().cos() - 1.0);
         let place = move |p: Pt| to + pt((p.x - from + aside) * across, -p.y * up);
@@ -361,6 +499,14 @@ impl Play {
     pub(super) fn roam(&mut self) {
         let mut animals = std::mem::take(&mut self.animals);
         let places: Vec<Option<Vector>> = animals.iter().map(|a| self.stands(a)).collect();
+        // Where others are up on something, or jump to.
+        let up = animals.iter().zip(&places);
+        let taken: Vec<_> = up
+            .filter_map(|(a, at)| {
+                let to = a.leap.map(|l| l.to).or(at.filter(|_| a.perch.is_some()));
+                Some((a.id, to?))
+            })
+            .collect();
         // Who greets whom: only two who both stand there and mind each other.
         let mut met = vec![None; animals.len()];
         for i in 0..animals.len() {
@@ -393,7 +539,9 @@ impl Play {
             animal.is_held = false;
             let x = f64::from(at.x);
             let met = met.or_else(|| self.looked_at(animal, at));
-            animal.decide(x, met);
+            if animal.leap.is_none() {
+                animal.decide(x, met);
+            }
             if animal.greets > GREETS {
                 // They part.
                 animal.greets = 0.0;
@@ -401,7 +549,28 @@ impl Play {
                 let away = if animal.looks_right { -1.0 } else { 1.0 };
                 animal.to = Some(x + away * (0.4 + 0.5 * animal.any()));
             }
+            if let Some(perch) = animal.perch
+                && self.world.bodies.get(perch.body).is_none()
+            {
+                animal.perch = None;
+                self.let_touch(animal.body, true);
+                if let Some(body) = self.world.bodies.get_mut(animal.body) {
+                    body.set_body_type(RigidBodyType::Dynamic, true);
+                }
+                continue;
+            }
+            self.go_up(animal, at, &taken);
+            if animal.leap.is_some() || animal.perch.is_some() {
+                animal.to = None;
+            }
             let mut gone = animal.step(x);
+            if let Some(to) = self.leaps(animal) {
+                if let Some(body) = self.world.bodies.get_mut(animal.body) {
+                    let up = Vector::new(0.0, animal.half.y);
+                    body.set_next_kinematic_translation(to + up);
+                }
+                continue;
+            }
             if gone != 0.0 && !self.can_go(animal, at, gone.signum()) {
                 gone = 0.0;
                 animal.stays();
@@ -430,6 +599,7 @@ impl Play {
     fn wait(&mut self, animal: &mut Animal) {
         animal.stays();
         animal.greets = 0.0;
+        (animal.leap, animal.perch) = (None, None);
         let holds = |f: &&Figure| f.carries.is_some_and(|c| c.body() == animal.body);
         let holder = self.figures.iter().flatten().find(holds);
         let is_taken = |f: &Figure| f.carries.is_some_and(|c| c.is_taken());
@@ -486,9 +656,154 @@ impl Play {
         nearest.map(|(_, met)| met)
     }
 
-    /// Whether an animal at `at` can go on that way: nothing's in front of it, and there's
-    /// ground.
-    fn can_go(&self, animal: &Animal, at: Vector, way: f64) -> bool {
+    /// Has a cat that has nothing else to do jump onto something near it, or down again.
+    fn go_up(&self, animal: &mut Animal, at: Vector, taken: &[(ObjectId, Vector)]) {
+        if animal.kind != Kind::Cat || animal.leap.is_some() {
+            return;
+        }
+        let is_taken = animal.perch.is_some() && self.is_taken(animal, at);
+        let is_due = animal.to.is_none() && animal.time + 1.0 / STEPS > animal.next;
+        let is_busy = animal.glad < GLAD || animal.greets > 0.0;
+        if !is_taken && (!is_due || is_busy) {
+            return;
+        }
+        let could = if animal.perch.is_some() {
+            self.ways_down(animal, at)
+        } else if animal.any() < JUMPS {
+            self.ways_up(animal, at, taken)
+        } else {
+            return;
+        };
+        let which = animal.any() * could.len() as f64;
+        let Some((to, onto)) = could.get(which as usize).copied() else {
+            if animal.perch.is_some() {
+                animal.next = animal.time + 1.0;
+            }
+            return;
+        };
+        animal.looks_right = to.x > at.x;
+        (animal.to, animal.perch) = (None, None);
+        animal.leap = Some(Jump {
+            from: at,
+            to,
+            since: 0.0,
+            onto,
+        });
+    }
+
+    /// Where a cat can jump up to: flat, with room for it, and nobody there.
+    fn ways_up(
+        &self,
+        animal: &Animal,
+        at: Vector,
+        taken: &[(ObjectId, Vector)],
+    ) -> Vec<(Vector, Option<Perch>)> {
+        let room = animal.half.x * real(ROOM);
+        let mut ways = Vec::new();
+        for top in &self.tops {
+            let Some(body) = self.world.bodies.get(top.body) else {
+                continue;
+            };
+            let is_car = |(_, body, role, _): &&(ObjectId, RigidBodyHandle, Role, Bounds)| {
+                *body == top.body && role.what == Use::Drive
+            };
+            if self.uses.iter().any(|u| is_car(&u)) {
+                continue;
+            }
+            for ends in top.line.windows(2) {
+                let [a, b] = [ends[0], ends[1]].map(|p| body.position().transform_point(p));
+                let (from, to) = (a.x.min(b.x) + room, a.x.max(b.x) - room);
+                // A seat may be a little lower at its back.
+                let slope = (b.y - a.y) / (b.x - a.x);
+                let is_flat = slope.abs() < 0.12;
+                let x = at.x.clamp(from.min(to), to.max(from));
+                let feet = Vector::new(x, a.y + slope * (x - a.x));
+                let up = f64::from(feet.y - at.y);
+                if !is_flat || from > to || !(0.15..HIGHEST).contains(&up) {
+                    continue;
+                }
+                // Not straight up: from where it is to the nearest place there.
+                let far = f64::from((feet.x - at.x).abs());
+                let is_beside = |(id, to): &(ObjectId, Vector)| {
+                    *id != animal.id && (to.x - feet.x).abs() < 2.0 * animal.half.x
+                };
+                let is_free = !taken.iter().any(is_beside)
+                    && !self.is_taken(animal, feet)
+                    && self.is_clear(animal, at, feet);
+                if (0.2..FARTHEST).contains(&far) && is_free {
+                    let perch = Perch {
+                        body: top.body,
+                        at: body.position().inverse_transform_point(feet),
+                    };
+                    ways.push((feet, Some(perch)));
+                }
+            }
+        }
+        ways
+    }
+
+    /// Where it can jump down to from what it's on: the ground beside that.
+    fn ways_down(&self, animal: &Animal, at: Vector) -> Vec<(Vector, Option<Perch>)> {
+        let on = animal.perch.map(|p| p.body);
+        let top = self.tops.iter().find(|t| Some(t.body) == on);
+        let body = on.and_then(|b| self.world.bodies.get(b));
+        let (Some(top), Some(body)) = (top, body) else {
+            return Vec::new();
+        };
+        let ends = top
+            .line
+            .iter()
+            .map(|p| body.position().transform_point(*p).x);
+        let (from, to) = ends.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        let off = animal.half.x * 1.3;
+        let mut ways = Vec::new();
+        for x in [from - off, to + off] {
+            let above = Vector::new(x, at.y + 0.05);
+            let down = Ray::new(above, -Vector::Y);
+            let Some(far) = self.meets(animal, &down, real(HIGHEST) * 2.0) else {
+                continue;
+            };
+            let feet = above - Vector::new(0.0, far);
+            if self.is_clear(animal, at, feet) {
+                ways.push((feet, None));
+            }
+        }
+        ways
+    }
+
+    /// Whether someone sits or lies where its feet would be.
+    fn is_taken(&self, animal: &Animal, feet: Vector) -> bool {
+        let at = to_mm(feet);
+        let (wide, high) = (
+            f64::from(animal.half.x) * 800.0,
+            f64::from(animal.half.y) * 2000.0,
+        );
+        let around = Bounds::of(at - pt(wide, high), at + pt(wide, -20.0));
+        let users = self.figures.iter().flatten().filter(|f| f.using.is_some());
+        let mut filled = users.filter_map(|f| self.filled(f));
+        let meets = |b: Bounds| {
+            b.min.x < around.max.x
+                && b.max.x > around.min.x
+                && b.min.y < around.max.y
+                && b.max.y > around.min.y
+        };
+        filled.any(meets)
+    }
+
+    /// Whether nothing's in the way from there up, over and down.
+    fn is_clear(&self, animal: &Animal, from: Vector, to: Vector) -> bool {
+        let top = from.y.max(to.y) + animal.half.y;
+        let up = Ray::new(from + Vector::new(0.0, animal.half.y), Vector::Y);
+        let across = Vector::new((to.x - from.x).signum(), 0.0);
+        let over = Ray::new(Vector::new(from.x, top), across);
+        let far = (to.x - from.x).abs() + animal.half.x;
+        self.meets(animal, &up, top + animal.half.y - from.y)
+            .is_none()
+            && self.meets(animal, &over, far).is_none()
+    }
+
+    /// How far from its start a ray meets something that's in an animal's way.
+    fn meets(&self, animal: &Animal, ray: &Ray, far: f32) -> Option<f32> {
         let tops: Vec<_> = self.tops.iter().map(|t| t.collider).collect();
         let figures: Vec<_> = self.figures.iter().flatten().map(|f| f.body).collect();
         let is_met = |handle: ColliderHandle, c: &Collider| {
@@ -499,14 +814,49 @@ impl Play {
             .exclude_rigid_body(animal.body)
             .predicate(&is_met);
         let pipeline = self.world.query_pipeline_with_filter(filter);
+        pipeline.cast_ray(ray, far, true).map(|(_, far)| far)
+    }
+
+    /// Goes on with a jump, or along with what it's on: where its feet are then, metres.
+    fn leaps(&self, animal: &mut Animal) -> Option<Vector> {
+        let Some(mut jump) = animal.leap else {
+            let perch = animal.perch?;
+            let on = self.world.bodies.get(perch.body);
+            return on.map(|b| b.position().transform_point(perch.at));
+        };
+        let way = if animal.looks_right { 1.0 } else { -1.0 };
+        if jump.since > 0.0 || animal.facing * way > 0.9 && animal.is_up() {
+            jump.since += 1.0 / STEPS;
+        }
+        if let Some(to) = jump.onto
+            && let Some(on) = self.world.bodies.get(to.body)
+        {
+            jump.to = on.position().transform_point(to.at);
+        }
+        animal.leap = Some(jump);
+        if jump.part() >= 1.0 {
+            animal.leap = None;
+            animal.perch = jump.onto;
+            let stays = if jump.onto.is_some() {
+                STAYS
+            } else {
+                animal.home = f64::from(jump.to.x);
+                [1.5, 3.0]
+            };
+            animal.next = animal.time + stays[0] + stays[1] * animal.any();
+        }
+        Some(jump.at())
+    }
+
+    /// Whether an animal at `at` can go on that way: nothing's in front of it, and there's
+    /// ground.
+    fn can_go(&self, animal: &Animal, at: Vector, way: f64) -> bool {
         let ahead = Vector::new(real(way), 0.0);
         let front = Ray::new(at + Vector::new(0.0, animal.half.y), ahead);
-        let is_blocked = pipeline
-            .cast_ray(&front, animal.half.x + 0.06, true)
-            .is_some();
+        let is_blocked = self.meets(animal, &front, animal.half.x + 0.06).is_some();
         let foot = at + ahead * (animal.half.x * 0.7) + Vector::new(0.0, 0.05);
         let ground = Ray::new(foot, -Vector::Y);
-        !is_blocked && pipeline.cast_ray(&ground, 0.1, true).is_some()
+        !is_blocked && self.meets(animal, &ground, 0.1).is_some()
     }
 }
 
@@ -596,6 +946,67 @@ mod tests {
     }
 
     #[test]
+    fn a_cat_jumps_onto_a_chair_and_down_again_and_a_dog_does_not() {
+        for word in ["cat", "dog"] {
+            let (mut play, _) = scene(&[("chair", 900.0), (word, 0.0)], None);
+            let foot = |play: &Play| {
+                let a = &play.animals[0];
+                let y = play.world.bodies[a.body].translation().y;
+                f64::from(y - a.half.y)
+            };
+            let (mut was, mut ups, mut is_up) = (foot(&play), 0, false);
+            for _ in 0..(240.0 * STEPS) as u32 {
+                run(&mut play, 1.5 / STEPS);
+                let now = foot(&play);
+                assert!((now - was).abs() < 0.12, "{word}: from {was} to {now}");
+                assert!((-0.02..0.8).contains(&now), "{word}: {now}");
+                let is_there = play.animals[0].perch.is_some();
+                if is_there {
+                    assert!((0.35..0.6).contains(&now), "{word}: {now}");
+                }
+                ups += u32::from(is_there && !is_up);
+                (was, is_up) = (now, is_there);
+            }
+            assert_eq!(ups > 1, word == "cat", "{word}: {ups}");
+        }
+    }
+
+    #[test]
+    fn a_cat_falls_when_what_it_is_on_is_gone() {
+        let (mut play, _) = scene(&[("chair", 900.0), ("cat", 0.0)], None);
+        for _ in 0..3000 {
+            run(&mut play, 0.1);
+            if play.animals[0].perch.is_some() {
+                break;
+            }
+        }
+        let on = play.animals[0].perch.unwrap().body;
+        play.world.remove_body(on);
+        play.tops.clear();
+        run(&mut play, 2.0);
+        let a = &play.animals[0];
+        let foot = play.world.bodies[a.body].translation().y - a.half.y;
+        assert!(a.perch.is_none() && foot.abs() < 0.05, "{foot}");
+    }
+
+    #[test]
+    fn a_dog_lies_down_now_and_then_and_a_cat_does_not() {
+        for word in ["dog", "cat"] {
+            let (mut play, ids) = scene(&[(word, 0.0)], None);
+            let (mut lay, mut slept) = (false, false);
+            for _ in 0..1200 {
+                run(&mut play, 0.1);
+                let [lies, naps] = play.animals[0].lies;
+                (lay, slept) = (lay || lies > 0.9, slept || naps > 0.9);
+                let b = play.posed().get(ids[0]).unwrap().shape.bounds();
+                assert!(b.max.y < 20.0, "{word}: {b:?}");
+                assert!(naps < 0.95 || b.height() < 330.0, "{word}: {b:?}");
+            }
+            assert_eq!((lay, slept), (word == "dog", word == "dog"), "{word}");
+        }
+    }
+
+    #[test]
     fn two_animals_go_to_each_other_and_part() {
         let (mut play, _) = scene(&[("cat", 0.0), ("dog", 1500.0)], None);
         let far = |play: &Play| (at(play, 1) - at(play, 0)).abs();
@@ -632,7 +1043,7 @@ mod tests {
         for _ in 0..300 {
             run(&mut play, 0.1);
             let b = play.posed().get(ids[0]).unwrap().shape.bounds();
-            assert!(b.width() < 1150.0 && b.height() < 900.0, "{b:?}");
+            assert!(b.width() < 1150.0 && b.height() < 1050.0, "{b:?}");
             assert!(b.max.y < 30.0, "{b:?}");
         }
     }

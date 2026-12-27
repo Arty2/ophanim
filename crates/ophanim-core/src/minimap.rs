@@ -44,7 +44,7 @@ pub struct Map {
     pub reach: f64,
     /// The lines of all that's there, cut off where the map ends.
     pub lines: Vec<Vec<Pt>>,
-    /// The wall, when that's what is looked at.
+    /// The wall, when that's what is looked at: a click then only goes along it.
     pub wall: Option<[Pt; 2]>,
 }
 

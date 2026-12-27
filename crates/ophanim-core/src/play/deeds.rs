@@ -735,12 +735,10 @@ mod tests {
         let (mut play, cat) = beside("cat", 500.0);
         let was = bounds(&play, cat);
         run(&mut play, 0.1, ACT);
-        let mut up = 0.0_f64;
-        for _ in 0..60 {
-            run(&mut play, 1.0 / 59.0, NONE);
-            up = up.max(was.max.y - bounds(&play, cat).max.y);
-        }
-        assert!(up > 20.0, "{up}");
+        // It puts its back and its tail up, and stays on its feet.
+        run(&mut play, 1.0, NONE);
+        let is = bounds(&play, cat);
+        assert!(is.min.y < was.min.y - 10.0 && is.max.y > -10.0, "{is:?}");
         // Stroked twice, it's picked up the third time, and put down on its feet.
         run(&mut play, 1.6, NONE);
         run(&mut play, 0.1, ACT);
@@ -753,7 +751,9 @@ mod tests {
         run(&mut play, 0.1, ACT);
         run(&mut play, 2.5, NONE);
         assert!(play.figures[0].as_ref().unwrap().carries.is_none());
-        assert!(bounds(&play, cat).max.y > -100.0);
+        let cat = &play.animals[0];
+        let feet = play.world.bodies[cat.body].translation().y - cat.half.y;
+        assert!(feet < 0.05, "{feet}");
         assert!(!play.world.bodies[play.animals[0].body].is_dynamic());
     }
 

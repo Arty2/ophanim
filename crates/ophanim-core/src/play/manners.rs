@@ -65,7 +65,7 @@ impl Play {
     }
 
     /// Where someone's body is, without what they say, millimetres.
-    fn filled(&self, figure: &Figure) -> Option<Bounds> {
+    pub(super) fn filled(&self, figure: &Figure) -> Option<Bounds> {
         let place = self.placed(figure)?;
         let parts = figure.looks.parts();
         let points = parts.iter().flat_map(|(pieces, _)| pieces).flatten();
