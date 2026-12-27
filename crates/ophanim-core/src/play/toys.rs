@@ -246,7 +246,9 @@ impl Play {
         let mut balloons = std::mem::take(&mut self.balloons);
         let wind = |play: &Self, body: RigidBodyHandle| {
             let at = play.world.bodies.get(body).map(|b| to_mm(b.translation()));
-            at.map_or(0.0, |at| BLOWN * super::fans::blown_at(&play.fans, at))
+            at.map_or(Pt::default(), |at| {
+                super::fans::blown_at(&play.fans, at) * BLOWN
+            })
         };
         for balloon in &mut balloons {
             match &mut balloon.now {
@@ -257,7 +259,8 @@ impl Play {
                     let wind = wind(self, balloon.body);
                     if let Some(body) = self.world.bodies.get_mut(balloon.body) {
                         let turn = since / EVERY * std::f64::consts::TAU;
-                        let to = Vector::new(real(DRIFTS * turn.sin() + wind), real(RISES));
+                        let to =
+                            Vector::new(real(DRIFTS * turn.sin() + wind.x), real(RISES - wind.y));
                         let now = body.linvel();
                         body.set_linvel(now.lerp(to, real(YIELDS * dt)), true);
                     }

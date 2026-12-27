@@ -25,7 +25,7 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Dictionary (was Command Palette) | Full screen, Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
   | Measure | Card, Areas, Dimensions |
-  | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects |
+  | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects, Forces |
   | Play | |
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Export, Save, Save as… |

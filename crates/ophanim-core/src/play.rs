@@ -34,6 +34,7 @@ mod idling;
 mod manners;
 mod paintings;
 mod petting;
+mod pulls;
 mod toys;
 mod walker;
 
@@ -45,6 +46,7 @@ use deeds::Door;
 use fans::Fan;
 use paintings::Painting;
 use petting::Petted;
+pub use pulls::{Pull, Pulls};
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
@@ -741,7 +743,7 @@ impl Play {
                 force += Vector::new(real(90.0 * meets * forces.wind), 0.0);
             }
             let blown = fans::blown_at(&self.fans, to_mm(body.translation()));
-            if blown != 0.0 {
+            if blown != Pt::default() {
                 force += fans::push(mover, blown) * real(mass);
             }
             if forces.quake > 0.0 {
@@ -759,8 +761,10 @@ impl Play {
                 force -= body.linvel() * real(2.0 * mass * under);
             }
             body.reset_forces(false);
-            let must_wake =
-                blown != 0.0 || forces.wind > 0.0 || forces.quake > 0.0 || forces.water > 0.0;
+            let must_wake = blown != Pt::default()
+                || forces.wind > 0.0
+                || forces.quake > 0.0
+                || forces.water > 0.0;
             body.add_force(force, must_wake || mover.motion == Motion::Propeller);
         }
         if (forces.gravity - 1.0).abs() > f64::EPSILON {

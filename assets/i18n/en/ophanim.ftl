@@ -46,6 +46,7 @@ snap-objects = Snap objects
 select-all = Select all
 sizes = Dimensions
 squares = Squares
+forces = Forces
 map = Map of the room
 map-size = Map
 map-hidden = Hidden

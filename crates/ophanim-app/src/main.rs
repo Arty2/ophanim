@@ -14,6 +14,7 @@ mod dialog;
 mod errors;
 mod exporting;
 mod files;
+mod forces;
 mod graphics;
 mod happening;
 mod helper;

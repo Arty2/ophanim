@@ -30,7 +30,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
-| Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
+| Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
+| Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the map of the room, from the side that isn't seen | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The room tipping over between the views from the front and from above | `core/tipping.rs`, `core/view.rs`, `app/app.rs` |
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |

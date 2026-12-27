@@ -33,7 +33,7 @@ use ophanim_core::view::{View, grid_step};
 use crate::app::App;
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
-use crate::{burning, graphics, happening, link, lit, sizes, sweeping, theme};
+use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
@@ -246,6 +246,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let swept = app.sweeping.as_ref();
     let swept = swept.map(|s| sweeping::moved(s, drawing, place));
     let drawing = swept.as_ref().unwrap_or(drawing);
+    if app.forces {
+        forces::field(app, &painter, rect, &map, drawing, time);
+    }
     let (wind, quake) = happening::sways(app);
     let mut moved: HashMap<ObjectId, drawing::Shape> = HashMap::new();
     let mut swaying: HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>> = HashMap::new();
@@ -475,6 +478,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             app.sprays.show(&painter, &map, o, hidden, seen as f32);
         }
+    }
+    if app.forces {
+        forces::pulls(app, &painter, &map);
     }
     for (id, word) in app.playing.iter().flat_map(|p| p.words()) {
         let color = drawing.get(id).map_or(theme::TEXT, shade);

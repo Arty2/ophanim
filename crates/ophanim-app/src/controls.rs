@@ -78,6 +78,7 @@ const RIGHT: Groups = &[
             ("Shift G", "plan"),
             ("Shift R", "shader"),
             ("Shift P", "perspective"),
+            ("Shift N", "forces"),
             ("Shift T", "turn-view"),
             ("H", "key-hide"),
         ],
