@@ -196,13 +196,12 @@ player-start = START
 # Calibrating
 calibrate = Calibrate
 calibrate-corners = Drag the corners until the grid is square on the wall.
-calibrate-bar = Measure the bar. Press − or + until it is { $long } long.
-calibrate-upright = Click the end of the upright bar to correct it too.
+calibrate-bar = Measure the lit arm of the square. Press − or + until it is { $long } long, or drag its end.
+calibrate-upright = Click the end of the other arm to correct it too.
 calibrate-pixel = 1 pixel is { $size } mm
 calibrate-all = The picture is { $width } × { $height }.
 calibrate-reset = Reset corners
 calibrate-remove = Remove calibration
-card = Measure these to check the calibration, or hold a sheet of paper against the A4. Click to close.
 
 # The remote
 remote = Wii Remote

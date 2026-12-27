@@ -48,16 +48,16 @@ What is on the canvas is still there the next time Ophanim starts, saved to a fi
 
 ## Calibrate the size
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, or click the calibrate button beside the gear at the top left. The window fills the display and shows a grid and two bars.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, or click the calibrate button beside the gear at the top left. The window fills the display and shows a grid and an L-shaped square.
 
 1. Drag the grid's corners until it is square on the wall. The arrow keys move the chosen corner by
    one pixel. This also corrects a projector that stands at an angle.
-2. Hold a tape against the level bar, and press <kbd>−</kbd> or <kbd>+</kbd> until it is as long as it
-   says: 1 m where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
-   the bar's ends can be dragged. The size of a pixel is shown as it changes. If the upright bar is
-   not right then, click its upper end and correct it in the same way.
-3. After saving, a check card shows a ruler, a square and the outline of an A4 sheet. Hold the tape against
-   them. A sheet of paper held against its outline is a rough check without a tape. <kbd>K</kbd> shows the card again.
+2. Hold a tape against the short arm of the L-shaped square, and press <kbd>−</kbd> or <kbd>+</kbd> until it is as long as it
+   says: 500 mm where that fits. <kbd>↑</kbd> and <kbd>↓</kbd> do the same, faster with <kbd>Shift</kbd>, and
+   the arm's end can be dragged. The size of a pixel is shown as it changes. If the long arm is
+   not right then, click its end and correct it in the same way.
+3. After saving, a sheet of A4 and the same square lie over the drawing at real size. Hold a tape and a sheet of paper
+   against them. Both can be dragged, and are not part of the drawing. <kbd>K</kbd>, or **Card** on the dial, shows and hides them.
 
 Each display keeps its own calibration. Calibrate again when the projector is moved.
 
@@ -410,7 +410,7 @@ report. It contains no names of people, computers or drawings.
 | --- | --- |
 | Tools | <kbd>V</kbd> select, <kbd>J</kbd> lasso, <kbd>P</kbd> pen, <kbd>L</kbd> line, <kbd>R</kbd> rectangle, <kbd>F</kbd> person, <kbd>T</kbd> sitting person, <kbd>E</kbd> eraser |
 | More tools | <kbd>I</kbd> text, <kbd>Y</kbd> measure, <kbd>O</kbd> objects, <kbd>Z</kbd> held for the laser pointer |
-| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> check card, <kbd>U</kbd> units |
+| Real size | <kbd>Ctrl</kbd>+<kbd>K</kbd> calibrate, <kbd>K</kbd> card, <kbd>U</kbd> units |
 | Lines | <kbd>W</kbd> or <kbd>↑</kbd> thicker, <kbd>S</kbd> or <kbd>↓</kbd> thinner, <kbd>B</kbd> next line style, <kbd>Shift</kbd>+<kbd>B</kbd> drawn by hand, <kbd>X</kbd> next pen mode |
 | Last two tools | <kbd>←</kbd>, <kbd>→</kbd>, <kbd>A</kbd> or <kbd>D</kbd> swaps them. While dragging, they turn what can be turned |
 | Versions | <kbd>C</kbd> new, <kbd>Shift</kbd>+<kbd>←</kbd> or <kbd>Shift</kbd>+<kbd>A</kbd> previous, <kbd>Shift</kbd>+<kbd>→</kbd> or <kbd>Shift</kbd>+<kbd>D</kbd> next |

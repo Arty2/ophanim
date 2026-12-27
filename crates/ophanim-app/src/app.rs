@@ -48,7 +48,7 @@ use crate::{
     aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
 };
 use crate::{
-    menu, pad, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray,
+    menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
 };
 use crate::{typing, wordbox};
 
@@ -144,7 +144,7 @@ pub enum Command {
     KeepPlay,
     /// Set the real size of the projection.
     Calibrate,
-    /// Show or hide the check card.
+    /// Show or hide the sheet of A4 and the square.
     Card,
     Units,
     /// Show or hide areas.
@@ -272,8 +272,9 @@ pub struct App {
     pub calibrating: Option<Calibrating>,
     /// Where the remote points is being set.
     pub aiming: Option<Aiming>,
-    /// The check card shows.
+    /// The sheet of A4 and the square show.
     pub card: bool,
+    pub real: real::Real,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
     pub before: Option<panels::Before>,
@@ -374,6 +375,7 @@ impl App {
             calibrating: None,
             aiming: None,
             card: false,
+            real: real::Real::default(),
             panel: None,
             before: None,
             typing: None,
@@ -1456,10 +1458,8 @@ impl eframe::App for App {
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         self.puck.below = minimap::bottom(self, &ctx, window);
-        let had_card = self.card;
         let taken = self.asking.is_some()
             || is_tipping
-            || self.card
             || self.words.is_some()
             || self.typing.is_some()
             || self.links.is_asking()
@@ -1467,7 +1467,8 @@ impl eframe::App for App {
             || chrome::input(self, ui, window)
             || self.puck.is_idle() && self.is_under_panel(&ctx)
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
-            || minimap::input(self, ui, window);
+            || minimap::input(self, ui, window)
+            || real::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
             Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
@@ -1478,15 +1479,7 @@ impl eframe::App for App {
         }
         puck::hold(self, &ctx, window);
         happening::show(self, ui, window, &map);
-        if self.card {
-            calibrate::card(self, ui, window, &map);
-            // Not by the click that asked for it.
-            if had_card && ctx.input(|i| i.pointer.any_pressed()) {
-                self.card = false;
-            }
-            self.after(&ctx);
-            return;
-        }
+        real::show(self, ui, window);
         minimap::show(self, ui, window);
         if has_controls {
             labels::show(self, &ctx);

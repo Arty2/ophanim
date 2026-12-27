@@ -55,6 +55,7 @@ pub mod snap;
 pub mod solid;
 pub mod sound;
 pub mod speech;
+pub mod square;
 pub mod start;
 pub mod sweep;
 pub mod symbol;

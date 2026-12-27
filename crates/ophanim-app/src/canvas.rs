@@ -86,7 +86,7 @@ impl Map {
         }
     }
 
-    /// The same place with another view, as for the check card.
+    /// The same place with another view, as for the card.
     pub fn with_view(self, view: View) -> Self {
         Self { view, ..self }
     }
@@ -625,6 +625,11 @@ pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
 /// The pixel of the view at a place in the window.
 pub fn pixel(app: &App, ctx: &egui::Context, at: Pos2) -> Pt {
     Map::new(app, app.window, ctx.pixels_per_point()).screen(at)
+}
+
+/// Between the drawing and the window, as it is now.
+pub fn map(app: &App, ctx: &egui::Context) -> Map {
+    Map::new(app, app.window, ctx.pixels_per_point())
 }
 
 /// Where a part of the drawing is in the window.

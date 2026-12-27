@@ -34,6 +34,7 @@ mod pictures;
 mod plans;
 mod playing;
 mod puck;
+mod real;
 mod remote;
 mod render;
 mod screen;

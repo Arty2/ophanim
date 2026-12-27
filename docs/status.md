@@ -10,7 +10,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The dial: what's at each place, and what it opens; drawing it, and what it does | `core/dial.rs`; `app/puck.rs` |
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, bars to measure, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, a square to measure, squaring up; the card with that square and an A4 | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
@@ -52,6 +52,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
 - An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
   motions and pictures only in unit tests or not at all.
+- The card: showing and dragging the square and the sheet, with a mouse on Linux. Whether they're as large as real ones only a person
+  with a tape can check.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
@@ -78,7 +80,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
-4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm? Does a sheet of A4 fit its outline?
+4. Calibrate, then hold a tape against the card's square: is 1 m within 5 mm? Does a sheet of A4 fit the one on the card?
 5. Say `three red balls` in the Dictionary: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?
