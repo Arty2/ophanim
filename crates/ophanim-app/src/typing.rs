@@ -1,4 +1,4 @@
-//! Asking for a line of text: a note, or a known length.
+//! Asking for a line of text: for the drawing, or a known length.
 
 use egui::{Context, FontId, Key, TextEdit};
 use ophanim_core::drawing::{ObjectId, Shape};
@@ -10,15 +10,17 @@ use crate::dialog::{self, Buttons};
 use crate::{canvas, theme};
 
 const TEXT: f32 = 20.0;
-/// A new note's height, pixels, or the next round number of millimetres.
-const NOTE_PX: f64 = 32.0;
+/// A new text's height, pixels, or the next round number of millimetres.
+const TEXT_PX: f64 = 32.0;
+/// The same for a 3D one, whose outlines would run into each other.
+const TEXT_3D_PX: f64 = 120.0;
 
 /// What's asked for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum What {
-    /// A new note, with its bottom left here.
-    Note(Pt),
-    /// What a note says.
+    /// A new text, with its bottom left here.
+    Text { at: Pt, is_3d: bool },
+    /// What a text says.
     Reword(ObjectId),
     /// The real length of what's `drawn` millimetres in a picture.
     Known { picture: ObjectId, drawn: f64 },
@@ -36,6 +38,10 @@ pub fn start(app: &mut App, what: What) {
     let text = match what {
         What::Reword(id) => match app.board.drawing().get(id).map(|o| &o.shape) {
             Some(Shape::Text { text, .. }) => text.clone(),
+            Some(Shape::Model(model)) => match model.text() {
+                Some(text) => text.to_owned(),
+                None => return,
+            },
             _ => return,
         },
         _ => String::new(),
@@ -52,7 +58,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         return;
     };
     let (id, example) = match typing.what {
-        What::Note(_) | What::Reword(_) => ("type-note", ""),
+        What::Text { .. } | What::Reword(_) => ("type-note", ""),
         What::Known { .. } => ("type-known", "2.4 m"),
     };
     let escape = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -85,12 +91,17 @@ pub fn show(app: &mut App, ctx: &Context) {
 fn take(app: &mut App, ctx: &Context, typing: &Typing) -> bool {
     let text = typing.text.trim();
     match typing.what {
-        What::Note(at) => {
+        What::Text { at, is_3d } => {
             // An empty one is none.
             if !text.is_empty() {
-                let high = grid_step(app.view.px_per_mm(), NOTE_PX);
-                app.board
-                    .add_text(text, at, high, canvas::text_ratio(ctx, text));
+                let least = if is_3d { TEXT_3D_PX } else { TEXT_PX };
+                let high = grid_step(app.view.px_per_mm(), least);
+                if is_3d {
+                    app.board.add_text_3d(text, at, high);
+                } else {
+                    let ratio = canvas::text_ratio(ctx, text);
+                    app.board.add_text(text, at, high, ratio);
+                }
             }
             true
         }

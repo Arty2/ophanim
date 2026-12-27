@@ -5,17 +5,23 @@ tool-pen = Pen
 pen-mode = Pen draws
 mode-freehand = Freehand
 mode-shapes = Auto shapes
-mode-spray = Spray paint
+mode-spray = Spray
 tool-line = Line
 tool-rect = Rectangle
+tool-circle = Circle
+tool-hexagon = Hexagon
+tool-triangle = Triangle
 tool-person = Person
 tool-sitting = Sitting person
 tool-text = Text
+tool-text-3d = 3D text
+tool-annotate = Annotate
 tool-measure = Measure
 tool-eraser = Eraser
-more = More
-back = Back
+last-tool = Last tool
 color = Any color
+color-now = Color in use
+color-other = Other color
 
 # Commands
 undo = Undo
@@ -35,7 +41,10 @@ flip-vertical = Flip vertically
 invert = Invert
 grid = Grid
 snap = Snapping
-sizes = Sizes
+snap-grid = Snap grid
+snap-objects = Snap objects
+select-all = Select all
+sizes = Dimensions
 squares = Squares
 map = Map of the room
 map-size = Map
@@ -43,7 +52,6 @@ map-hidden = Hidden
 map-above = Look from above
 map-front = Look from the front
 add-version = New version
-line-style = Line style
 solid = Solid
 dashed = Dashed
 dotted = Dotted
@@ -51,50 +59,65 @@ dash-dot = Dot dash
 new = New
 open = Open…
 full-screen = Full screen
-show = Show…
+show = Canvas
+file = File
+save-as = Save as…
+versions = Versions
+clear = Clear
+next = Next
+previous = Previous
+card-name = Card
 areas = Areas
 units = Units
 scale = Scale
 plan = Top view
 perspective = Perspective
 perspective-standing = Standing
-shader = Style
+shader = Render
 shader-line = Line
 shader-cell = Cell
 shader-clay = Clay
 turn-view = Turn view
-hand-drawn = Hand-drawn
+hand-drawn = Lines
 hand-clean = Clean
 hand-wobbly = Wobbly
 hand-jittery = Jittery
 play = Play
-words = Command Palette
+words = Dictionary
 
 # The menu of an object
 arrange = Arrange
+transform = Transform
+way-scale = Scale
+way-rotate = Rotate
+way-pivot = Pivot
+# Beside the pointer, once one of those was chosen
+drag-scale = Drag to scale
+drag-rotate = Drag to rotate
+drag-pivot = Drag to pivot
 picture = Picture
 pause = Pause
 let-move = Resume
 known-length = Set real length…
 as-background = Use as background
 edit-text = Edit text…
-make-screen = Turn into a screen
+make-screen = Make a screen
 next-proportions = Next proportions
-link = Show Seraphim…
-unlink = Disconnect
+link = Connect to Seraphim
+unlink = Disconnect from Seraphim
 lock = Lock
 unlock = Unlock
-fade = Fade
 group = Group
 ungroup = Ungroup
-motion-fixed = In play: fixed
-motion-loose = In play: falls
-motion-hinge = In play: swings
-motion-motor = In play: turns
-motion-slider = In play: slides
-motion-propeller = In play: flies
-motion-spring = In play: springs
-motion-rope = In play: rope
+motion = Motion
+motion-fixed = Fixed
+motion-loose = Falls
+motion-hinge = Swings
+motion-motor = Turns
+motion-slider = Slides
+motion-propeller = Flies
+motion-spring = Springs
+motion-rope = Rope
 
 # Around the canvas
 not-calibrated = Calibrate. Sizes are not real yet.
@@ -157,7 +180,7 @@ link-stranger = Another certificate answers. Connect again
 link-newer = Update Ophanim to show this
 link-paused = Paused
 
-# Command Palette
+# The Dictionary
 words-hint = 3 red balls, rain
 keys-english = English
 keys-greek = Ελληνικά
@@ -175,13 +198,12 @@ player-start = START
 # Calibrating
 calibrate = Calibrate
 calibrate-corners = Drag the corners until the grid is square on the wall.
-calibrate-bar = Measure the bar. Press − or + until it is { $long } long.
-calibrate-upright = Click the end of the upright bar to correct it too.
+calibrate-bar = Measure the lit arm of the square. Press − or + until it is { $long } long, or drag its end.
+calibrate-upright = Click the end of the other arm to correct it too.
 calibrate-pixel = 1 pixel is { $size } mm
 calibrate-all = The picture is { $width } × { $height }.
 calibrate-reset = Reset corners
 calibrate-remove = Remove calibration
-card = Measure these to check the calibration, or hold a sheet of paper against the A4. Click to close.
 
 # The remote
 remote = Wii Remote
@@ -215,8 +237,8 @@ aim-no-bar = The remote does not see the sensor bar.
 aim-shaky = The remote moved. Hold it still and press A again.
 aim-no-sense = The points do not fit. Start again at target 1.
 
-# The tray
-tray = Objects
+# The stencil
+tray = Stencil
 group-own = Own objects
 group-wall = Front view
 group-plan = Top view
@@ -377,3 +399,22 @@ video-elsewhere = “{ $name }” is on another computer. Copy it to this one fi
 form-unreadable = No 3D model can be read from “{ $name }”.
 picture-too-large = “{ $name }” is too large.
 picture-too-slow = “{ $name }” took too long to read.
+
+# Notes
+notes = Notes
+notes-show = Show the notes
+notes-hide = Hide the notes
+notes-empty = No notes yet. Put one down with Annotate, in the fan of Text.
+notes-hint = Write here
+notes-find = Show it in the drawing
+notes-on = { $name } { $number }
+notes-at = { $across } across, { $up } up
+notes-number = Note
+notes-text = Text
+notes-object = Object
+notes-object-number = Object number
+notes-across = Across
+notes-up = Up
+notes-file = { $name } notes
+object = Object
+object-screen = Screen

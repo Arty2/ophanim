@@ -426,6 +426,8 @@ fn command(deed: Deed) -> Command {
         Deed::Export => Command::Panel(crate::panels::Panel::Export),
         Deed::Tray => Command::Panel(crate::panels::Panel::Tray),
         Deed::Measure => Command::Tool(ophanim_core::board::Tool::Measure),
+        Deed::Annotate => Command::Tool(ophanim_core::board::Tool::Annotate),
+        Deed::Notes => Command::Notes,
         Deed::Calibrate => Command::Calibrate,
         Deed::CheckCard => Command::Card,
         Deed::Remote => Command::Panel(crate::panels::Panel::Remote),

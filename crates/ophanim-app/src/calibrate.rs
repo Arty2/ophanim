@@ -1,20 +1,17 @@
 //! Calibrating the size of a projection: drag the corners of a grid until it's square, then
-//! make a bar as long as it says, by a tape. And the check card, to see if it worked.
+//! make the arms of an L-shaped square as long as they say, by a tape.
 
-use egui::{
-    Align2, Button, Color32, Context, Event, FontId, Key, Modifiers, Order, PointerButton, Pos2,
-};
+use egui::{Button, Context, Event, Key, Modifiers, Order, PointerButton, Pos2};
 use egui::{Rect, RichText, Stroke, Ui, vec2};
 use ophanim_core::calibrate::{Calibration, Measured, Warp, square_corners, squaring};
-use ophanim_core::geom::{Bounds, Pt, pt};
-use ophanim_core::view::View;
+use ophanim_core::geom::{Pt, pt};
+use ophanim_core::square;
 
 use crate::app::App;
-use crate::canvas::Map;
 use crate::dialog::{self, Buttons};
 use crate::panels::{Panel, unit_name};
 use crate::screen::{fill, unfill};
-use crate::theme;
+use crate::{real, theme};
 
 /// How near a corner is taken, points.
 const REACH: f32 = 40.0;
@@ -23,26 +20,15 @@ const HANDLE: f32 = 12.0;
 const CELLS: usize = 8;
 const TEXT: f32 = 16.0;
 
-/// The bars and rulers, millimetres: the longest that fits.
-const RULERS: [f64; 6] = [1000.0, 500.0, 200.0, 100.0, 50.0, 20.0];
-/// A sheet of A4 on the check card, millimetres: there's paper where there's no tape. Lying, as
-/// it's held up more easily.
-const A4: [f64; 2] = [297.0, 210.0];
-/// The part of the canvas a ruler may take.
-const RULER_PART: f64 = 0.85;
-/// Where the bars are, as parts of the canvas: the level one down, the upright one across.
-const BARS: (f64, f64) = (0.86, 0.12);
-/// How far up the upright one stands, so low that it's measured from the floor.
-const FOOT: f64 = 0.07;
-/// The shortest a bar is made, pixels.
+/// The part of the canvas the square may take.
+const PART: f64 = 0.85;
+/// Where its corner is, as parts of the canvas from its left and from the bottom: so low that
+/// it's measured from the floor.
+const CORNER: Pt = pt(0.12, 0.07);
+/// The shortest an arm is made, pixels.
 const SHORTEST: f64 = 20.0;
 /// How much faster it goes with Shift.
 const FASTER: f64 = 10.0;
-
-/// How far the sheet is from the square, of its length.
-const SHEET_APART: f64 = 0.3;
-/// Left free for the text at the card's top, pixels.
-const CARD_TOP: f64 = 64.0;
 
 /// The calibration screen.
 #[derive(Debug)]
@@ -50,13 +36,13 @@ pub struct Calibrating {
     corners: [Pt; 4],
     /// What's in hand, and from the pointer to it.
     held: Option<(Held, egui::Vec2)>,
-    /// The corner the arrow keys move; without one they make the bar longer or shorter.
+    /// The corner the arrow keys move; without one they make the arm longer or shorter.
     chosen: Option<usize>,
     /// Millimetres in a pixel across.
     mm: f64,
     /// How many times as much it is down: not every projector's pixels are square.
     down: f64,
-    /// The upright bar is the one that's made longer or shorter.
+    /// The upright arm is the one that's made longer or shorter.
     is_upright: bool,
     /// The window filled the display before.
     was_full: bool,
@@ -65,9 +51,9 @@ pub struct Calibrating {
 #[derive(Debug, Clone, Copy)]
 enum Held {
     Corner(usize),
-    /// An end of a bar: whether it's the upright one, and how long that is, millimetres. It
-    /// stays that long until it's let go.
-    Bar(bool, f64),
+    /// The end of an arm: whether it's the upright one, and how long that one is, millimetres.
+    /// The square stays as large until it's let go.
+    Arm(bool, f64),
 }
 
 pub fn start(app: &mut App, ctx: &Context) {
@@ -108,10 +94,42 @@ fn place(window: Rect, part: Pt) -> Pos2 {
     window.min + vec2(part.x as f32, part.y as f32) * window.size()
 }
 
-/// The two bars, each its length in millimetres and its ends on the window.
-struct Bars {
-    level: (f64, [Pos2; 2]),
-    upright: (f64, [Pos2; 2]),
+/// The square to measure, standing on its short arm.
+struct Arms {
+    /// How long the upright one is, millimetres. The level one is half of that.
+    long: f64,
+    /// Its corner, before it's warped, and points in a millimetre there.
+    corner: Pt,
+    scale: f64,
+    warp: Warp,
+    window: Rect,
+}
+
+impl Arms {
+    /// Where a place of the square is in the window.
+    fn on(&self, p: Pt) -> Pos2 {
+        let p = self.warp.apply(self.corner + p * self.scale);
+        self.window.left_bottom() + vec2(p.x as f32, p.y as f32)
+    }
+
+    fn length(&self, is_upright: bool) -> f64 {
+        if is_upright {
+            self.long
+        } else {
+            self.long / 2.0
+        }
+    }
+
+    /// The ends that are dragged.
+    fn ends(&self) -> [(Held, Pos2); 2] {
+        [
+            (Held::Arm(true, self.long), self.on(pt(0.0, -self.long))),
+            (
+                Held::Arm(false, self.long),
+                self.on(pt(self.long / 2.0, 0.0)),
+            ),
+        ]
+    }
 }
 
 impl Calibrating {
@@ -143,53 +161,41 @@ impl Calibrating {
         Some(even.then(&squaring(self.corners, size(window))?))
     }
 
-    /// Points in a millimetre of the level bar.
+    /// Points in a millimetre across.
     fn per_mm(&self, ppp: f64) -> f64 {
         1.0 / (self.mm * ppp)
     }
 
-    fn bars(&self, window: Rect, ppp: f64) -> Option<Bars> {
+    fn arms(&self, window: Rect, ppp: f64) -> Option<Arms> {
         let warp = self.warp(window)?;
-        let (all, k) = (size(window), self.per_mm(ppp));
-        let on = |p: Pt| {
-            let p = warp.apply(p);
-            window.left_bottom() + vec2(p.x as f32, p.y as f32)
-        };
+        let (all, scale) = (size(window), self.per_mm(ppp));
         // Before the warp down is this much longer or shorter.
         let high = all.y * self.down;
-        let fits = |room: f64| {
-            let long = RULERS.iter().find(|long| **long * k <= room * RULER_PART);
-            *long.unwrap_or(&RULERS[5])
+        let room = pt(all.x * (PART - CORNER.x), high * (PART - CORNER.y));
+        let long = match self.held {
+            Some((Held::Arm(_, long), _)) => long,
+            _ => square::longest(room * (1.0 / scale)),
         };
-        let held = |is_upright| match self.held {
-            Some((Held::Bar(it, long), _)) if it == is_upright => Some(long),
-            _ => None,
-        };
-        let across = held(false).unwrap_or_else(|| fits(all.x));
-        let y = -high * (1.0 - BARS.0);
-        let half = across * k / 2.0;
-        let up = held(true).unwrap_or_else(|| fits(high).min(across));
-        let (x, foot) = (all.x * BARS.1, -high * FOOT);
-        let middle = all.x / 2.0;
-        Some(Bars {
-            level: (across, [on(pt(middle - half, y)), on(pt(middle + half, y))]),
-            upright: (up, [on(pt(x, foot)), on(pt(x, foot - up * k))]),
+        Some(Arms {
+            long,
+            corner: pt(all.x * CORNER.x, -high * CORNER.y),
+            scale,
+            warp,
+            window,
         })
     }
 
-    /// Makes the chosen bar this many pixels longer.
+    /// Makes the chosen arm this many pixels longer.
     fn lengthen(&mut self, px: f64, window: Rect, ppp: f64) {
-        let Some(bars) = self.bars(window, ppp) else {
+        let Some(arms) = self.arms(window, ppp) else {
             return;
         };
-        if self.is_upright {
-            self.set_length(bars.upright.0, bars.upright.0 / (self.mm * self.down) + px);
-        } else {
-            self.set_length(bars.level.0, bars.level.0 / self.mm + px);
-        }
+        let long = arms.length(self.is_upright);
+        let down = if self.is_upright { self.down } else { 1.0 };
+        self.set_length(long, long / (self.mm * down) + px);
     }
 
-    /// Has the chosen bar, of `long` millimetres, be this many pixels long. The level one takes
+    /// Has the chosen arm, of `long` millimetres, be this many pixels long. The level one takes
     /// the upright one along, as pixels are nearly square.
     fn set_length(&mut self, long: f64, px: f64) {
         let mm = long / px.max(SHORTEST);
@@ -200,21 +206,19 @@ impl Calibrating {
         }
     }
 
-    fn drag_bar(&mut self, to: Pos2, window: Rect, ppp: f64) {
-        let Some((warp, bars)) = self.warp(window).zip(self.bars(window, ppp)) else {
+    fn drag_arm(&mut self, to: Pos2, window: Rect, ppp: f64) {
+        let Some(arms) = self.arms(window, ppp) else {
             return;
         };
         let to = to - window.left_bottom();
-        let at = warp.undo(pt(to.x.into(), to.y.into()));
-        let all = size(window);
-        if self.is_upright {
-            // Its foot stays where it is.
-            let long = -at.y / self.down - all.y * FOOT;
-            self.set_length(bars.upright.0, long * ppp);
+        let at = arms.warp.undo(pt(to.x.into(), to.y.into()));
+        // The corner stays where it is.
+        let long = if self.is_upright {
+            (arms.corner.y - at.y) / self.down
         } else {
-            let half = (at.x - all.x / 2.0).abs();
-            self.set_length(bars.level.0, 2.0 * half * ppp);
-        }
+            at.x - arms.corner.x
+        };
+        self.set_length(arms.length(self.is_upright), long * ppp);
     }
 }
 
@@ -250,12 +254,8 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
                 let corners = c.corners.map(|at| place(window, at));
                 let corners = corners.into_iter().enumerate();
                 let corners = corners.map(|(i, at)| (Held::Corner(i), at));
-                let bars = c.bars(window, ppp);
-                let ends = bars.iter().flat_map(|b| {
-                    let level = b.level.1.map(|at| (Held::Bar(false, b.level.0), at));
-                    let upright = b.upright.1.map(|at| (Held::Bar(true, b.upright.0), at));
-                    level.into_iter().chain(upright)
-                });
+                let ends = c.arms(window, ppp).map(|arms| arms.ends());
+                let ends = ends.into_iter().flatten();
                 let near = |(_, at): &(Held, Pos2)| at.distance(pos);
                 let nearest = corners
                     .chain(ends)
@@ -264,12 +264,8 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
                 c.held = nearest.map(|(held, at)| (held, at - pos));
                 match nearest {
                     Some((Held::Corner(i), _)) => c.chosen = Some(i),
-                    Some((Held::Bar(is_upright, _), at)) => {
+                    Some((Held::Arm(is_upright, _), _)) => {
                         (c.chosen, c.is_upright) = (None, is_upright);
-                        // The foot of the upright bar is chosen, but stays where it is.
-                        if is_upright && bars.is_some_and(|b| b.upright.1[0] == at) {
-                            c.held = None;
-                        }
                     }
                     None => {}
                 }
@@ -284,7 +280,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
                     let part = (pos + by - window.min) / window.size();
                     c.move_corner(i, pt(part.x.into(), part.y.into()), window);
                 }
-                Some((Held::Bar(..), by)) => c.drag_bar(pos + by, window, ppp),
+                Some((Held::Arm(..), by)) => c.drag_arm(pos + by, window, ppp),
                 None => {}
             },
             _ => {}
@@ -294,16 +290,15 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     let painter = ui.painter_at(window);
     painter.rect_filled(window, 0.0, theme::CANVAS);
     grid(&painter, window, &c);
-    if let Some(bars) = c.bars(window, ppp) {
-        for ((long, ends), is_upright) in [(bars.level, false), (bars.upright, true)] {
-            let is_chosen = c.chosen.is_none() && c.is_upright == is_upright;
-            let color = if is_chosen {
+    if let Some(arms) = c.arms(window, ppp) {
+        let colors = [true, false].map(|is_upright| {
+            if c.chosen.is_none() && c.is_upright == is_upright {
                 theme::ACCENT
             } else {
                 theme::DIAL
-            };
-            bar(&painter, ends, &length(app, long), color);
-        }
+            }
+        });
+        real::draw(app, &painter, arms.long, |p| arms.on(p), colors);
     }
     let done = buttons(app, &ctx, &mut c, window);
     app.calibrating = Some(c);
@@ -335,7 +330,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     }
 }
 
-/// − and + make the bar shorter and longer, and so do the arrow keys until a corner is chosen.
+/// − and + make the arm shorter and longer, and so do the arrow keys until a corner is chosen.
 fn keys(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) {
     let ppp = f64::from(ctx.pixels_per_point());
     let [w, h] = app.screen.canvas().map(f64::from);
@@ -404,22 +399,6 @@ fn length(app: &App, mm: f64) -> String {
     app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n)
 }
 
-/// A bar to measure from end to end, with how long it should be.
-fn bar(painter: &egui::Painter, [a, b]: [Pos2; 2], text: &str, color: Color32) {
-    let line = Stroke::new(3.0, color);
-    let along = (b - a).normalized();
-    let across = along.rot90() * HANDLE;
-    painter.line_segment([a, b], line);
-    for end in [a, b] {
-        painter.line_segment([end - across, end + across], line);
-    }
-    let font = FontId::proportional(TEXT * 1.5);
-    let text = painter.layout_no_wrap(text.to_owned(), font, theme::TEXT);
-    let place = Rect::from_center_size(a + (b - a) / 2.0, text.size());
-    painter.rect_filled(place.expand2(vec2(10.0, 2.0)), 0.0, theme::CANVAS);
-    painter.galley(place.min, text, theme::TEXT);
-}
-
 enum Done {
     Save(Calibration),
     /// Back to what's shown without any calibration.
@@ -434,10 +413,9 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
     let ppp = f64::from(ctx.pixels_per_point());
     let mut done = None;
     let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::MEDIUM, |ui| {
-        let long = c.bars(window, ppp).map_or(RULERS[0], |b| {
-            let bar = if c.is_upright { b.upright } else { b.level };
-            bar.0
-        });
+        let long = c
+            .arms(window, ppp)
+            .map_or(square::ARMS[0], |arms| arms.length(c.is_upright));
         let long = length(app, long);
         dialog::tip(ui, 4, |ui| {
             ui.label(t("calibrate-corners"));
@@ -509,77 +487,3 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
 const STEP_BUTTON: f32 = 56.0;
 /// How long one is pressed before it goes on by itself, seconds.
 const HOLDS: f64 = 0.4;
-
-/// The check card: a ruler and a square at their real size, whatever the view shows.
-pub fn card(app: &App, ui: &Ui, window: Rect, map: &Map) {
-    if !app.card {
-        return;
-    }
-    let painter = ui.painter_at(window);
-    painter.rect_filled(window, 0.0, theme::CANVAS);
-    let mm = app.screen.mm_per_px();
-    let [w, h] = app.screen.canvas().map(|px| f64::from(px) * mm);
-    let fits = |long: &&f64| **long <= w * RULER_PART;
-    let long = RULERS.iter().find(fits).unwrap_or(&RULERS[5]);
-    let side = RULERS.iter().find(|s| **s <= h * 0.5 && **s < *long);
-    // The middle of the canvas is the middle of the card.
-    let mut view = View::new(mm);
-    let middle = map.with_view(view).screen(window.center());
-    view.origin = Pt::default() - view.to_world(middle);
-    let map = map.with_view(view);
-    let line = Stroke::new(2.0, theme::DIAL);
-    let write = |at: Pt, align, text: String, color| {
-        painter.text(map.pos(at), align, text, FontId::proportional(TEXT), color);
-    };
-    let left = -long / 2.0;
-    let y = h * 0.32;
-    let tick = (long / 40.0).max(mm * 8.0);
-    painter.line_segment([map.pos(pt(left, y)), map.pos(pt(-left, y))], line);
-    for i in 0..=100u32 {
-        // Lines closer than some pixels run together.
-        if i % 10 != 0 && (long / 100.0) / mm < 5.0 {
-            continue;
-        }
-        let x = left + long * f64::from(i) / 100.0;
-        let up = match i {
-            _ if i % 10 == 0 => tick * 2.0,
-            _ if i % 5 == 0 => tick * 1.4,
-            _ => tick,
-        };
-        painter.line_segment([map.pos(pt(x, y)), map.pos(pt(x, y - up))], line);
-    }
-    let unit = app.board.unit;
-    let below = pt(0.0, y + tick * 0.6);
-    write(below, Align2::CENTER_TOP, unit.text(*long), theme::TEXT);
-    let up = -h * 0.12;
-    let frame = |at: Pt, [w, h]: [f64; 2]| {
-        let corners = Bounds::of(at, at + pt(w, h)).corners();
-        let corners = corners.map(|p| map.pos(p));
-        painter.add(egui::Shape::closed_line(corners.to_vec(), line));
-    };
-    let half = side.map_or(0.0, |side| side / 2.0);
-    let sheet = pt(half + A4[0] * SHEET_APART, up + half - A4[1]);
-    if sheet.x + A4[0] <= w / 2.0 && sheet.y >= -h / 2.0 + mm * CARD_TOP {
-        frame(sheet, A4);
-        let middle = sheet + pt(A4[0], A4[1]) * 0.5;
-        write(middle, Align2::CENTER_CENTER, "A4".to_owned(), theme::TEXT);
-    }
-    if let Some(side) = side {
-        frame(pt(-half, up - half), [*side, *side]);
-        let text = format!("{0} × {0}", unit.text(*side));
-        write(pt(0.0, up), Align2::CENTER_CENTER, text, theme::TEXT);
-    }
-    let (id, color) = if app.screen.is_calibrated() {
-        ("card", theme::TEXT2)
-    } else {
-        ("not-calibrated", theme::WARNING)
-    };
-    let at = window.center_top() + vec2(0.0, 24.0);
-    painter.text(
-        at,
-        Align2::CENTER_TOP,
-        app.i18n.t(id),
-        FontId::proportional(TEXT),
-        color,
-    );
-}

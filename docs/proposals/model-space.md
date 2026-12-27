@@ -70,7 +70,7 @@ pixels, so that they can overlap when they're moved on.
 
 ## The map, groups and the breeze
 
-- A small round map at the top right: the outer outlines of everything in the room from above, all lines as wide as its
+- A small map at the top right: the outer outlines of everything in the room from above, all lines as wide as its
   edge, and what's in sight on a lighter ground. While it plays, the players are dots.
 - The lasso selects what it's drawn around or across. A group is picked, moved, turned and scaled as one; in play its
   things are still apart.

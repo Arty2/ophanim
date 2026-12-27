@@ -39,15 +39,6 @@ fn generate_icons(assets: &Path) {
     };
     let diagonal =
         |name| carbon(name).replacen("<path ", "<path transform=\"rotate(-45 16 16)\" ", 1);
-    let brackets = carbon("array");
-    let dots = carbon("overflow-menu--horizontal");
-    let dots = &dots[dots.find("<circle").expect("dots")..];
-    // Drawn together, about the middle, to fit between the brackets.
-    let more = brackets.replace(
-        "</svg>",
-        &format!("<g transform=\"translate(16 16) scale(0.65) translate(-16 -16)\">{dots}")
-            .replace("</svg>", "</g></svg>"),
-    );
     // Someone in a seat, without the plus beside them.
     let passenger = carbon("passenger--plus");
     let plus = passenger.find("<path d=\"M30 6").expect("the plus");
@@ -56,18 +47,7 @@ fn generate_icons(assets: &Path) {
     let made = [
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
-        ("diagonal-line--dashed", diagonal("horizontal-line--dashed")),
-        ("more", more),
     ];
-    // A pictogram, drawn with thinner lines than the icons it's among.
-    let thin = ["resourceful"];
-    for (_, svg) in files.iter_mut().filter(|(n, _)| thin.contains(&n.as_str())) {
-        *svg = svg.replacen(
-            "<path ",
-            "<path stroke=\"#ffffff\" stroke-width=\"0.8\" ",
-            1,
-        );
-    }
     files.extend(made.map(|(name, svg)| (name.to_owned(), svg)));
     let mut variants = String::new();
     let mut names = String::new();
@@ -100,10 +80,15 @@ fn generate_icons(assets: &Path) {
     .unwrap();
 }
 
-/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`.
+/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`, `3D-software` → `Software3D`.
 fn to_ident(name: &str) -> String {
-    name.split(['-', '_'])
-        .filter(|p| !p.is_empty())
+    let mut parts: Vec<&str> = name.split(['-', '_']).filter(|p| !p.is_empty()).collect();
+    // No name in Rust starts with a digit.
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        parts.rotate_left(1);
+    }
+    parts
+        .into_iter()
         .map(|p| {
             let mut c = p.chars();
             c.next()

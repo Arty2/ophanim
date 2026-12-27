@@ -606,4 +606,21 @@ mod tests {
         assert!(!sweep.is_on());
         assert!(sweep.picture().1.iter().all(|p| *p == [0; 4]));
     }
+
+    #[test]
+    fn a_note_is_carried_off() {
+        let note = crate::drawing::Shape::Note {
+            text: String::new(),
+            at: pt(0.8, 0.7),
+            on: None,
+            side: crate::notes::Side(0.05),
+        };
+        for kind in [Kind::Tsunami, Kind::Tornado] {
+            let mut sweep = Sweep::new(kind, pt(1600.0, 900.0), 1.0, 1, 1.0).unwrap();
+            while sweep.time < sweep.ends() - LAST.1 {
+                sweep.advance(1.0 / 60.0, &[(ObjectId(1), note.bounds())]);
+            }
+            assert!(sweep.swept(ObjectId(1)).unwrap().seen == 0.0, "{kind:?}");
+        }
+    }
 }

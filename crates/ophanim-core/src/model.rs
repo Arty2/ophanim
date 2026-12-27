@@ -13,6 +13,7 @@ use crate::form::{Form, Placed, WAYS};
 use crate::furniture::{self, Cutout};
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::Grown;
+use crate::letters::{self, Words};
 use crate::mesh::{Mesh, Spot, View};
 use crate::picture::PictureId;
 use crate::symbol::Symbol;
@@ -54,10 +55,12 @@ pub enum Kind {
     Rocket,
     /// Read from a 3D file.
     Form,
+    /// Letters.
+    Text,
 }
 
 impl Kind {
-    /// All of them but [`Self::Form`], which can be anything.
+    /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything.
     pub const ALL: [Self; 28] = [
         Self::Person,
         Self::Sitting,
@@ -160,6 +163,9 @@ pub struct Model {
     /// What it is, if it was read from a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     form: Option<Placed>,
+    /// What it says, if it's a text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<Words>,
     #[serde(skip)]
     view: View,
     /// The eye it's seen from, if it's in perspective: right, up and near of its foot, as it
@@ -211,6 +217,7 @@ impl PartialEq for Model {
             && self.raised == other.raised
             && self.number == other.number
             && self.form == other.form
+            && self.text == other.text
     }
 }
 
@@ -245,7 +252,7 @@ struct Natural {
 }
 
 fn natural(kind: Kind, number: u64) -> Natural {
-    if kind == Kind::Form {
+    if matches!(kind, Kind::Form | Kind::Text) {
         // Nothing's known of it yet.
         return Natural {
             foot: [0.0; 3],
@@ -297,6 +304,7 @@ impl Model {
             raised: 0.0,
             number,
             form: None,
+            text: None,
             view,
             eye: None,
             blades: 0.0,
@@ -314,6 +322,55 @@ impl Model {
         });
         model.size = model.natural().size.map(|v| v * CM);
         model
+    }
+
+    /// A text, as [`Self::new`], with its bottom left at `at` and its letters as large as in a
+    /// flat one this high; `None` if there's nothing to see of it.
+    pub(crate) fn of_text(text: &str, view: View, at: Pt, high: f64) -> Option<Self> {
+        let mut model = Self::new(Kind::Text, view, at, 0);
+        let words = Words::new(text.to_owned());
+        words.form()?;
+        model.text = Some(words);
+        let k = letters::scale(high);
+        model.size = model.natural().size.map(|v| (v * k).clamp(LEAST, REACH));
+        model.at[0] += model.size[0] / 2.0;
+        Some(model)
+    }
+
+    /// What it says, if it's a text.
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_ref().map(|t| &*t.text)
+    }
+
+    /// The same one saying something else, in letters as large; `None` if there's nothing to
+    /// see of it or it isn't a text. It starts where it did.
+    pub(crate) fn reworded(&self, text: &str) -> Option<Self> {
+        self.text.as_ref()?;
+        let words = Words::new(text.to_owned());
+        words.form()?;
+        let mut new = self.clone();
+        new.text = Some(words);
+        new.look = OnceLock::new();
+        let (was, is) = (self.natural().size, new.natural().size);
+        new.size = std::array::from_fn(|i| {
+            // Hardly any height or depth says little of how it's stretched.
+            let k = self.size[if i == 1 { 2 } else { i }] / was[if i == 1 { 2 } else { i }];
+            (is[i] * k).clamp(LEAST, REACH)
+        });
+        let by = (new.size[0] - self.size[0]) / 2.0;
+        let by = if self.mirrored { -by } else { by };
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        new.at[0] += by * cos;
+        new.at[1] += by * sin;
+        Some(new)
+    }
+
+    /// The solid it is and which way up that stands, if it was read from a file or is a text.
+    fn solid(&self) -> Option<(&Form, u8)> {
+        if let Some(placed) = &self.form {
+            return Some((placed.form.as_deref()?, placed.way));
+        }
+        Some((self.text.as_ref()?.form()?, 0))
     }
 
     /// The name of its bytes, if it was read from a file.
@@ -346,14 +403,11 @@ impl Model {
     }
 
     fn natural(&self) -> Natural {
-        let Some(placed) = &self.form else {
+        let Some((form, way)) = self.solid() else {
             return natural(self.kind, self.number);
         };
-        let Some(form) = &placed.form else {
-            return natural(Kind::Form, 0);
-        };
         let mut ends = [[f64::MAX; 3], [f64::MIN; 3]];
-        for spot in form.spots(placed.way) {
+        for spot in form.spots(way) {
             for i in 0..3 {
                 ends[0][i] = ends[0][i].min(spot[i]);
                 ends[1][i] = ends[1][i].max(spot[i]);
@@ -678,6 +732,14 @@ impl Model {
             && (0.0..=1.0).contains(&self.lift)
             && self.raised.abs() <= REACH
             && (self.kind == Kind::Form) == self.form.is_some()
+            && match &self.text {
+                None => self.kind != Kind::Text,
+                Some(words) => {
+                    self.kind == Kind::Text
+                        && words.text.chars().count() <= letters::LONGEST
+                        && words.form().is_some()
+                }
+            }
     }
 
     /// The rectangle around it before it's tilted.
@@ -766,12 +828,9 @@ impl Model {
             Kind::Fan => self.blades,
             _ => self.lift,
         };
-        match &self.form {
-            Some(placed) => {
-                if let Some(form) = &placed.form {
-                    mesh.read(form, placed.way);
-                }
-            }
+        match self.solid() {
+            Some((form, way)) => mesh.read(form, way),
+            // A form that isn't read yet makes nothing.
             None => furniture::build(&mut mesh, self.kind, state, self.number),
         }
         let place = self.place(&natural);
@@ -876,6 +935,7 @@ impl Model {
             | Kind::Riser
             | Kind::Fan
             | Kind::Form
+            | Kind::Text
             | Kind::Sitting => Some(false),
             _ => None,
         }
@@ -1072,7 +1132,7 @@ impl Model {
                 let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
                 along(Use::Open, [hinge, 0.0, 0.0], [lock, 0.0, 0.0])
             }
-            Kind::Table | Kind::Riser | Kind::Form => {
+            Kind::Table | Kind::Riser | Kind::Form | Kind::Text => {
                 let [w, d, h] = self.size;
                 let half = ((w * cos).abs() + (d * sin).abs()) / 2.0;
                 let top = foot - pt(0.0, h);

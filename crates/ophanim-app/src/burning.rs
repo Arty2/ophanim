@@ -185,7 +185,7 @@ pub fn advance(burning: &mut Option<Burning>, events: &mut [Event], now: &Now<'_
         }
         let is_full = matches!(
             o.shape,
-            Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. }
+            Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. } | Shape::Note { .. }
         );
         things.push(Thing {
             id: o.id,
@@ -314,5 +314,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_note_burns() {
+        let mut d = Drawing::default();
+        let shape = Shape::Note {
+            text: String::new(),
+            at: Pt::default(),
+            on: None,
+            side: Default::default(),
+        };
+        let id = d.add(ophanim_core::board::Board::default().style, shape);
+        assert!(d.get(id).is_some_and(|o| can_burn(o, false)));
     }
 }

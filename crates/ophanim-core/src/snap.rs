@@ -39,6 +39,7 @@ pub fn key_points(shape: &Shape) -> Vec<Pt> {
         Shape::Line { a, b } | Shape::Measure { a, b } => vec![*a, a.lerp(*b, 0.5), *b],
         Shape::Polygon { points } => points.clone(),
         Shape::Model(model) => around(model.corners()),
+        Shape::Note { .. } => Vec::new(),
         Shape::Rect { .. }
         | Shape::Ellipse { .. }
         | Shape::Symbol { .. }

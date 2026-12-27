@@ -23,7 +23,7 @@ button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .bar{position:absolute;top:4px;display:flex;align-items:center;z-index:1}
 .bar button{border:0;width:44px;padding:0;display:grid;place-items:center;color:var(--dim)}
 .tl{left:4px}.tr{right:4px;top:4px}
-.tr #map{width:104px;height:104px;border:1.25px solid #fff;border-radius:50%;background:#000}
+.tr #map{width:144px;height:88px;border:1.25px solid #fff;background:#000}
 .tr #map svg{width:80px;height:80px;fill:none;stroke:#fff;stroke-width:1.25}
 #stage{--mm:clamp(.2286px,.0395vw,.438px)}
 .real{position:absolute;z-index:2;display:block;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.real.off{display:none}
@@ -209,14 +209,18 @@ const icon=(t,a,r,z,hot,dim)=>{
  return `<g opacity="${dim&&!hot?.5:1}">${hot||isOn(t)?`<circle cx="${x}" cy="${y}" r="${z*.68}" fill="${hot?'#fff':'none'}" stroke="#fff" stroke-width="${line}"/>`:''}<use href="#i-${face}" x="${x-f/2}" y="${y-f/2}" width="${f}" height="${f}" fill="${hot?'#000':'#fff'}"/></g>`;
 };
 const halo='font-size="18" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" stroke-linejoin="round"';
-// Always one line: the name, then in grey what it is now.
+// Always one line, along the circle and upright: the name, then in grey what it is now.
 const label=(name,val,a,edge)=>{
- a=(a+360)%360;const[x,y]=xy(a,edge+5),side=Math.abs(x)>edge*.42;
- return `<text ${halo} x="${x}" y="${side?y+6:y<0?y-3:y+15}" text-anchor="${!side?'middle':x>0?'start':'end'}">${name}${val?`<tspan fill="#a8a8a8" dx="7">${val}</tspan>`:''}</text>`;
+ const low=Math.cos(a*Math.PI/180)<-1e-6,r=edge+(low?20:8);
+ return `<path id="name" fill="none" d="${low?arc(a+85,a-85,r):arc(a-85,a+85,r)}"/><text ${halo} text-anchor="middle"><textPath href="#name" startOffset="50%">${name}${val?`<tspan fill="#a8a8a8" dx="7">${val}</tspan>`:''}</textPath></text>`;
 };
 const draw=()=>{
  const h=s.hot,f=fan(),b=subs(),edge=b.length?222:f.length?FAN+25:135,ring=h&&h.k==='in';
- let o=`<circle r="${b.length?222:f.length?187:134}" fill="#000" fill-opacity=".8"/>`;
+ // Dark behind the icons, and beyond them only behind what's open.
+ const wedge=(p,q,r,w)=>`<path d="${arc(p,q,r+w/2)}" fill="none" stroke="#000" stroke-opacity=".8" stroke-width="${w}"/>`;
+ let o='<circle r="134" fill="#000" fill-opacity=".8"/>';
+ if(f.length){const k=step(f.length)/2;o+=wedge(f[0].a-k,f[f.length-1].a+k,134,53)}
+ if(b.length)o+=wedge(b[0].a-b[0].w/2,b[b.length-1].a+b[b.length-1].w/2,187,35);
  main.forEach((t,i)=>{o+=icon(t,at(i),R,SIZE,ring&&h.i===i,(ring||f.length)&&s.fan!==i)});
  f.forEach(({t,a},i)=>{const hot=h&&h.k==='out'&&h.i===i;o+=icon(t,a,FAN,SIZE,hot,h&&h.k!=='in'&&!(t.sub&&t.sub===s.sub))});
  b.forEach(({n,a,w},i)=>{const hot=h&&h.k==='sub'&&h.i===i,on=chosen(n),k=w/2-3;if(hot)o+=`<path d="${arc(a+k-2,a-k+2,SUB)}" stroke="#fff" stroke-width="26" stroke-linecap="round" fill="none"/>`;o+=`<path id="w${i}" fill="none" d="${arc(a+w,a-w,SUB+6)}"/><text font-size="17" fill="${hot?'#000':'#fff'}" text-anchor="middle" opacity="${hot||on?1:.6}"><textPath href="#w${i}" startOffset="50%">${n}</textPath></text>`;if(on)o+=`<path d="${arc(a+k,a-k,SUB+(hot?10:13))}" stroke="${hot?'#000':'#fff'}" stroke-width="2.1" fill="none"/>`});

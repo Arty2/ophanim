@@ -7,8 +7,10 @@ use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke,
 use ophanim_core::drawing::Rgb;
 
 pub const CANVAS: Color32 = Color32::BLACK;
-/// Behind the puck and its dial: the drawing shows through, dimmed by half.
+/// Behind the puck: the drawing shows through, dimmed by half.
 pub const VEIL: Color32 = Color32::from_black_alpha(128);
+/// Behind the open dial, whose names and thin lines need it darker.
+pub const DIAL_VEIL: Color32 = Color32::from_black_alpha(204);
 pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
 /// Boxes and menus are black too: their edges set them apart.
 pub const PANEL: Color32 = Color32::BLACK;
@@ -24,6 +26,9 @@ pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
 pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xdb, 0xd9);
 /// The dark lines on what has a body, a little lighter than nothing at all.
 pub const OUTLINE: Rgb = ophanim_core::export::OUTLINE;
+/// What to write on a note, and what's chosen of its text: on its yellow.
+pub const NOTE_HINT: Color32 = Color32::from_rgb(0x5e, 0x4a, 0x05);
+pub const NOTE_CHOSEN: Color32 = Color32::from_rgb(0xff, 0xf0, 0xb3);
 /// Not calibrated, or something's wrong (Carbon Orange 40): apart from the accent.
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x83, 0x2b);
 
@@ -69,10 +74,7 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.insert(light(), usual);
     fonts.font_data.insert(
         MONOSPACED.to_owned(),
-        FontData::from_static(include_bytes!(
-            "../../../assets/fonts/IBMPlexMono-Regular.ttf"
-        ))
-        .into(),
+        FontData::from_static(ophanim_core::letters::WRITTEN).into(),
     );
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     // What it lacks is taken from egui's own.

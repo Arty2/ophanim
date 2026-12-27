@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, Tool};
+use ophanim_core::board::{Ask, Board, PenMode, Tool, Way};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, ObjectId, Order};
+use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
 use ophanim_core::events::Event;
 use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::hand::Hand;
 use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
@@ -38,16 +39,17 @@ use crate::pictures::Pictures;
 use crate::playing::Playing;
 use crate::remote::{Asked, Remote};
 use crate::screen::{Screen, is_full_screen, is_spread};
-use crate::sizes::{Editing, What};
+use crate::sizes::Editing;
 use crate::tray::Tray;
 use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
     aiming, calibrate, canvas, chrome, debug, exporting, happening, labels, laser, link, minimap,
+    notes,
 };
 use crate::{
-    menu, pad, panels, pictures, plans, playing, puck, remote, screen, sizes, theme, tray,
+    menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
 };
 use crate::{typing, wordbox};
 
@@ -69,7 +71,10 @@ pub enum Command {
     Undo,
     Redo,
     Tool(Tool),
+    /// The pen, making this of a stroke.
+    Mode(PenMode),
     /// The tool used before this one, and back.
+    SwapTool,
     /// Turns what's held about its upright axis, or else swaps the last two tools.
     Aside {
         left: bool,
@@ -84,7 +89,10 @@ pub enum Command {
     Duplicate,
     SelectAll,
     Grid,
+    /// Snap to nothing, or to everything again.
     Snap,
+    SnapGrid,
+    SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
     /// Show or hide the numbered squares.
@@ -103,8 +111,10 @@ pub enum Command {
     Fade,
     /// Stops moving pictures, or lets them move.
     Pause,
-    /// The next thing the selection does while the drawing plays.
-    Motion,
+    /// What the selection does while the drawing plays.
+    Motion(Motion),
+    /// The next drag scales the selection, or turns it.
+    Handle(Way),
     /// Makes a screen of a rectangle, and gives one its next proportions.
     Screen,
     /// Joins Seraphim with the selected screen or rectangle, or leaves.
@@ -135,7 +145,11 @@ pub enum Command {
     KeepPlay,
     /// Set the real size of the projection.
     Calibrate,
-    /// Show or hide the check card.
+    /// Open or close the list of notes.
+    Notes,
+    /// Write this note.
+    WriteNote(ObjectId),
+    /// Show or hide the sheet of A4 and the square.
     Card,
     Units,
     /// Show or hide areas.
@@ -149,7 +163,8 @@ pub enum Command {
     Perspective,
     /// Turn the view a quarter.
     TurnView,
-    /// The next way lines look drawn by hand.
+    /// How lines look drawn by hand, and the next way.
+    Hand(Hand),
     NextHand,
     /// Show or hide the puck and labels.
     Controls,
@@ -199,6 +214,8 @@ pub struct App {
     /// The room tips over to be seen from there.
     pub tipping: Option<Tipping>,
     pub minimap: Minimap,
+    /// Whether the icon that brings the map back is there.
+    pub waking: minimap::Waking,
     /// Whether the texts of a drawing that was just opened are still to be measured.
     has_new_texts: bool,
     pub path: Option<PathBuf>,
@@ -260,8 +277,10 @@ pub struct App {
     pub calibrating: Option<Calibrating>,
     /// Where the remote points is being set.
     pub aiming: Option<Aiming>,
-    /// The check card shows.
+    /// The sheet of A4 and the square show.
     pub card: bool,
+    pub real: real::Real,
+    pub notes: notes::Notes,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
     pub before: Option<panels::Before>,
@@ -319,6 +338,7 @@ impl App {
             other_height: None,
             tipping: None,
             minimap: Minimap::default(),
+            waking: minimap::Waking::default(),
             has_new_texts: true,
             path: None,
             controls: true,
@@ -361,6 +381,8 @@ impl App {
             calibrating: None,
             aiming: None,
             card: false,
+            real: real::Real::default(),
+            notes: notes::Notes::default(),
             panel: None,
             before: None,
             typing: None,
@@ -600,17 +622,6 @@ impl App {
         self.running.is_some() && self.keeper.is_on()
     }
 
-    pub fn is_editing_size(&self) -> bool {
-        let what = self.editing.as_ref().map(Editing::what);
-        matches!(what, Some(What::Size(_)))
-    }
-
-    pub fn is_editing_width(&self) -> bool {
-        self.editing
-            .as_ref()
-            .is_some_and(|e| e.what() == What::Width)
-    }
-
     /// The drawing's name, for the title and the save dialog.
     pub fn name(&self) -> String {
         self.path
@@ -625,6 +636,15 @@ impl App {
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
+            Command::Handle(way) => (
+                self.board.handling() == Some(*way),
+                self.board.can_handle(*way),
+            ),
+            Command::Motion(motion) => {
+                let now = self.board.motions().map(|(now, _)| now);
+                let same = std::mem::discriminant::<Motion>;
+                (now.is_some_and(|now| same(&now) == same(motion)), true)
+            }
             Command::Duplicate => (false, !self.board.selection().is_empty()),
             Command::Group => {
                 let is_group = self.board.is_group_selected();
@@ -632,11 +652,21 @@ impl App {
             }
             Command::Order(order) => (false, self.board.can_order(*order)),
             Command::Grid => (self.board.grid, true),
-            Command::Snap => (self.board.snap, true),
+            Command::Snap => (self.board.snaps(), true),
+            Command::SnapGrid => (self.board.snap_grid, self.board.grid),
+            Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
             Command::Squares => (self.board.squares, true),
             Command::Map => (self.settings.map, true),
             Command::NextMode => (self.board.tool() == Tool::Pen, true),
+            Command::Mode(mode) => {
+                let is_on = self.board.tool() == Tool::Pen && self.board.mode == *mode;
+                (is_on, true)
+            }
+            Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
+            Command::Card => (self.card, true),
+            Command::Notes => (self.notes.is_open, true),
+            Command::Hand(hand) => (self.board.hand() == *hand, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -669,6 +699,8 @@ impl App {
             Command::Undo => self.board.undo(),
             Command::Redo => self.board.redo(),
             Command::Tool(tool) => self.board.set_tool(tool),
+            Command::Mode(mode) => self.board.take_pen(mode),
+            Command::SwapTool => self.board.swap_tool(),
             Command::Aside { left } => {
                 let at = canvas::pointer(self, ctx).filter(|_| self.board.holds_model());
                 if let Some(at) = at {
@@ -685,6 +717,7 @@ impl App {
                 let at = canvas::pointer(self, ctx);
                 self.board.scale_by_step(command == Command::Larger, at);
             }
+            Command::Handle(way) => self.board.handle(way),
             Command::Flip { vertical } => self.board.flip_selection(vertical),
             Command::Invert => self.board.invert_selection(),
             Command::Delete => self.board.delete_selection(),
@@ -694,7 +727,9 @@ impl App {
             }
             Command::SelectAll => self.board.select_all(),
             Command::Grid => self.board.grid = !self.board.grid,
-            Command::Snap => self.board.snap = !self.board.snap,
+            Command::Snap => self.board.toggle_snap(),
+            Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
+            Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
             Command::Squares => self.board.squares = !self.board.squares,
             Command::Map => self.settings.map = !self.settings.map,
@@ -711,10 +746,11 @@ impl App {
             Command::Lock => self.board.lock_selection(),
             Command::Fade => self.board.fade_selection(),
             Command::Pause => self.board.pause_selection(),
-            Command::Motion => {
+            Command::Motion(motion) => {
                 // Where the menu was opened, which is where it was held.
                 let at = self.menu.map(|m| canvas::pixel(self, ctx, m.at));
-                self.board.next_motion(at.map(|p| self.view.to_world(p)));
+                self.board
+                    .set_motion(motion, at.map(|p| self.view.to_world(p)));
             }
             Command::Screen => self.board.screen_selection(),
             Command::Link => link::toggle(self, ctx),
@@ -759,6 +795,8 @@ impl App {
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
             Command::Card => self.card = !self.card,
+            Command::Notes => self.notes.is_open = !self.notes.is_open,
+            Command::WriteNote(id) => notes::write(self, ctx, id),
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
             Command::Plan => self.tip(ctx),
@@ -773,6 +811,7 @@ impl App {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
+            Command::Hand(hand) => self.board.set_hand(hand),
             Command::NextHand => self.board.next_hand(),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
@@ -816,7 +855,7 @@ impl App {
                     menu::close(self);
                 } else if self.puck.is_open() {
                     puck::close(self);
-                } else if self.board.is_dragging() {
+                } else if self.board.is_dragging() || self.board.handling().is_some() {
                     self.board.cancel();
                 } else if !self.board.selection().is_empty() {
                     self.board.deselect();
@@ -1165,7 +1204,7 @@ impl App {
             || self.words.is_some()
             || self.links.is_asking()
             || self.plans.is_open();
-        if has_box || ctx.egui_wants_keyboard_input() {
+        if has_box || ctx.egui_wants_keyboard_input() || self.notes.is_writing {
             return;
         }
         if self.board.typed().is_some() {
@@ -1404,6 +1443,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let window = ui.max_rect();
         self.window = window;
+        ui.input(|i| self.waking.follow(&i.events, i.time));
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
@@ -1422,27 +1462,32 @@ impl eframe::App for App {
         if std::mem::take(&mut self.has_new_texts) {
             self.board.fit_texts(|text| canvas::text_ratio(&ctx, text));
         }
+        self.board.size_notes(self.view.scale());
         self.top = labels::TOP;
         happening::advance(self, &ctx);
         playing::advance(self, &ctx);
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         self.puck.below = minimap::bottom(self, &ctx, window);
-        let had_card = self.card;
+        self.puck.beside = notes::covers(self, &ctx, window);
         let taken = self.asking.is_some()
             || is_tipping
-            || self.card
             || self.words.is_some()
             || self.typing.is_some()
             || self.links.is_asking()
             || self.plans.is_open()
             || chrome::input(self, ui, window)
-            || self.puck.is_idle() && self.is_under_panel(&ctx)
+            || self.puck.is_idle()
+                && (self.is_under_panel(&ctx) || notes::has_pointer(self, &ctx, window))
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
-            || minimap::input(self, ui, window);
+            || minimap::input(self, ui, window)
+            || real::input(self, ui, window);
         let map = canvas::show(self, ui, taken);
         match self.board.take_ask() {
-            Some(Ask::Text(at)) => typing::start(self, TypedWhat::Note(at)),
+            Some(Ask::Text { at, is_3d }) => {
+                typing::start(self, TypedWhat::Text { at, is_3d });
+            }
+            Some(Ask::Note(id)) => notes::write(self, &ctx, id),
             Some(Ask::Known { picture, drawn }) => {
                 typing::start(self, TypedWhat::Known { picture, drawn });
             }
@@ -1450,15 +1495,7 @@ impl eframe::App for App {
         }
         puck::hold(self, &ctx, window);
         happening::show(self, ui, window, &map);
-        if self.card {
-            calibrate::card(self, ui, window, &map);
-            // Not by the click that asked for it.
-            if had_card && ctx.input(|i| i.pointer.any_pressed()) {
-                self.card = false;
-            }
-            self.after(&ctx);
-            return;
-        }
+        real::show(self, ui, window);
         minimap::show(self, ui, window);
         if has_controls {
             labels::show(self, &ctx);
@@ -1471,6 +1508,7 @@ impl eframe::App for App {
         }
         sizes::field(self, &ctx, &map, ui.painter());
         labels::playing(self, &ctx);
+        notes::show(self, &ctx, window);
         panels::show(self, &ctx);
         typing::show(self, &ctx);
         plans::show(self, &ctx);

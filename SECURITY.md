@@ -27,7 +27,7 @@ breaks one of these:
   reports, which stay on your computer. Objects of your own are read from `objects` there, and from `assets\objects`
   beside the exe. Recordings of the remote are written to `recordings`, and only when you ask. Pictures and videos are read by a separate process with limited memory, pictures also with limited time. A drawing names the files of its videos, and Ophanim opens them if they are videos on this computer (`.mp4`, `.m4v`, `.mov`), never on another one. Apart from that, a drawing or picture that runs code, reads another file, reaches the
   network, or makes Ophanim write anywhere else is a security problem.
-- **Microphone.** Ophanim listens only after you click the microphone in the Command Palette, until a phrase is heard or
+- **Microphone.** Ophanim listens only after you click the microphone in the Dictionary, until a phrase is heard or
   8 seconds have passed. The sound goes to Windows' own recognizer on your computer, and Ophanim neither keeps nor
   sends it.
 - **Wii Remote.** Ophanim talks to a remote that Windows lists by its maker's numbers, and pairs one only

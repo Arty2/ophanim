@@ -8,7 +8,6 @@ use egui::{PointerButton, Pos2, Rect, TextEdit, Vec2, vec2};
 use ophanim_core::area::{self, Area as Inside};
 use ophanim_core::drawing::{Object, ObjectId, Shape};
 use ophanim_core::size;
-use ophanim_core::units::Unit;
 
 use crate::app::App;
 use crate::canvas::Map;
@@ -21,49 +20,15 @@ const PAD: Vec2 = Vec2::new(4.0, 1.0);
 const DROP: f32 = 4.0;
 /// The narrowest a field is while typed in.
 const FIELD_MIN: f32 = 96.0;
-/// The widest line that can be typed, millimetres.
-const WIDEST: f64 = 1000.0;
 
-/// What's being typed.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum What {
-    Size(ObjectId),
-    /// The line's width.
-    Width,
-}
-
+/// A size being typed.
 pub struct Editing {
-    what: What,
+    of: ObjectId,
     text: String,
     /// As it was before it's typed over.
     was: String,
-    /// Where, if not beside the object.
-    at: Option<Rect>,
-    font: f32,
     /// Whether its field has had the focus yet.
     focused: bool,
-}
-
-impl Editing {
-    pub fn new(what: What, text: String, at: Option<Rect>, font: f32) -> Self {
-        Self {
-            what,
-            was: text.clone(),
-            text,
-            at,
-            font,
-            focused: false,
-        }
-    }
-
-    pub fn what(&self) -> What {
-        self.what
-    }
-
-    /// Whether it's typed in the dial, not on the drawing.
-    pub fn in_dial(&self) -> bool {
-        self.at.is_some()
-    }
 }
 
 /// A size and where it's written.
@@ -77,7 +42,10 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
-        // What lives shows none; the dial has it.
+        // Notes are all as large, and what lives shows none.
+        if let Shape::Note { .. } = o.shape {
+            return false;
+        }
         let is_alive = match o.shape.model() {
             Some(model) => model.kind().is_known_by_height(),
             None => o.shape.person().is_some(),
@@ -166,7 +134,12 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     let Some(l) = hit else {
         return false;
     };
-    app.editing = Some(Editing::new(What::Size(l.id), l.text, None, FONT));
+    app.editing = Some(Editing {
+        of: l.id,
+        was: l.text.clone(),
+        text: l.text,
+        focused: false,
+    });
     true
 }
 
@@ -176,10 +149,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
     }
     let editable = app.board.tool().selects() && !app.board.is_dragging();
     for l in labels(app, painter, map) {
-        let typed = app
-            .editing
-            .as_ref()
-            .is_some_and(|e| e.what == What::Size(l.id) && !e.in_dial());
+        let typed = app.editing.as_ref().is_some_and(|e| e.of == l.id);
         if typed {
             continue;
         }
@@ -238,14 +208,10 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     let Some(e) = &app.editing else {
         return;
     };
-    let at = e.at.or_else(|| match e.what {
-        What::Size(id) => {
-            let shape = &app.board.drawing().get(id)?.shape;
-            let at = place(painter, map, shape, &size::of(shape, app.board.unit)?)?;
-            let size = vec2(at.width().max(FIELD_MIN), at.height() + 4.0);
-            Some(Rect::from_center_size(at.center(), size))
-        }
-        What::Width => None,
+    let at = app.board.drawing().get(e.of).and_then(|o| {
+        let at = place(painter, map, &o.shape, &size::of(&o.shape, app.board.unit)?)?;
+        let size = vec2(at.width().max(FIELD_MIN), at.height() + 4.0);
+        Some(Rect::from_center_size(at.center(), size))
     });
     let (Some(at), Some(e)) = (at, &mut app.editing) else {
         app.editing = None;
@@ -257,7 +223,7 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
         .fixed_pos(at.min)
         .show(ctx, |ui| {
             let edit = TextEdit::singleline(&mut e.text)
-                .font(theme::written(e.font))
+                .font(theme::written(FONT))
                 .align(Align2::CENTER_CENTER)
                 .margin(vec2(2.0, 1.0));
             ui.add_sized(at.size(), edit)
@@ -284,21 +250,12 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     if !field.lost_focus() {
         return;
     }
-    let (what, text) = (e.what, std::mem::take(&mut e.text));
+    let (id, text) = (e.of, std::mem::take(&mut e.text));
     // What's shown is rounded: leaving it alone mustn't round the object too.
     let is_same = text == e.was;
     app.editing = None;
     if escape || is_same {
         return;
     }
-    match what {
-        What::Size(id) => app.board.resize(id, &text),
-        What::Width => {
-            // Always in millimetres, as it's shown.
-            if let Some(width) = Unit::Mm.parse(&text) {
-                app.board.restyle(|s| s.width = width.min(WIDEST));
-                app.board.end_restyle();
-            }
-        }
-    }
+    app.board.resize(id, &text);
 }

@@ -7,16 +7,17 @@ run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
 |---|---|
+| The dial: what's at each place, and what it opens; drawing it, and what it does | `core/dial.rs`; `app/puck.rs` |
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, bars to measure, squaring up, check card | `core/calibrate.rs`, `app/calibrate.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, a square to measure, squaring up; the card with that square and an A4 | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
 | Playing, the figure, gamepads | `core/play.rs`, `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
-| The Command Palette: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
+| The Dictionary: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Text on the canvas and the words that are heard in Play, in the bundled IBM Plex Mono | `assets/fonts/`, `app/theme.rs`, `app/canvas.rs`, `Play::words` in `core/play.rs` |
 | Fire: how the flames flow, what burns and what puts it out | `core/fire.rs`, `app/burning.rs` |
 | Tsunami and tornado: how the water flows, and where things are swept | `core/water.rs`, `core/sweep.rs`, `app/sweeping.rs` |
@@ -24,6 +25,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
+| Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
@@ -31,7 +34,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | What a new drawing begins with; the map of the room, from the side that isn't seen | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The room tipping over between the views from the front and from above | `core/tipping.rs`, `core/view.rs`, `app/app.rs` |
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
-| Objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
+| The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
@@ -47,6 +50,19 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
+- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse.
+  What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
+- An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
+  motions and pictures only in unit tests or not at all.
+- The card: showing and dragging the square and the sheet, with a mouse on Linux. Whether they're as large as real ones only a person
+  with a tape can check.
+- Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
+  above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
+  save it, and opening it in a spreadsheet, not at all.
+- 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
+  Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
+- The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
+  touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
   dial, the laser, playing, joining, walking. Two at once only in unit tests.
 - Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
@@ -71,8 +87,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
-4. Calibrate, then hold a tape against the check card: is 1 m within 5 mm? Does a sheet of A4 fit its outline?
-5. Say `three red balls` in the Command Palette: is it written? Is English speech on the PC?
+4. Calibrate, then hold a tape against the card's square: is 1 m within 5 mm? Does a sheet of A4 fit the one on the card?
+5. Say `three red balls` in the Dictionary: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?
 8. An Xbox gamepad while drawing: is the pointer's speed right, and exact enough with LT?

@@ -120,7 +120,7 @@ fn bunches(pieces: &[Vec<Pt>]) -> Vec<Bunch<'_>> {
 }
 
 /// Which of `things`, the nearest last, are hidden in part, and what's left of them. Pictures,
-/// text, screens and measures are never hidden.
+/// text, notes, screens and measures are never hidden.
 pub fn cover(things: &[Seen<'_>]) -> HashMap<ObjectId, Covered> {
     let mut covered = HashMap::new();
     let mut hiding: Vec<Bunch<'_>> = Vec::new();
@@ -131,6 +131,7 @@ pub fn cover(things: &[Seen<'_>]) -> HashMap<ObjectId, Covered> {
                 | Shape::Text { .. }
                 | Shape::Screen { .. }
                 | Shape::Measure { .. }
+                | Shape::Note { .. }
         );
         if is_drawn && !hiding.is_empty() {
             let bounds = thing.shape.drawn();

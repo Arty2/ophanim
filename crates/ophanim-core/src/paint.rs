@@ -207,7 +207,7 @@ pub(crate) fn can_paint(shape: &Shape, p: Pt) -> bool {
 /// drawn with open lines has the inside of what goes around all of it.
 fn loops(shape: &Shape) -> Vec<Vec<Pt>> {
     match shape {
-        Shape::Line { .. } | Shape::Measure { .. } => return Vec::new(),
+        Shape::Line { .. } | Shape::Measure { .. } | Shape::Note { .. } => return Vec::new(),
         Shape::Stroke { points } => {
             return if is_closed(points) {
                 vec![points.clone()]
