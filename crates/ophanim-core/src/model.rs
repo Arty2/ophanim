@@ -523,10 +523,15 @@ impl Model {
         self
     }
 
-    /// The same one from above, standing upright in the middle of the room, with nothing up.
+    /// The same one in the middle of the room. From above it's upright then, with nothing up:
+    /// neither is seen from there.
     pub(crate) fn at_rest(&self) -> Self {
-        let mut model = self.clone().aimed(View::Above).lifted(0.0);
-        (model.at, model.tilt, model.raised) = ([0.0; 3], 0.0, 0.0);
+        let mut model = self.clone();
+        (model.at, model.raised) = ([0.0; 3], 0.0);
+        if model.view == View::Above {
+            model.tilt = 0.0;
+            model = model.lifted(0.0);
+        }
         model
     }
 

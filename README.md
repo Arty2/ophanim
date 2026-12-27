@@ -282,8 +282,8 @@ player wave. Held, it fills the player with air until they burst and are gone.
 thinner, men and women. They change whoever <kbd>1</kbd> or <kbd>2</kbd> called last. On the gamepad,
 <kbd>LB</kbd> and <kbd>RB</kbd> change its own player. The choice is remembered.
 
-Stopping puts everything back where it was. **Keep** keeps the new places, as one step
-that can be undone.
+Stopping puts everything back where it was. <kbd>Shift</kbd>+<kbd>F5</kbd> stops too, but
+keeps the new places, as one step that can be undone.
 
 ### Turn and scale
 

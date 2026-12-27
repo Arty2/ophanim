@@ -30,6 +30,10 @@ pub struct View {
     mm_per_px: f64,
     /// Quarter turns clockwise: a plan on the floor is seen from all sides.
     quarters: u8,
+    /// How high the drawing is for its width, while the room tips over.
+    high: f64,
+    /// How far it's aside then, pixels.
+    aside: Pt,
 }
 
 impl Default for View {
@@ -47,6 +51,8 @@ impl View {
             zoom: 1.0,
             mm_per_px,
             quarters: 0,
+            high: 1.0,
+            aside: Pt::default(),
         }
     }
 
@@ -68,6 +74,16 @@ impl View {
         self.raised = mm / self.mm_per_px;
     }
 
+    /// The same with the drawing only so `high`, of 1, and `line`, a point in it, at `screen`.
+    #[must_use]
+    pub fn lowered(mut self, high: f64, line: Pt, screen: Pt) -> Self {
+        /// Any less, and nothing could be found back.
+        const LEAST: f64 = 1e-3;
+        (self.high, self.aside) = (high.max(LEAST), Pt::default());
+        self.aside = screen - self.to_screen(line);
+        self
+    }
+
     pub fn px_per_mm(&self) -> f64 {
         self.zoom / self.mm_per_px
     }
@@ -78,13 +94,15 @@ impl View {
     }
 
     pub fn to_world(&self, screen: Pt) -> Pt {
-        let from = screen + pt(0.0, self.raised);
-        self.origin + quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm())
+        let from = screen - self.aside + pt(0.0, self.raised);
+        let off = quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm());
+        self.origin + pt(off.x, off.y / self.high)
     }
 
     pub fn to_screen(&self, world: Pt) -> Pt {
-        let from = quarter_turned(world - self.origin, self.quarters) * self.px_per_mm();
-        from - pt(0.0, self.raised)
+        let off = world - self.origin;
+        let from = quarter_turned(pt(off.x, off.y * self.high), self.quarters);
+        from * self.px_per_mm() - pt(0.0, self.raised) + self.aside
     }
 
     /// Moves the picture by so many pixels.

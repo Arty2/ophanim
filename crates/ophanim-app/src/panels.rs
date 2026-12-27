@@ -241,7 +241,7 @@ impl Before {
             unit: app.board.unit,
             shader: app.board.shader,
             has_grid: app.board.grid,
-            view: app.view,
+            view: app.tipping.map_or(app.view, |t| t.to()),
         }
     }
 }

@@ -1,15 +1,18 @@
-//! A small round map of the room from above, whatever the drawing is seen from: the outlines
-//! of all that stands there, as far as the map goes.
+//! A small round map of the room from the other side.
+//!
+//! It's from above while the drawing is seen from the front, and from the front while it's seen from above. It has the outlines of all
+//! that stands there, as far as the map goes.
 
 use std::collections::HashMap;
 
 use crate::drawing::{Drawing, Object, ObjectId, Shape};
 use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::View;
 use crate::model::{Kind, Model};
 use crate::outline::is_in;
 
-/// Where the wall is when that's what is looked at: so far up from the middle, of the way to
-/// the edge.
+/// Where the wall is on the map, or the floor's line seen from the front: so far up from the
+/// middle, or down, of the way to the edge.
 const WALL: f64 = 0.6;
 /// How far the map goes at least, millimetres, so that there's always one.
 const LEAST: f64 = 1.0;
@@ -18,11 +21,13 @@ const FINEST: f64 = 0.01;
 /// The most parts one stroke of a thing is looked at in, however large it is.
 const MOST_PARTS: f64 = 60.0;
 
-/// The lines of what stands on the wall as they are from above, kept from one frame to the
+/// The lines of what's in the room as they are from the other side, kept from one frame to the
 /// next, as working them out takes a while.
 #[derive(Debug, Default)]
 pub struct Minimap {
     known: HashMap<ObjectId, (Model, Vec<Vec<Pt>>)>,
+    /// From where: a model counts as the same one from either side.
+    from: Option<View>,
 }
 
 /// What's played, for the map.
@@ -44,59 +49,43 @@ pub struct Map {
     pub reach: f64,
     /// The lines of all that's there, cut off where the map ends.
     pub lines: Vec<Vec<Pt>>,
-    /// The wall, when that's what is looked at: a click then only goes along it.
-    pub wall: Option<[Pt; 2]>,
 }
 
 impl Minimap {
-    /// Of what's drawn `now`. `sight` is the part of the drawing in the window.
+    /// Of what's drawn `now`, seen from above if it `is_plan`, and from the front on the map
+    /// then. `sight` is the part of the drawing in the window.
     pub fn look(&mut self, now: &Drawing, played: &Played, is_plan: bool, sight: Bounds) -> Map {
         let at = sight.center();
-        let reach = if is_plan {
-            // All of the window's part is on it, also its corners.
-            sight.width().hypot(sight.height()) / 2.0
-        } else {
-            // The wall on the map is as long as what's in sight of it.
-            sight.width() / 2.0 / (1.0 - WALL * WALL).sqrt()
-        };
-        let reach = reach.max(LEAST);
+        // Where wall and floor meet, the map is as wide as what's in sight.
+        let reach = (sight.width() / 2.0 / (1.0 - WALL * WALL).sqrt()).max(LEAST);
+        let view = View::of(!is_plan);
         let mut map = Map {
-            middle: pt(at.x, if is_plan { at.y } else { reach * WALL }),
+            middle: pt(at.x, reach * if is_plan { -WALL } else { WALL }),
             reach,
             lines: Vec::new(),
-            wall: None,
         };
-        if !is_plan {
-            map.wall = map.cut([pt(at.x - reach, 0.0), pt(at.x + reach, 0.0)]);
+        if self.from.replace(view) != Some(view) {
+            self.known.clear();
         }
         let mut known = HashMap::new();
         for o in now.objects().iter().filter(|o| is_there(o)) {
-            let model = if is_plan {
-                o.shape.model().cloned()
-            } else {
-                let was = match played.room {
-                    // Whoever came later is no part of the room.
-                    Some(room) => match room.get(o.id) {
-                        Some(was) if played.walker != Some(o.id) => was,
-                        _ => continue,
-                    },
-                    None => o,
-                };
-                standing(o, was, &played.sitters)
+            let was = match played.room {
+                // Whoever came later is no part of the room.
+                Some(room) => match room.get(o.id) {
+                    Some(was) if played.walker != Some(o.id) => was,
+                    _ => continue,
+                },
+                None => o,
             };
-            let Some(model) = model else {
-                if is_plan {
-                    let lines = o.shape.lines();
-                    lines.iter().for_each(|l| map.draw(l, Pt::default()));
-                } else {
-                    // Flat on the wall, it's a line along it.
-                    let b = o.shape.bounds();
-                    map.draw(&[pt(b.min.x, 0.0), pt(b.max.x, 0.0)], Pt::default());
-                }
+            let Some(model) = standing(o, was, &played.sitters) else {
+                // Flat on the wall, or on the floor, it's a line along it.
+                let b = o.shape.bounds();
+                map.draw(&[pt(b.min.x, 0.0), pt(b.max.x, 0.0)], Pt::default());
                 continue;
             };
-            let foot = pt(model.foot().x, model.from_wall());
-            // As it is wherever it stands and however far it's lifted or tumbled over.
+            let model = model.aimed(view);
+            let foot = model.foot();
+            // As it is wherever it stands.
             let model = model.at_rest();
             let lines = match self.known.remove(&o.id) {
                 Some((same, lines)) if same == model => lines,
@@ -162,6 +151,9 @@ fn around(model: &Model) -> Vec<Vec<Pt>> {
             }
         }
     }
+    if model.view() == View::Front {
+        return kept;
+    }
     kept.extend(model.marks().into_iter().map(|line| {
         let foot = model.foot();
         line.into_iter().map(|p| foot + p).collect()
@@ -189,25 +181,19 @@ fn standing(o: &Object, was: &Object, sitters: &[ObjectId]) -> Option<Model> {
         Some(_) => Some(before.clone()),
         // Its lines are drawn as it moves.
         None => {
-            let by = o.shape.bounds().center().x - was.shape.bounds().center().x;
-            Some(before.map(|p| p + pt(by, 0.0)))
+            let by = o.shape.bounds().center() - was.shape.bounds().center();
+            // On the wall they only go aside.
+            let deep = if before.view() == View::Above {
+                by.y
+            } else {
+                0.0
+            };
+            Some(before.map(|p| p + pt(by.x, deep)))
         }
     }
 }
 
 impl Map {
-    /// What a click on the map brings to the middle of the window, where `now` is: `at` is
-    /// from the map's middle, of the way to its edge. On the wall it only goes aside: the
-    /// floor stays where it is.
-    pub fn goes_to(&self, at: Pt, now: Pt) -> Pt {
-        let to = self.middle + at * self.reach;
-        if self.wall.is_some() {
-            pt(to.x, now.y)
-        } else {
-            to
-        }
-    }
-
     fn draw(&mut self, line: &[Pt], from: Pt) {
         let least = self.reach * FINEST;
         let mut points = line.iter().map(|p| *p + from);
@@ -253,7 +239,6 @@ impl Map {
 mod tests {
     use super::*;
     use crate::board::Board;
-    use crate::mesh::View;
     use crate::start;
 
     fn sight() -> Bounds {
@@ -272,8 +257,9 @@ mod tests {
         // From the wall on, and all of what's in sight.
         assert!(bounds(&map).min.y > -100.0 && bounds(&map).max.y > 1500.0);
         // The wall is as long as what's in sight of it.
-        let [left, right] = map.wall.unwrap();
-        assert!(left.dist(pt(0.0, 0.0)) < 1.0 && right.dist(pt(5600.0, 0.0)) < 1.0);
+        for x in [0.0, 5600.0] {
+            assert!((map.middle.dist(pt(x, 0.0)) - map.reach).abs() < 1.0);
+        }
         assert_eq!(minimap.known.len(), drawing.objects().len());
         // The same again, from what's kept.
         assert_eq!(
@@ -283,40 +269,25 @@ mod tests {
     }
 
     #[test]
-    fn it_is_the_same_room_from_above() {
-        let mut drawing = start::scene().versions.remove(0);
+    fn the_floor_shows_the_room_from_the_front() {
+        let front = start::scene().versions.remove(0);
+        let mut above = front.clone();
+        above.aim(View::Above);
+        let floor = Bounds::of(pt(0.0, -500.0), pt(5600.0, 2500.0));
         let mut minimap = Minimap::default();
-        let wall = minimap.look(&drawing, &Played::default(), false, sight());
-        drawing.aim(View::Above);
-        let above = Bounds::of(pt(0.0, -500.0), pt(5600.0, 2500.0));
-        let floor = minimap.look(&drawing, &Played::default(), true, above);
-        let (a, b) = (bounds(&wall), bounds(&floor));
-        assert!(a.min.dist(b.min) < 1.0 && a.max.dist(b.max) < 1.0);
-        assert_eq!(floor.wall, None);
-        // It goes to the window's corners and no farther, however near one looks.
-        assert!((floor.middle.dist(above.min) - floor.reach).abs() < 1e-6);
-        let close = Bounds::of(pt(1000.0, 200.0), pt(1300.0, 600.0));
-        let map = minimap.look(&drawing, &Played::default(), true, close);
-        assert_eq!((map.middle, map.reach), (close.center(), 250.0));
-    }
-
-    #[test]
-    fn a_click_goes_there() {
-        let drawing = start::scene().versions.remove(0);
-        let look = |is_plan| {
-            let mut minimap = Minimap::default();
-            minimap.look(&drawing, &Played::default(), is_plan, sight())
-        };
-        let now = sight().center();
-        for is_plan in [true, false] {
-            let map = look(is_plan);
-            // A thing's place on the map, clicked.
-            let ball = pt(4000.0, 900.0);
-            let at = (ball - map.middle) * (1.0 / map.reach);
-            let to = map.goes_to(at, now);
-            let wanted = if is_plan { ball } else { pt(4000.0, now.y) };
-            assert!(to.dist(wanted) < 1e-6, "{to:?}");
+        minimap.look(&front, &Played::default(), false, sight());
+        let map = minimap.look(&above, &Played::default(), true, floor);
+        // All of it stands on the floor, and nobody's head is missing.
+        let seen = bounds(&map);
+        assert!(seen.max.y.abs() < 60.0 && seen.min.y < -1700.0, "{seen:?}");
+        for x in [0.0, 5600.0] {
+            assert!((map.middle.dist(pt(x, 0.0)) - map.reach).abs() < 1.0);
         }
+        // As wide as it is on the wall.
+        let models = front.objects().iter().filter(|o| o.shape.model().is_some());
+        let whole = models.map(|o| o.shape.bounds()).reduce(|a, b| a.union(b));
+        let whole = whole.unwrap();
+        assert!(seen.min.x > whole.min.x - 1.0 && seen.max.x < whole.max.x + 1.0);
     }
 
     #[test]
@@ -352,7 +323,7 @@ mod tests {
         for kind in Kind::ALL {
             for yaw in [0.0, 20.0, 200.0] {
                 let model = Model::new(kind, View::Front, Pt::default(), 0).spun(yaw);
-                let model = model.at_rest();
+                let model = model.aimed(View::Above).at_rest();
                 let around = Shape::Model(model.clone()).bounds();
                 let marks = model.marks();
                 for p in marks.iter().flatten() {

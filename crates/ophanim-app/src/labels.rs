@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Area, Context, FontId, Frame, Id, LayerId, Order, Vec2, vec2};
 
-use crate::app::{App, Command};
+use crate::app::App;
 use crate::chrome::{self, MARGIN};
 use crate::icons::Icon;
 use crate::screen::is_full_screen;
@@ -124,11 +124,9 @@ const FADES: f64 = 0.5;
 /// How large that is, points, and what's under it.
 const PLAYER: f32 = 44.0;
 const START: f32 = 22.0;
-/// How long the buttons stay after the pointer moved, seconds.
-const STAYS: f32 = 3.0;
 
-/// Who came to play, and, once the pointer moves, the buttons that end it.
-pub fn playing(app: &mut App, ctx: &Context) {
+/// Who came to play.
+pub fn playing(app: &App, ctx: &Context) {
     let Some(playing) = &app.playing else {
         return;
     };
@@ -164,34 +162,6 @@ pub fn playing(app: &mut App, ctx: &Context) {
         };
         write(0.0, app.i18n.t_args("player", &name), PLAYER);
         write(PLAYER, app.i18n.t("player-start"), START);
-    }
-
-    let id = Id::unique("playing");
-    let is_over = ctx.memory(|m| m.area_rect(id)).is_some_and(|rect| {
-        let at = ctx.pointer_latest_pos();
-        at.is_some_and(|at| rect.contains(at))
-    });
-    let is_still = ctx.input(|i| i.pointer.time_since_last_movement()) > STAYS;
-    if is_still && !is_over {
-        return;
-    }
-    let mut asked = None;
-    let shown = Area::new(id)
-        // Clear of the floor, where the figure walks.
-        .anchor(Align2::CENTER_TOP, [0.0, app.top])
-        .show(ctx, |ui| {
-            dialog::row(ui, |ui| {
-                if ui.button(app.i18n.t("play-keep")).clicked() {
-                    asked = Some(Command::KeepPlay);
-                }
-                if ui.button(app.i18n.t("play-stop")).clicked() {
-                    asked = Some(Command::Play);
-                }
-            });
-        });
-    app.top = shown.response.rect.bottom() + BETWEEN;
-    if let Some(command) = asked {
-        app.run(ctx, command);
     }
 }
 

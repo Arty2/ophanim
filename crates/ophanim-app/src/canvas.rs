@@ -173,7 +173,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     if !app.board.is_plan() {
         floor(&painter, rect, &map);
-        if app.settings.ceiling > 0.0 {
+        if app.settings.ceiling > 0.0 && app.tipping.is_none() {
             ceiling(app, &painter, rect, &map);
         }
     }
@@ -206,7 +206,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     } else {
         0
     };
-    let seen = app.eyed.see(app.board.drawing(), eye);
+    let mut seen = app.eyed.see(app.board.drawing(), eye);
+    if let Some(tipping) = &app.tipping {
+        seen = tipping.tipped(&seen);
+    }
     let drawing = playing.as_ref().unwrap_or(&seen);
     let time = ui.input(|i| i.time);
     let sleepy = app.yawn.sleepy(
@@ -477,7 +480,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for (shape, style) in held {
         object(&painter, &map, &shape, style, theme::color(style.color), 0);
     }
-    if playing.is_none() && app.sweeping.is_none() {
+    let is_at_rest = playing.is_none() && app.sweeping.is_none() && app.tipping.is_none();
+    if is_at_rest {
         selection(app, &painter, &map);
     }
     let thin = Stroke::new(1.0, theme::ACCENT);
@@ -486,7 +490,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     let map = still;
     let free = resp.hover_pos().filter(|_| !taken);
-    if app.playing.is_none() && app.sweeping.is_none() {
+    if is_at_rest {
         sizes::show(app, &painter, &map, free);
     }
     if is_aiming && !is_covered {

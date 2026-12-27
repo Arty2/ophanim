@@ -1,13 +1,15 @@
-//! The round map at the top right: from above, the part of the room that's in the window, and
-//! where the players are. A click goes there.
+//! The round map at the top right: the part of the room that's in the window, seen from the
+//! other side, and where the players are. A click has the drawing be seen from there.
 
 use std::time::Duration;
 
-use egui::{Context, Event, PointerButton, Pos2, Rect, Stroke, Ui, Vec2, vec2};
+use egui::{
+    Context, CursorIcon, Event, Id, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2,
+};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::minimap::{Map, Played};
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::chrome::MARGIN;
 use crate::screen::is_full_screen;
 use crate::{canvas, labels, playing, theme};
@@ -19,6 +21,8 @@ const MOST: f32 = 0.4;
 const WIDTH: f32 = 1.25;
 /// A player, points.
 const DOT: f32 = 3.5;
+/// How high the middle of a player is, seen from the front, millimetres.
+const MIDDLE: f64 = 900.0;
 /// How long a player's dot is there, and isn't, seconds.
 const BLINKS: f64 = 0.35;
 
@@ -40,7 +44,7 @@ fn is_shown(app: &App) -> bool {
     app.controls && app.settings.map
 }
 
-/// Goes where the map is clicked; gives whether it has the pointer, which then isn't the
+/// Looks from the other side when the map is clicked; gives whether it has the pointer, which then isn't the
 /// canvas's.
 pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     if !is_shown(app) || app.board.is_dragging() || app.board.is_panning() {
@@ -61,14 +65,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
             _ => None,
         })
     });
-    if let Some(at) = clicked {
-        let sight = canvas::sight(app, ctx);
-        let now = sight.center();
-        let map = look(app, ctx);
-        let v = (at - center) / radius;
-        let to = map.goes_to(pt(f64::from(v.x), f64::from(v.y)), now);
-        let by = app.view.to_screen(now) - app.view.to_screen(to);
-        app.view.pan(by);
+    if clicked.is_some() {
+        app.run(ctx, Command::Plan);
         return true;
     }
     let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
@@ -117,7 +115,35 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         painter.line(line, Stroke::new(WIDTH, theme::TEXT));
     }
     players(app, painter, &map, pos);
-    painter.circle_stroke(center, radius, Stroke::new(WIDTH, theme::TEXT));
+    let edge = if hovered(app, ui, (center, radius)) {
+        theme::ACCENT
+    } else {
+        theme::TEXT
+    };
+    painter.circle_stroke(center, radius, Stroke::new(WIDTH, edge));
+}
+
+/// Whether a click would be on the map, which then says what that does.
+fn hovered(app: &App, ui: &Ui, (center, radius): (Pos2, f32)) -> bool {
+    let ctx = ui.ctx();
+    let began = ui.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_down()));
+    let is_free = app.tipping.is_none() && !app.board.is_dragging() && !app.board.is_panning();
+    if !is_free || !takes((center, radius), began, ctx.pointer_hover_pos()) {
+        return false;
+    }
+    let rect = Rect::from_center_size(center, Vec2::splat(2.0 * radius));
+    let resp = ui.interact(rect, Id::unique("map"), Sense::hover());
+    if !resp.hovered() {
+        // Under a panel or a menu.
+        return false;
+    }
+    ctx.set_cursor_icon(CursorIcon::PointingHand);
+    resp.on_hover_text(app.i18n.t(if app.board.is_plan() {
+        "map-front"
+    } else {
+        "map-above"
+    }));
+    true
 }
 
 /// The players, blinking.
@@ -140,7 +166,7 @@ fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Po
             continue;
         };
         let at = if app.board.is_plan() {
-            at
+            pt(at.x, -MIDDLE)
         } else {
             pt(at.x, deep)
         };

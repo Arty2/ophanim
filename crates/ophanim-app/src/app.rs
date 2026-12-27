@@ -17,6 +17,7 @@ use ophanim_core::settings::{self, Settings};
 use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
+use ophanim_core::tipping::Tipping;
 use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -195,6 +196,8 @@ pub struct App {
     pub view: View,
     /// How far up the view was from the other side: from the front, or from above.
     other_height: Option<f64>,
+    /// The room tips over to be seen from there.
+    pub tipping: Option<Tipping>,
     pub minimap: Minimap,
     /// Whether the texts of a drawing that was just opened are still to be measured.
     has_new_texts: bool,
@@ -314,6 +317,7 @@ impl App {
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
             other_height: None,
+            tipping: None,
             minimap: Minimap::default(),
             has_new_texts: true,
             path: None,
@@ -500,6 +504,55 @@ impl App {
         }
     }
 
+    /// Has the room tip over until it's seen from the other side, or be there at once if
+    /// nothing is to move.
+    fn tip(&mut self, ctx: &Context) {
+        self.end_tipping();
+        menu::close(self);
+        if self.before.is_some() {
+            // What the settings go back to is the view from here.
+            panels::close(self);
+            panels::revert(self);
+        }
+        let (from, was_plan) = (self.view, self.board.is_plan());
+        self.look_from_elsewhere(ctx);
+        self.view.raise(self.edges()[0]);
+        if !self.settings.calm {
+            self.tipping = Some(Tipping::new(from, self.view, !was_plan));
+            // Until it's halfway.
+            self.board.set_plan(was_plan);
+            self.view = from;
+        }
+    }
+
+    /// Lets the room tip on. A click has it be there at once.
+    fn go_on_tipping(&mut self, ctx: &Context) {
+        let Some(tipping) = &mut self.tipping else {
+            return;
+        };
+        let (dt, is_pressed) = ctx.input(|i| (i.stable_dt, i.pointer.any_pressed()));
+        tipping.advance(dt.into());
+        let tipping = *tipping;
+        if tipping.is_over() || is_pressed {
+            self.end_tipping();
+            return;
+        }
+        if tipping.is_plan() != self.board.is_plan() {
+            self.board.set_plan(tipping.is_plan());
+        }
+        self.view = tipping.view();
+        ctx.request_repaint();
+    }
+
+    fn end_tipping(&mut self) {
+        if let Some(tipping) = self.tipping.take() {
+            if tipping.goes_to_plan() != self.board.is_plan() {
+                self.board.set_plan(tipping.goes_to_plan());
+            }
+            self.view = tipping.to();
+        }
+    }
+
     /// Shows the drawing at one to `scale`, about the middle.
     pub fn set_scale(&mut self, ctx: &Context, scale: f64) {
         let middle = canvas::pixel(self, ctx, self.window.center());
@@ -683,6 +736,7 @@ impl App {
                 self.board.end_restyle();
             }
             Command::ResetView => {
+                self.end_tipping();
                 self.view = self.fresh_view();
                 self.other_height = None;
             }
@@ -699,7 +753,7 @@ impl App {
             Command::Card => self.card = !self.card,
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.look_from_elsewhere(ctx),
+            Command::Plan => self.tip(ctx),
             Command::Shader(shader) => self.board.shader = shader,
             Command::Perspective => {
                 self.settings.perspective = self.settings.perspective.toggled();
@@ -976,6 +1030,9 @@ impl App {
         self.playing = None;
         self.typing = None;
         menu::close(self);
+        // They were about the drawing before.
+        panels::revert(self);
+        self.tipping = None;
         self.board.replace(document);
         self.view = self.fresh_view();
         self.other_height = None;
@@ -1341,6 +1398,7 @@ impl eframe::App for App {
         self.screen.follow(&ctx, window, &self.settings);
         self.view.set_mm_per_px(self.screen.mm_per_px());
         self.view.raise(self.edges()[0]);
+        self.go_on_tipping(&ctx);
         self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
@@ -1360,6 +1418,7 @@ impl eframe::App for App {
         let has_controls = self.controls && self.playing.is_none();
         let had_card = self.card;
         let taken = self.asking.is_some()
+            || self.tipping.is_some()
             || self.card
             || self.words.is_some()
             || self.typing.is_some()
@@ -1410,6 +1469,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         panels::revert(self);
+        self.end_tipping();
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.

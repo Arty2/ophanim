@@ -40,6 +40,8 @@ squares = Squares
 map = Map of the room
 map-size = Map
 map-hidden = Hidden
+map-above = Look from above
+map-front = Look from the front
 add-version = New version
 line-style = Line style
 solid = Solid
@@ -169,8 +171,6 @@ voice-failed = Speech recognition failed.
 # Playing
 player = Player { $n }
 player-start = START
-play-stop = Stop
-play-keep = Keep
 
 # Calibrating
 calibrate = Calibrate

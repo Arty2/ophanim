@@ -58,6 +58,7 @@ pub mod speech;
 pub mod start;
 pub mod sweep;
 pub mod symbol;
+pub mod tipping;
 pub mod units;
 pub mod update;
 pub mod view;
