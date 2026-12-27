@@ -1,8 +1,7 @@
 # ◎ OPHANIM
 
-**Ophanim** is a drawing app for Windows 11 that works at real size. A projector shows the
-drawing on a wall or a floor, and after calibrating it with a tape measure, a line of 2,400 mm
-is 2,400 mm long in the room.
+**Ophanim** is an interactive canvas to prototype stage setups at real size. Use with a projector and a Wii Remote against a
+real wall.
 
 It is used to try out and compare the sizes of things before they are made or bought, such as
 furniture, doors, signs, artworks and whole rooms. Drawings are made with the mouse, or from a
@@ -11,7 +10,7 @@ shows black as nothing.
 
 [Download](https://github.com/Arty2/ophanim/releases) ·
 [What's new](CHANGELOG.md) ·
-[Plan](PLAN.md)
+[Project page](https://heracl.es/ophanim)
 
 > [!IMPORTANT]
 > Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
