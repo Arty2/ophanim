@@ -15,6 +15,7 @@ use egui::{
 };
 use egui::{Stroke, vec2};
 use ophanim_core::aim::{self, Bar, Smooth, Steadiness};
+use ophanim_core::eye::Held;
 use ophanim_core::geom::Pt;
 use ophanim_core::play::Controls;
 use ophanim_core::remote::{
@@ -112,6 +113,8 @@ pub struct Remote {
     pub steadiness: Steadiness,
     /// The bar's middle in the camera's view, when it's seen.
     pub seen: Option<Pt>,
+    /// Where it is, as far as that shows how the bar looks from there.
+    pub place: Held,
     /// When it last saw the bar.
     pointed: Option<Instant>,
     at: Option<Pos2>,
@@ -160,6 +163,7 @@ impl Remote {
             input: Input::default(),
             last: None,
             bar: Bar::default(),
+            place: Held::default(),
             smooth: Smooth::default(),
             steadiness: Steadiness::default(),
             seen: None,
@@ -391,6 +395,10 @@ fn take(app: &mut App, raw: &mut RawInput, input: Input, at: Instant, is_typing:
         .map_or(0.01, |l| (at - l).as_secs_f64());
     let was = std::mem::replace(&mut remote.input, input);
     remote.seen = remote.bar.middle(&input);
+    if let (Some(middle), Some(apart)) = (remote.seen, remote.bar.apart()) {
+        // Out of sight of the bar, the eye stays where it was.
+        remote.place.towards(Held::seen(middle, apart), dt);
+    }
     if let Some(seen) = remote.seen {
         remote.steadiness.add(seen);
         // From nowhere, it starts anew where it points now.

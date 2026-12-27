@@ -610,7 +610,8 @@ fn car(m: &mut Mesh) {
             deep,
         );
         m.slab(
-            &[(316.0, BELT), (355.0, BELT), (266.0, 128.0), (257.0, 127.5)],
+            // Down into the body, which slopes there.
+            &[(316.0, BELT), (355.0, 84.0), (266.0, 128.0), (257.0, 127.5)],
             deep,
         );
         // 245.5 apart.
@@ -657,8 +658,27 @@ fn car(m: &mut Mesh) {
     }
     for side in [-1.0, 1.0] {
         let at = |(x, z): (f64, f64)| [x, side * (cabin - 2.0), z];
-        m.pane([(116.0, BELT), (204.0, BELT), (204.0, 132.0), (168.0, 128.0)].map(at));
-        m.pane([(209.0, BELT), (317.0, BELT), (257.0, 127.0), (209.0, 132.0)].map(at));
+        // Up behind the roof, so that no gap is left.
+        m.pane(
+            [
+                (116.0, BELT),
+                (204.0, BELT),
+                (204.0, 134.0),
+                (184.0, 133.0),
+                (166.0, 129.0),
+            ]
+            .map(at),
+        );
+        m.pane(
+            [
+                (209.0, BELT),
+                (317.0, BELT),
+                (257.0, 129.0),
+                (236.0, 132.5),
+                (209.0, 134.0),
+            ]
+            .map(at),
+        );
         // Two lamps at each side of the front.
         for (y, r) in [(56.0, 7.5), (38.0, 6.0)] {
             m.pipe([0.0, side * y, 46.0], [2.5, side * y, 46.0], r, 20);

@@ -8,6 +8,7 @@ use ophanim_core::board::{Ask, Board, Tool};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, ObjectId, Order};
 use ophanim_core::events::Event;
+use ophanim_core::eye::{Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::minimap::Minimap;
@@ -141,6 +142,8 @@ pub enum Command {
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
+    /// Things in the room are seen in perspective, or not.
+    Perspective,
     /// Turn the view a quarter.
     TurnView,
     /// The next way lines look drawn by hand.
@@ -245,6 +248,8 @@ pub struct App {
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
+    /// What's drawn, in perspective.
+    pub eyed: Eyed,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -345,6 +350,7 @@ impl App {
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
+            eyed: Eyed::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
@@ -574,6 +580,10 @@ impl App {
             Command::Plan => (self.board.is_plan(), true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
+            Command::Perspective => (
+                self.settings.perspective != Perspective::Off,
+                !self.board.is_plan(),
+            ),
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -688,6 +698,10 @@ impl App {
             Command::Areas => self.board.areas = !self.board.areas,
             Command::Plan => self.look_from_elsewhere(ctx),
             Command::Shader(shader) => self.board.shader = shader,
+            Command::Perspective => {
+                self.settings.perspective = self.settings.perspective.toggled();
+                self.save_settings();
+            }
             Command::NextShader => self.board.shader = self.board.shader.next(),
             Command::TurnView => {
                 let middle = canvas::pixel(self, ctx, self.window.center());
@@ -1178,6 +1192,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::Q, Command::Map),
         shift(Key::G, Command::Plan),
         shift(Key::R, Command::NextShader),
+        shift(Key::P, Command::Perspective),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),

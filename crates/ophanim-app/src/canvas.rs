@@ -12,6 +12,7 @@ use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool};
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
+use ophanim_core::eye::{Eye, Perspective};
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
@@ -180,6 +181,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     } else {
         Shader::Line
     };
+    let eye = eye(app, &still);
+    if let Some(playing) = &mut app.playing {
+        playing.look_from(eye);
+    }
     let mut pose = 0;
     let playing = app
         .playing
@@ -200,7 +205,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     } else {
         0
     };
-    let drawing = playing.as_ref().unwrap_or(app.board.drawing());
+    let seen = app.eyed.see(app.board.drawing(), eye);
+    let drawing = playing.as_ref().unwrap_or(&seen);
     let time = ui.input(|i| i.time);
     let sleepy = app.yawn.sleepy(
         drawing,
@@ -297,6 +303,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.lit.make(&lit::Now {
             shader,
             is_plan: app.board.is_plan(),
+            eye,
             drawing,
             before: app.board.drawing(),
             swaying: &swaying,
@@ -309,7 +316,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     let bodies = app.lit.drawn();
     let covered = app.scene.take(
-        app.lit.bodies().number,
+        (app.lit.bodies().number, eye),
         (drawing, app.board.is_plan()),
         app.board.selection(),
         &held,
@@ -375,7 +382,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let dark = if o.traits.faded {
                 own
             } else {
-                theme::color(theme::OUTLINE)
+                theme::color(theme::OUTLINE).gamma_multiply(body.dark)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
             object(&painter, &map, shown, o.style, dark, 0);
@@ -510,6 +517,27 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     };
     ui.ctx().set_cursor_icon(cursor);
     map
+}
+
+/// Whose eye it's seen from now: someone's before the middle of the wall. From above there's
+/// no perspective, as things on a floor stay where they are.
+fn eye(app: &App, map: &Map) -> Option<Eye> {
+    if app.board.is_plan() {
+        return None;
+    }
+    let middle = map.world(app.window.center()).x;
+    match app.settings.perspective {
+        Perspective::Off => None,
+        Perspective::Standing => Some(Eye::standing(middle)),
+        Perspective::Remote => Some(Eye::held(middle, app.remote.place)),
+    }
+}
+
+/// The drawing as it's seen on the canvas now, for an export.
+pub fn seen(app: &mut App, ctx: &egui::Context) -> Drawing {
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    let eye = eye(app, &map);
+    app.eyed.see(app.board.drawing(), eye)
 }
 
 /// All bodies, lit, on the canvas.
@@ -730,24 +758,24 @@ pub struct Scene {
     /// Of this drawing, seen from above or not, with these selected and this held.
     of: Option<(Drawing, bool, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
-    /// With these bodies.
-    bodies: u64,
+    /// With these bodies, seen from there.
+    from: (u64, Option<Eye>),
 }
 
 impl Scene {
     /// What's kept, if it's still that. Nothing is kept while things move.
     fn take(
         &mut self,
-        bodies: u64,
+        from: (u64, Option<Eye>),
         (drawing, is_plan): (&Drawing, bool),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],
         is_still: bool,
     ) -> Option<Rc<HashMap<ObjectId, Covered>>> {
-        if !is_still || self.bodies != bodies {
+        if !is_still || self.from != from {
             self.of = None;
         }
-        self.bodies = bodies;
+        self.from = from;
         if !is_still {
             return None;
         }

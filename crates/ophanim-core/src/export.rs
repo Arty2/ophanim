@@ -147,17 +147,23 @@ pub fn svg_with(
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
         if let Some(body) = drawn.get(&o.id) {
-            let color = if o.traits.faded {
-                o.style.color
+            let (color, dark) = if o.traits.faded {
+                (o.style.color, 1.0)
             } else {
-                OUTLINE
+                (OUTLINE, body.dark)
             };
             let shown = covered.get(&o.id).map_or(&body.lines, |c| &c.shown);
-            lines(&mut out, shown, o.style, color, 0);
+            lines(&mut out, shown, o.style, (color, dark), 0);
             if let Some(shape) = &body.beside {
                 let shown = covered.get(&solid::beside(o.id));
                 let shown = shown.map_or(shape, |c| &c.shown);
-                lines(&mut out, shown, o.style, o.style.color, pen::seed(o, 0));
+                lines(
+                    &mut out,
+                    shown,
+                    o.style,
+                    (o.style.color, 1.0),
+                    pen::seed(o, 0),
+                );
             }
         } else {
             object(&mut out, o, covered.get(&o.id), pictures, unit);
@@ -218,13 +224,13 @@ fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures,
     let _ = writeln!(out, "{}", image(c.x - wide / 2.0, c.y - high / 2.0));
 }
 
-/// Only the lines of a shape, in some color.
-fn lines(out: &mut String, shape: &Shape, style: Style, color: Rgb, seed: u64) {
+/// Only the lines of a shape, in some color, more or less of it.
+fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32), seed: u64) {
     // Writing to a String can't fail.
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
-         stroke-linejoin=\"round\">",
+         stroke-linejoin=\"round\" opacity=\"{dark:.2}\">",
         hex(color),
         style.width,
     );
@@ -519,6 +525,7 @@ mod tests {
         d.add(style, model(3000.0));
         let body = Drawn {
             lines: Shape::Figure { lines: Vec::new() },
+            dark: 1.0,
             beside: None,
             pieces: Vec::new(),
         };

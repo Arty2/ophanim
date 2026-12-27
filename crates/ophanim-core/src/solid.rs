@@ -486,8 +486,10 @@ fn facing(spots: &[[f64; 3]]) -> [f64; 3] {
 /// What's drawn with a body, and what the body hides.
 #[derive(Debug)]
 pub struct Drawn {
-    /// Its dark lines; none in Clay.
+    /// Its dark lines.
     pub lines: Shape,
+    /// How dark those are, from 0 to 1: in Clay they're only seams pressed into it.
+    pub dark: f32,
     /// What's beside it, in its own color.
     pub beside: Option<Shape>,
     pub pieces: Vec<Vec<Pt>>,
@@ -878,6 +880,7 @@ mod tests {
         d.add(style, picture(a + far, b + far));
         let drawn = |_| Drawn {
             lines: Shape::Line { a, b },
+            dark: 1.0,
             beside: Some(Shape::Line { a, b }),
             pieces: Vec::new(),
         };

@@ -1318,6 +1318,15 @@ impl Drawing {
         }
     }
 
+    /// Puts others in the place of objects, for which `f` gives them.
+    pub(crate) fn replace_each(&mut self, mut f: impl FnMut(&Arc<Object>) -> Option<Arc<Object>>) {
+        for o in &mut self.objects {
+            if let Some(new) = f(o) {
+                *o = new;
+            }
+        }
+    }
+
     /// The frontmost object with its outline at `p`, give or take `slack`, or that has solid
     /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {

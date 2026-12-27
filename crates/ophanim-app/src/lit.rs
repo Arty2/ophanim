@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui_wgpu::RenderState;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
+use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::model::Model;
 use ophanim_core::outline::triangles;
@@ -16,12 +17,17 @@ use crate::graphics::{self, Bodies};
 /// How thick something is that has no body of its own while it's bent, of its height.
 const FLAT: f64 = 0.06;
 
+/// How dark the seams of what's built are in clay, as those between a door and the rest.
+const SEAM: f32 = 0.3;
+
 pub type Bends = HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>>;
 
 /// What tells how something is lit now.
 pub struct Now<'a> {
     pub shader: Shader,
     pub is_plan: bool,
+    /// The eye it's seen from, in perspective.
+    pub eye: Option<Eye>,
     pub drawing: &'a Drawing,
     /// As it's drawn, before it's played.
     pub before: &'a Drawing,
@@ -50,8 +56,9 @@ pub struct Lit {
     posed: Option<(u64, Drawing)>,
     /// Those who had a body of their own then.
     bent: HashMap<ObjectId, Solid>,
-    /// Seen from above. Models are the same from wherever they're seen.
-    is_plan: bool,
+    /// Seen from above, and whose eye it's seen from. Models are the same from wherever
+    /// they're seen.
+    from: (bool, Option<Eye>),
 }
 
 impl Lit {
@@ -129,9 +136,8 @@ impl Lit {
 
     /// Makes the bodies anew if something changed; gives whether that was so.
     pub fn make(&mut self, now: &Now<'_>) -> bool {
-        if self.is_plan != now.is_plan {
-            self.is_plan = now.is_plan;
-            self.known.clear();
+        if self.from != (now.is_plan, now.eye) {
+            self.from = (now.is_plan, now.eye);
             self.of = None;
         }
         let is_same = self
@@ -194,13 +200,19 @@ impl Lit {
                     pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
                 }
             }
-            let lines = match now.shader {
-                Shader::Clay => Vec::new(),
-                Shader::Line | Shader::Cell => solid.lines,
+            let is_built = o
+                .shape
+                .model()
+                .is_some_and(|m| !m.kind().is_known_by_height());
+            let (lines, dark) = match now.shader {
+                Shader::Line | Shader::Cell => (solid.lines, 1.0),
+                Shader::Clay if is_built => (solid.lines, SEAM),
+                Shader::Clay => (Vec::new(), 0.0),
             };
             let beside = (!solid.beside.is_empty()).then_some(solid.beside);
             let made = Drawn {
                 lines: Shape::Figure { lines },
+                dark,
                 beside: beside.map(|lines| Shape::Figure { lines }),
                 pieces,
             };
@@ -234,7 +246,7 @@ impl Lit {
         if let Shape::Model(model) = shape {
             let bare = model.bare();
             let made = match self.known.get(&o.id) {
-                Some((was, made)) if *was == bare => Arc::clone(made),
+                Some((was, made)) if *was == bare && was.is_eyed_as(&bare) => Arc::clone(made),
                 _ => Arc::new(Solid::of(&bare)),
             };
             let mut solid = Solid::clone(&made).placed(model);

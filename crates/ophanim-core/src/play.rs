@@ -12,6 +12,7 @@ use rapier2d::prelude::{
 
 use crate::body::Horn;
 use crate::drawing::{Drawing, Motion, Object, ObjectId, Role, Shape, Traits, Use, carried};
+use crate::eye::{Eye, looked_at};
 use crate::geom::{Bounds, Pt, polyline_distance, pt, simplify};
 use crate::hand::hash;
 use crate::model::Model;
@@ -188,6 +189,8 @@ struct Link {
 pub struct Play {
     world: PhysicsWorld,
     before: Drawing,
+    /// Whose eye it's seen from, in perspective.
+    eye: Option<Eye>,
     is_plan: bool,
     movers: Vec<Mover>,
     links: Vec<Link>,
@@ -286,6 +289,7 @@ impl Play {
         let mut play = Self {
             world,
             before: drawing.clone(),
+            eye: None,
             is_plan,
             movers: Vec::new(),
             links: Vec::new(),
@@ -800,6 +804,15 @@ impl Play {
         drawing
     }
 
+    /// Has it seen from there: only how it looks changes.
+    pub fn look_from(&mut self, eye: Option<Eye>) {
+        if self.eye != eye {
+            self.eye = eye;
+            // What stands still is then worked out once and not at every step.
+            self.before.replace_each(|o| looked_at(o, eye));
+        }
+    }
+
     /// Puts who's on something right in front of it, and what they carry in front of them.
     fn arrange(&self, drawing: &mut Drawing) {
         for figure in self.figures.iter().flatten() {
@@ -863,6 +876,7 @@ impl Play {
             };
             Some((self.drawn(figure)?, o.traits, paint))
         });
+        drawing.replace_each(|o| looked_at(o, self.eye));
         drawing
     }
 

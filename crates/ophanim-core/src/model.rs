@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use crate::drawing::{REACH, Role, Use};
+use crate::eye::Eye;
 use crate::furniture::{self, Cutout};
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::Grown;
@@ -154,6 +155,10 @@ pub struct Model {
     number: u64,
     #[serde(skip)]
     view: View,
+    /// The eye it's seen from, if it's in perspective: right, up and near of its foot, as it
+    /// stands upright, millimetres.
+    #[serde(skip)]
+    eye: Option<[f64; 3]>,
     /// Of a fan that's on: how far its blades have turned, degrees.
     #[serde(skip)]
     blades: f64,
@@ -272,6 +277,7 @@ impl Model {
             raised: 0.0,
             number,
             view,
+            eye: None,
             blades: 0.0,
             look: OnceLock::new(),
         }
@@ -678,7 +684,45 @@ impl Model {
         furniture::build(&mut mesh, self.kind, state, self.number);
         let place = self.place(&natural);
         mesh.map(|spot| place(spot).map(|v| v / CM), self.mirrored);
+        if let Some(eye) = self.eye.filter(|_| self.view == View::Front) {
+            let [x, z, far] = eye.map(|v| v / CM);
+            let front = mesh.stands_at();
+            // Straight lines and flat sides stay so.
+            let to = |spot: Spot| {
+                // What leans over its feet never reaches the eye.
+                let k = far / (far + front - spot[1]).max(far / 2.0);
+                [
+                    x + (spot[0] - x) * k,
+                    front - (front - spot[1]) * k,
+                    z + (spot[2] - z) * k,
+                ]
+            };
+            mesh.map(to, false);
+        }
         Some(mesh)
+    }
+
+    /// The same one in perspective, or without. What's drawn flat stays as it is, and so does
+    /// a monitor: what it shows must fit it.
+    #[must_use]
+    pub fn eyed(mut self, eye: Option<Eye>) -> Self {
+        let is_flat = furniture::is_cutout(self.kind) || self.kind == Kind::Monitor;
+        let eye = eye.filter(|_| !is_flat && self.view == View::Front);
+        let eye = eye.map(|eye| {
+            let at = eye.at.turned(-self.tilt(), self.middle()) - self.foot();
+            // Rounded, so that what's put back where it was is as it was.
+            [at.x, -at.y, eye.far].map(f64::round)
+        });
+        if self.eye != eye {
+            self.eye = eye;
+            self.look = OnceLock::new();
+        }
+        self
+    }
+
+    /// Whether both are seen the same way: that doesn't make them different ones.
+    pub fn is_eyed_as(&self, other: &Self) -> bool {
+        self.eye == other.eye && self.view == other.view
     }
 
     /// It as it is before it's put anywhere or tumbled over.
@@ -773,7 +817,11 @@ impl Model {
             (lines, pieces)
         };
         lines.retain(|l| l.len() > 1);
-        let bounds = Bounds::around(lines.iter().flatten().copied());
+        // In perspective it has the same place in the drawing as without.
+        let bounds = match self.eye {
+            Some(_) => Some(self.clone().eyed(None).look().bounds),
+            None => Bounds::around(lines.iter().flatten().copied()),
+        };
         Look {
             bounds: bounds.unwrap_or_else(|| Bounds::of(Pt::default(), Pt::default())),
             lines,

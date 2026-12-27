@@ -19,6 +19,7 @@ pub mod drawing;
 pub mod erase;
 pub mod events;
 pub mod export;
+pub mod eye;
 pub mod file;
 pub mod fire;
 mod front;

@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use eframe::wgpu;
 use egui::{Context, Ui};
 use image::ImageEncoder as _;
+use ophanim_core::drawing::Drawing;
 use ophanim_core::export::{self, Behind, Bodies};
 use ophanim_core::file::write_atomic;
 use ophanim_core::geom::{Bounds, Pt};
@@ -14,10 +15,10 @@ use ophanim_core::solid::Shader;
 use crate::app::App;
 use crate::dialog::{self, Buttons};
 use crate::graphics::{self, Sight};
-use crate::lit;
 use crate::panels::Press;
 use crate::pictures::{PngJob, png};
 use crate::theme;
+use crate::{canvas, lit};
 
 /// The widths a PNG can have, pixels.
 const WIDTHS: [u32; 4] = [2000, 4000, 8000, 16000];
@@ -122,8 +123,8 @@ impl Exporting {
 }
 
 pub fn start(app: &mut App, ctx: &Context) {
-    let drawing = app.board.drawing();
-    let Some(area) = export::area(drawing, app.board.unit) else {
+    let drawing = canvas::seen(app, ctx);
+    let Some(area) = export::area(&drawing, app.board.unit) else {
         return;
     };
     let choice = app.exporting.choice;
@@ -137,12 +138,12 @@ pub fn start(app: &mut App, ctx: &Context) {
         _ => Behind::Black,
     };
     let made = if choice.is_png && app.board.shader != Shader::Line {
-        with_bodies(app, ctx, area, behind, choice.width)
+        with_bodies(app, ctx, &drawing, (area, behind), choice.width)
     } else {
         None
     };
     let made = made.unwrap_or_else(|| {
-        let svg = export::svg(drawing, app.board.pictures(), area, behind, app.board.unit);
+        let svg = export::svg(&drawing, app.board.pictures(), area, behind, app.board.unit);
         let (tx, rx) = channel();
         // The other end is right here.
         let _ = tx.send(Some(svg));
@@ -163,7 +164,13 @@ pub fn start(app: &mut App, ctx: &Context) {
 }
 
 /// The SVG with a picture of all that's lit. `None` where nothing can be lit.
-fn with_bodies(app: &App, ctx: &Context, area: Bounds, behind: Behind, width: u32) -> Option<Text> {
+fn with_bodies(
+    app: &App,
+    ctx: &Context,
+    drawing: &Drawing,
+    (area, behind): (Bounds, Behind),
+    width: u32,
+) -> Option<Text> {
     /// The most pixels that are lit: each takes some 24 bytes on the graphics card.
     const MOST: f64 = 16e6;
     let render = app.lit.render()?;
@@ -187,7 +194,7 @@ fn with_bodies(app: &App, ctx: &Context, area: Bounds, behind: Behind, width: u3
     };
     let pixels = graphics::picture(render, &app.lit.bodies(), sight);
     let (device, ctx) = (render.device.clone(), ctx.clone());
-    let (drawing, pictures) = (app.board.drawing().clone(), app.board.pictures().clone());
+    let (drawing, pictures) = (drawing.clone(), app.board.pictures().clone());
     let unit = app.board.unit;
     let (tx, rx) = channel();
     std::thread::spawn(move || {

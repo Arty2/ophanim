@@ -501,6 +501,16 @@ impl Mesh {
         extent
     }
 
+    /// The nearest it touches what it stands on: a plant's leaves are nearer than its pot.
+    pub(crate) fn stands_at(&self) -> f64 {
+        /// What's this near its lowest point stands on the floor too, centimetres.
+        const ON_FLOOR: f64 = 1.0;
+        let floor = self.extent()[0][2] + ON_FLOOR;
+        let spots = self.spots.iter().chain(self.wires.iter().flatten());
+        let on = spots.filter(|s| s[2] <= floor).map(|s| s[1]);
+        on.fold(f64::MIN, f64::max)
+    }
+
     /// Its lines, and the pieces of what it hides, all without hollows.
     pub(crate) fn seen(&self, view: View) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
         // How much each side faces who looks, from -1 to 1.

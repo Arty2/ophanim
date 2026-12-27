@@ -52,6 +52,11 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// How far apart its dots are in the camera's view, when they were seen last.
+    pub fn apart(&self) -> Option<f64> {
+        self.last.map(|[left, right]| left.dist(right))
+    }
+
     /// The bar's middle in the camera's view, as if the remote was held level: rolling the
     /// hand doesn't move the pointer. With one dot in sight, the other is where it was
     /// beside it. `None` when none is.

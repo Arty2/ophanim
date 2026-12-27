@@ -3,6 +3,7 @@
 
 use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::board::Board;
+use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
@@ -223,6 +224,7 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 pub struct Changes {
     unit: Option<Unit>,
     shader: Option<Shader>,
+    perspective: Option<Perspective>,
     sounds: Option<bool>,
     calm: Option<bool>,
     map: Option<bool>,
@@ -238,6 +240,7 @@ fn save(app: &mut App, ctx: &Context) {
     let changes = std::mem::take(&mut app.changes);
     app.board.unit = changes.unit.unwrap_or(app.board.unit);
     app.board.shader = changes.shader.unwrap_or(app.board.shader);
+    app.settings.perspective = changes.perspective.unwrap_or(app.settings.perspective);
     app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
     app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
     app.settings.map = changes.map.unwrap_or(app.settings.map);
@@ -337,6 +340,18 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             }
         });
     }
+    dialog::choice(ui, app.i18n.t("perspective"), |ui| {
+        for (this, id) in [
+            (Perspective::Off, "perspective-off"),
+            (Perspective::Standing, "perspective-standing"),
+            (Perspective::Remote, "remote"),
+        ] {
+            let mut from = app.changes.perspective.unwrap_or(app.settings.perspective);
+            if dialog::pick(ui, &mut from, this, app.i18n.t(id)) {
+                app.changes.perspective = Some(from);
+            }
+        }
+    });
     scale_row(app, ui);
     let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
     let was = [app.settings.floor, app.settings.ceiling];

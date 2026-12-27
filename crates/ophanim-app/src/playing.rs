@@ -7,6 +7,7 @@ use egui::{Context, Key};
 use ophanim_core::body::Horn;
 use ophanim_core::build::BUILDS;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
+use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::grown::Leaves;
 use ophanim_core::pad::{Button, Pad};
@@ -111,6 +112,11 @@ impl Playing {
     /// What a figure hides; `None` for anything else.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         self.play.pieces(id)
+    }
+
+    /// Has it seen from there.
+    pub fn look_from(&mut self, eye: Option<Eye>) {
+        self.play.look_from(eye);
     }
 
     /// The bodies of those who move, for the shaders.

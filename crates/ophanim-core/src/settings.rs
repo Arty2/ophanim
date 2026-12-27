@@ -9,6 +9,7 @@ use crate::aim::Aim;
 use crate::calibrate::Calibration;
 use crate::dial::Palette;
 use crate::drawing::Style;
+use crate::eye::Perspective;
 use crate::file::write_atomic;
 use crate::play::PLAYERS;
 use crate::units::{LONGEST, Unit};
@@ -34,6 +35,8 @@ pub struct Settings {
     pub sounds: bool,
     /// The map of the room is shown.
     pub map: bool,
+    /// Whose eye things in the room are seen from.
+    pub perspective: Perspective,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
     /// The settings were shown once, at the first start.
@@ -66,6 +69,7 @@ impl Default for Settings {
             calm: false,
             sounds: true,
             map: true,
+            perspective: Perspective::Off,
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
@@ -179,7 +183,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map greek_keys guide_seen unit floor ceiling grid style palette players puck);
+        take!(check_updates calm sounds map perspective greek_keys guide_seen unit floor ceiling grid style palette players puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
