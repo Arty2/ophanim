@@ -25,6 +25,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
@@ -62,6 +63,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   save it, and opening it in a spreadsheet, not at all.
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
+- Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
+  real photograph was tried.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
@@ -103,4 +106,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 ## Next action
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
-2. Build [the dial, shapes, and notes](proposals/dial.md), in its order. The mockup is agreed.
+2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.

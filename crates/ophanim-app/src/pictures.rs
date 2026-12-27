@@ -620,6 +620,20 @@ pub fn page(ctx: &Context, pdf: Arc<[u8]>, page: usize) -> std::io::Result<Readi
     Job::start(ctx, PATIENCE, work).map(Reading)
 }
 
+/// A picture without its background, as a PNG, and whether its dark parts are to be shown light.
+pub fn cut_out(ctx: &Context, data: Arc<[u8]>) -> std::io::Result<Reading<(Arc<[u8]>, bool)>> {
+    let work = move |helper: &Helper| {
+        let answer = ask(Task::CutOut, &data, MAX_ANSWER, helper);
+        match answer.map_err(unreadable)? {
+            (Answer::Read(_), png) if png.len() > MAX_BYTES => Err(Refused::TooLarge),
+            (Answer::Read(about), png) if !png.is_empty() => Ok((png.into(), about.inverted)),
+            (Answer::Refused(why), _) => Err(why),
+            _ => Err(Refused::Unreadable),
+        }
+    };
+    Job::start(ctx, PATIENCE, work).map(Reading)
+}
+
 fn read(path: &Path, helper: &Helper) -> Result<Read, Refused> {
     let file = std::fs::File::open(path).map_err(unreadable)?;
     let about = file.metadata().map_err(unreadable)?;

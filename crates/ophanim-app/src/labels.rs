@@ -91,6 +91,9 @@ pub fn show(app: &mut App, ctx: &Context) {
             if app.pictures.is_reading() {
                 ui.colored_label(theme::TEXT2, app.i18n.t("reading-pictures"));
             }
+            if app.cutting.is_working() {
+                ui.colored_label(theme::TEXT2, app.i18n.t("removing-background"));
+            }
         });
     if is_full {
         return;

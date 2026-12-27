@@ -171,14 +171,17 @@ and press beside it when done.
 Drop pictures on the window to place them. Ophanim takes SVG, PNG, JPEG, GIF, WebP and BMP. An SVG
 that gives its size in millimetres, centimetres or inches is placed at that size, and other pictures
 at about half the height or width of the window. Transparent parts stay transparent. Black lines on
-a transparent background are shown in white, as a projector can't show black; the object's menu has
-**Invert** to change this. Animated GIF, WebP and PNG pictures move.
+a transparent background are shown in white, as a projector can't show black. Animated GIF, WebP and PNG pictures move.
 
 MP4 and MOV videos can be dropped too. They repeat without sound, and a click with the Select tool pauses one or plays it
 again. Up to three play at once. The drawing keeps the first clear picture of a video and the place of its file, not the video itself: if
 the file is moved, the picture is shown. The file must be on the same computer.
 
-In a picture's menu, **Picture > Set real length** scales it: drag along something in it whose real length
+**Picture > Remove background** in a picture's menu makes a plain color around what's in it transparent, from the edges
+inwards. A photo of a busy room has no such color: nothing is removed, and Ophanim says so. Animated pictures, videos and SVGs
+are left as they are too.
+
+In the same menu, **Picture > Set real length** scales it: drag along something in it whose real length
 you know, and type that length. **Use as background**, beside it, makes it the background of the projection.
 
 ### Place a plan
