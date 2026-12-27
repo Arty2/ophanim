@@ -61,6 +61,9 @@ const SWINGS_BACK: f64 = 34.0;
 const SWINGS_LESS: f64 = 2.6;
 const LAGS: f64 = 190.0;
 
+/// How far a scared one ducks at least, of 1.
+const DUCKS: f64 = 0.45;
+
 #[derive(Debug)]
 pub(super) struct Animal {
     pub(super) id: ObjectId,
@@ -379,9 +382,6 @@ impl Animal {
         let may = self.to.is_none() && self.leap.is_none() && !is_stroked && !self.is_held;
         self.fear.advance(dt, may);
         let is_scared = self.fear.is_on() && may;
-        if is_scared {
-            self.looks_right = self.fear.looks() > 0.0;
-        }
         self.stood = if self.to.is_some()
             || self.leap.is_some()
             || is_stroked
@@ -544,8 +544,9 @@ impl Animal {
             treads: self.treads,
             runs: self.runs,
             angry: self.angry,
-            scared: self.fear.much(),
-            trembles: self.fear.trembles(),
+            // Some duck lower than others.
+            scared: self.fear.much() * mix(DUCKS, 1.0, self.fear.any(3)),
+            trembles: self.fear.trembles() * self.fear.much(),
             // The head goes up with it.
             barks: (std::f64::consts::PI * (self.said / 0.26).min(1.0)).sin(),
             lies: self.lies,

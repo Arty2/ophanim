@@ -1,14 +1,17 @@
 //! How people and animals are scared while something terrible goes on, such as a fire or an
-//! earthquake: they tremble, and look to one side and the other.
+//! earthquake: they tremble, and people look to one side and the other.
 
 use crate::body::{during, eased};
 use crate::hand::hash;
 
-/// How long they take to look to both sides, seconds, and when they turn, as parts of that.
-const LOOKS: f64 = 2.8;
+/// How long they take to look to both sides, seconds, at least and up to so much more, and when they turn, as parts of that.
+const LOOKS: [f64; 2] = [2.3, 1.4];
 const TURNS: [f64; 4] = [0.38, 0.5, 0.88, 1.0];
 /// How often they tremble, a second: two that don't fit each other, so that it's never even.
 const TREMBLES: [f64; 2] = [7.3, 11.9];
+/// How long a leg is drawn up and put down again, seconds, and when, as parts of that.
+const LIFTS: f64 = 2.1;
+const UP: [f64; 4] = [0.2, 0.36, 0.7, 0.86];
 /// How quickly they're scared, and calm again, in a second.
 const COMES: f64 = 7.0;
 const GOES: f64 = 3.0;
@@ -23,6 +26,8 @@ pub(crate) struct Fear {
     much: f64,
     /// Seconds, from another moment for each of them.
     time: f64,
+    /// A number of theirs, which sets them apart from others.
+    own: u64,
 }
 
 impl Fear {
@@ -30,7 +35,9 @@ impl Fear {
     /// they don't all look the same way at once.
     pub(crate) fn set(&mut self, is_on: bool, is_calm: bool, own: u64) {
         if is_on && self.much < 0.01 {
-            self.time = hash(own) * LOOKS;
+            // Far enough apart for whatever takes longest.
+            self.time = hash(own) * 20.0;
+            self.own = own;
         }
         (self.is_on, self.is_calm) = (is_on, is_calm);
     }
@@ -61,8 +68,31 @@ impl Fear {
     /// Which way they look: from -1, to the left, to 1.
     pub(crate) fn looks(&self) -> f64 {
         let [from, there, ends, back] = TURNS;
-        let at = (self.time / LOOKS).rem_euclid(1.0);
+        let long = LOOKS[0] + LOOKS[1] * self.any(1);
+        let at = (self.time / long).rem_euclid(1.0);
         1.0 - 2.0 * during(at, from, there, ends, back)
+    }
+
+    /// One of the numbers that are theirs, from 0 to 1.
+    pub(crate) fn any(&self, which: u64) -> f64 {
+        hash(self.own ^ which << 40)
+    }
+
+    /// How far each leg is drawn up, from 0 to 1: one after the other.
+    pub(crate) fn lifts(&self) -> [f64; 2] {
+        let turn = self.time / LIFTS + self.any(2);
+        let [from, up, ends, down] = UP;
+        let lifted = during(turn.rem_euclid(1.0), from, up, ends, down);
+        if turn.rem_euclid(2.0) < 1.0 {
+            [lifted, 0.0]
+        } else {
+            [0.0, lifted]
+        }
+    }
+
+    /// How far on they are with a sob that takes so many seconds, from 0 to 1.
+    pub(crate) fn sobs(&self, long: f64) -> f64 {
+        (self.time / long).rem_euclid(1.0)
     }
 
     /// How far off they are by trembling, from -1 to 1.

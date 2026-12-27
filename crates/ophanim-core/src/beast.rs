@@ -63,7 +63,7 @@ struct Beast {
     stride: f64,
     /// Before another they can't stand, and how much more of that with each bark.
     angry: Pose,
-    /// Scared: on its haunches, with the front paws up before its face.
+    /// Scared: as low as it gets on its four paws, with the tail under it.
     scared: Pose,
     barks: Pt,
     /// How high they are, and how long their body is when it hangs from someone's hands.
@@ -289,15 +289,12 @@ const CAT: Beast = Beast {
         ..CAT_STANDS
     },
     scared: Pose {
-        chest: pt(24.6, 23.4),
-        pelvis: pt(15.5, 6.4),
-        head: pt(30.0, 32.6),
-        heels: [pt(20.0, 1.4), pt(37.4, 29.6)],
-        apart: [0.0, 2.6],
-        ankles: [pt(-4.0, 0.8), pt(-1.2, -2.8)],
-        toes: [0.0, 74.0],
-        arch: 5.6,
-        tail: [190.0, 184.0, 176.0],
+        chest: pt(30.4, 13.6),
+        pelvis: pt(14.0, 14.0),
+        head: pt(39.0, 17.4),
+        arch: 3.6,
+        tail: [220.0, 280.0, 350.0],
+        ..CAT_STANDS
     },
     barks: pt(0.0, 0.0),
     high: 46.0,
@@ -531,15 +528,12 @@ const DOG: Beast = Beast {
         ..DOG_STANDS
     },
     scared: Pose {
-        chest: pt(40.4, 42.0),
-        pelvis: pt(23.0, 10.5),
-        head: pt(50.0, 59.0),
-        heels: [pt(34.0, 2.0), pt(62.0, 58.0)],
-        apart: [0.0, 4.6],
-        ankles: [pt(-9.0, 1.4), pt(-2.0, -5.0)],
-        toes: [0.0, 70.0],
-        arch: 5.6,
-        tail: [190.0, 184.0, 176.0],
+        chest: pt(50.6, 26.0),
+        pelvis: pt(20.0, 25.0),
+        head: pt(66.0, 33.0),
+        arch: 4.6,
+        tail: [225.0, 285.0, 350.0],
+        ..DOG_STANDS
     },
     barks: pt(2.6, 6.4),
     high: 66.0,
@@ -590,7 +584,7 @@ pub(crate) struct Stance {
     pub(crate) runs: f64,
     pub(crate) angry: f64,
     pub(crate) barks: f64,
-    /// How scared they are, from 0 to 1, and how far off by trembling, from -1 to 1.
+    /// How far they duck for fear, from 0 to 1, and how far off by trembling, from -1 to 1.
     pub(crate) scared: f64,
     pub(crate) trembles: f64,
     /// How far they lie, and with the head down too, how glad they are to be stroked, and how
@@ -776,11 +770,11 @@ impl Beast {
         pose = pose.mixed(self.lies[0].mixed(self.lies[1], naps), lies);
         if now.scared > 0.001 {
             pose = pose.mixed(self.scared, now.scared);
-            // The hind paws stay where they are.
-            let off = 0.012 * self.high * now.trembles * now.scared;
+            // The paws stay where they are.
+            let off = 0.014 * self.high * now.trembles;
             pose.head.x += off;
             pose.chest.x += 0.6 * off;
-            pose.heels[1].x += off;
+            pose.pelvis.x -= 0.4 * off;
         }
         if let Some((at, how)) = now.leaps {
             pose = self.leaping(pose, at, how);
@@ -813,7 +807,6 @@ impl Beast {
     fn seen(&self, now: &Stance) -> Seen {
         let pose = self.pose(now);
         let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs)) * (1.0 - now.lies[0]);
-        let standing = standing * (1.0 - now.scared);
         let middle = self.middle();
         // They turn about their middle, which stays where it is.
         let look = |way: f64| {

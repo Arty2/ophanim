@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use crate::body::{during, eased, mix};
 use crate::build::Build;
 use crate::geom::{Pt, pt};
+use crate::hand::hash;
 use crate::outline::triangles;
 use crate::symbol::STANDING;
 
@@ -19,6 +20,8 @@ pub const YAWN: f64 = 4.6;
 pub const WAVE: f64 = 2.4;
 /// How long the idle movements take until they start again, seconds.
 const IDLE: f64 = 15.0;
+/// How long after they came to rest they begin with them at most, seconds.
+const BEGINS: f64 = 4.0;
 /// From hanging down to raised, as the arms are drawn.
 const RAISED: f64 = 165.0;
 
@@ -48,23 +51,99 @@ pub struct Gesture {
 }
 
 impl Gesture {
-    /// Waiting for so many seconds: they breathe, let the arm down, rest a hand on the hip,
-    /// look about and raise the arm again.
-    pub fn waiting(seconds: f64) -> Self {
+    /// Waiting for so many seconds: they breathe, and do one thing after the other, each time
+    /// by chance, before they raise the arm again as they're drawn. `own` sets them apart from
+    /// others who wait.
+    pub fn waiting(seconds: f64, own: u64) -> Self {
+        let any = |which: u64| hash(own ^ which << 48);
         // From nothing, so that it starts as it's drawn.
-        let breath = (1.0 - (seconds * std::f64::consts::TAU / 3.6).cos()) / 2.0;
-        let at = seconds.rem_euclid(IDLE);
-        let down = during(at, 3.0, 4.2, 12.6, 14.0);
-        let hip = during(at, 5.6, 6.6, 10.8, 11.8);
-        let looks = during(at, 7.2, 7.8, 8.6, 9.2) - during(at, 9.0, 9.6, 10.4, 11.0);
-        Self {
-            arms: [
-                [34.0 * hip + 1.5 * breath, -88.0 * hip],
-                [-(RAISED - 2.0) * down - 2.0 * breath, -8.0 * down],
-            ],
+        let every = mix(3.2, 4.3, any(1));
+        let breath = (1.0 - (seconds * std::f64::consts::TAU / every).cos()) / 2.0;
+        let breathes = Self {
+            arms: [[1.5 * breath, 0.0], [-2.0 * breath, 0.0]],
             stretch: 0.012 * breath,
-            tilt: 7.0 * looks,
-            sway: -3.0 * hip + 0.4 * breath,
+            sway: 0.4 * breath,
+            ..Self::default()
+        };
+        // Some begin sooner, and some are slower.
+        let since = (seconds - BEGINS * any(2)) * mix(0.85, 1.2, any(3));
+        if since < 0.0 {
+            return breathes;
+        }
+        let count = (since / IDLE) as u64;
+        let any = |which: u64| any(8 + which + count * 8);
+        let way = if any(0) < 0.5 { 1.0 } else { -1.0 };
+        let does = Self::does(since.rem_euclid(IDLE), any(1), way);
+        Self {
+            arms: std::array::from_fn(|i| {
+                std::array::from_fn(|k| does.arms[i][k] + breathes.arms[i][k])
+            }),
+            stretch: does.stretch + breathes.stretch,
+            tilt: does.tilt,
+            sway: does.sway + breathes.sway,
+        }
+    }
+
+    /// One of the things they do while they wait, by a number from 0 to 1, at a moment of
+    /// [`IDLE`]. `way` is 1 or -1: to which side they look and lean first.
+    fn does(at: f64, which: f64, way: f64) -> Self {
+        /// An arm with its hand on the hip, from hanging down.
+        const ON_HIP: [f64; 2] = [34.0, -88.0];
+        let down = during(at, 3.0, 4.2, 12.6, 14.0);
+        let there = during(at, 5.6, 6.6, 10.8, 11.8);
+        let looks = during(at, 7.2, 7.8, 8.6, 9.2) - during(at, 9.0, 9.6, 10.4, 11.0);
+        let hangs = [-(RAISED - 2.0) * down, -8.0 * down];
+        let rests = Self {
+            arms: [[0.0; 2], hangs],
+            tilt: 7.0 * looks * way,
+            ..Self::default()
+        };
+        let on_hip = ON_HIP.map(|by| by * there);
+        match (which * 5.0) as u32 {
+            // A hand on the hip.
+            0 => Self {
+                arms: [on_hip, hangs],
+                sway: -3.0 * there,
+                ..rests
+            },
+            // Both of them.
+            1 => Self {
+                arms: [on_hip, [hangs[0] + on_hip[0], hangs[1] + on_hip[1]]],
+                ..rests
+            },
+            // They scratch their head.
+            2 => {
+                let up = during(at, 2.4, 3.4, 6.4, 7.4);
+                let down = during(at, 6.4, 7.8, 12.6, 14.0);
+                let scratches = 7.0 * (at * std::f64::consts::TAU * 2.6).sin();
+                Self {
+                    arms: [
+                        [0.0; 2],
+                        [
+                            -40.0 * up - (RAISED - 2.0) * down,
+                            (116.0 + scratches) * up - 8.0 * down,
+                        ],
+                    ],
+                    tilt: 6.0 * up + 7.0 * way * during(at, 9.0, 9.6, 10.8, 11.6),
+                    ..Self::default()
+                }
+            }
+            // The weight goes from one leg to the other.
+            3 => Self {
+                sway: 4.5
+                    * way
+                    * (during(at, 4.4, 5.6, 7.4, 8.8) - during(at, 7.6, 9.0, 11.2, 12.4)),
+                ..rests
+            },
+            // The arms swing out a little, and they stand up straight.
+            _ => {
+                let swings = 9.0 * there * (at * std::f64::consts::TAU * 0.7).sin().abs();
+                Self {
+                    arms: [[swings, 0.0], [hangs[0] + swings, hangs[1]]],
+                    stretch: 0.015 * there,
+                    ..rests
+                }
+            }
         }
     }
 
@@ -328,7 +407,8 @@ mod tests {
     #[test]
     fn a_yawn_and_waiting_begin_as_the_person_is_drawn() {
         for gesture in [
-            Gesture::waiting(0.0),
+            Gesture::waiting(0.0, 1),
+            Gesture::waiting(0.0, 2),
             Gesture::yawning(0.0),
             Gesture::waving(0.0),
             Gesture::waving(WAVE),
@@ -383,6 +463,26 @@ mod tests {
             let around = &lines(Gesture::default().risen(part), &DRAWN)[0];
             let wrist = around[HAND.start() + 1].lerp(around[HAND.end() + 1], 0.5);
             assert!(around[thumb + 1].x < wrist.x - 7.0, "{part}");
+        }
+    }
+
+    #[test]
+    fn people_wait_each_in_their_own_way_and_never_jump() {
+        let step = 1.0 / 60.0;
+        let mut seen = Vec::new();
+        for own in 0..8 {
+            let at = |i: u32| Gesture::waiting(f64::from(i) * step, own);
+            for i in 0..60 * 60 {
+                let (a, b) = (at(i), at(i + 1));
+                for (a, b) in a.arms.iter().flatten().zip(b.arms.iter().flatten()) {
+                    assert!((a - b).abs() < 6.0, "{own} {i}: {a} {b}");
+                }
+                assert!((a.tilt - b.tilt).abs() < 1.0 && (a.sway - b.sway).abs() < 0.5);
+            }
+            seen.push(at(60 * 9));
+        }
+        for (i, a) in seen.iter().enumerate() {
+            assert!(!seen[..i].contains(a), "{i}");
         }
     }
 }

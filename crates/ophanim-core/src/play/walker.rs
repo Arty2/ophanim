@@ -858,6 +858,7 @@ impl Play {
             figure.drawn = height / CHILD.tall;
             figure.builds = [CHILD; 2];
             figure.looks.build = CHILD;
+            figure.looks.is_child = true;
         }
         Some(figure)
     }
@@ -910,7 +911,7 @@ impl Play {
             is_crouched: false,
             looks_left: false,
             is_moving: false,
-            looks: Body::new(is_mirrored),
+            looks: Body::new(is_mirrored).of(id.unwrap_or(GUEST).0),
             above,
             using: None,
             acted: true,
@@ -2179,6 +2180,7 @@ pub(super) fn is_there_already(figure: Figure, seen_as: ObjectId) -> Figure {
         is_new: false,
         ..figure
     };
+    figure.looks = figure.looks.of(seen_as.0);
     figure.looks.stop_waving();
     figure
 }

@@ -8,6 +8,7 @@ use crate::build::{Build, DRAWN};
 use crate::fear::Fear;
 use crate::front::{self, Gesture};
 use crate::geom::{Pt, pt};
+use crate::hand::hash;
 use crate::outline::{between, hull, limb, outline};
 
 const THIGH: f64 = 0.245;
@@ -134,8 +135,8 @@ const CARRYING: [[f64; 2]; 2] = [[34.0, 48.0], [42.0, 44.0]];
 /// How far to each side someone who's scared looks, degrees: who stands, and who sits there
 /// seen from the front.
 const LOOKS_ABOUT: [f64; 2] = [62.0, 18.0];
-/// Their arms before their face, and how far aside the upper arms and the forearms are.
-const COVERING: [[f64; 2]; 2] = [[112.0, 62.0], [98.0, 80.0]];
+/// Their arms over their head, and how far aside the upper arms and the forearms are.
+const COVERING: [[f64; 2]; 2] = [[146.0, 74.0], [132.0, 88.0]];
 const INWARDS: [f64; 2] = [0.0, 24.0];
 /// Pushing something that's in the way.
 const PUSHING: [[f64; 2]; 2] = [[78.0, 12.0], [88.0, 8.0]];
@@ -357,18 +358,45 @@ impl Pose {
         reaches.mixed(down, low)
     }
 
-    /// Hunched, with the knees bent and the arms up before the face, and so far off by
-    /// trembling, from -1 to 1.
-    fn scared(trembles: f64) -> Self {
-        let arms = [1.0, -0.8].map(|way| 3.0 * trembles * way);
-        Self {
-            lean: 13.0 + 1.2 * trembles,
-            nod: 12.0 - 2.0 * trembles,
+    /// Ducking with the arms over the head, and so far off by trembling. Children cry, down on
+    /// the floor; the others draw up one leg and then the other.
+    fn scared(fear: &Fear, is_child: bool) -> Self {
+        /// A leg that's drawn up.
+        const UP: [f64; 3] = [92.0, 112.0, -14.0];
+        let trembles = fear.trembles();
+        let hunched = Self {
+            lean: 16.0,
             legs: [[14.0, 27.0, 0.0], [24.0, 33.0, 0.0]],
-            arms: std::array::from_fn(|i| [COVERING[i][0] + arms[i], COVERING[i][1] - arms[i]]),
-            aside: [[[0.0; 2]; 2], [INWARDS; 2]],
             ..STANDING
+        };
+        let low = if is_child {
+            1.0
+        } else {
+            mix(0.4, 0.8, fear.any(4))
+        };
+        let mut pose = hunched.mixed(Self::crouching(0.0, 0.0), low);
+        // Everyone covers themselves a little differently.
+        let higher = mix(-14.0, 10.0, fear.any(5));
+        let shakes = [1.0, -0.8].map(|way| 3.0 * trembles * way);
+        pose.arms = std::array::from_fn(|i| {
+            let [upper, bent] = COVERING[i];
+            [upper + higher + shakes[i], bent - shakes[i]]
+        });
+        pose.aside = [[[0.0; 2]; 2], [INWARDS; 2]];
+        pose.lean += mix(-4.0, 6.0, fear.any(6)) + 1.2 * trembles;
+        pose.nod = 14.0 - 2.0 * trembles;
+        if is_child {
+            // The shoulders and the head go up with each sob.
+            let sobs = (fear.sobs(SOBS) * std::f64::consts::TAU).sin().max(0.0);
+            pose.breath += 0.014 * sobs;
+            pose.lean -= 5.0 * sobs;
+            pose.nod -= 9.0 * sobs;
+        } else {
+            for (leg, lifts) in pose.legs.iter_mut().zip(fear.lifts()) {
+                *leg = std::array::from_fn(|i| mix(leg[i], UP[i], lifts));
+            }
         }
+        pose
     }
 
     /// Down to someone so much of their height: on one knee, or leaning on their thighs.
@@ -903,6 +931,26 @@ pub enum Horn {
     Bicycle,
 }
 
+/// How long a child's sob takes, seconds, and how long one cries before it does so again.
+const SOBS: f64 = 0.55;
+const CRIES: f64 = 2.2;
+
+/// What a child cries, rising from its head: at a part of [`CRIES`], and how much of it.
+fn crying(at: f64, head: Pt, much: f64) -> Vec<Said> {
+    let words = [(0.0, "waah", -0.07), (0.45, "sob", 0.08)];
+    let words = words.into_iter().filter_map(|(from, text, aside)| {
+        let part = (at - from) / 0.55;
+        let size = 0.13 * during(part, 0.0, 0.2, 0.7, 1.0) * much;
+        let shakes = 0.01 * (at * 60.0).sin();
+        (size > 0.001).then_some(Said {
+            text,
+            at: head + pt(aside + shakes, 0.05 + 0.28 * part),
+            size,
+        })
+    });
+    words.collect()
+}
+
 /// How long that's seen, seconds.
 const HONKS: f64 = 1.1;
 
@@ -1075,6 +1123,11 @@ pub struct Body {
     /// Seconds they've been on what they use.
     settled: f64,
     fear: Fear,
+    /// It's a child, who cries when it's scared.
+    pub(crate) is_child: bool,
+    /// A number of theirs, and how often they came to rest: how they wait depends on both.
+    own: u64,
+    times: u64,
     /// How they're built.
     pub build: Build,
 }
@@ -1126,6 +1179,9 @@ impl Default for Body {
             horn: None,
             settled: 0.0,
             fear: Fear::default(),
+            is_child: false,
+            own: 0,
+            times: 0,
             build: DRAWN,
         }
     }
@@ -1137,6 +1193,11 @@ impl Body {
             is_mirrored,
             ..Self::default()
         }
+    }
+
+    /// Has them wait and do things in a way of their own, by a number of theirs.
+    pub(crate) fn of(self, own: u64) -> Self {
+        Self { own, ..self }
     }
 
     /// They're on something already.
@@ -1412,6 +1473,7 @@ impl Body {
         } else if self.front < 1.0 {
             if self.front == 0.0 {
                 self.rested = 0.0;
+                self.times += 1;
             }
             self.front = (self.front + dt / TO_FRONT).min(1.0);
         } else {
@@ -1508,7 +1570,8 @@ impl Body {
     pub(crate) fn says(&self) -> Vec<Said> {
         let talks = self.talks().filter(|_| self.chats > 0.01);
         let sleeps = self.settled > SLEEPS && !self.fear.is_on();
-        if talks.is_none() && self.horn.is_none() && !sleeps {
+        let cries = self.is_child && self.fear.much() > 0.01;
+        if talks.is_none() && self.horn.is_none() && !sleeps && !cries {
             return Vec::new();
         }
         let Some(Layers { angle, rest, .. }) = self.layers() else {
@@ -1527,6 +1590,9 @@ impl Body {
         };
         if let Some(since) = talks {
             said.extend(saying(since, head, self.chats));
+        }
+        if cries {
+            said.extend(crying(self.fear.sobs(CRIES), head, self.fear.much()));
         }
         if let Some((horn, since)) = self.horn {
             said.extend(honking(horn, since, head));
@@ -1590,7 +1656,7 @@ impl Body {
         if self.waved < front::WAVE {
             Gesture::waving(self.waved)
         } else {
-            Gesture::waiting(self.rested)
+            Gesture::waiting(self.rested, self.own ^ self.times << 32)
         }
     }
 
@@ -1713,7 +1779,7 @@ impl Body {
         }
         let (fear, trembles) = (self.fear.much(), self.fear.trembles());
         if fear > 0.0 {
-            pose = pose.mixed(Pose::scared(trembles), fear);
+            pose = pose.mixed(Pose::scared(&self.fear, self.is_child), fear);
         }
         pose = pose.mixed(Pose::front(gesture), eased(self.front));
         let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
@@ -1723,16 +1789,23 @@ impl Body {
         let rest = self.rest.filter(|_| part > 0.0).map(|r| (r, part));
         if let Some((rest, part)) = rest {
             let mut rests = Pose::resting(rest, self.stride);
+            // Not all at the same time, nor to the same side.
+            let apart = 13.0 * hash(self.own);
+            let nods = if hash(self.own ^ 1 << 50) < 0.5 {
+                9.0
+            } else {
+                -7.0
+            };
             // They breathe there too, and look about.
             let breath = (self.settled * std::f64::consts::TAU / 4.2).sin();
             rests.breath += 0.005 * breath;
             if rest.how != How::Lies {
-                let at = self.settled.rem_euclid(9.0);
-                rests.nod += 0.8 * breath - 9.0 * during(at, 4.0, 4.6, 5.6, 6.4);
+                let at = (self.settled + apart).rem_euclid(9.0);
+                rests.nod += 0.8 * breath - nods * during(at, 4.0, 4.6, 5.6, 6.4);
             }
             if matches!(rest.how, How::Sits | How::SitsFront) {
                 // Now and then a foot taps.
-                let at = self.settled.rem_euclid(13.0);
+                let at = (self.settled + apart).rem_euclid(13.0);
                 let taps = (at * std::f64::consts::TAU * 2.2).sin().max(0.0);
                 rests.legs[1][2] += 9.0 * taps * during(at, 8.0, 8.2, 10.4, 10.8);
             }
@@ -1765,9 +1838,13 @@ impl Body {
                 rests.nod += 17.0 * self.reads * up;
             }
             if fear > 0.0 {
-                let covers = rests.mixed(Pose::scared(trembles), fear);
+                let covers = rests.mixed(Pose::scared(&self.fear, self.is_child), fear);
                 (rests.arms, rests.aside[1]) = (covers.arms, covers.aside[1]);
-                rests.nod += (6.0 + 3.0 * trembles) * fear;
+                if rest.how != How::Lies {
+                    // Down as far as one gets there.
+                    rests.lean += 26.0 * fear;
+                }
+                rests.nod += (8.0 + 3.0 * trembles) * fear;
             }
             pose = pose.mixed(rests, part);
             // What they're on doesn't turn with them.

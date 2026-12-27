@@ -63,7 +63,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
-  core on Linux, in lines only; the rest only in unit tests.
+  core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
   real photograph was tried.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
