@@ -117,6 +117,7 @@ impl Session {
                 versions: self.document.versions.clone(),
                 pictures: self.document.pictures.without_data(),
                 plan: self.document.plan,
+                shader: self.document.shader,
                 background: self.document.background,
             })?,
         };

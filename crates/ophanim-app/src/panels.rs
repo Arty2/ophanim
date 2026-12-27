@@ -4,6 +4,7 @@
 use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::board::Board;
 use ophanim_core::file::{Fit, TILES};
+use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
 use ophanim_core::view::SCALES;
 use ophanim_win::pairing::Failed;
@@ -221,6 +222,7 @@ fn background(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Changes {
     unit: Option<Unit>,
+    shader: Option<Shader>,
     sounds: Option<bool>,
     calm: Option<bool>,
     map: Option<bool>,
@@ -235,6 +237,7 @@ pub struct Changes {
 fn save(app: &mut App, ctx: &Context) {
     let changes = std::mem::take(&mut app.changes);
     app.board.unit = changes.unit.unwrap_or(app.board.unit);
+    app.board.shader = changes.shader.unwrap_or(app.board.shader);
     app.settings.sounds = changes.sounds.unwrap_or(app.settings.sounds);
     app.settings.calm = changes.calm.unwrap_or(app.settings.calm);
     app.settings.map = changes.map.unwrap_or(app.settings.map);
@@ -319,6 +322,20 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     });
     if unit != app.changes.unit.unwrap_or(app.board.unit) {
         app.changes.unit = Some(unit);
+    }
+    if app.lit.is_able() {
+        dialog::choice(ui, app.i18n.t("shader"), |ui| {
+            for (this, id) in [
+                (Shader::Line, "shader-line"),
+                (Shader::Cell, "shader-cell"),
+                (Shader::Clay, "shader-clay"),
+            ] {
+                let mut shader = app.changes.shader.unwrap_or(app.board.shader);
+                if dialog::pick(ui, &mut shader, this, app.i18n.t(id)) {
+                    app.changes.shader = Some(shader);
+                }
+            }
+        });
     }
     scale_row(app, ui);
     let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();

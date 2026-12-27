@@ -49,6 +49,7 @@ pub mod settings;
 pub mod show;
 pub mod size;
 pub mod snap;
+pub mod solid;
 pub mod sound;
 pub mod speech;
 pub mod start;

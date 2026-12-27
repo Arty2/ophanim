@@ -137,12 +137,17 @@ impl Play {
 
     /// A tree that rustles, as someone climbs it.
     pub(super) fn rustled(&self, o: &Object) -> Option<Shape> {
+        Some(o.shape.flat().map(self.rustles(o)?))
+    }
+
+    /// Where its leaves are then.
+    pub(super) fn rustles(&self, o: &Object) -> Option<impl Fn(Pt) -> Pt + use<>> {
         let mut figures = self.figures.iter().flatten();
         let f = figures.find(|f| f.climbs() == Some(o.id))?;
         let much = 0.9 * f.looks.moves();
         let time = self.steps as f64 / STEPS;
         let leaves = crate::grown::Leaves::of(o).filter(|_| much > 0.01)?;
-        Some(o.shape.flat().map(leaves.sway(much, 0.0, time * 2.0)))
+        Some(leaves.sway(much, 0.0, time * 2.0))
     }
 
     pub(super) fn open(&mut self, id: ObjectId) {

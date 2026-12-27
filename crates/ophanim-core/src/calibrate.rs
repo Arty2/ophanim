@@ -71,6 +71,11 @@ impl Warp {
         through(&self.back, p)
     }
 
+    /// What it does after `first`, both as matrices, row by row.
+    pub fn times(&self, first: &[f64; 9]) -> [f64; 9] {
+        times(&self.there, first)
+    }
+
     /// Whether it bends nothing: right angles stay right.
     pub fn is_straight(&self) -> bool {
         [1, 3, 6, 7].iter().all(|i| self.there[*i] == 0.0)

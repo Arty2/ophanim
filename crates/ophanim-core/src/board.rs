@@ -21,6 +21,7 @@ use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
 use crate::size;
 use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
+use crate::solid::Shader;
 use crate::symbol::Symbol;
 use crate::units::Unit;
 use crate::view::grid_step;
@@ -506,6 +507,8 @@ pub struct Board {
     pub areas: bool,
     /// Seen from above, as on a floor: nothing stands on the bottom edge.
     plan: bool,
+    /// How the things in the room look. As with where it's seen from, another one is no change.
+    pub shader: Shader,
     /// The height of the ceiling to snap to, if there is one.
     pub ceiling: Option<f64>,
     pub background: Option<Background>,
@@ -566,6 +569,7 @@ impl Board {
             unit: Unit::default(),
             areas: false,
             plan: false,
+            shader: Shader::Line,
             ceiling: None,
             background: None,
             stamp: Stamp::default(),
@@ -610,6 +614,7 @@ impl Board {
             unit: self.unit,
             areas: self.areas,
             plan: document.plan,
+            shader: document.shader,
             background: document.background,
             stamp: std::mem::take(&mut self.stamp),
             ..Self::new(document.versions)
@@ -743,6 +748,7 @@ impl Board {
             versions: versions.collect(),
             pictures: Pictures::default(),
             plan: self.plan,
+            shader: self.shader,
             background: self.background,
         };
         document.pictures = self.pictures.only(document.shown());

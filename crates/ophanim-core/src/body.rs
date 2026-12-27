@@ -1406,6 +1406,13 @@ impl Body {
 
     /// Its lines: x to the right of its middle, y up from its feet.
     pub fn lines(&self) -> Vec<Vec<Pt>> {
+        let (mut lines, beside) = self.own_lines();
+        lines.extend(beside);
+        lines
+    }
+
+    /// The lines of itself, and those of what it says and has in its hand.
+    pub(crate) fn own_lines(&self) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
         let mirror = self.mirror();
         let Some(Layers {
             parts,
@@ -1415,12 +1422,13 @@ impl Body {
             shoulder,
         }) = self.layers()
         else {
-            return self.facing_us();
+            return (self.facing_us(), Vec::new());
         };
         let mut lines = outline(&parts);
         if let Some(shoulder) = shoulder {
             lines = opened(lines, shoulder, OPENING * self.build.limbs);
         }
+        let own = lines.len();
         lines.extend(brush);
         if let Some((rest, _)) = rest.filter(|(r, _)| r.how == How::Lies) {
             let side = angle.to_radians().sin().signum();
@@ -1445,7 +1453,30 @@ impl Body {
         for p in lines.iter_mut().flatten() {
             p.x *= mirror;
         }
-        lines
+        let beside = lines.split_off(own);
+        (lines, beside)
+    }
+
+    /// Its parts for the shaders, each with how near its middle is and how thick it's at
+    /// most to each side: first who's farthest.
+    pub(crate) fn parts(&self) -> Vec<(Vec<Vec<Pt>>, [f64; 2])> {
+        /// The far arm and leg, the body with the leg before it, and the near arm.
+        const APART: [[f64; 2]; 4] = [[-0.13, 0.03], [-0.06, 0.05], [0.0, 0.085], [0.1, 0.03]];
+        const HELD_OUT: [f64; 2] = [0.09, 0.01];
+        let Some(Layers { mut parts, .. }) = self.layers() else {
+            return vec![(self.pieces(), [0.0, 0.07])];
+        };
+        let mirror = self.mirror();
+        for p in parts.iter_mut().flatten().flatten() {
+            p.x *= mirror;
+        }
+        let places: &[[f64; 2]] = match parts.len() {
+            1 => &APART[2..3],
+            2 => &[APART[2], HELD_OUT],
+            4 => &APART,
+            _ => &[APART[0], APART[1], APART[2], HELD_OUT, APART[3]],
+        };
+        parts.into_iter().zip(places.iter().copied()).collect()
     }
 
     /// What it hides, in pieces without hollows, where its lines are.

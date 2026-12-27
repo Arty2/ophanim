@@ -14,6 +14,7 @@ mod dialog;
 mod errors;
 mod exporting;
 mod files;
+mod graphics;
 mod happening;
 mod helper;
 mod i18n;
@@ -23,6 +24,7 @@ mod keyboard;
 mod labels;
 mod laser;
 mod link;
+mod lit;
 mod menu;
 mod minimap;
 mod outlines;
@@ -102,7 +104,9 @@ fn main() -> anyhow::Result<()> {
                     card.name, card.backend, card.driver, card.driver_info
                 );
             }
-            Ok(Box::new(app::App::new(&cc.egui_ctx, start)))
+            let mut app = app::App::new(&cc.egui_ctx, start);
+            app.lit.start(cc.wgpu_render_state.as_ref());
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("the window couldn't be opened: {e}"))

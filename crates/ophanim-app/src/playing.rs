@@ -1,6 +1,8 @@
 //! Playing the drawing: loose things fall, doors swing, and the chosen figure walks. When it
 //! ends, everything is where it was, unless it's kept.
 
+use std::collections::HashMap;
+
 use egui::{Context, Key};
 use ophanim_core::body::Horn;
 use ophanim_core::build::BUILDS;
@@ -10,6 +12,7 @@ use ophanim_core::grown::Leaves;
 use ophanim_core::pad::{Button, Pad};
 use ophanim_core::play::{Controls, PLAYERS, Play, can_walk};
 use ophanim_core::seats::Seats;
+use ophanim_core::solid::Solid;
 
 use crate::app::App;
 use crate::{canvas, happening, menu, puck, theme};
@@ -108,6 +111,16 @@ impl Playing {
     /// What a figure hides; `None` for anything else.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         self.play.pieces(id)
+    }
+
+    /// The bodies of those who move, for the shaders.
+    pub fn solids(&self) -> HashMap<ObjectId, Solid> {
+        self.play.solids()
+    }
+
+    /// Whether something moves so fast that a few poses a second aren't enough.
+    pub fn is_quick(&self) -> bool {
+        self.play.is_quick()
     }
 
     /// Where each player is.

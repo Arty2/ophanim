@@ -1,0 +1,899 @@
+//! Bodies for the shaders: things in the room as triangles that can be lit. What's only a
+//! drawing, as people are, is swollen like a balloon; what's only a line becomes a thin tube.
+//!
+//! Millimetres here, as the drawing is seen: right, down, and near to who looks.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::drawing::{Object, ObjectId, Shape};
+use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::{Mesh, Spot, View, part_inside};
+use crate::model::{Kind, Model};
+use crate::outline::{is_in, triangles};
+use crate::scene::Seen;
+
+/// How the things in the room look, all of a drawing alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shader {
+    /// Only their lines.
+    #[default]
+    Line,
+    /// Flat tones and hard shadows with dark lines, as in an anime.
+    Cell,
+    /// Soft light on one matte material without lines, as in a clay animation.
+    Clay,
+}
+
+impl Shader {
+    pub const ALL: [Self; 3] = [Self::Line, Self::Cell, Self::Clay];
+
+    pub(crate) fn is_line(&self) -> bool {
+        *self == Self::Line
+    }
+
+    /// The next one round.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Line => Self::Cell,
+            Self::Cell => Self::Clay,
+            Self::Clay => Self::Line,
+        }
+    }
+
+    /// How many times a second what moves is posed anew: `None` as often as the display
+    /// shows. A quick move has twice as many in Cell.
+    pub fn poses(self, is_quick: bool) -> Option<f64> {
+        match self {
+            Self::Line => None,
+            Self::Cell if is_quick => Some(24.0),
+            Self::Cell | Self::Clay => Some(12.0),
+        }
+    }
+}
+
+const CM: f64 = 10.0;
+/// How thick a single line is as a tube.
+const TUBE: f64 = 8.0;
+/// How far a corner of clay is off at most, moved by hand.
+const UNEVEN: f64 = 3.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corner {
+    pub at: [f32; 3],
+    /// Which way the surface faces there, of length 1.
+    pub faces: [f32; 3],
+}
+
+/// A thing that can be lit.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Solid {
+    /// Triangles, three each.
+    pub corners: Vec<Corner>,
+    /// What's seen through, triangles too.
+    pub glass: Vec<Corner>,
+    /// Its dark lines: edges and what's drawn on it, but none of what's a tube.
+    pub lines: Vec<Vec<Pt>>,
+    /// Lines beside it, as what someone says, which are lines in every shader.
+    pub beside: Vec<Vec<Pt>>,
+}
+
+/// Something flat that's swollen: pieces without hollows that are one body.
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub pieces: Vec<Vec<Pt>>,
+    /// How near its middle is.
+    pub near: f64,
+    /// The most it's swollen to each side.
+    pub deep: f64,
+}
+
+fn corner(at: [f64; 3], faces: [f64; 3]) -> Corner {
+    Corner {
+        at: at.map(|v| v as f32),
+        faces: faces.map(|v| v as f32),
+    }
+}
+
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let long = v.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-12);
+    v.map(|v| v / long)
+}
+
+impl Solid {
+    /// A thing in the room from its foot, before it's put anywhere. `None` for what's drawn
+    /// by hand.
+    pub fn of(model: &Model) -> Self {
+        let model = model.bare();
+        let view = model.view();
+        if let Some(mut mesh) = model.mesh() {
+            let wires = mesh.take_wires();
+            let mut solid = Self::of_mesh(&mesh, view);
+            for wire in wires
+                .iter()
+                .map(Vec::as_slice)
+                .chain(mesh.rims().iter().map(|r| &r[..]))
+            {
+                let spots: Vec<_> = wire.iter().map(|s| seen(view, *s)).collect();
+                solid.tube(&spots);
+            }
+            return solid;
+        }
+        let mut solid = Self::default();
+        let [_, deep, high] = model.size();
+        let (mut lines, mut pieces) = (Shape::Model(model.clone()).lines(), model.pieces());
+        // On the wall it's as deep as it is; on the floor it lies there as high as it is.
+        let (mut near, half) = match view {
+            View::Front => (0.0, deep / 2.0),
+            View::Above => (high * 0.5, high * 0.4),
+        };
+        if let Some(chair) = model.emptied() {
+            solid = Self::of(&chair).placed(&chair);
+            match view {
+                // Their own two lines come first.
+                View::Front => {
+                    lines.truncate(2);
+                    pieces = lines.first().map(|l| triangles(l)).unwrap_or_default();
+                }
+                // Without the seat, which is a square.
+                View::Above => pieces.retain(|p| p.len() != 4),
+            }
+            near = near.max(1.0);
+        }
+        if view == View::Front && lines.len() == 2 && model.kind().is_someone() {
+            solid.arm(&lines[1], &pieces, near + half * 0.45, half);
+        }
+        solid.cutout(&lines, pieces, near, half, model.kind() == Kind::Tree);
+        solid
+    }
+
+    fn of_mesh(mesh: &Mesh, view: View) -> Self {
+        let place = |(at, faces): (Spot, Spot)| {
+            let (p, near) = view.see(faces);
+            corner(seen(view, at), [p.x, p.y, near])
+        };
+        let (mut lines, _) = mesh.seen(view);
+        for p in lines.iter_mut().flatten() {
+            *p = *p * CM;
+        }
+        lines.retain(|l| l.len() > 1);
+        let glass = mesh.glass().iter().flat_map(|pane| {
+            let spots: Vec<_> = pane.iter().map(|s| seen(view, *s)).collect();
+            let faces = facing(&spots);
+            let corners: Vec<_> = spots.iter().map(|s| corner(*s, faces)).collect();
+            let rest = corners.windows(2).skip(1);
+            rest.flat_map(|w| [corners[0], w[0], w[1]])
+                .collect::<Vec<_>>()
+        });
+        Self {
+            corners: mesh.triangles().into_iter().flatten().map(place).collect(),
+            glass: glass.collect(),
+            lines,
+            beside: Vec::new(),
+        }
+    }
+
+    /// Something that's only flat, `near` who looks and swollen by `half` at most to them.
+    /// Lines of it that are on none of its pieces are tubes.
+    pub fn flat(lines: &[Vec<Pt>], pieces: Vec<Vec<Pt>>, near: f64, half: f64) -> Self {
+        let mut solid = Self::default();
+        solid.cutout(lines, pieces, near, half, false);
+        solid
+    }
+
+    fn cutout(
+        &mut self,
+        lines: &[Vec<Pt>],
+        pieces: Vec<Vec<Pt>>,
+        near: f64,
+        half: f64,
+        is_tree: bool,
+    ) {
+        /// How far beside a piece a line is still on it.
+        const BESIDE: f64 = 4.0;
+        /// A closed line around less than this of it all is a part of its own, as a head is
+        /// from above.
+        const PART: f64 = 0.5;
+        let Some(around) = Bounds::around(pieces.iter().flatten().copied()) else {
+            for line in lines {
+                self.flat_tube(line, near);
+            }
+            return;
+        };
+        let boxes: Vec<_> = pieces
+            .iter()
+            .filter_map(|p| Bounds::around(p.iter().copied()))
+            .collect();
+        let is_on = |p: Pt| {
+            let spots = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+            spots.iter().any(|(x, y)| {
+                let p = p + pt(*x, *y) * BESIDE;
+                let at = Bounds::of(p, p);
+                let mut near = pieces.iter().zip(&boxes).filter(|(_, b)| b.meets(&at, 0.0));
+                near.any(|(piece, _)| is_in(piece, p))
+            })
+        };
+        let mut layers = Vec::new();
+        for line in lines {
+            let own = Bounds::around(line.iter().copied()).unwrap_or(around);
+            let is_part = own.width() * own.height() < PART * around.width() * around.height();
+            if line.first() == line.last() && is_part && line.len() > 6 {
+                layers.push(Layer {
+                    pieces: triangles(line),
+                    near: near + half * 0.6 * (1 + layers.len()) as f64,
+                    deep: half,
+                });
+                self.lines.push(line.clone());
+                continue;
+            }
+            // Parts of it that are on it are drawn, the others stand out as a tail does.
+            let mut goes_on = false;
+            let mut tube: Vec<Pt> = Vec::new();
+            for w in line.windows(2) {
+                if is_tree || is_on(w[0].lerp(w[1], 0.5)) {
+                    self.flat_tube(&std::mem::take(&mut tube), near);
+                    match self.lines.last_mut() {
+                        Some(last) if goes_on => last.push(w[1]),
+                        _ => self.lines.push(w.to_vec()),
+                    }
+                    goes_on = true;
+                } else {
+                    if tube.is_empty() {
+                        tube.push(w[0]);
+                    }
+                    tube.push(w[1]);
+                    goes_on = false;
+                }
+            }
+            self.flat_tube(&tube, near);
+        }
+        let whole = Layer {
+            pieces,
+            near,
+            deep: half,
+        };
+        for layer in std::iter::once(&whole).chain(&layers) {
+            self.swell(layer);
+        }
+    }
+
+    /// The arm of someone who sits, which is only a line on them: from there it goes as far
+    /// up as an arm is thick, but not beyond them.
+    fn arm(&mut self, line: &[Pt], body: &[Vec<Pt>], near: f64, half: f64) {
+        /// Of half of how deep they are.
+        const THICK: f64 = 0.8;
+        if line.len() < 3 || line.first() == line.last() {
+            return;
+        }
+        let across: Vec<Pt> = line
+            .windows(2)
+            .map(|w| {
+                let along = (w[1] - w[0]) * (1.0 / w[0].dist(w[1]).max(1e-6));
+                let up = pt(along.y, -along.x);
+                // Whichever way they look, it's before them and above.
+                let sign = if (line[line.len() - 1].x - line[0].x) < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                up * (sign * half * THICK)
+            })
+            .collect();
+        let edge: Vec<Pt> = (0..line.len())
+            .map(|i| {
+                let a = across[i.saturating_sub(1)];
+                let b = across[i.min(across.len() - 1)];
+                line[i] + (a + b) * 0.5
+            })
+            .collect();
+        let strips = line.windows(2).zip(edge.windows(2));
+        let strips = strips.map(|(l, e)| crate::outline::hull(&[l[0], l[1], e[1], e[0]]));
+        let mut pieces = Vec::new();
+        for strip in strips {
+            for piece in body {
+                pieces.push(both(piece, &strip));
+            }
+        }
+        pieces.retain(|p| p.len() > 2);
+        self.swell(&Layer {
+            pieces,
+            near,
+            deep: half,
+        });
+    }
+
+    /// People in Play: each layer swollen on its own, the nearest last.
+    pub fn of_layers(layers: &[Layer], lines: Vec<Vec<Pt>>) -> Self {
+        let mut solid = Self {
+            lines,
+            ..Self::default()
+        };
+        for layer in layers {
+            solid.swell(layer);
+        }
+        solid
+    }
+
+    fn flat_tube(&mut self, line: &[Pt], near: f64) {
+        let spots: Vec<_> = line.iter().map(|p| [p.x, p.y, near]).collect();
+        self.tube(&spots);
+    }
+
+    /// A tube along a line, with bends that are closed.
+    fn tube(&mut self, spots: &[[f64; 3]]) {
+        const SIDES: usize = 6;
+        const R: f64 = TUBE / 2.0;
+        for w in spots.windows(2) {
+            let along: [f64; 3] = std::array::from_fn(|i| w[1][i] - w[0][i]);
+            if along.iter().all(|v| v.abs() < 1e-6) {
+                continue;
+            }
+            let along = unit(along);
+            // Something that's not along it, to find what's across.
+            let other = if along[2].abs() < 0.8 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let u = unit(cross(along, other));
+            let v = cross(along, u);
+            // A little into the next one, so that no bend is open.
+            let ends = [
+                std::array::from_fn(|i| w[0][i] - along[i] * R * 0.6),
+                std::array::from_fn(|i| w[1][i] + along[i] * R * 0.6),
+            ];
+            let at = |end: [f64; 3], k: usize| {
+                let (sin, cos) = (k as f64 / SIDES as f64 * std::f64::consts::TAU).sin_cos();
+                let faces: [f64; 3] = std::array::from_fn(|i| u[i] * cos + v[i] * sin);
+                corner(std::array::from_fn(|i| end[i] + faces[i] * R), faces)
+            };
+            for k in 0..SIDES {
+                let [a, b] = ends.map(|e| at(e, k));
+                let [c, d] = ends.map(|e| at(e, k + 1));
+                self.corners.extend([a, b, c, c, b, d]);
+            }
+        }
+    }
+
+    /// Swells a layer to who looks, thickest in the middle of each limb. Its back isn't
+    /// there, as nobody sees it.
+    fn swell(&mut self, layer: &Layer) {
+        let Some(grid) = Grid::of(&layer.pieces) else {
+            return;
+        };
+        let deep = layer.deep.max(1.0);
+        let place = |p: Pt| {
+            let (much, slope) = grid.at(p);
+            let high = much.max(0.0).sqrt();
+            // No thicker than it is, but round there too.
+            let part = (high / deep).tanh();
+            let k = 0.5 * (1.0 - part * part);
+            corner(
+                [p.x, p.y, layer.near + deep * part],
+                unit([-slope.x * k, -slope.y * k, high.max(1e-3)]),
+            )
+        };
+        for piece in &layer.pieces {
+            grid.cells(piece, |cell| {
+                let corners: Vec<_> = cell.iter().map(|p| place(*p)).collect();
+                for w in corners.windows(2).skip(1) {
+                    self.corners.extend([corners[0], w[0], w[1]]);
+                }
+            });
+        }
+    }
+
+    /// Where the model it's of stands, and tumbled over as that is.
+    pub fn placed(mut self, model: &Model) -> Self {
+        let (foot, tilt) = (model.stands(), model.tilt());
+        let by = pt(foot[0], foot[1]);
+        self.shift(|p| p + by);
+        for c in self.corners.iter_mut().chain(&mut self.glass) {
+            c.at[2] += foot[2] as f32;
+        }
+        if tilt != 0.0 {
+            let middle = model.middle();
+            self.shift(|p| p.turned(tilt, middle));
+            for c in self.corners.iter_mut().chain(&mut self.glass) {
+                let faces = pt(c.faces[0].into(), c.faces[1].into()).turned(tilt, Pt::default());
+                (c.faces[0], c.faces[1]) = (faces.x as f32, faces.y as f32);
+            }
+        }
+        self
+    }
+
+    /// Moves everything as it's seen, as wind does with leaves, and turns what it faces with
+    /// it.
+    pub fn bend(&mut self, f: impl Fn(Pt) -> Pt) {
+        /// From one point to another near it, to see how it's turned there, millimetres.
+        const STEP: f64 = 2.0;
+        for c in self.corners.iter_mut().chain(&mut self.glass) {
+            let p = pt(c.at[0].into(), c.at[1].into());
+            let to = f(p);
+            let [a, b] = [pt(STEP, 0.0), pt(0.0, STEP)].map(|d| (f(p + d) - to) * (1.0 / STEP));
+            let size = a.x * b.y - a.y * b.x;
+            (c.at[0], c.at[1]) = (to.x as f32, to.y as f32);
+            if size.abs() > 1e-3 {
+                let [x, y, z] = c.faces.map(f64::from);
+                let faces = [(b.y * x - a.y * y) / size, (a.x * y - b.x * x) / size, z];
+                c.faces = unit(faces).map(|v| v as f32);
+            }
+        }
+        for p in self.lines.iter_mut().chain(&mut self.beside).flatten() {
+            *p = f(*p);
+        }
+    }
+
+    fn shift(&mut self, f: impl Fn(Pt) -> Pt) {
+        for c in self.corners.iter_mut().chain(&mut self.glass) {
+            let p = f(pt(c.at[0].into(), c.at[1].into()));
+            (c.at[0], c.at[1]) = (p.x as f32, p.y as f32);
+        }
+        for p in self.lines.iter_mut().chain(&mut self.beside).flatten() {
+            *p = f(*p);
+        }
+    }
+
+    /// The same as if someone had just set it a little otherwise by hand: `pose` tells one
+    /// time from the next.
+    pub fn uneven(&mut self, pose: u64) {
+        for c in &mut self.corners {
+            // Waves far longer than the parts, so that nothing tears.
+            let seed = (pose % 97) as f64 * 2.4;
+            let [x, y] = [c.at[0], c.at[1]].map(|v| f64::from(v) / 130.0);
+            let by = [
+                (y * 1.3 + seed).sin() * (x * 0.7 + seed * 1.7).cos(),
+                (x * 1.1 - seed * 1.3).sin() * (y * 0.6 + seed).cos(),
+            ];
+            c.at[0] += (by[0] * UNEVEN) as f32;
+            c.at[1] += (by[1] * UNEVEN) as f32;
+        }
+    }
+
+    /// From how far to how near it goes.
+    pub fn reach(&self) -> Option<[f32; 2]> {
+        let near = self.corners.iter().chain(&self.glass).map(|c| c.at[2]);
+        let least = near.clone().reduce(f32::min)?;
+        Some([least, near.reduce(f32::max)?])
+    }
+}
+
+fn seen(view: View, spot: Spot) -> [f64; 3] {
+    let (p, near) = view.see(spot);
+    [p.x * CM, p.y * CM, near * CM]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn facing(spots: &[[f64; 3]]) -> [f64; 3] {
+    let [a, b, c] = match spots {
+        [a, b, c, ..] => [*a, *b, *c],
+        _ => return [0.0, 0.0, 1.0],
+    };
+    let less = |p: [f64; 3], q: [f64; 3]| std::array::from_fn(|i| p[i] - q[i]);
+    unit(cross(less(b, a), less(c, a)))
+}
+
+/// What's drawn with a body, and what the body hides.
+#[derive(Debug)]
+pub struct Drawn {
+    /// Its dark lines; none in Clay.
+    pub lines: Shape,
+    /// What's beside it, in its own color.
+    pub beside: Option<Shape>,
+    pub pieces: Vec<Vec<Pt>>,
+}
+
+impl Drawn {
+    /// As what hides others and is hidden by them. While it's selected, what's hidden of it
+    /// shows.
+    pub fn seen<'a>(&'a self, o: &Object, is_selected: bool) -> Seen<'a> {
+        Seen {
+            id: o.id,
+            shape: &self.lines,
+            pieces: self.pieces.clone(),
+            is_ghost: is_selected,
+            is_painted: o.paint.is_some() || o.traits.joined.is_some(),
+        }
+    }
+}
+
+/// Puts what's beside each body right after it.
+pub fn add_beside<'a>(seen: &mut Vec<Seen<'a>>, bodies: &'a HashMap<ObjectId, Drawn>) {
+    let mut all = Vec::with_capacity(seen.len());
+    for one in seen.drain(..) {
+        let id = one.id;
+        all.push(one);
+        let shape = bodies.get(&id).and_then(|body| body.beside.as_ref());
+        all.extend(shape.map(|shape| Seen {
+            id: beside(id),
+            shape,
+            pieces: Vec::new(),
+            is_ghost: false,
+            is_painted: false,
+        }));
+    }
+    *seen = all;
+}
+
+/// The number of what's beside something with a body: no object has one as large.
+pub fn beside(id: ObjectId) -> ObjectId {
+    ObjectId(u64::MAX / 2 + id.0)
+}
+
+/// What's painted one after the other: the objects by their place, and all bodies at once as
+/// `None`. A picture behind a body comes before them, and what's beyond it too.
+pub fn in_order(objects: &[Arc<Object>], bodies: &HashMap<ObjectId, Drawn>) -> Vec<Option<usize>> {
+    let has_body = |i: &usize| bodies.contains_key(&objects[*i].id);
+    if bodies.is_empty() {
+        return (0..objects.len()).map(Some).collect();
+    }
+    let is_behind = |i: &usize| {
+        let Shape::Picture { .. } = objects[*i].shape else {
+            return false;
+        };
+        let b = objects[*i].shape.bounds();
+        let mut after = (*i + 1..objects.len()).filter(has_body);
+        after.any(|i| objects[i].shape.bounds().meets(&b, 0.0))
+    };
+    let first = (0..objects.len()).rfind(is_behind).map_or(0, |i| i + 1);
+    let before = (0..first).filter(|i| !has_body(i)).map(Some);
+    let after = (0..first).filter(has_body).chain(first..objects.len());
+    before.chain([None]).chain(after.map(Some)).collect()
+}
+
+/// How much something flat swells, at the crossings of a grid over it: the shape a skin takes
+/// that's held at its outline and blown up.
+struct Grid {
+    from: Pt,
+    cell: f64,
+    wide: usize,
+    high: usize,
+    /// The square of how high it is, and how that changes to the right and down.
+    much: Vec<f64>,
+    slopes: Vec<Pt>,
+}
+
+impl Grid {
+    /// How many cells its longer side has, and how large those are at least.
+    const FINE: f64 = 110.0;
+    const LEAST: f64 = 4.0;
+    /// How often it's worked out again until it no longer changes: limbs are few cells wide.
+    const ROUNDS: usize = 60;
+    /// Between that of a ball, 4, and of a long pipe, 2, both as thick as they're wide.
+    const BLOWN: f64 = 2.5;
+
+    fn of(pieces: &[Vec<Pt>]) -> Option<Self> {
+        let around = Bounds::around(pieces.iter().flatten().copied())?;
+        let long = around.width().max(around.height());
+        if !long.is_finite() || long <= 0.0 {
+            return None;
+        }
+        let cell = (long / Self::FINE).max(Self::LEAST);
+        let from = around.min - pt(cell, cell);
+        let [wide, high] =
+            [around.width(), around.height()].map(|v| (v / cell).ceil() as usize + 3);
+        let at = |i: usize| from + pt((i % wide) as f64, (i / wide) as f64) * cell;
+        let boxed: Vec<_> = pieces
+            .iter()
+            .filter_map(|p| Some((Bounds::around(p.iter().copied())?, p)))
+            .collect();
+        let mut inside = vec![false; wide * high];
+        let column = |v: f64| ((v / cell).max(0.0)) as usize;
+        for (b, piece) in &boxed {
+            for y in column(b.min.y - from.y)..=column(b.max.y - from.y).min(high - 1) {
+                for x in column(b.min.x - from.x)..=column(b.max.x - from.x).min(wide - 1) {
+                    let i = y * wide + x;
+                    inside[i] = inside[i] || is_in(piece, at(i));
+                }
+            }
+        }
+        // How far it is to each neighbour, or to the outline before it, as its reciprocal.
+        let steps = [1_isize, -1, wide as isize, -(wide as isize)];
+        let nodes: Vec<usize> = (0..wide * high).filter(|i| inside[*i]).collect();
+        let pulls: Vec<[f64; 4]> = nodes
+            .iter()
+            .map(|i| {
+                steps.map(|step| {
+                    let next = i.wrapping_add_signed(step);
+                    if inside.get(next).copied().unwrap_or(false) {
+                        return 1.0;
+                    }
+                    let (p, q) = (at(*i), at(next));
+                    let line = Bounds::of(p, q);
+                    let near = boxed.iter().filter(|(b, _)| b.meets(&line, 0.0));
+                    let ends = near.filter_map(|(_, piece)| part_inside(p, q, piece, 0.0));
+                    let end = ends.filter(|(a, _)| *a < 1e-6).map(|(_, b)| b);
+                    1.0 / end.fold(0.05, f64::max)
+                })
+            })
+            .collect();
+        let mut much = vec![0.0; wide * high];
+        let blown = Self::BLOWN * cell * cell;
+        // Going too far each time is soonest there: how much so depends on how wide it is.
+        let across = wide.min(high) as f64;
+        let far = 2.0 / (1.0 + (std::f64::consts::PI / across).sin());
+        for round in 0..Self::ROUNDS {
+            let mut go = |n: usize| {
+                let (i, pulls) = (nodes[n], pulls[n]);
+                let mut sum = blown;
+                for (step, pull) in steps.iter().zip(pulls) {
+                    if pull <= 1.0 {
+                        sum += much[i.wrapping_add_signed(*step)];
+                    }
+                }
+                let to = sum / pulls.iter().sum::<f64>();
+                much[i] += (to - much[i]) * far;
+            };
+            if round % 2 == 0 {
+                (0..nodes.len()).for_each(&mut go);
+            } else {
+                (0..nodes.len()).rev().for_each(&mut go);
+            }
+        }
+        // Beyond the outline it goes on as steeply, so that it's flat on it.
+        let mut beyond = vec![(0.0, 0.0); wide * high];
+        for (i, pulls) in nodes.iter().zip(&pulls) {
+            for (step, pull) in steps.iter().zip(pulls).filter(|(_, p)| **p > 1.0) {
+                let next = &mut beyond[i.wrapping_add_signed(*step)];
+                next.0 -= much[*i] * (pull - 1.0).min(3.0);
+                next.1 += 1.0;
+            }
+        }
+        for (v, (sum, n)) in much.iter_mut().zip(beyond) {
+            if n > 0.0 {
+                *v = sum / n;
+            }
+        }
+        let slope = |i: usize, step: usize| {
+            let [a, b] = [i.checked_sub(step), Some(i + step)]
+                .map(|i| i.and_then(|i| much.get(i)).copied().unwrap_or(0.0));
+            (b - a) / (2.0 * cell)
+        };
+        let slopes = (0..wide * high)
+            .map(|i| pt(slope(i, 1), slope(i, wide)))
+            .collect();
+        Some(Self {
+            from,
+            cell,
+            wide,
+            high,
+            much,
+            slopes,
+        })
+    }
+
+    fn at(&self, p: Pt) -> (f64, Pt) {
+        let at = (p - self.from) * (1.0 / self.cell);
+        let x = at.x.clamp(0.0, (self.wide - 2) as f64);
+        let y = at.y.clamp(0.0, (self.high - 2) as f64);
+        let i = y as usize * self.wide + x as usize;
+        let (x, y) = (x.fract(), y.fract());
+        let parts = [
+            (i, (1.0 - x) * (1.0 - y)),
+            (i + 1, x * (1.0 - y)),
+            (i + self.wide, (1.0 - x) * y),
+            (i + self.wide + 1, x * y),
+        ];
+        let mut sum = (0.0, Pt::default());
+        for (i, part) in parts {
+            sum.0 += self.much[i] * part;
+            sum.1 = sum.1 + self.slopes[i] * part;
+        }
+        sum
+    }
+
+    /// Cuts a piece along the grid.
+    fn cells(&self, piece: &[Pt], mut each: impl FnMut(&[Pt])) {
+        let Some(b) = Bounds::around(piece.iter().copied()) else {
+            return;
+        };
+        let part = |v: f64, from: f64| ((v - from) / self.cell).floor() as i64;
+        for y in part(b.min.y, self.from.y)..=part(b.max.y, self.from.y) {
+            let [top, low] = [y, y + 1].map(|y| self.from.y + y as f64 * self.cell);
+            let row = cut(&cut(piece, |p| p.y - top), |p| low - p.y);
+            let Some(b) = Bounds::around(row.iter().copied()) else {
+                continue;
+            };
+            for x in part(b.min.x, self.from.x)..=part(b.max.x, self.from.x) {
+                let [left, right] = [x, x + 1].map(|x| self.from.x + x as f64 * self.cell);
+                let cell = cut(&cut(&row, |p| p.x - left), |p| right - p.x);
+                if cell.len() > 2 {
+                    each(&cell);
+                }
+            }
+        }
+    }
+}
+
+/// The part of a piece where `is` is 0 or more.
+pub(crate) fn cut(piece: &[Pt], is: impl Fn(Pt) -> f64) -> Vec<Pt> {
+    let mut left = Vec::with_capacity(piece.len() + 2);
+    for (i, a) in piece.iter().enumerate() {
+        let b = piece[(i + 1) % piece.len()];
+        let (at, next) = (is(*a), is(b));
+        if at >= 0.0 {
+            left.push(*a);
+        }
+        if (at < 0.0) != (next < 0.0) {
+            left.push(a.lerp(b, at / (at - next)));
+        }
+    }
+    left
+}
+
+/// What two pieces without hollows have in common.
+fn both(piece: &[Pt], other: &[Pt]) -> Vec<Pt> {
+    let middle = other.iter().fold(Pt::default(), |a, b| a + *b) * (1.0 / other.len() as f64);
+    let mut left = piece.to_vec();
+    for (i, a) in other.iter().enumerate() {
+        let along = other[(i + 1) % other.len()] - *a;
+        let side = |p: Pt| along.x * (p.y - a.y) - along.y * (p.x - a.x);
+        let inside = side(middle).signum();
+        left = cut(&left, |p| side(p) * inside);
+    }
+    left
+}
+
+/// A person or two from the times when they were flat, for who looks at them from the front.
+pub fn of_symbol(shape: &Shape) -> Option<Solid> {
+    let Shape::Symbol { .. } = shape else {
+        return None;
+    };
+    let high = shape.bounds().height();
+    Some(Solid::flat(
+        &shape.lines(),
+        shape.pieces(),
+        0.0,
+        high * 0.06,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outline::hull;
+
+    fn all(view: View) -> impl Iterator<Item = (Kind, Solid)> {
+        Kind::ALL
+            .into_iter()
+            .map(move |kind| (kind, Solid::of(&Model::new(kind, view, Pt::default(), 1))))
+    }
+
+    #[test]
+    fn everything_has_a_body_as_large_as_it_is() {
+        for view in [View::Front, View::Above] {
+            for (kind, solid) in all(view) {
+                assert!(!solid.corners.is_empty(), "{kind:?}");
+                assert_eq!(solid.corners.len() % 3, 0);
+                assert!(
+                    solid.corners.len() < 200_000,
+                    "{kind:?} {}",
+                    solid.corners.len()
+                );
+                let spots = solid
+                    .corners
+                    .iter()
+                    .map(|c| pt(c.at[0].into(), c.at[1].into()));
+                let body = Bounds::around(spots).unwrap();
+                let model = Model::new(kind, view, Pt::default(), 1);
+                let drawn = Shape::Model(model).bounds();
+                if !(kind == Kind::Door && view == View::Above) {
+                    for (a, b) in [(body.min, drawn.min), (body.max, drawn.max)] {
+                        assert!(a.dist(b) < 30.0, "{kind:?} {view:?}: {body:?} {drawn:?}");
+                    }
+                }
+                for c in &solid.corners {
+                    let long: f32 = c.faces.iter().map(|v| v * v).sum();
+                    assert!((long - 1.0).abs() < 0.01, "{kind:?} {c:?}");
+                    assert!(c.at.iter().all(|v| v.is_finite()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_disc_swells_to_a_dome() {
+        let around: Vec<_> = (0..40)
+            .map(|i| (f64::from(i) / 40.0 * std::f64::consts::TAU).sin_cos())
+            .map(|(sin, cos)| pt(cos, sin) * 100.0)
+            .collect();
+        let mut solid = Solid::default();
+        solid.swell(&Layer {
+            pieces: vec![hull(&around)],
+            near: 50.0,
+            deep: 1000.0,
+        });
+        let nearest = |x: f32| {
+            let near = |c: &&Corner| (c.at[0] - x).abs() < 6.0 && c.at[1].abs() < 6.0;
+            *solid.corners.iter().find(near).unwrap()
+        };
+        let top = nearest(0.0);
+        assert!((top.at[2] - 50.0 - 79.0).abs() < 4.0, "{top:?}");
+        assert!(top.faces[2] > 0.99, "{top:?}");
+        // To the side it goes down and faces there.
+        let side = nearest(80.0);
+        assert!(
+            side.at[2] < top.at[2] - 20.0 && side.faces[0] > 0.5,
+            "{side:?}"
+        );
+        assert!(solid.corners.iter().all(|c| c.at[2] >= 50.0));
+    }
+
+    #[test]
+    fn it_is_placed_where_it_stands() {
+        let model = Model::new(Kind::Chair, View::Front, pt(3000.0, -200.0), 0);
+        let model = model.put_from_wall(700.0);
+        let solid = Solid::of(&model).placed(&model);
+        let b = Bounds::around(solid.lines.iter().flatten().copied()).unwrap();
+        let drawn = Shape::Model(model).bounds();
+        assert!(b.min.dist(drawn.min) < 1.0 && b.max.dist(drawn.max) < 1.0);
+        let [far, near] = solid.reach().unwrap();
+        assert!(far < 700.0 && near > 700.0, "{far} {near}");
+    }
+
+    #[test]
+    fn a_car_has_glass_and_a_bicycle_is_tubes() {
+        for (kind, solid) in all(View::Front) {
+            assert_eq!(solid.glass.is_empty(), kind != Kind::Car, "{kind:?}");
+        }
+        let cat = Solid::of(&Model::new(Kind::Cat, View::Front, Pt::default(), 0));
+        let drawn: usize = cat.lines.iter().map(Vec::len).sum();
+        let all = Shape::Model(Model::new(Kind::Cat, View::Front, Pt::default(), 0)).lines();
+        assert!(drawn > 4 && drawn < all.iter().map(Vec::len).sum());
+    }
+
+    #[test]
+    fn a_picture_behind_a_body_is_painted_before_it() {
+        let mut d = crate::drawing::Drawing::default();
+        let style = crate::drawing::Style {
+            color: crate::drawing::Rgb::WHITE,
+            width: 5.0,
+            dash: crate::dash::Dash::Solid,
+            hand: Default::default(),
+        };
+        let (a, b) = (pt(0.0, -1000.0), pt(1000.0, 0.0));
+        let picture = |a, b| Shape::Picture {
+            picture: crate::picture::PictureId::of(b"<svg/>"),
+            a,
+            b,
+            mirrored: false,
+            inverted: false,
+            turn: 0.0,
+        };
+        let line = d.add(style, Shape::Line { a, b });
+        let body = d.add(style, Shape::Rect { a, b, turn: 0.0 });
+        let far = pt(9000.0, 0.0);
+        d.add(style, picture(a, b));
+        let other = d.add(style, Shape::Rect { a, b, turn: 0.0 });
+        d.add(style, picture(a + far, b + far));
+        let drawn = |_| Drawn {
+            lines: Shape::Line { a, b },
+            beside: Some(Shape::Line { a, b }),
+            pieces: Vec::new(),
+        };
+        let bodies: HashMap<_, _> = [body, other].map(|id| (id, drawn(id))).into();
+        let order = in_order(d.objects(), &bodies);
+        let expected = [Some(0), Some(2), None, Some(1), Some(3), Some(4)];
+        assert_eq!(order, expected, "the lines on a body come after it");
+        assert!(
+            in_order(d.objects(), &HashMap::new())
+                .iter()
+                .all(Option::is_some)
+        );
+
+        let mut seen: Vec<_> = d.objects().iter().map(|o| Seen::of(o)).collect();
+        add_beside(&mut seen, &bodies);
+        let ids: Vec<_> = seen.iter().map(|s| s.id).take(3).collect();
+        assert_eq!(ids, [line, body, beside(body)]);
+    }
+}

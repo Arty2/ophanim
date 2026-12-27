@@ -275,14 +275,12 @@ impl Animal {
 
     /// It sitting on its hind legs or hanging in someone's hands, as far as it does: its parts
     /// turn about their joints, and run into each other there.
-    fn posed(&self, shape: &Shape) -> Shape {
-        /// The longest straight piece of it that's bent, of its height.
-        const PIECE: f64 = 0.09;
+    fn poses(&self, shape: &Shape) -> Option<impl Fn(Pt) -> Pt + use<>> {
         /// How far from its back end, where it stood, the hands are that hold it, millimetres.
         const HANDS: f64 = 250.0;
         let (sits, hangs) = (eased(self.sits) * (1.0 - self.hangs), eased(self.hangs));
         if sits + hangs < 0.002 {
-            return shape.flat();
+            return None;
         }
         let b = shape.bounds();
         let (wide, high) = (b.width().max(1.0), b.height().max(1.0));
@@ -297,8 +295,8 @@ impl Animal {
         };
         // To the front and up, in its height, from under its back end.
         let from = pt(b.center().x - way * wide / 2.0, b.max.y);
-        let inwards = |p: Pt| pt((p.x - from.x) * way / high, (from.y - p.y) / high);
-        let outwards = |p: Pt| pt(from.x + p.x * way * high, from.y - p.y * high);
+        let inwards = move |p: Pt| pt((p.x - from.x) * way / high, (from.y - p.y) / high);
+        let outwards = move |p: Pt| pt(from.x + p.x * way * high, from.y - p.y * high);
         let joint = |p: Pt| pt(p.x * wide / high, p.y);
         let [shoulder, pelvis, neck, nose] =
             [joints.shoulder, joints.pelvis, joints.neck, joints.nose].map(joint);
@@ -328,7 +326,7 @@ impl Animal {
             (pelvis, hind),
             (tail, tip),
         ];
-        let bent = |p: Pt| {
+        Some(move |p: Pt| {
             let p = inwards(p);
             let folded = pt(
                 hip.x
@@ -358,14 +356,22 @@ impl Animal {
             // Its chest is in the hands, which are nearer to who carries it than its middle.
             let hands = pt(HANDS / high + 0.04 - shoulder.x, 0.53 - shoulder.y);
             outwards(to + hands * hangs)
-        };
+        })
+    }
+
+    /// It as it is now: `shape` is where it is, and looks the way it does.
+    pub(super) fn seen(&self, shape: &Shape) -> Shape {
+        /// The longest straight piece of it that's bent, of its height.
+        const PIECE: f64 = 0.09;
+        let to = self.moves(shape);
+        let high = shape.bounds().height().max(1.0);
         let lines = shape.lines().into_iter().map(|line| {
             let mut points = Vec::with_capacity(line.len() * 3);
             for w in line.windows(2) {
                 let n = (w[0].dist(w[1]) / high / PIECE).ceil().max(1.0) as u32;
-                points.extend((0..n).map(|i| bent(w[0].lerp(w[1], f64::from(i) / f64::from(n)))));
+                points.extend((0..n).map(|i| to(w[0].lerp(w[1], f64::from(i) / f64::from(n)))));
             }
-            points.extend(line.last().map(|p| bent(*p)));
+            points.extend(line.last().map(|p| to(*p)));
             points
         });
         Shape::Figure {
@@ -373,8 +379,8 @@ impl Animal {
         }
     }
 
-    /// It as it is now: `shape` is where it is, and looks the way it does.
-    pub(super) fn seen(&self, shape: &Shape) -> Shape {
+    /// Where each point of `shape` is now.
+    pub(super) fn moves(&self, shape: &Shape) -> impl Fn(Pt) -> Pt + use<> {
         let b = shape.bounds();
         let (high, wide) = (b.height().max(1.0), b.width().max(1.0));
         let turns = self.steps * std::f64::consts::TAU;
@@ -396,8 +402,9 @@ impl Animal {
         let middle = b.center().x;
         let narrow = self.facing.abs().max(0.1);
         let wags = ((2.0 + 9.0 * glad) * self.time).sin() * (0.03 + 0.05 * glad);
-        let posed = self.posed(shape);
-        posed.map(|p| {
+        let (moves, poses) = (self.moves, self.poses(shape));
+        move |p| {
+            let p = poses.as_ref().map_or(p, |to| to(p));
             let above = (b.max.y - p.y) / high;
             let mut to = p;
             if above < LEGS {
@@ -406,7 +413,7 @@ impl Animal {
                 // One in front goes with one behind on the other side.
                 let is_other = leg.is_some_and(|i| i % 2 == 1);
                 let turn = turns + if is_other { std::f64::consts::PI } else { 0.0 };
-                let much = high * (1.0 - above / LEGS) * self.moves;
+                let much = high * (1.0 - above / LEGS) * moves;
                 to = to + pt(0.13 * turn.sin() * way, -0.05 * turn.cos().max(0.0)) * much;
             }
             let behind = (middle - p.x) * way / wide;
@@ -414,7 +421,7 @@ impl Animal {
                 to.x += wags * high * (above - TAIL) / (1.0 - TAIL);
             }
             pt(middle + (to.x - middle) * narrow, to.y - up)
-        })
+        }
     }
 }
 

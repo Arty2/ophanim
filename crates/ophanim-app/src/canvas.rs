@@ -23,13 +23,14 @@ use ophanim_core::pen;
 use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
+use ophanim_core::solid::{self, Shader};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::App;
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
-use crate::{burning, happening, link, sizes, sweeping, theme};
+use crate::{burning, graphics, happening, link, lit, sizes, sweeping, theme};
 
 /// Zoom per point scrolled: a wheel's notch is about a tenth.
 const ZOOM_PER_POINT: f32 = 0.002;
@@ -174,7 +175,25 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             ceiling(app, &painter, rect, &map);
         }
     }
-    let playing = app.playing.as_ref().map(|p| p.drawing().clone());
+    let shader = if app.lit.is_able() {
+        app.board.shader
+    } else {
+        Shader::Line
+    };
+    let mut pose = 0;
+    let playing = app
+        .playing
+        .as_ref()
+        .map(|p| match shader.poses(p.is_quick()) {
+            None => p.drawing().clone(),
+            Some(poses) => {
+                pose = (ui.input(|i| i.time) * poses) as u64;
+                app.lit.held(p.drawing(), pose, || p.solids())
+            }
+        });
+    if playing.is_none() {
+        app.lit.let_go();
+    }
     let frame = if playing.is_some() && !app.settings.calm {
         let time = ui.input(|i| i.time);
         (time * hand::PER_SECOND) as u64
@@ -243,7 +262,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         }
     }
     if has_leaves && is_breezy && playing.is_none() {
-        let next = until_breeze(time).max(1.0 / BREEZES);
+        let often = shader.poses(false).unwrap_or(BREEZES);
+        let next = until_breeze(time).max(1.0 / often);
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(next));
     }
@@ -253,7 +273,43 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         && app.sweeping.is_none()
         && returns.is_none();
     let held = app.board.stamped();
+    let presence = |id| {
+        let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(id));
+        if let Some((_, since)) = returns.filter(|(who, _)| *who == id) {
+            seen = (time - since) / RETURNS;
+        }
+        seen * sweeping::seen(app.sweeping.as_ref(), id)
+    };
+    if shader == Shader::Line {
+        app.lit.rest();
+    } else {
+        if playing.is_none() && !moved.is_empty() {
+            pose = 1 + (time * shader.poses(false).unwrap_or(BREEZES)) as u64;
+        }
+        let is_partly = |o: &&Arc<Object>| {
+            presence(o.id) < 1.0
+                || app
+                    .burning
+                    .as_ref()
+                    .is_some_and(|b| b.burned(o.id).is_some())
+        };
+        let partly = drawing.objects().iter().filter(is_partly);
+        app.lit.make(&lit::Now {
+            shader,
+            is_plan: app.board.is_plan(),
+            drawing,
+            before: app.board.drawing(),
+            swaying: &swaying,
+            moved: &moved,
+            pose,
+            is_calm: app.settings.calm,
+            partly: partly.map(|o| o.id).collect(),
+            pieces: &|id| app.playing.as_ref().and_then(|p| p.pieces(id)),
+        });
+    }
+    let bodies = app.lit.drawn();
     let covered = app.scene.take(
+        app.lit.bodies().number,
         (drawing, app.board.is_plan()),
         app.board.selection(),
         &held,
@@ -265,6 +321,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             .objects()
             .iter()
             .map(|o| {
+                if let Some(body) = bodies.get(&o.id) {
+                    let is_selected = selected.contains(&o.id) && playing.is_none();
+                    return body.seen(o, is_selected);
+                }
                 let mut seen = Seen::of(o);
                 seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
                 if let Some(to) = swaying.get(&o.id) {
@@ -288,6 +348,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 seen
             })
             .collect();
+        solid::add_beside(&mut seen, &bodies);
         // What's about to be placed hides what's there already.
         seen.extend(held.iter().map(|(shape, _)| Seen {
             id: HELD,
@@ -299,8 +360,37 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         Rc::new(scene::cover(&seen))
     });
     app.scene.covered = Rc::clone(&covered);
-    for o in drawing.objects() {
+    for i in solid::in_order(drawing.objects(), &bodies) {
+        let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
+            let shake = map.corner - still.corner;
+            let is_moving = playing.is_some() && !app.settings.calm;
+            let looks = (shader, if is_moving { pose } else { 0 });
+            painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
+            continue;
+        };
         let hidden = covered.get(&o.id);
+        if let Some(body) = bodies.get(&o.id) {
+            let own = shade(o);
+            // What's faint has hardly a body: its lines are as they are without.
+            let dark = if o.traits.faded {
+                own
+            } else {
+                theme::color(theme::OUTLINE)
+            };
+            let shown = hidden.map_or(&body.lines, |c| &c.shown);
+            object(&painter, &map, shown, o.style, dark, 0);
+            if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
+                object(&painter, &map, behind, scene::ghost(o.style), own, 0);
+            }
+            if let Some(shape) = &body.beside {
+                let shown = covered
+                    .get(&solid::beside(o.id))
+                    .map_or(shape, |c| &c.shown);
+                object(&painter, &map, shown, o.style, own, pen::seed(o, frame));
+            }
+            app.sprays.show(&painter, &map, o, hidden, 1.0);
+            continue;
+        }
         if let drawing::Shape::Picture { .. } = o.shape {
             let swept = sweeping::seen(app.sweeping.as_ref(), o.id) as f32;
             let seen = burning::seen(app.burning.as_ref(), o.id) * swept;
@@ -420,6 +510,36 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     };
     ui.ctx().set_cursor_icon(cursor);
     map
+}
+
+/// All bodies, lit, on the canvas.
+fn lit(
+    bodies: Arc<graphics::Bodies>,
+    rect: Rect,
+    map: &Map,
+    shake: egui::Vec2,
+    (shader, pose): (Shader, u64),
+) -> Shape {
+    let size = [rect.width(), rect.height()].map(|v| f64::from(v) * map.ppp);
+    let shake = [shake.x, shake.y].map(|v| f64::from(v) * map.ppp);
+    let shifted = pt(shake[0], size[1] + shake[1]);
+    let (there, back) = lit::sight(|p| map.view.to_screen(p), map.warp.as_ref(), shifted);
+    let sight = graphics::Sight {
+        there,
+        back,
+        size: size.map(|v| (v.round() as u32).max(1)),
+        is_clay: shader == Shader::Clay,
+        pose,
+    };
+    // Clay is soft, so it can be worked out a little coarser where there's a lot of it.
+    let most = if sight.is_clay { CLAY_MOST } else { CELL_MOST };
+    let part = (most / (size[0] * size[1])).sqrt().min(1.0);
+    graphics::Paint {
+        bodies,
+        sight,
+        part,
+    }
+    .on(rect)
 }
 
 /// The wheel zooms at the pointer; Space and the left button pans.
@@ -597,6 +717,10 @@ fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
 const HIDES: f64 = 0.5;
 /// How many pictures of a breeze there are in a second: it's slow, and nothing else moves.
 const BREEZES: f64 = 24.0;
+/// The most pixels that are lit, so that a usual graphics card keeps up; what's more is shown
+/// larger than it was worked out.
+const CELL_MOST: f64 = 9e6;
+const CLAY_MOST: f64 = 5e6;
 /// What's about to be placed isn't in the drawing yet. No object has this number.
 const HELD: ObjectId = ObjectId(u64::MAX - 1);
 
@@ -606,19 +730,25 @@ pub struct Scene {
     /// Of this drawing, seen from above or not, with these selected and this held.
     of: Option<(Drawing, bool, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
+    /// With these bodies.
+    bodies: u64,
 }
 
 impl Scene {
     /// What's kept, if it's still that. Nothing is kept while things move.
     fn take(
         &mut self,
+        bodies: u64,
         (drawing, is_plan): (&Drawing, bool),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],
         is_still: bool,
     ) -> Option<Rc<HashMap<ObjectId, Covered>>> {
-        if !is_still {
+        if !is_still || self.bodies != bodies {
             self.of = None;
+        }
+        self.bodies = bodies;
+        if !is_still {
             return None;
         }
         let is_same = self.of.as_ref().is_some_and(|(of, was_plan, was, shapes)| {

@@ -4,6 +4,7 @@ use crate::catalog::THINGS;
 use crate::drawing::Rgb;
 use crate::events::Kind;
 use crate::greek::{self, plain};
+use crate::solid::Shader;
 use crate::units::Unit;
 use crate::view::parse_scale;
 
@@ -41,6 +42,7 @@ pub enum Deed {
     Remote,
     Background,
     Plan,
+    Shader(Shader),
     Units,
     HandDrawn,
     SelectAll,
@@ -73,6 +75,9 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Remote, &["remote", "wii"]),
     (Deed::Background, &["background"]),
     (Deed::Plan, &["plan", "from above"]),
+    (Deed::Shader(Shader::Line), &["line"]),
+    (Deed::Shader(Shader::Cell), &["cell", "anime"]),
+    (Deed::Shader(Shader::Clay), &["clay"]),
     (Deed::Units, &["units"]),
     (Deed::HandDrawn, &["hand drawn", "wobbly", "jittery"]),
     (Deed::SelectAll, &["select all"]),

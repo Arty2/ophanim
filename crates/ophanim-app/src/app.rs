@@ -13,6 +13,7 @@ use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::minimap::Minimap;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
+use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
@@ -137,6 +138,9 @@ pub enum Command {
     Areas,
     /// Seen from above, as on a floor, or from the front.
     Plan,
+    /// How the things in the room look, and the next way round.
+    Shader(Shader),
+    NextShader,
     /// Turn the view a quarter.
     TurnView,
     /// The next way lines look drawn by hand.
@@ -240,6 +244,7 @@ pub struct App {
     pub yawn: canvas::Yawn,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
+    pub lit: crate::lit::Lit,
     /// Down to where the lines at the top in the middle go, points.
     pub top: f32,
     /// The size of the projection is being set.
@@ -339,6 +344,7 @@ impl App {
             yawn: canvas::Yawn::default(),
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
+            lit: crate::lit::Lit::default(),
             top: 0.0,
             calibrating: None,
             aiming: None,
@@ -566,6 +572,8 @@ impl App {
             Command::NextHand => (!self.board.hand().is_clean(), true),
             Command::Areas => (self.board.areas, true),
             Command::Plan => (self.board.is_plan(), true),
+            Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
+            Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -679,6 +687,8 @@ impl App {
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
             Command::Plan => self.look_from_elsewhere(ctx),
+            Command::Shader(shader) => self.board.shader = shader,
+            Command::NextShader => self.board.shader = self.board.shader.next(),
             Command::TurnView => {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
@@ -1167,6 +1177,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::M, Command::Areas),
         shift(Key::Q, Command::Map),
         shift(Key::G, Command::Plan),
+        shift(Key::R, Command::NextShader),
         shift(Key::T, Command::TurnView),
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),

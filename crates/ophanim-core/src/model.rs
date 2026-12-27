@@ -681,6 +681,39 @@ impl Model {
         Some(mesh)
     }
 
+    /// It as it is before it's put anywhere or tumbled over.
+    pub fn bare(&self) -> Self {
+        let mut bare = self.clone();
+        (bare.at, bare.tilt, bare.raised) = ([0.0; 3], 0.0, 0.0);
+        if (self.at, self.tilt, self.raised) != (bare.at, 0.0, 0.0) {
+            bare.look = OnceLock::new();
+            if let Some(look) = self.look.get() {
+                // It's from its foot in any case.
+                let _ = bare.look.set(Arc::clone(look));
+            }
+        }
+        bare
+    }
+
+    /// Where its foot is: right, down and near, millimetres.
+    pub fn stands(&self) -> [f64; 3] {
+        let (p, near) = self.view.see(self.at);
+        [
+            p.x,
+            p.y,
+            near + if self.view == View::Above {
+                self.raised
+            } else {
+                0.0
+            },
+        ]
+    }
+
+    /// The point it's tumbled over about.
+    pub(crate) fn middle(&self) -> Pt {
+        self.frame().center()
+    }
+
     /// The lines along a plant's leaves as they're seen, from the stem to the tip.
     pub fn leaves(&self) -> Vec<Vec<Pt>> {
         let Some(mesh) = self.pot().and_then(|_| self.mesh()) else {

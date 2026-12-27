@@ -431,6 +431,7 @@ fn command(deed: Deed) -> Command {
         Deed::Remote => Command::Panel(crate::panels::Panel::Remote),
         Deed::Background => Command::Panel(crate::panels::Panel::Background),
         Deed::Plan => Command::Plan,
+        Deed::Shader(shader) => Command::Shader(shader),
         Deed::Units => Command::Units,
         Deed::HandDrawn => Command::NextHand,
         Deed::SelectAll => Command::SelectAll,

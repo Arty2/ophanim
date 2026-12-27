@@ -20,6 +20,7 @@ use crate::paint::Paint;
 use crate::symbol::Symbol;
 
 mod animals;
+mod bodies;
 mod bystanders;
 mod deeds;
 mod fans;

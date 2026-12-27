@@ -396,6 +396,85 @@ impl Mesh {
         &self.ribs
     }
 
+    /// Its sides as triangles, each corner with which way it faces: round sides are smooth.
+    pub(crate) fn triangles(&self) -> Vec<[(Spot, Spot); 3]> {
+        /// Sides that meet at less than this are one round side: the cosine of the angle, a
+        /// little more than a pipe of six sides has.
+        const ROUND: f64 = 0.45;
+        let faces: Vec<Spot> = self.sides.iter().map(|s| self.normal(&s.corners)).collect();
+        let units: Vec<Spot> = faces.iter().map(|n| unit(*n)).collect();
+        // Corners in the same place are one, as at the top of a ball.
+        let place = |c: usize| self.spots[c].map(|v| (v / SAME).round() as i64);
+        let mut at: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+        for (i, side) in self.sides.iter().enumerate() {
+            for c in &side.corners {
+                at.entry(place(*c)).or_default().push(i);
+            }
+        }
+        let mut triangles = Vec::new();
+        for (i, side) in self.sides.iter().enumerate() {
+            let corner = |c: usize| {
+                let mut sum = [0.0; 3];
+                let near = at.get(&place(c)).into_iter().flatten();
+                for k in near.filter(|k| dot(units[**k], units[i]) > ROUND) {
+                    for (s, v) in sum.iter_mut().zip(faces[*k]) {
+                        *s += v;
+                    }
+                }
+                (self.spots[c], unit(sum))
+            };
+            let corners: Vec<_> = side.corners.iter().map(|c| corner(*c)).collect();
+            for w in corners.windows(2).skip(1) {
+                triangles.push([corners[0], w[0], w[1]]);
+            }
+        }
+        triangles
+    }
+
+    /// The edges of its hoops, which are too thin to be seen from in front of them.
+    pub(crate) fn rims(&self) -> Vec<[Spot; 2]> {
+        let is_hoop = |edge: &Edge| edge.sides.iter().all(|s| self.sides[*s].is_hoop);
+        let edges = self.edges.iter().filter(|(_, e)| e.is_sharp && is_hoop(e));
+        edges
+            .map(|((a, b), _)| [self.spots[*a], self.spots[*b]])
+            .collect()
+    }
+
+    pub(crate) fn glass(&self) -> &[Vec<Spot>] {
+        &self.panes
+    }
+
+    /// Takes the lines away that are on no side, as a stem: they'd be a thin tube.
+    pub(crate) fn take_wires(&mut self) -> Vec<Vec<Spot>> {
+        /// How near a line is to the side it's drawn on, centimetres.
+        const ON: f64 = 0.6;
+        let sides: Vec<(Spot, Spot, &Side)> = self
+            .sides
+            .iter()
+            .map(|s| (self.spots[s.corners[0]], unit(self.normal(&s.corners)), s))
+            .collect();
+        let is_on_side = |p: Spot| {
+            sides.iter().any(|(at, faces, side)| {
+                let off = dot(less(p, *at), *faces);
+                off.abs() < ON
+                    && (0..side.corners.len()).all(|i| {
+                        let a = self.spots[side.corners[i]];
+                        let b = self.spots[side.corners[(i + 1) % side.corners.len()]];
+                        dot(cross(less(b, a), less(p, a)), *faces) >= -ON
+                    })
+            })
+        };
+        let wires = std::mem::take(&mut self.wires);
+        let (drawn, free): (Vec<_>, Vec<_>) = wires.iter().cloned().partition(|wire| {
+            self.ribs.contains(wire)
+                || wire
+                    .windows(2)
+                    .all(|w| is_on_side(std::array::from_fn(|i| (w[0][i] + w[1][i]) / 2.0)))
+        });
+        self.wires = drawn;
+        free
+    }
+
     /// Everything where `f` says.
     pub(crate) fn map(&mut self, f: impl Fn(Spot) -> Spot, is_mirrored: bool) {
         let lines = self.wires.iter_mut().chain(&mut self.panes);

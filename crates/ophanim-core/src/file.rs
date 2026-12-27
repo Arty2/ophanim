@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::board::MAX_VERSIONS;
 use crate::drawing::{Drawing, Object};
 use crate::picture::{PictureId, Pictures, Videos};
+use crate::solid::Shader;
 
 /// The file format's version. Raise it when an older Ophanim would misread the file.
 ///
@@ -50,6 +51,8 @@ struct Contents<T> {
     videos: Videos,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     plan: bool,
+    #[serde(default, skip_serializing_if = "Shader::is_line")]
+    shader: Shader,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<Background>,
 }
@@ -114,6 +117,7 @@ pub struct Document {
     pub pictures: Pictures,
     /// Seen from above, as on a floor, rather than from the front.
     pub plan: bool,
+    pub shader: Shader,
     pub background: Option<Background>,
 }
 
@@ -143,6 +147,7 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
         pictures: document.pictures.clone(),
         videos: document.pictures.videos().clone(),
         plan: document.plan,
+        shader: document.shader,
         background: document.background,
         versions: document
             .versions
@@ -183,6 +188,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
             pictures: Pictures::default(),
             videos: Videos::default(),
             plan: false,
+            shader: Shader::Line,
             background: None,
         }
     } else {
@@ -207,6 +213,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         versions,
         pictures,
         plan: contents.plan,
+        shader: contents.shader,
         background: contents.background,
     })
 }
@@ -262,6 +269,7 @@ mod tests {
             versions,
             pictures,
             plan: true,
+            shader: Shader::Clay,
             background: None,
         }
     }

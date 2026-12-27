@@ -67,7 +67,7 @@ const DRIVES: f64 = 4.0;
 const CYCLES: f64 = 2.8;
 const GETS_GOING: f64 = 2.5;
 /// Of the car: from the hip up to the window's lower edge, in parts of a person's height.
-const BELOW_WINDOW: f64 = 0.27;
+pub(super) const BELOW_WINDOW: f64 = 0.27;
 /// Of the bicycle, from its saddle to its handlebar and to its pedals, as the catalog has it.
 const TO_BAR: Pt = pt(48.0, 7.0);
 const TO_PEDALS: Pt = pt(22.0, -66.0);
@@ -105,6 +105,8 @@ pub(super) struct Above {
     pub(super) home: Pt,
     /// About their middle, in parts of their height, y up.
     lines: Vec<Vec<Pt>>,
+    /// What they hide, the same way.
+    pieces: Vec<Vec<Pt>>,
     /// Which way they looked as they're drawn, and look now, degrees.
     pub(super) from: f64,
     pub(super) way: f64,
@@ -130,15 +132,19 @@ fn seats_two(role: &Role, k: f64) -> bool {
 }
 
 impl Above {
-    fn new(home: Pt, lines: &[Vec<Pt>], role: Role, height: f64) -> Self {
+    fn new(home: Pt, shape: &Shape, role: Role, height: f64) -> Self {
         let k = 1.0 / (height * 1000.0);
-        let lines = lines.iter().map(|l| l.iter());
-        let lines = lines.map(|l| l.map(|p| pt((p.x - home.x) * k, (home.y - p.y) * k)));
+        let to = |all: Vec<Vec<Pt>>| -> Vec<Vec<Pt>> {
+            let place = |p: Pt| pt((p.x - home.x) * k, (home.y - p.y) * k);
+            let all = all.into_iter().map(|l| l.into_iter().map(place));
+            all.map(Iterator::collect).collect()
+        };
         let looks = role.to - role.from;
         let from = looks.y.atan2(looks.x).to_degrees();
         Self {
             home,
-            lines: lines.map(Iterator::collect).collect(),
+            lines: to(shape.lines()),
+            pieces: to(shape.pieces()),
             from,
             way: from,
             glance: 0.0,
@@ -151,8 +157,8 @@ impl Above {
     fn someone() -> Option<Self> {
         let person = Model::new(Kind::Person, View::Above, Pt::default(), 0);
         let role = person.role()?;
-        let lines = Shape::Model(person).lines();
-        Some(Self::new(Pt::default(), &lines, role, TALL))
+        let person = Shape::Model(person);
+        Some(Self::new(Pt::default(), &person, role, TALL))
     }
 
     /// Looking that way at once.
@@ -176,8 +182,8 @@ impl Above {
         }
     }
 
-    /// As it looks now, about [`MIDDLE`].
-    fn seen(&self, build: &Build) -> Vec<Vec<Pt>> {
+    /// As it looks now, about [`MIDDLE`]: its lines, and what it hides.
+    fn seen(&self, build: &Build) -> [Vec<Vec<Pt>>; 2] {
         // Ahead and aside, with y up.
         let (sin, cos) = (-self.from).to_radians().sin_cos();
         let (ahead, aside) = (pt(cos, sin), pt(-sin, cos));
@@ -192,8 +198,10 @@ impl Above {
         // With y up it's the other way round.
         let turn = -(self.turned() + shakes);
         let place = |p: &Pt| built(*p).turned(turn, Pt::default()) + MIDDLE;
-        let lines = self.lines.iter();
-        let mut lines: Vec<Vec<Pt>> = lines.map(|l| l.iter().map(place).collect()).collect();
+        let [mut lines, mut pieces] = [&self.lines, &self.pieces].map(|all| {
+            let all = all.iter().map(|l| l.iter().map(place).collect());
+            all.collect::<Vec<Vec<Pt>>>()
+        });
         if let Some(to) = self.reaches {
             // From the shoulder, which is so far aside.
             const FROM: f64 = 0.09;
@@ -202,9 +210,10 @@ impl Above {
             let from = along * 0.05 + pt(-along.y, along.x) * -FROM;
             let mut arm = crate::outline::limb(from + MIDDLE, to + MIDDLE, ARM);
             arm.extend(arm.first().copied());
+            pieces.extend(triangles(&arm));
             lines.push(arm);
         }
-        lines
+        [lines, pieces]
     }
 
     /// Turns towards what's there from their middle, millimetres.
@@ -224,7 +233,7 @@ pub(super) struct Figure {
     pub(super) style: Style,
     pub(super) body: RigidBodyHandle,
     /// Metres, and what it would be as drawn.
-    height: f64,
+    pub(super) height: f64,
     drawn: f64,
     /// How tall they were when they came, metres.
     came: f64,
@@ -276,9 +285,9 @@ pub(super) struct Figure {
     pub(super) here: f64,
     /// They weren't there before, and fade in.
     pub(super) is_new: bool,
-    leaving: Option<f64>,
+    pub(super) leaving: Option<f64>,
     /// How full of air they are, from 0 to 1, and whether more comes in.
-    air: f64,
+    pub(super) air: f64,
     is_filling: bool,
     /// Things don't touch them: they've just got off one that stands around them, or leave.
     pub(super) is_airy: bool,
@@ -302,7 +311,7 @@ struct Hauled {
 pub(super) struct Using {
     id: ObjectId,
     body: RigidBodyHandle,
-    role: Role,
+    pub(super) role: Role,
     /// As it's drawn, millimetres.
     bounds: Bounds,
     /// Where along its line.
@@ -811,7 +820,7 @@ impl Play {
             if !(0.05..100.0).contains(&height) {
                 return None;
             }
-            let above = Above::new(b.center(), &lines, role, height);
+            let above = Above::new(b.center(), &o.shape, role, height);
             let at = to_metres(b.center());
             return Some(self.figure_with(Some(o.id), o.style, at, height, false, Some(above)));
         }
@@ -1708,7 +1717,7 @@ impl Play {
         (Vector::new(hip.x, floor), hip)
     }
 
-    fn rest(&self, figure: &Figure, using: Using) -> Rest {
+    pub(super) fn rest(&self, figure: &Figure, using: Using) -> Rest {
         let (foot, hip) = self.place(figure, using);
         let role = using.role;
         let bar = self.now(using.id, using.body, using.bounds, role.to);
@@ -1749,7 +1758,10 @@ impl Play {
         let part = figure.looks.rests();
         let place = self.placed(figure)?;
         let mut lines = match &figure.above {
-            Some(above) => above.seen(&figure.looks.build),
+            Some(above) => {
+                let [lines, _] = above.seen(&figure.looks.build);
+                lines
+            }
             None => figure.looks.lines(),
         };
         if part > 0.6
@@ -1780,7 +1792,7 @@ impl Play {
         if is_behind_window || figure.leaving.is_some() {
             return None;
         }
-        if figure.above.is_some() || figure.air > 0.0 {
+        if figure.air > 0.0 {
             let Shape::Figure { lines } = self.drawn(figure)? else {
                 return None;
             };
@@ -1788,7 +1800,13 @@ impl Play {
             return Some(closed.flat_map(|l| triangles(l)).collect());
         }
         let place = self.placed(figure)?;
-        let pieces = figure.looks.pieces();
+        let pieces = match &figure.above {
+            Some(above) => {
+                let [_, pieces] = above.seen(&figure.looks.build);
+                pieces
+            }
+            None => figure.looks.pieces(),
+        };
         let pieces = pieces.iter().map(|piece| {
             // The other way round now, as up is down.
             hull(&piece.iter().map(|p| place(*p)).collect::<Vec<_>>())
@@ -1797,7 +1815,7 @@ impl Play {
     }
 
     /// From parts of their height to where that is in the drawing.
-    fn placed(&self, figure: &Figure) -> Option<impl Fn(Pt) -> Pt + use<>> {
+    pub(super) fn placed(&self, figure: &Figure) -> Option<impl Fn(Pt) -> Pt + use<>> {
         let part = figure.looks.rests();
         let left = if figure.using.is_some() {
             1.0 - part
@@ -2214,7 +2232,7 @@ fn height_at(line: &[Vector], x: f32) -> f32 {
 }
 
 /// The parts of lines above a height.
-fn above(lines: Vec<Vec<Pt>>, height: f64) -> Vec<Vec<Pt>> {
+pub(super) fn above(lines: Vec<Vec<Pt>>, height: f64) -> Vec<Vec<Pt>> {
     let mut parts = Vec::new();
     for line in lines {
         let mut part: Vec<Pt> = Vec::new();
