@@ -131,6 +131,10 @@ pub enum Tool {
     Pen,
     Line,
     Rect,
+    /// These are drawn between two corners, as a rectangle is.
+    Circle,
+    Hexagon,
+    Triangle,
     /// Puts a person, standing or sitting, on the floor, at its real size.
     Symbol(Symbol),
     Eraser,
@@ -406,7 +410,7 @@ pub struct Pointer {
     pub at: Pt,
     /// The view's scale, so reaches stay the same on screen.
     pub px_per_mm: f64,
-    /// Keep shapes regular (Shift): 15° steps, squares, circles, proportions.
+    /// Keep shapes regular (Shift): 15° steps, equal sides, circles, proportions.
     pub constrain: bool,
     /// Add to the selection (Ctrl).
     pub add: bool,
@@ -1271,7 +1275,13 @@ impl Board {
             Tool::Pen => Drag::Stroke(vec![p.at]),
             Tool::Text => Drag::Spot,
             Tool::Stamp => Drag::Stamp(self.stamped_at(p)),
-            Tool::Line | Tool::Rect | Tool::Measure | Tool::Known(_) => {
+            Tool::Line
+            | Tool::Rect
+            | Tool::Circle
+            | Tool::Hexagon
+            | Tool::Triangle
+            | Tool::Measure
+            | Tool::Known(_) => {
                 let from = self.drawn_to(p);
                 Drag::Shape {
                     from,
@@ -2392,9 +2402,42 @@ fn kind_of(symbol: Symbol) -> Kind {
     }
 }
 
+/// The corners of shapes, as parts of their width and height, which are across and down.
+const HEXAGON: [[f64; 2]; 6] = [
+    [0.0, 0.5],
+    [0.25, 0.0],
+    [0.75, 0.0],
+    [1.0, 0.5],
+    [0.75, 1.0],
+    [0.25, 1.0],
+];
+const TRIANGLE: [[f64; 2]; 3] = [[0.5, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
+/// How high a shape with equal sides is, of its width.
+fn even(tool: Tool) -> f64 {
+    match tool {
+        Tool::Hexagon | Tool::Triangle => 0.75_f64.sqrt(),
+        _ => 1.0,
+    }
+}
+
 fn shape_of(tool: Tool, a: Pt, b: Pt) -> Shape {
     match tool {
         Tool::Rect => Shape::Rect { a, b, turn: 0.0 },
+        Tool::Circle => Shape::Ellipse { a, b, turn: 0.0 },
+        Tool::Hexagon | Tool::Triangle => {
+            let around = Bounds::of(a, b);
+            let size = pt(around.width(), around.height());
+            let corners = if tool == Tool::Hexagon {
+                &HEXAGON[..]
+            } else {
+                &TRIANGLE[..]
+            };
+            let points = corners.iter().map(|[x, y]| pt(x * size.x, y * size.y));
+            Shape::Polygon {
+                points: points.map(|p| around.min + p).collect(),
+            }
+        }
         Tool::Measure | Tool::Known(_) => Shape::Measure { a, b },
         _ => Shape::Line { a, b },
     }
@@ -2413,8 +2456,9 @@ fn constrained(tool: Tool, from: Pt, to: Pt) -> Pt {
         let angle = (d.y.atan2(d.x) / turn).round() * turn;
         from + pt(angle.cos(), angle.sin()) * d.len()
     } else {
-        let side = d.x.abs().max(d.y.abs());
-        from + pt(side.copysign(d.x), side.copysign(d.y))
+        let high = even(tool);
+        let side = d.x.abs().max(d.y.abs() / high);
+        from + pt(side.copysign(d.x), (side * high).copysign(d.y))
     }
 }
 
@@ -2663,6 +2707,47 @@ mod tests {
         assert_eq!((drawn(&b), b.style.dash), (Dash::Dotted, Dash::Dotted));
         b.undo();
         assert_eq!(drawn(&b), Dash::Dashed);
+    }
+
+    #[test]
+    fn shapes_are_drawn_between_two_corners_and_shift_makes_their_sides_equal() {
+        for tool in [Tool::Circle, Tool::Hexagon, Tool::Triangle] {
+            for constrain in [false, true] {
+                // Whichever corners those are.
+                for to in [at(400.0, 300.0), at(-400.0, -300.0), at(300.0, -900.0)] {
+                    let mut b = board();
+                    b.set_tool(tool);
+                    drag(&mut b, at(0.0, 0.0), Pointer { constrain, ..to });
+                    let shape = &b.drawing().objects()[0].shape;
+                    let bounds = shape.bounds();
+                    if !constrain {
+                        assert_eq!(bounds, Bounds::of(pt(0.0, 0.0), to.at));
+                        continue;
+                    }
+                    let Shape::Polygon { points } = shape else {
+                        assert!(crate::size::is_round(shape));
+                        continue;
+                    };
+                    let next = points.iter().cycle().skip(1);
+                    let sides: Vec<_> = points.iter().zip(next).map(|(p, q)| p.dist(*q)).collect();
+                    let same = |s: &f64| (s - sides[0]).abs() < 1e-6;
+                    assert!(sides.iter().all(same), "{tool:?} {sides:?}");
+                    if tool == Tool::Triangle {
+                        // It stands on its side.
+                        assert!((points[0].y - bounds.min.y).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+        // And by a size.
+        let mut b = board();
+        b.set_tool(Tool::Hexagon);
+        b.button(Button::Draw, true, at(0.0, 0.0));
+        b.moved(at(40.0, 30.0));
+        b.type_size(|t| t.push_str("800x600"));
+        b.button(Button::Draw, false, at(40.0, 30.0));
+        let bounds = b.drawing().objects()[0].shape.bounds();
+        assert_eq!(bounds, Bounds::of(pt(0.0, 0.0), pt(800.0, 600.0)));
     }
 
     #[test]

@@ -115,9 +115,10 @@ While the drawing plays, the gamepads move the players instead.
 ### Draw
 
 The left mouse button draws, the right one erases, and the middle one drags. Pressing left and
-right together also drags. The tools are a pen, a rectangle, text, a measuring line, an eraser, a
+right together also drags. The tools are a pen, a rectangle, a circle, a hexagon, a triangle, text, a measuring line, an eraser, a
 pointer and a lasso for selecting, and two figures for scale: a standing person, 1.83 m tall, and one
-sitting on a chair.
+sitting on a chair. Rectangles, circles, hexagons and triangles are dragged from one corner to the other; with
+<kbd>Shift</kbd> held, all sides are equal.
 
 The pen has three modes. They fan out of the pen on the dial. <kbd>X</kbd> takes the pen and then goes through them:
 

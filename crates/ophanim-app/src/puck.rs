@@ -552,7 +552,11 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         render = run(Icon::Cube, "shader", Command::NextShader);
     }
     [
-        tool(Icon::SquareOutline, "tool-rect", Tool::Rect),
+        tool(Icon::SquareOutline, "tool-rect", Tool::Rect).with(vec![
+            tool(Icon::CircleOutline, "tool-circle", Tool::Circle),
+            tool(Icon::HexagonOutline, "tool-hexagon", Tool::Hexagon),
+            tool(Icon::TriangleOutline, "tool-triangle", Tool::Triangle),
+        ]),
         tool(Icon::Cursor1, "tool-select", Tool::Select).with(vec![
             tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
             run(Icon::Select01, "select-all", Command::SelectAll),
@@ -681,6 +685,9 @@ fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
         // Only on a key: the pen draws them too, with shapes on.
         Tool::Line => (Icon::DiagonalLineSolid, "tool-line"),
         Tool::Rect => (Icon::SquareOutline, "tool-rect"),
+        Tool::Circle => (Icon::CircleOutline, "tool-circle"),
+        Tool::Hexagon => (Icon::HexagonOutline, "tool-hexagon"),
+        Tool::Triangle => (Icon::TriangleOutline, "tool-triangle"),
         Tool::Symbol(Symbol::Person) => (Icon::Person, "tool-person"),
         Tool::Symbol(Symbol::Sitting) => (Icon::Sitting, "tool-sitting"),
         Tool::Eraser => (Icon::Erase, "tool-eraser"),
