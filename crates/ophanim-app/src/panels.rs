@@ -401,7 +401,7 @@ fn looks(app: &mut App, ui: &mut Ui) {
     }
     dialog::cells(ui, app.i18n.t("perspective"), |ui, wide| {
         for (this, id) in [
-            (Perspective::Off, "perspective-off"),
+            (Perspective::Off, "off"),
             (Perspective::Standing, "perspective-standing"),
             (Perspective::Remote, "remote"),
         ] {
@@ -433,9 +433,11 @@ fn switches(app: &mut App, ui: &mut Ui) {
     ] {
         let mut on = change.unwrap_or(was);
         if is_shown {
-            dialog::cells(ui, String::new(), |ui, _| {
-                if dialog::check(ui, &mut on, i18n.t(id)) {
-                    *change = Some(on);
+            dialog::cells(ui, i18n.t(id), |ui, wide| {
+                for (this, id) in [(false, "off"), (true, "on")] {
+                    if dialog::pick_in(ui, wide(WORD), &mut on, this, i18n.t(id)) {
+                        *change = Some(on);
+                    }
                 }
             });
         }
@@ -530,7 +532,7 @@ fn grid_row(app: &mut App, ui: &mut Ui, unit: Unit) {
     let (is_shown, mm) = was;
     dialog::cells(ui, app.i18n.t("grid"), |ui, wide| {
         let mut now = is_shown.then_some(mm > 0.0);
-        for (this, id) in [(None, "grid-none"), (Some(false), "grid-auto")] {
+        for (this, id) in [(None, "off"), (Some(false), "grid-auto")] {
             dialog::pick_in(ui, wide(SHORT), &mut now, this, app.i18n.t(id));
         }
         let own = if now == Some(false) { 0.0 } else { mm };
