@@ -82,7 +82,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Background => background(app, ui),
         Panel::Settings => settings(app, ui),
         Panel::Keys => {
-            controls::panel(&app.i18n, ui);
+            let held = controls::Held {
+                remote: app.remote.held_now(),
+                pad: app.pads.merged(),
+            };
+            controls::panel(&app.i18n, &held, ui);
             Buttons::new(app.i18n.t("close"), Press::Close)
         }
     });

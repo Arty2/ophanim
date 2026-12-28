@@ -8,19 +8,22 @@
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 use std::time::Duration;
 
-use egui::{Context, CursorIcon, Event, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
+use egui::{
+    Align2, Context, CursorIcon, Event, FontId, Id, PointerButton, Pos2, Rect, Response, Sense,
+    Stroke, Ui, Vec2, vec2,
+};
 use ophanim_core::eye::Perspective;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::hand::Hand;
 use ophanim_core::mesh::View as Side;
-use ophanim_core::minimap::{Map, Played, REACH};
+use ophanim_core::minimap::{Map, Played, REACH, Towards};
 use ophanim_core::settings::{MAP_LEAST, MAP_MOST};
 use ophanim_core::solid::Shader;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
 use crate::screen::is_full_screen;
-use crate::{labels, playing, puck, theme};
+use crate::{labels, puck, theme};
 
 /// How wide it is at 100 %, points, and at most, of the window's shorter side.
 const SIZE: f32 = 240.0;
@@ -47,15 +50,13 @@ const FOLDS: f32 = 84.0;
 const OPENS: f32 = 106.0;
 /// A press that moves less is a click.
 const HARDLY: f32 = 5.0;
-/// A player, points.
-const DOT: f32 = 3.5;
+/// A player: a circle with their number, points.
+const PLAYER: f32 = 9.0;
 /// How high the middle of a player is, millimetres.
 const MIDDLE: f64 = 900.0;
 /// The icon fades once the pointer has kept still for so long, and takes so long, seconds.
 const STILL: f64 = 10.0;
 const FADES: f64 = 0.4;
-/// How long a player's dot is there, and isn't, seconds.
-const BLINKS: f64 = 0.35;
 
 /// Whether somebody points, with whatever it is: the mouse, the remote, a gamepad or a finger.
 #[derive(Debug, Clone, Copy, Default)]
@@ -91,10 +92,23 @@ impl Waking {
 #[derive(Debug, Clone, Default)]
 pub struct Held {
     drag: Option<Drag>,
+    pan: Option<Pan>,
     /// A finger tapped it: its icons stay, as nothing points at it then.
     is_tapped: bool,
     /// How often Render and Lines were pressed: they turn a third each time, always onward.
     turned: [u32; 2],
+}
+
+/// The map was dragged elsewhere, until there's something else to go along with.
+#[derive(Debug, Clone, Copy)]
+struct Pan {
+    /// Its middle, and from which side.
+    to: Pt,
+    side: Side,
+    /// What it went along with then.
+    after: Option<[f64; 3]>,
+    /// Where the pointer has it, while it's held.
+    held: Option<Pos2>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -370,7 +384,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     if !app.controls || app.board.is_dragging() || app.panning {
         return false;
     }
-    if app.on_map.drag.is_some() {
+    if app.on_map.drag.is_some() || app.on_map.pan.is_some_and(|p| p.held.is_some()) {
         return true;
     }
     let ctx = ui.ctx();
@@ -400,6 +414,9 @@ fn takes(began: Option<bool>, now: Option<bool>) -> bool {
 fn look(app: &mut App, ctx: &Context) -> Map {
     let after = app.followed();
     let side = shows(app);
+    // What it goes along with moved, or it looks from elsewhere.
+    let is_kept = |p: &Pan| p.side == side && (p.held.is_some() || p.after == after);
+    app.on_map.pan = app.on_map.pan.filter(is_kept);
     let mut minimap = std::mem::take(&mut app.minimap);
     let played = app
         .playing
@@ -408,15 +425,65 @@ fn look(app: &mut App, ctx: &Context) -> Map {
             room: Some(app.board.drawing()),
             walker: p.walker(),
             sitters: p.sitters(),
+            on: p.on_things(),
         });
+    let chosen = if app.playing.is_none() {
+        app.board.selection()
+    } else {
+        &[]
+    };
+    let towards = Towards {
+        after,
+        held: app.on_map.pan.map(|p| p.to),
+        chosen,
+    };
     let dt = ctx.input(|i| i.stable_dt).into();
     let dt = (!app.settings.calm).then_some(dt);
-    let map = minimap.look(app.shown_drawing(), &played, side, after, dt);
+    let map = minimap.look(app.shown_drawing(), &played, side, towards, dt);
     app.minimap = minimap;
     if map.is_moving {
         ctx.request_repaint();
     }
     map
+}
+
+/// Drags what the map shows with the middle button, or with A and B of the remote.
+fn pan(app: &mut App, ctx: &Context, place: Place, map: &Map, is_there: bool) {
+    let (at, pressed, down) = ctx.input(|i| {
+        let p = &i.pointer;
+        let middle = PointerButton::Middle;
+        let both = p.primary_down() && p.secondary_down();
+        let pressed = p.button_pressed(middle)
+            || both && (p.button_pressed(PointerButton::Primary) || p.secondary_pressed());
+        (p.interact_pos(), pressed, p.button_down(middle) || both)
+    });
+    let Some(at) = at else {
+        return;
+    };
+    if pressed && is_there && app.on_map.drag.is_none() {
+        app.on_map.pan = Some(Pan {
+            to: map.middle,
+            side: shows(app),
+            after: app.followed(),
+            held: Some(at),
+        });
+    }
+    let Some(pan) = &mut app.on_map.pan else {
+        return;
+    };
+    let Some(from) = pan.held else {
+        return;
+    };
+    let by = (from - at) * (REACH as f32 / place.radius);
+    // From where it's kept inside the room.
+    pan.to = map.middle + pt(by.x.into(), by.y.into());
+    pan.held = down.then_some(at);
+    if down {
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if by != Vec2::ZERO {
+        ctx.request_repaint();
+    }
 }
 
 /// Resizes the map as its corner is dragged, or folds it up, or out of its icon. Gives whether
@@ -530,6 +597,10 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
         painter.line(line, Stroke::new(WIDTH, theme::TEXT));
     }
+    for line in &map.chosen {
+        let line: Vec<_> = line.iter().map(|p| pos(*p)).collect();
+        painter.line(line, Stroke::new(WIDTH, theme::ACCENT));
+    }
     players(app, painter, &map, pos);
     let edge = Stroke::new(EDGE, theme::TEXT);
     painter.circle_stroke(place.middle, place.radius, edge);
@@ -551,6 +622,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     let was_tapped = app.on_map.is_tapped;
     let pointer = ctx.input(|i| i.pointer.latest_pos());
     let is_there = pointer.is_some_and(|p| is_on(app, ctx, window, p));
+    pan(app, ctx, place, &map, is_there);
     let pressed = ctx.input(|i| i.pointer.any_pressed());
     if pressed {
         app.on_map.is_tapped = is_touched && is_there;
@@ -678,28 +750,32 @@ fn icon(
     }
 }
 
-/// The players, blinking.
+/// The players, with their numbers.
 fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Pos2) {
     let Some(playing) = &app.playing else {
         return;
     };
-    let ctx = painter.ctx();
-    ctx.request_repaint_after(Duration::from_secs_f64(BLINKS));
-    if playing::now(ctx).rem_euclid(2.0 * BLINKS) > BLINKS {
-        return;
-    }
-    // As near as the one who walks was.
-    let walker = playing.walker().and_then(|id| app.board.drawing().get(id));
-    let near = walker.and_then(|o| Some(o.shape.model()?.nearness()));
+    let depth = |id| {
+        let model = playing.drawing().get(id)?.shape.model();
+        let model = model.or_else(|| app.board.drawing().get(id)?.shape.model());
+        Some(model?.nearness())
+    };
+    // As near as the one who walks was, or as what they're on.
+    let walker = playing.walker().and_then(depth);
     let colors = [theme::TEXT, theme::ACCENT];
-    for (at, color) in playing.players().into_iter().zip(colors) {
-        let Some(at) = at else {
+    let players = playing.seen().into_iter().zip(colors).enumerate();
+    for (i, (seen, color)) in players {
+        let Some((at, on)) = seen else {
             continue;
         };
-        let [x, y, _] = app.board.view().unsee(at, near.unwrap_or_default());
+        let near = on.and_then(depth).or(walker).unwrap_or_default();
+        let [x, y, _] = app.board.view().unsee(at, near);
         let at = shows(app).see([x, y, MIDDLE]).0;
         if map.has(at) {
-            painter.circle_filled(pos(at), DOT, color);
+            let at = pos(at);
+            painter.circle(at, PLAYER, theme::PANEL, Stroke::new(WIDTH, color));
+            let font = FontId::proportional(PLAYER * 1.4);
+            painter.text(at, Align2::CENTER_CENTER, i + 1, font, color);
         }
     }
 }

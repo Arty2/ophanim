@@ -283,6 +283,10 @@ pub enum Act {
     Words,
     /// 1: play the selected figure.
     Play,
+    /// Menu on a gamepad: a menu, or the end of playing.
+    Menu,
+    /// View on a gamepad: plays, with this player.
+    Start(usize),
 }
 
 impl Act {
@@ -304,7 +308,9 @@ impl Act {
             | Self::Laser(_)
             | Self::Dial
             | Self::Words
-            | Self::Play => false,
+            | Self::Play
+            | Self::Menu
+            | Self::Start(_) => false,
         }
     }
 }

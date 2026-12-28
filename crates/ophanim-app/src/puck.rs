@@ -94,6 +94,8 @@ pub struct Puck {
     /// What's held down on it.
     held: Option<Held>,
     grab: Option<Grab>,
+    /// How fast it glides after it was thrown, points a second.
+    glides: Vec2,
     hold: Option<Hold>,
     scrolled: f32,
 }
@@ -131,6 +133,12 @@ struct Hold {
     over: bool,
 }
 
+/// How fast it's let go to be thrown, points a second, how quickly that slows down, and how slow
+/// is still.
+const THROWN: f32 = 250.0;
+const SLOWS: f32 = 3.2;
+const STILL: f32 = 12.0;
+
 /// How far across the window it's parked at first, of its width, and how far below the map,
 /// in the dial's units.
 const PARKED: f32 = 0.94;
@@ -149,6 +157,7 @@ impl Default for Puck {
             opened: None,
             held: None,
             grab: None,
+            glides: Vec2::ZERO,
             hold: None,
             scrolled: 0.0,
         }
@@ -179,6 +188,7 @@ impl Puck {
     }
 
     fn unfold(&mut self) {
+        self.glides = Vec2::ZERO;
         self.open = Some(Dial::default());
         self.opened = Some(Instant::now());
     }
@@ -233,6 +243,31 @@ impl Puck {
         [self.scale(window), fits].map(|s| f64::from(s / scale(window)) * 100.0)
     }
 
+    /// Puts its center there, or as near as it's all inside the window.
+    fn put(&mut self, at: Pos2, window: Rect) {
+        self.at = Some((at - window.min) / window.size());
+        // Where it was kept inside, not where the pointer went.
+        self.at = Some((self.center(window) - window.min) / window.size());
+    }
+
+    /// Glides on for `dt` seconds, slower and slower, and stops at the window's edge. Whether
+    /// it still does.
+    fn glide(&mut self, window: Rect, dt: f32) -> bool {
+        let to = self.center(window) + self.glides * dt;
+        self.put(to, window);
+        let off = self.center(window) - to;
+        for axis in 0..2 {
+            if off[axis].abs() > 0.01 {
+                self.glides[axis] = 0.0;
+            }
+        }
+        self.glides *= (-dt * SLOWS).exp();
+        if self.glides.length() < STILL {
+            self.glides = Vec2::ZERO;
+        }
+        self.glides != Vec2::ZERO
+    }
+
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
         p.distance(self.center(window)) <= (PUCK + REACH) * self.unit(window)
     }
@@ -268,6 +303,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                     && !app.board.is_dragging()
                     && !app.panning
                 {
+                    app.puck.glides = Vec2::ZERO;
                     app.puck.grab = Some(Grab {
                         from: pos,
                         offset: app.puck.center(window) - pos,
@@ -280,8 +316,15 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 pressed: false,
                 ..
             } => {
-                if app.puck.grab.take().is_some_and(|g| !g.moved) {
-                    app.puck.unfold();
+                match app.puck.grab.take() {
+                    Some(grab) if !grab.moved => app.puck.unfold(),
+                    Some(_) if !app.settings.calm => {
+                        let speed = ui.input(|i| i.pointer.velocity());
+                        if speed.length() > THROWN {
+                            app.puck.glides = speed;
+                        }
+                    }
+                    _ => {}
                 }
                 let_go(app, ui.ctx());
             }
@@ -289,9 +332,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 if let Some(grab) = &mut app.puck.grab {
                     grab.moved |= grab.from.distance(pos) > CLICK;
                     if grab.moved {
-                        app.puck.at = Some((pos + grab.offset - window.min) / window.size());
-                        // Where it was kept inside the window, not where the pointer went.
-                        app.puck.at = Some((app.puck.center(window) - window.min) / window.size());
+                        let to = pos + grab.offset;
+                        app.puck.put(to, window);
                     }
                 } else if app.puck.is_open() {
                     move_to(app, ui.ctx(), window, pos);
@@ -305,6 +347,12 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 scroll(app, steps);
             }
             _ => {}
+        }
+    }
+    if app.puck.glides != Vec2::ZERO {
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        if app.puck.glide(window, dt) {
+            ui.ctx().request_repaint();
         }
     }
     rest(app, ui.ctx());
@@ -564,7 +612,7 @@ fn stays(command: &Command) -> bool {
     )
 }
 
-fn paint_with(app: &mut App, color: Rgb) {
+pub fn paint_with(app: &mut App, color: Rgb) {
     take_color(app, color);
     close(app);
 }
@@ -706,6 +754,7 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             &[Tool::Text3d, Tool::Text, Tool::Annotate],
         ),
         run(Icon::Terminal, "words", Command::Words).with(vec![
+            run(Icon::Book, "all-words", Command::AllWords),
             run(Icon::Debug, "debug", Command::Debug),
             panel(Icon::Help, "shortcuts", Panel::Keys),
             run(Icon::Calibrate, "calibrate", Command::Calibrate),
@@ -1313,4 +1362,36 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     }
     let text = on.painter.layout_job(job);
     on.named(&text, (turn, dial.edge() + NAME_OFF));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thrown_it_glides_slows_down_and_stays_in_the_window() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
+        let mut puck = Puck::parked(Some([0.2, 0.5]));
+        let from = puck.center(window);
+        puck.glides = vec2(900.0, 0.0);
+        let mut last = f32::INFINITY;
+        let mut frames = 0;
+        loop {
+            let was = puck.center(window);
+            let goes_on = puck.glide(window, 1.0 / 60.0);
+            let step = puck.center(window).distance(was);
+            assert!(step < last + 0.01);
+            last = step;
+            frames += 1;
+            if !goes_on {
+                break;
+            }
+        }
+        assert!((60..300).contains(&frames), "{frames}");
+        assert!((200.0..320.0).contains(&(puck.center(window).x - from.x)));
+        // Against the edge it stops.
+        puck.glides = vec2(-9000.0, 0.0);
+        while puck.glide(window, 1.0 / 60.0) {}
+        assert!(puck.center(window).x >= window.left() + PUCK);
+    }
 }

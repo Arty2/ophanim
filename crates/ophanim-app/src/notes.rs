@@ -8,13 +8,17 @@ use egui::{
     Align, Area, Button, Color32, Context, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
+use ophanim_core::board::Tool;
 use ophanim_core::catalog;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
 use ophanim_core::file::write_atomic;
-use ophanim_core::geom::{Bounds, Pt};
-use ophanim_core::notes::{self, Note};
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::notes::{self, Note, Told};
+use ophanim_core::units::Unit;
 
-use crate::app::App;
+use crate::app::{App, Command};
+use crate::dialog;
+use crate::icons::Icon;
 use crate::panels::unit_name;
 use crate::screen::is_full_screen;
 use crate::{canvas, theme};
@@ -23,6 +27,9 @@ use crate::{canvas, theme};
 const WIDE: f32 = 320.0;
 const PAD: f32 = 12.0;
 const TITLE: f32 = 18.0;
+/// How high the row of the title is, and the button that adds one.
+const ROW: f32 = 32.0;
+const ADD: f32 = 44.0;
 const TEXT: f32 = 15.0;
 const PLACE: f32 = 13.0;
 /// How many lines a note in the list has at least.
@@ -42,6 +49,8 @@ pub struct Notes {
     pub is_writing: bool,
     /// The file it's being exported to.
     saving: Option<Receiver<Option<std::io::Result<()>>>>,
+    /// What's in the file that's being imported.
+    opening: Option<Receiver<Option<std::io::Result<Vec<u8>>>>>,
 }
 
 /// Has a note be written: in the list, or on the canvas where that doesn't show.
@@ -118,18 +127,41 @@ fn list(app: &mut App, ctx: &Context, window: Rect) {
 }
 
 fn rows(app: &mut App, ui: &mut Ui) {
+    // At the bottom right, whatever is above.
+    let corner = ui.max_rect().right_bottom() - Vec2::splat(ADD / 2.0);
+    let there = Rect::from_center_size(corner, Vec2::splat(ADD));
+    let color = if app.board.tool() == Tool::Annotate {
+        theme::ACCENT
+    } else {
+        theme::TEXT
+    };
+    let name = app.i18n.t("tool-annotate");
+    let mut child = ui.new_child(UiBuilder::new().max_rect(there));
+    if dialog::icon(&mut child, there.size(), Icon::Stickies, color, &name) {
+        app.run(ui.ctx(), Command::Tool(Tool::Annotate));
+    }
+    let mut left = ui.max_rect();
+    left.max.y -= ADD + 4.0;
+    let ui = &mut ui.new_child(UiBuilder::new().max_rect(left));
     let is_empty = notes::all(app.board.drawing()).is_empty();
-    let mut exports = false;
-    ui.horizontal(|ui| {
+    let (mut exports, mut imports) = (false, false);
+    let row = vec2(ui.available_width(), ROW);
+    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(ROW);
         ui.label(RichText::new(app.i18n.t("notes")).size(TITLE));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let is_free = !is_empty && app.notes.saving.is_none();
-            let button = Button::new(app.i18n.t("export-to"));
-            exports = ui.add_enabled(is_free, button).clicked();
+            let is_free = app.notes.saving.is_none() && app.notes.opening.is_none();
+            let button = |id| Button::new(app.i18n.t(id));
+            let export = ui.add_enabled(is_free && !is_empty, button("export-to"));
+            exports = export.clicked();
+            imports = ui.add_enabled(is_free, button("import-from")).clicked();
         });
     });
     if exports {
         export(app, ui.ctx());
+    }
+    if imports {
+        import(app, ui.ctx());
     }
     ui.add_space(8.0);
     if is_empty {
@@ -207,7 +239,7 @@ fn place(app: &App, drawing: &Drawing, note: Note<'_>) -> String {
         return on(app, o);
     }
     let unit = app.board.unit;
-    let length = |mm: f64| unit.text(mm) + &unit_name(unit, &app.i18n);
+    let length = |mm: f64| unit.signed(mm) + &unit_name(unit, &app.i18n);
     let args = [
         ("across", length(note.at.x).into()),
         ("up", length(-note.at.y).into()),
@@ -318,8 +350,8 @@ fn export(app: &mut App, ctx: &Context) {
             note.text.to_owned(),
             o.map(|o| t(name(o))).unwrap_or_default(),
             o.map(|o| o.id.0.to_string()).unwrap_or_default(),
-            unit.text(note.at.x),
-            unit.text(-note.at.y),
+            unit.signed(note.at.x),
+            unit.signed(-note.at.y),
         ]
     }));
     let text = notes::csv(&rows);
@@ -337,7 +369,71 @@ fn export(app: &mut App, ctx: &Context) {
     app.notes.saving = Some(rx);
 }
 
+/// Asks for such a table, and takes its notes.
+fn import(app: &mut App, ctx: &Context) {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let dialog = rfd::FileDialog::new().add_filter("CSV", &["csv"]);
+        // Fails only if the app is gone.
+        let _ = tx.send(dialog.pick_file().map(std::fs::read));
+        ctx.request_repaint();
+    });
+    app.notes.opening = Some(rx);
+}
+
+/// The notes in a table that [`export`] wrote, in the unit that its heading names.
+fn told(app: &App, text: &str) -> Vec<Told> {
+    let rows = notes::from_csv(text);
+    let Some((heading, rows)) = rows.split_first() else {
+        return Vec::new();
+    };
+    let across = heading.get(4).map(String::as_str).unwrap_or_default();
+    let is_in = |unit: &Unit| {
+        let name = unit_name(*unit, &app.i18n);
+        across.ends_with(&format!("({})", name.trim()))
+    };
+    let units = [Unit::Mm, Unit::Cm, Unit::M, Unit::Feet];
+    let unit = units.into_iter().find(is_in).unwrap_or(app.board.unit);
+    let note = |row: &Vec<String>| {
+        let place = |i: usize| unit.parse_signed(row.get(i)?);
+        Some(Told {
+            id: row.first()?.trim().parse().ok().map(ObjectId),
+            text: row.get(1)?.clone(),
+            at: place(4).zip(place(5)).map(|(x, up)| pt(x, -up)),
+        })
+    };
+    rows.iter().filter_map(note).collect()
+}
+
+fn poll_import(app: &mut App) {
+    let Some(opening) = app.notes.opening.take() else {
+        return;
+    };
+    match opening.try_recv() {
+        Err(TryRecvError::Empty) => app.notes.opening = Some(opening),
+        // Closed without a choice.
+        Ok(None) | Err(TryRecvError::Disconnected) => {}
+        Ok(Some(Ok(bytes))) => {
+            let told = told(app, &String::from_utf8_lossy(&bytes));
+            let message = if told.is_empty() {
+                app.i18n.t("notes-none-in-file")
+            } else {
+                let count = app.board.take_notes(&told);
+                app.i18n
+                    .t_args("notes-imported", &[("count", count.into())])
+            };
+            app.message = Some(message);
+        }
+        Ok(Some(Err(why))) => {
+            tracing::warn!("importing notes: {why}");
+            app.message = Some(app.i18n.t("notes-not-read"));
+        }
+    }
+}
+
 fn poll(app: &mut App) {
+    poll_import(app);
     let Some(saving) = app.notes.saving.take() else {
         return;
     };
@@ -362,7 +458,7 @@ pub fn paint(
     line: impl Fn(&str, [Pos2; 3], Color32),
     seen: f32,
 ) {
-    let corners = Bounds::of(Pt::default(), ophanim_core::geom::pt(1.0, 1.0)).corners();
+    let corners = Bounds::of(Pt::default(), pt(1.0, 1.0)).corners();
     let corners = corners.map(&on).to_vec();
     let paper = theme::color(notes::PAPER).gamma_multiply(seen);
     let ink = theme::color(notes::INK).gamma_multiply(seen);

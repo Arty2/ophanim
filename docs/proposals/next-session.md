@@ -5,45 +5,21 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 
 ## How to work through it
 
-- Order: batch 2, then 4 and 5 together with Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
+- Order: batch 5 with Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
   (stencils and the hen) are for a session of their own. Each batch ends with the checks in `AGENTS.md`, a look at it running
   on Linux, and its own draft pull request.
-- New UI is sketched in `design/mockups/` and agreed before it's built: the fly-out menu, the Dictionary's keys page, the
-  Controls panel's two-player picture and the annotations panel. Sketch these first, together.
+- New UI is sketched in `design/mockups/` and agreed before it's built.
 - Update `CHANGELOG.md`, `docs/status.md`, `README.md` and `assets/i18n`.
 - Icons are taken from Carbon (`@carbon/icons` on the npm registry).
 
 ## 1. Small changes and fixes
 
-Built, but for the keys entry in the Dictionary's fan, which comes with the keys page (batch 2). Perspective and Canvas keep the icons
+Built, but for the keys entry in the Dictionary's fan. Perspective and Canvas keep the icons
 they had in the latest version, as the owner chose.
 
 ## 2. Drawing, menus and panels
 
-- **Lines** (clean, wobbly, jittery) become a setting of the whole canvas, like Render, not of each line. `Style::hand` goes.
-- **Grid**: two levels, primary 100 cm and secondary 20 cm, both set in Settings.
-- **Calibration**: pixels are square. One size per pixel; dragging either arm changes width and height together. The corners
-  still square up the picture. (`core/calibrate.rs`, `app/calibrate.rs`)
-- **Menu of an object**: rows fly out to the right (to the left at the window's edge) when pointed at, instead of opening in place, so the
-  others don't move. Arrange, Transform, Motion and Lock; then Reroll and what else can be done with it (Raise); then Duplicate and Delete.
-  [Mockup](../../design/mockups/object-menu.html), agreed. (`app/menu.rs`)
-- **Locked objects** can be selected by an ordinary click, to unlock them; they still don't move.
-- **Pivot** with several selected turns each about its own middle (`turn_about` in `core/board.rs`).
-- **Motion** is off for people and animals. "Flies" becomes "Levitates": it floats as in zero gravity and the mouse can push it.
-- **Swings**: today the pivot is where the menu was opened, if that's on the object, else its middle, and nothing shows it.
-  Show it as a dot on the selected object, to be dragged. The same for Turns.
-- **Puck**: thrown, it glides and slows down. (That moving to an outer fan doesn't close the first is built: `Dial::follow` in
-  `core/dial.rs`.)
-- **Post-its** keep their place on the thing or spot they're on while the room tips between front and top view
-  (`core/tipping.rs`).
-- **Annotations panel**: title level with the export button; an import button left of it (the CSV it exports); a post-it
-  button at the bottom right.
-- **Controls panel**: a pressed key lights up in the accent color; no labels overlap; "A and B together" becomes "A + B";
-  every action shows its button or D-pad direction; a picture of the two players' keys.
-- **Minimap**: dragged with the middle button or A + B; the selection is in the accent color; players are ① and ② in the
-  art's line width; who's using something is shown there, also if that isn't their x, y; animals the same.
-- **Dictionary**: a hovered result is underlined. It works while playing. `keys` (today: the Controls panel) opens the
-  Dictionary without the keyboard, with everything grouped: objects, actions, events, colors, settings.
+Built. [The object's menu as a dial](../../design/mockups/object-dial.html) is still to be compared with the list that was built.
 
 ## 3. Stencils
 
@@ -63,23 +39,8 @@ they had in the latest version, as the owner chose.
 
 ## 4. Play: controls
 
-| | Player 1 | Player 2 |
-|---|---|---|
-| Start (also starts Play) | Ctrl+1, Enter | Ctrl+2 |
-| Move | WASD | Arrows |
-| Action | Left Shift | Right Shift |
-| Crouch | Left Ctrl | Right Ctrl |
-| Jump | Left Alt | Right Alt |
-| Gamepad | View, on the first gamepad | View, on the second |
-
-- Menu on a gamepad opens the menu, or leaves Play.
-- **To check first:** egui may not tell left from right modifiers; if not, read them in `ophanim-win` or from winit.
-- **To check first:** on Greek and other European layouts Right Alt is AltGr, which Windows sends with a Left Ctrl. Player
-  2's jump must not make Player 1 crouch.
-- Share isn't used: XInput, which `win/gamepad.rs` reads, doesn't report it. View starts whoever the gamepad belongs to
-  (`core/seats.rs`).
-- While playing, Ctrl with letters does nothing else (select all, save).
-- A double click on empty canvas goes to full screen; Escape leaves it first, then Play.
+Built, with the keys, View and Menu as in the Controls panel. egui tells left from right modifiers, and winit leaves out the
+Ctrl that Windows sends with AltGr. Neither was tried on Windows.
 
 ## 5. Play: the room and what moves in it
 

@@ -157,6 +157,13 @@ pub(super) struct Perch {
     at: Vector,
 }
 
+impl Animal {
+    /// What it sits or lies on.
+    pub(super) fn perched(&self) -> Option<RigidBodyHandle> {
+        self.perch.map(|p| p.body)
+    }
+}
+
 impl Jump {
     /// One in the middle of a run, which needs little getting ready.
     pub(super) fn running(from: Vector, to: Vector, onto: Option<Perch>) -> Self {

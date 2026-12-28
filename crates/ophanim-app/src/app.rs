@@ -147,8 +147,12 @@ pub enum Command {
     Panel(Panel),
     /// Open the box of words, or close it.
     Words,
+    /// The Dictionary with all its words.
+    AllWords,
     /// Play the drawing, or stop and put everything back.
     Play,
+    /// Play it with this player.
+    Start(usize),
     /// Stop playing and keep everything where it is.
     KeepPlay,
     /// Set the real size of the projection.
@@ -867,7 +871,7 @@ impl App {
     }
 
     pub fn run(&mut self, ctx: &Context, command: Command) {
-        if self.playing.is_some() && !plays_on(&command) {
+        if self.playing.is_some() && !plays_on(&command) && !is_look(&command) {
             // Anything else is about the drawing as it was.
             self.playing = None;
         }
@@ -979,8 +983,10 @@ impl App {
                 self.tray.is_top = None;
                 self.panel = (was != Some(panel)).then_some(panel);
             }
-            Command::Words => wordbox::toggle(self, ctx),
+            Command::Words => wordbox::toggle(self, ctx, false),
+            Command::AllWords => wordbox::toggle(self, ctx, true),
             Command::Play => playing::toggle(self, ctx),
+            Command::Start(player) => playing::start_with(self, ctx, player),
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
             Command::Paper => self.real.has_paper = !self.real.has_paper,
@@ -1062,6 +1068,10 @@ impl App {
                     panels::close(self);
                 } else if self.real.is_on() {
                     self.real.show_all(false);
+                } else if self.playing.is_some() && is_spread(ctx) {
+                    screen::toggle_spread(&self.screen, ctx);
+                } else if self.playing.is_some() && is_full_screen(ctx) {
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 } else if self.playing.is_some() {
                     self.playing = None;
                 } else if happening::put_out(self) {
@@ -1522,6 +1532,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::KeepPlay
             | Command::Escape
             | Command::Words
+            | Command::AllWords
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls
@@ -1535,6 +1546,23 @@ fn plays_on(command: &Command) -> bool {
             | Command::Maximize
             // It asks first, and stops it then.
             | Command::Quit
+    )
+}
+
+/// Whether it only changes how the drawing looks: from the dial or by a word it can be done
+/// while it plays too, but the keys are the players' then.
+fn is_look(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Grid
+            | Command::Sizes
+            | Command::Sectors
+            | Command::Areas
+            | Command::Shader(_)
+            | Command::NextShader
+            | Command::NextHand
+            | Command::Perspective
+            | Command::Units
     )
 }
 
@@ -1564,7 +1592,7 @@ fn type_size(board: &mut Board, ctx: &Context) {
 }
 
 /// The keys. A shortcut also matches with Shift held if none with Shift comes before it.
-fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
+pub fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
     let key = |k, c| (KeyboardShortcut::new(Modifiers::NONE, k), c);
     let shift = |k, c| (KeyboardShortcut::new(Modifiers::SHIFT, k), c);
     let ctrl = |k, c| (KeyboardShortcut::new(Modifiers::COMMAND, k), c);
@@ -1618,6 +1646,9 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::O, Command::Open(None)),
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::Enter, Command::FullScreen),
+        ctrl(Key::Num1, Command::Start(0)),
+        ctrl(Key::Num2, Command::Start(1)),
+        key(Key::Enter, Command::Start(0)),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::G, Command::Group),
         ctrl(Key::Num0, Command::ResetView),

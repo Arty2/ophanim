@@ -525,6 +525,24 @@ impl Play {
         sitting.filter_map(Figure::on).collect()
     }
 
+    /// Who's on or at something, people and animals, and what.
+    pub fn on_things(&self) -> Vec<(ObjectId, ObjectId)> {
+        let people = self.figures.iter().flatten();
+        let people = people.filter_map(|f| Some((f.id.unwrap_or(f.seen_as), f.on()?)));
+        let animals = self.animals.iter().filter_map(|a| {
+            let on = a.perched()?;
+            let used = self.uses.iter().find(|(_, body, ..)| *body == on);
+            let moved = || self.movers.iter().find(|m| m.body == on).map(|m| m.id);
+            Some((a.id, used.map(|(id, ..)| *id).or_else(moved)?))
+        });
+        people.chain(animals).collect()
+    }
+
+    /// What a player goes by in what's shown.
+    pub fn player(&self, player: usize) -> Option<ObjectId> {
+        Some(self.figures.get(player)?.as_ref()?.seen_as)
+    }
+
     pub fn figure_at(&self, player: usize) -> Option<Pt> {
         let figure = self.figures.get(player)?.as_ref()?;
         Some(to_mm(self.world.bodies.get(figure.body)?.translation()))

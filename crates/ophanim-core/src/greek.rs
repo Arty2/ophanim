@@ -120,6 +120,19 @@ const COLORS: &[(&str, Rgb)] = &[
     ("ροζ", Rgb([0xff, 0x7e, 0xb6])),
     ("γκρι", Rgb([0xa8, 0xa8, 0xa8])),
 ];
+/// What each is called where they're listed.
+pub(crate) const NAMES: &[(&str, Rgb)] = &[
+    ("άσπρο", Rgb::WHITE),
+    ("κόκκινο", Rgb([0xfa, 0x4d, 0x56])),
+    ("πορτοκαλί", Rgb([0xff, 0x83, 0x2b])),
+    ("κίτρινο", Rgb([0xf1, 0xc2, 0x1b])),
+    ("πράσινο", Rgb([0x42, 0xbe, 0x65])),
+    ("γαλάζιο", Rgb([0x33, 0xb1, 0xff])),
+    ("μπλε", Rgb([0x45, 0x89, 0xff])),
+    ("μωβ", Rgb([0xa5, 0x6e, 0xff])),
+    ("ροζ", Rgb([0xff, 0x7e, 0xb6])),
+    ("γκρι", Rgb([0xa8, 0xa8, 0xa8])),
+];
 const HEAVY: &[&str] = &["δυνατ", "ισχυρ"];
 const LIGHT: &[&str] = &["ελαφρ", "απαλ", "σιγαν"];
 const ON: &[&str] = &["συνεχεια", "διαρκως"];

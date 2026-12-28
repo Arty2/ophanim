@@ -44,7 +44,7 @@ over the whole display.
 1. **Square the grid.** Drag its corners until the grid is square on the wall. This also corrects a projector that stands at
    an angle.
 2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
-   screen says. The other arm can be corrected in the same way.
+   screen says. Either arm changes both, as pixels are square.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
    tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
 

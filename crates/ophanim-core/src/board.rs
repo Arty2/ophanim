@@ -503,7 +503,7 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    fn mm(&self, px: f64) -> f64 {
+    pub fn mm(&self, px: f64) -> f64 {
         px / self.px_per_mm
     }
 }
@@ -2200,6 +2200,53 @@ impl Board {
             self.history.push(before);
             self.writing = Some(id);
         }
+    }
+
+    /// Takes notes from a table, as one step: those that are here say what it says and are
+    /// where it says, and others are put down. How many there are that changed.
+    pub fn take_notes(&mut self, told: &[notes::Told]) -> usize {
+        /// A table's lengths are rounded: this near it's where it was, millimetres.
+        const NEAR: f64 = 10.0;
+        self.cancel();
+        let before = self.drawing.clone();
+        let mut count = 0;
+        for note in told {
+            let new = notes::tidy(&note.text);
+            let here = note.id.and_then(|id| self.drawing.get(id));
+            let here = here.map(|o| (o.id, o.shape.clone()));
+            if let Some((id, Shape::Note { text, at, on, side })) = here {
+                let to = note.at.filter(|to| to.dist(at) > NEAR);
+                if to.is_none() && text == new {
+                    continue;
+                }
+                let shape = Shape::Note {
+                    text: new,
+                    at: to.unwrap_or(at),
+                    on,
+                    side,
+                };
+                self.drawing.set_shape(id, shape);
+                if to.is_some() {
+                    self.drop_note(id);
+                }
+            } else if let Some(at) = note.at.filter(|_| !new.is_empty()) {
+                let shape = Shape::Note {
+                    text: new,
+                    at,
+                    on: None,
+                    side: notes::Side(self.note_side),
+                };
+                let id = self.drawing.add(self.style, shape);
+                self.drop_note(id);
+            } else {
+                continue;
+            }
+            count += 1;
+        }
+        if count > 0 {
+            self.keep(before);
+        }
+        count
     }
 
     /// Has notes be as large as real ones where the drawing is seen at one to `scale`.
@@ -4512,6 +4559,31 @@ mod tests {
         b.undo();
         assert_eq!(note(&b, id).0, middle);
         assert_eq!(note(&b, id).1, Some(rect));
+    }
+
+    #[test]
+    fn notes_come_back_from_a_table() {
+        let (mut b, rect) = rect_board();
+        let middle = b.drawing().get(rect).unwrap().shape.bounds().center();
+        let id = put_down(&mut b, middle.x, middle.y);
+        b.end_restyle();
+        let told = |id, text: &str, at| notes::Told {
+            id,
+            text: text.to_owned(),
+            at: Some(at),
+        };
+        let all = [
+            told(Some(id), "same place", middle + pt(3.0, 0.0)),
+            told(Some(ObjectId(900)), "new", pt(-4000.0, -100.0)),
+            told(None, "", middle),
+        ];
+        assert_eq!(b.take_notes(&all), 2);
+        assert_eq!(note(&b, id), (middle, Some(rect), "same place".to_owned()));
+        assert_eq!(notes::all(b.drawing()).len(), 2);
+        assert_eq!(b.take_notes(&all[..1]), 0);
+        b.undo();
+        assert_eq!(note(&b, id).2, "");
+        assert_eq!(notes::all(b.drawing()).len(), 1);
     }
 
     #[test]

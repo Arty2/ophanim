@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, vec2};
 use ophanim_core::geom::Pt;
 use ophanim_core::pad::{Button, Gestures, Pad};
+use ophanim_core::play::PLAYERS;
 use ophanim_core::remote::Act;
 use ophanim_core::seats::PADS;
 
@@ -81,7 +82,8 @@ impl Pads {
         self.held[1]
     }
 
-    fn merged(&self) -> Pad {
+    /// All of them as one.
+    pub fn merged(&self) -> Pad {
         Pad::merged(self.now.into_iter().flatten())
     }
 
@@ -233,9 +235,19 @@ pub fn feed(app: &mut App, ctx: &Context, raw: &mut RawInput) {
             // What's held on one that's just found isn't meant yet.
             pads.gestures = Gestures::default();
         }
+        let is_new = i == last || when.elapsed() <= STALE;
+        let is_meant = may_draw && is_new;
+        let here = all.iter().zip(pads.now).filter(|(now, _)| now.is_some());
+        for (which, (now, was)) in here.enumerate() {
+            let starts = |p: Option<Pad>| p.is_some_and(|p| p.buttons.has(Button::View));
+            // One that's just found may be held for something else.
+            if is_meant && app.playing.is_none() && was.is_some() && starts(*now) && !starts(was) {
+                let player = which.min(PLAYERS - 1);
+                app.asked.push(Asked::Act(Act::Start(player)));
+            }
+        }
         pads.now = all;
         let pad = pads.merged();
-        let is_meant = may_draw && (i == last || when.elapsed() <= STALE);
         for (held, (button, mouse)) in pads.held.iter_mut().zip(PRESSES) {
             if is_meant && pads.gestures.is_new(pad.buttons, button) && !*held {
                 *held = true;
@@ -251,6 +263,7 @@ pub fn feed(app: &mut App, ctx: &Context, raw: &mut RawInput) {
                 // Another may hold it.
                 Act::Laser(false) if !pads.is_laser => continue,
                 Act::Laser(on) if is_meant || !on => pads.is_laser = on,
+                Act::Menu if is_playing && is_new => {}
                 // While it's played they're the figures'.
                 _ if is_meant && app.playing.is_none() => {}
                 _ => continue,

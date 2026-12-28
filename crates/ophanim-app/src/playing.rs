@@ -33,6 +33,8 @@ pub struct Playing {
     came: [Option<f64>; PLAYERS],
     /// Where the mouse was.
     mouse: Option<Pt>,
+    /// The first player was moved with the keys last, and not with a gamepad.
+    by_keys: bool,
 }
 
 /// How long 1 or 2 is held before it's more than a press.
@@ -123,9 +125,21 @@ impl Playing {
         self.play.is_quick()
     }
 
-    /// Where each player is.
-    pub fn players(&self) -> [Option<Pt>; PLAYERS] {
-        std::array::from_fn(|player| self.play.figure_at(player))
+    /// Where each player is seen, and what they're on or at.
+    pub fn seen(&self) -> [Option<(Pt, Option<ObjectId>)>; PLAYERS] {
+        let on = self.play.on_things();
+        std::array::from_fn(|player| {
+            let id = self.play.player(player)?;
+            let there = self.drawing.get(id).map(|o| o.shape.bounds().center());
+            let at = there.or_else(|| self.play.figure_at(player))?;
+            let on = on.iter().find(|(who, _)| *who == id);
+            Some((at, on.map(|(_, what)| *what)))
+        })
+    }
+
+    /// Who's on or at something, and what.
+    pub fn on_things(&self) -> Vec<(ObjectId, ObjectId)> {
+        self.play.on_things()
     }
 
     /// Who still sits on the chair they're drawn on.
@@ -272,7 +286,16 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         rustling: Vec::new(),
         came: [None; PLAYERS],
         mouse: None,
+        by_keys: false,
     });
+}
+
+/// Starts with whoever's selected, and with the second player if it's them.
+pub fn start_with(app: &mut App, ctx: &Context, player: usize) {
+    start(app, ctx, None);
+    if player > 0 {
+        join(app);
+    }
 }
 
 /// Has the second player join, beside the first.
@@ -347,12 +370,18 @@ pub fn advance(app: &mut App, ctx: &Context) {
         } else {
             pads.map(|pad| both(both(remote, pad), keys(Keys::All)))
         };
+        let is_used = |c: &Controls| *c != Controls::default();
+        if pads.iter().any(is_used) {
+            playing.by_keys = false;
+        } else if is_used(&keys(Keys::All)) {
+            playing.by_keys = true;
+        }
         let mut numbers = ctx.input(|i| [Key::Num1, Key::Num2].map(|k| i.key_down(k) && !typing));
         // Enter is the first player's too; with Ctrl it fills the screen.
         numbers[0] |= !typing && ctx.input(|i| i.key_down(Key::Enter) && !i.modifiers.command);
-        let mut joins = found.map(|p| p.is_some_and(|p| p.buttons.has(Button::Menu)));
-        if there != [true; PLAYERS] && found.iter().flatten().count() == 1 {
-            // A single gamepad brings the second, who then has it.
+        let mut joins = found.map(|p| p.is_some_and(|p| p.buttons.has(Button::View)));
+        if there != [true; PLAYERS] && playing.by_keys && found.iter().flatten().count() == 1 {
+            // Beside the one with the keys, a single gamepad brings the second, who then has it.
             joins = [false, joins[0] || joins[1]];
         }
         for (player, call) in playing.calls.iter_mut().enumerate() {
@@ -421,23 +450,25 @@ enum Keys {
 
 fn keys(ctx: &Context, which: Keys) -> Controls {
     ctx.input(|i| {
-        let letter = |k: Key| which != Keys::Arrows && i.key_down(k);
-        let arrow = |k: Key| which != Keys::Letters && i.key_down(k);
+        let first = |k: Key| which != Keys::Arrows && i.key_down(k);
+        let second = |k: Key| which != Keys::Letters && i.key_down(k);
         let way = |less: bool, more: bool| f64::from(i8::from(more) - i8::from(less));
-        let up = letter(Key::W) || arrow(Key::ArrowUp);
-        let down = letter(Key::S) || arrow(Key::ArrowDown);
-        let is_first = which != Keys::Arrows;
+        let along = way(
+            first(Key::W) || second(Key::ArrowUp),
+            first(Key::S) || second(Key::ArrowDown),
+        );
+        let acts = first(Key::ShiftLeft) || second(Key::ShiftRight);
         Controls {
             across: way(
-                letter(Key::A) || arrow(Key::ArrowLeft),
-                letter(Key::D) || arrow(Key::ArrowRight),
+                first(Key::A) || second(Key::ArrowLeft),
+                first(Key::D) || second(Key::ArrowRight),
             ),
-            along: way(up, down),
-            run: is_first && i.modifiers.shift,
-            jump: up || letter(Key::Space),
-            crouch: down || is_first && i.modifiers.command,
-            // Of two on one keyboard, the one with the arrows has the key beside them.
-            act: letter(Key::Z) || which == Keys::Arrows && i.key_down(Key::Slash),
+            along,
+            // Held on the way, it's in a hurry.
+            run: acts,
+            jump: along < 0.0 || first(Key::AltLeft) || second(Key::AltRight) || first(Key::Space),
+            crouch: along > 0.0 || first(Key::ControlLeft) || second(Key::ControlRight),
+            act: acts,
         }
     })
 }
