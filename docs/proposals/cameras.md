@@ -55,6 +55,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
 - **The front stays.** Each camera has its own place, so nothing done in another view moves the front. Today it can: the
   front and the view from above share how far they're moved left and right (`view.origin.x`), and only the height is kept apart.
+  Only dragging it on purpose, with Ctrl and the middle button, still moves it, as now.
 - **The scale is one for all** and never changes with the camera. If it's changed elsewhere, the front keeps the point at its
   bottom left corner.
 - **Fitting:** a camera goes to the middle of the scene and back until all of it is before the lens. Without perspective the
