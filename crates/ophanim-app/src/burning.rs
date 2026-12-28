@@ -308,6 +308,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: Dash::Solid,
+            heads: ophanim_core::heads::Heads::None,
         };
         for thing in THINGS {
             let is = |words: &[&str]| thing.words.iter().any(|w| words.contains(w));

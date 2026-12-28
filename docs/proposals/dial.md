@@ -74,14 +74,16 @@ sizes and snapping. Circle is `Shape::Ellipse` and the others `Shape::Polygon`, 
 
 ## 4. The menu of an object
 
-Narrower, and no row wraps. Arrange, Transform, Picture and Motion open their rows in place.
+Built as a ring, called Contextual Options, after [its mockup](../../design/mockups/object-dial.html).
 
-- Group, Reroll, and the rows that raise a thing or stand it up aren't in the mockup, but weren't taken out either: they
-  stay, where they are now.
-- Pivot turns about the upright axis, and only furniture has it.
-- Seraphim leaves the menu: a selected screen has a link icon in its middle, plain, without text or background.
-- Turn view, Fade and Add to objects leave the menu. Objects faded in saved drawings stay as they are, and Shift+F still
-  changes them.
+- Eight places, always the same: Arrange, Transform, what only this object has, Draw, Delete, Duplicate, Lock and Motion. A
+  dot marks a place with nothing to do. It opens around the pointer, moved only as far as it needs to fit.
+- The third place is Picture, Pivot, Make 3D or, for a screen, its Ratio.
+- In the middle are one or two actions, often pressed several times over: Reroll, the lift, standing it up another way, Seraphim,
+  a fan's switch, Animate, Edit text, pausing, making a screen or a ball, and arrowheads. The menu stays open for them.
+- Holding a button on the object, sliding and letting go chooses; what's in the middle needs a click of its own.
+- Draw changes the selection only, not what's drawn next.
+- A selected screen has a link icon in its middle too, plain, without text or background, while the menu is closed.
 
 ## 5. The card, and an L-shaped square
 

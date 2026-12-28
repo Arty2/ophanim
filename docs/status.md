@@ -9,6 +9,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 |---|---|
 | The dial: what's at each place, and what it opens; drawing it, and what it does | `core/dial.rs`; `app/puck.rs` |
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
+| An object's menu: where everything is on its ring; what it offers, and drawing it | `core/ring.rs`; `app/menu.rs` |
+| Arrowheads | `core/heads.rs` |
+| What people and animals do when asked to in the menu | `core/play/liven.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
 | Size calibration: corners, a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
@@ -65,9 +68,11 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
-- An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
-  motions and pictures only in unit tests or not at all.
-- The menu's rows beside it, and the grid's two kinds of dots: looked at with a mouse on Linux. What levitates
+- An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
+  rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
+  and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
+- Scaling by a drag, and what most motions do in Play: only in unit tests.
+- The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
   and is pushed, and calibrations and hand-drawn lines from earlier
   versions only in unit tests. Calibrating by one arm only: not tried.
 - The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person

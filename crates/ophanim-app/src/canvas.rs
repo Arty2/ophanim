@@ -11,6 +11,7 @@ use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, U
 use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool, Way};
 use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
+use ophanim_core::dash::Dash;
 use ophanim_core::drawing::{self, Drawing, FADED, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
 use ophanim_core::eye::{Depth, Eye, Held, Perspective};
@@ -18,12 +19,14 @@ use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
 use ophanim_core::hand;
+use ophanim_core::heads;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
 use ophanim_core::pen::{self, Look};
+use ophanim_core::play::Liven;
 use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
@@ -273,6 +276,16 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Only who was there when it opened.
         playing.is_some() || app.board.can_undo(),
     );
+    let dt = ui.input(|i| i.stable_dt).into();
+    if let Some(liven) = &mut app.liven {
+        liven.advance(dt);
+        let o = app.board.drawing().get(liven.id());
+        if playing.is_some() || liven.is_over() || !o.is_some_and(|o| liven.is_of(o)) {
+            app.liven = None;
+        }
+        // Also once more, to be as before.
+        ui.ctx().request_repaint();
+    }
     let returns = app.returning.filter(|(_, since)| time - since < RETURNS);
     if !sleepy.is_empty() || returns.is_some() {
         ui.ctx().request_repaint();
@@ -291,7 +304,6 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         dt: ui.input(|i| i.stable_dt).into(),
     };
     burning::advance(&mut app.burning, &mut app.events, &now);
-    let dt = ui.input(|i| i.stable_dt).into();
     let place = (&map, rect);
     sweeping::advance(&mut app.sweeping, &mut app.events, drawing, place, dt);
     if app.burning.is_some() || app.sweeping.is_some() {
@@ -309,7 +321,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let is_breezy = !app.board.is_dragging();
     let mut has_leaves = false;
     for o in drawing.objects() {
-        if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
+        let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+        if let Some(shape) = liven.and_then(Liven::shape) {
+            moved.insert(o.id, shape);
+        } else if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
             moved.extend(o.shape.yawning(*since).map(|shape| (o.id, shape)));
         } else if let Some(leaves) = Leaves::of(o) {
             has_leaves = true;
@@ -378,7 +393,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             moved: &moved,
             pose,
             partly: partly.map(|o| o.id).collect(),
-            pieces: &|id| app.playing.as_ref().and_then(|p| p.pieces(id)),
+            pieces: &|id| match &app.playing {
+                Some(playing) => playing.pieces(id),
+                None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
+            },
         });
     }
     let bodies = app.lit.drawn();
@@ -411,6 +429,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
             } else {
                 seen.is_ghost |= selected.contains(&o.id);
+                let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+                if let Some(pieces) = liven.and_then(Liven::pieces) {
+                    seen.pieces = pieces;
+                }
             }
             let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
                 || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
@@ -554,6 +576,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let shown = hidden.map_or(shape, |c| &c.shown);
             object(&painter, &map, shown, o.style, color, look);
+            // Of a line that's cut off where something is before it.
+            if let Some(heads) = hidden.and_then(|c| heads::seen(shape, &c.shown, o.style)) {
+                let style = Style {
+                    dash: Dash::Solid,
+                    ..o.style
+                };
+                object(&painter, &map, &heads, style, color, look);
+            }
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
@@ -1766,10 +1796,10 @@ fn object(
     look: Look,
 ) {
     let width = map.length(style.width).max(THINNEST);
-    if !painter
-        .clip_rect()
-        .intersects(map.rect(shape.bounds()).expand(width))
-    {
+    if !painter.clip_rect().intersects(
+        map.rect(shape.bounds())
+            .expand(width + map.length(heads::reach(style))),
+    ) {
         return;
     }
     if let drawing::Shape::Text { text: words, .. } = shape {

@@ -59,7 +59,10 @@ fn generate_icons(assets: &Path) {
         &angle[after..].replace("</svg>", "</g></svg>"),
     ]
     .concat();
+    let arrows =
+        carbon("arrows--horizontal").replace("<path ", "<path transform=\"rotate(-45 16 16)\" ");
     let made = [
+        ("arrows--diagonal", arrows),
         ("angle-plain", angle),
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),

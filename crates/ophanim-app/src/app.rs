@@ -6,13 +6,14 @@ use std::time::Instant;
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
 use ophanim_core::board::{Ask, Board, PenMode, Pointer, Stamp, Tool, Way};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
+use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order, Rgb, Shape};
 use ophanim_core::events::Event;
 use ophanim_core::eye::{Eye, Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::mesh::View as Side;
 use ophanim_core::minimap::{Minimap, within};
+use ophanim_core::play::Liven;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::solid::Shader;
@@ -83,7 +84,7 @@ pub enum Command {
     Aside {
         left: bool,
     },
-    /// Sends the lift of what's selected up or down.
+    /// Sends the lift of what's selected up or down, by half its way.
     Lift,
     /// Another shape for a plant or a tree.
     Reroll,
@@ -111,13 +112,33 @@ pub enum Command {
     NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
+    /// The same only for the selection, not for what's drawn next.
+    LineStyle,
+    /// The selection in this color, not what's drawn next.
+    Color(Rgb),
+    /// Arrowheads at the next ends of the selected lines.
+    NextHeads,
+    /// Turns what's selected about its upright axis, degrees clockwise as seen from above.
+    Pivot(f64),
+    /// Has what's selected look to the front.
+    FaceFront,
+    /// Selects everything of the same kind.
+    SelectSimilar,
+    /// Asks for a picture to show in place of this one.
+    Replace(ObjectId),
+    /// Makes a box of a rectangle and a cylinder of a circle, or a ball of a circle.
+    Solid {
+        is_ball: bool,
+    },
+    /// Has someone do one of the things they do in Play, once.
+    Liven(ObjectId),
     /// Moves the selection to the front or back of the others.
     Order(Order),
     /// Locks the selection, or unlocks it.
     Lock,
     /// Shows the selection faintly, or as it is again.
     Fade,
-    /// Stops moving pictures, or lets them move.
+    /// Stops moving pictures, or lets them move; turns fans off, or on.
     Pause,
     /// What the selection does while the drawing plays.
     Motion(Motion),
@@ -316,6 +337,10 @@ pub struct App {
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    /// Who does something they were asked to.
+    pub liven: Option<Liven>,
+    /// The picture that the one in this file is to be shown in place of, once it's read.
+    replacing: Option<(ObjectId, PathBuf)>,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
@@ -434,6 +459,8 @@ impl App {
             pressed: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            liven: None,
+            replacing: None,
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
@@ -806,6 +833,21 @@ impl App {
             .map_or_else(|| self.i18n.t("untitled"), stem)
     }
 
+    /// Whether someone's doing something they were asked to with [`Command::Liven`].
+    pub fn lives(&self, id: ObjectId) -> bool {
+        self.liven.as_ref().is_some_and(|l| l.id() == id)
+    }
+
+    /// Whether there's a video or a picture with several frames among what's selected.
+    pub fn has_moving_picture(&self) -> bool {
+        self.board.any_selected(|o| match o.shape {
+            Shape::Picture { picture, .. } => {
+                self.pictures.moves(picture) || self.board.pictures().video(picture).is_some()
+            }
+            _ => false,
+        })
+    }
+
     /// Whether what `command` switches is on, and whether it would do anything now.
     pub fn state(&self, command: &Command) -> (bool, bool) {
         match command {
@@ -850,6 +892,9 @@ impl App {
             Command::Paper => (self.real.has_paper, true),
             Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
+            Command::FaceFront => (false, self.board.is_pivoted()),
+            Command::Liven(id) => (false, !self.lives(*id)),
+            Command::Replace(_) => (false, !self.files.is_busy()),
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand.is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -937,6 +982,23 @@ impl App {
                 self.board.take_pen(if is_pen { mode.next() } else { mode });
             }
             Command::NextDash => self.board.next_dash(),
+            Command::LineStyle => self.board.next_dash_of_selection(),
+            Command::Color(color) => self.board.restyle_selection(|s| s.color = color),
+            Command::NextHeads => self.board.next_heads(),
+            Command::Pivot(by) => self.board.pivot_selection(by),
+            Command::FaceFront => self.board.face_front(),
+            Command::SelectSimilar => self.board.select_similar(),
+            Command::Replace(id) => {
+                let kind = self.i18n.t("replace-kind");
+                self.files.replace(ctx, kind, id);
+            }
+            Command::Solid { is_ball } => self.board.make_solid(is_ball),
+            Command::Liven(id) => {
+                // Another each time.
+                let any = ctx.input(|i| i.time).to_bits();
+                let o = self.board.drawing().get(id);
+                self.liven = o.and_then(|o| Liven::new(o, any));
+            }
             Command::Order(order) => self.board.order(order),
             Command::Lock => self.board.lock_selection(),
             Command::Fade => self.board.fade_selection(),
@@ -1264,7 +1326,20 @@ impl App {
         let Some((path, read)) = self.pictures.poll(ctx) else {
             return;
         };
+        let is_it = |(_, file): &mut (ObjectId, PathBuf)| *file == path;
+        let replaced = self.replacing.take_if(is_it).map(|(id, _)| id);
         match read {
+            Ok(read) if replaced.is_some() && read.form.is_none() => {
+                self.playing = None;
+                let [w, h] = read.about.size;
+                let new = replaced.and_then(|id| {
+                    self.board
+                        .replace_picture(id, read.data, w / h, read.about.inverted)
+                });
+                if let (Some(new), Some(video)) = (new, read.video) {
+                    self.board.add_video(new, &video);
+                }
+            }
             Ok(read) => {
                 let Some(read) = tray::take_picture(self, ctx, &path, read) else {
                     return;
@@ -1353,6 +1428,10 @@ impl App {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
             Done::Import(files) => self.take_files(ctx, files, None),
+            Done::Replace(path, id) => {
+                self.pictures.read([path.clone()]);
+                self.replacing = Some((id, path));
+            }
             // It goes behind what's drawn.
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {

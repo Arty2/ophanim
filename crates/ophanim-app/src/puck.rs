@@ -51,7 +51,7 @@ const HELD: f32 = 28.0;
 /// The room the open dial keeps around its center, with the names outside its fans.
 const ROOM: Vec2 = vec2(204.0, 204.0);
 /// The lines behind the icons and the circles around them: as thick as the icons' own.
-const LINE: f64 = dial::ICON / 16.0;
+pub(crate) const LINE: f64 = dial::ICON / 16.0;
 /// How far black goes around a line, to clear what's behind it.
 const CLEAR: f64 = 6.0;
 /// Black in the middle of an icon, of its side: hollow ones would show what's behind.
@@ -61,10 +61,10 @@ const BACKING: f32 = 0.3;
 const CIRCLE_LEAST: f32 = 17.0 / 32.0;
 const CIRCLE_OFF: f32 = 3.0 / 32.0;
 /// Names, and how far outside the dial their middle is.
-const NAME: f32 = 18.0;
-const NAME_OFF: f64 = 14.0;
+pub(crate) const NAME: f32 = 18.0;
+pub(crate) const NAME_OFF: f64 = 14.0;
 /// Between a name and what it is now.
-const NAME_GAP: f32 = 7.0;
+pub(crate) const NAME_GAP: f32 = 7.0;
 /// The dark edge that keeps a name apart from the drawing behind it.
 const HALO: f32 = 2.5;
 /// How thick the colors' band is, and the line at least and at most: short of the last tool.
@@ -456,9 +456,10 @@ fn let_go(app: &mut App, ctx: &Context) {
 }
 
 /// Brings the puck to the pointer and opens it, once the drag button was held still; on an
-/// object, opens its menu instead. Call it after the canvas, which starts the drag.
+/// object, opens its menu instead, as the right button does. Call it after the canvas, which starts the drag.
 pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
-    let (true, Some(at)) = (app.board.is_drag_held(), app.pointer) else {
+    let is_held = app.board.is_drag_held() || app.board.is_select_held();
+    let (true, Some(at)) = (is_held, app.pointer) else {
         app.puck.hold = None;
         return;
     };
@@ -477,10 +478,12 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
         let is_on = app.board.point_out()
             || canvas::pointer(app, ctx).is_some_and(|p| app.board.select_locked(p));
         if is_on {
-            menu::open(app);
+            menu::open_held(app);
         } else {
             open_at_pointer(app, window);
         }
+        // Without the size of what was held.
+        ctx.request_repaint();
     } else {
         ctx.request_repaint_after(left);
     }
@@ -838,7 +841,7 @@ fn mode_name(mode: PenMode) -> &'static str {
     }
 }
 
-fn dash_name(dash: Dash) -> &'static str {
+pub(crate) fn dash_name(dash: Dash) -> &'static str {
     match dash {
         Dash::Solid => "solid",
         Dash::Dashed => "dashed",
@@ -968,21 +971,21 @@ fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
 }
 
 /// Paints in the dial's units and angles.
-struct Drawn {
-    painter: Painter,
-    center: Pos2,
-    scale: f32,
+pub(crate) struct Drawn {
+    pub painter: Painter,
+    pub center: Pos2,
+    pub scale: f32,
     /// How far all of it is turned clockwise, degrees.
-    turned: f64,
+    pub turned: f64,
 }
 
 impl Drawn {
-    fn len(&self, units: f64) -> f32 {
+    pub fn len(&self, units: f64) -> f32 {
         units as f32 * self.scale
     }
 
     /// The place that way, so far from the center.
-    fn at(&self, turn: f64, far: f64) -> Pos2 {
+    pub fn at(&self, turn: f64, far: f64) -> Pos2 {
         let p = dial::place(turn + self.turned, far);
         self.center + vec2(self.len(p.x), self.len(p.y))
     }
@@ -1004,7 +1007,7 @@ impl Drawn {
 
     /// Lines along the circle so far from the center, each from one direction to another, in
     /// black that clears what's behind them.
-    fn lines(&self, lines: &[([f64; 2], f64, Color32)]) {
+    pub fn lines(&self, lines: &[([f64; 2], f64, Color32)]) {
         for ([from, to], far, _) in lines {
             let thick = LINE + 2.0 * CLEAR;
             self.band(*from, *to, *far, thick, theme::CANVAS);
@@ -1015,7 +1018,7 @@ impl Drawn {
     }
 
     /// Black around an icon, to clear what's behind it, or in all of the circle around it.
-    fn clear(&self, spot: &Placed) {
+    pub fn clear(&self, spot: &Placed) {
         let rect = self.square(spot);
         let radius = match self.circle(spot) {
             Some(radius) => radius + self.len(LINE / 2.0 + CLEAR * 0.6),
@@ -1031,7 +1034,7 @@ impl Drawn {
     }
 
     /// The icon, in a circle if it's pointed at.
-    fn icon(&self, spot: &Placed) {
+    pub fn icon(&self, spot: &Placed) {
         let rect = self.square(spot);
         let color = spot.look.color();
         if let Some(radius) = self.circle(spot) {
@@ -1048,9 +1051,13 @@ impl Drawn {
     }
 
     fn square(&self, spot: &Placed) -> Rect {
-        // Square to its corners, which would be far from the others.
-        let is_square = spot.icon == Icon::HintonPlot;
-        let part = if is_square { 0.8 } else { 1.0 };
+        let part = match spot.icon {
+            // Square to its corners, which would be far from the others.
+            Icon::HintonPlot => 0.8,
+            // Only marks a place.
+            Icon::DotMark => 0.5,
+            _ => 1.0,
+        };
         let side = self.len(dial::ICON) * part;
         Rect::from_center_size(self.at(spot.at.0, spot.at.1), Vec2::splat(side))
     }
@@ -1092,7 +1099,7 @@ impl Drawn {
     }
 
     /// A name along a circle, with a dark edge that keeps it apart from the drawing.
-    fn named(&self, text: &Galley, at: (f64, f64)) {
+    pub fn named(&self, text: &Galley, at: (f64, f64)) {
         for i in 0..8 {
             let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
             let by = vec2(sin, cos) * HALO * self.scale;
@@ -1108,20 +1115,20 @@ pub fn circled(icon: Icon, ctx: &Context) -> f32 {
 }
 
 /// An icon on the dial: which way, how far from the center, and how it looks now.
-struct Placed {
-    icon: Icon,
-    at: (f64, f64),
+pub(crate) struct Placed {
+    pub icon: Icon,
+    pub at: (f64, f64),
     /// Turned clockwise by so many radians.
-    turn: f32,
-    look: Look,
+    pub turn: f32,
+    pub look: Look,
 }
 
 #[derive(Clone, Copy)]
-struct Look {
-    is_hot: bool,
-    is_on: bool,
-    is_enabled: bool,
-    is_dim: bool,
+pub(crate) struct Look {
+    pub is_hot: bool,
+    pub is_on: bool,
+    pub is_enabled: bool,
+    pub is_dim: bool,
 }
 
 impl Look {
@@ -1312,13 +1319,17 @@ fn line(on: &Drawn, dash: Dash, width: f64, color: Color32) {
     }
 }
 
+/// A color as it's written.
+pub(crate) fn rgb(Rgb([r, g, b]): Rgb) -> String {
+    format!("RGB {r} {g} {b}")
+}
+
 /// Names what's pointed at, along the outside of the dial, with what it is now in gray.
 fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     let t = |id| app.i18n.t(id);
     let Some(hot) = dial.hot else {
         return;
     };
-    let rgb = |Rgb([r, g, b]): Rgb| format!("RGB {r} {g} {b}");
     let (name, now, turn) = match hot {
         Spot::Icon(i) => (t(items[i].text), value(app, &items[i]), dial::icon_turn(i)),
         Spot::Choice(i) => {
