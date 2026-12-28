@@ -120,8 +120,8 @@ const fan=()=>{const l=S.fan==null?null:ring()[S.fan];if(!l||!l.kids)return[];
  const[x,y]=middle(),k=l.kids,fits=d=>k.every((_,i)=>{const[u,v]=xy(S.fan*45+d+(i-(k.length-1)/2)*STEP,FAN+24);return x+u>0&&y+v>0&&x+u<win.clientWidth&&y+v<win.clientHeight});
  let d=0;for(let n=0;n<=180;n+=3){if(fits(n)){d=n;break}if(fits(-n)){d=-n;break}}
  return k.map((t,i)=>({t,a:S.fan*45+d+(i-(k.length-1)/2)*STEP}))};
-// Two actions are one above the other, turned as the two colors in the large dial's middle are.
-const PAIR=22,spots=()=>actions().map((t,i,l)=>{const[x,y]=l.length>1?xy(i?150:330,PAIR):[0,0];return{t,x,y}});
+// Two actions are on the line from Motion to Select similar.
+const PAIR=22,spots=()=>actions().map((t,i,l)=>{const[x,y]=l.length>1?xy(i?135:315,PAIR):[0,0];return{t,x,y}});
 // How far an icon goes from its middle, so that its circle fits closely, as in the dial.
 const far={},reach=n=>far[n]??=Math.max(...[...document.querySelectorAll(`#i-${n} path,#i-${n} circle`)].flatMap(p=>{
  const l=p.getTotalLength(),m=(p.transform.baseVal.consolidate()||{matrix:new DOMMatrix()}).matrix;
