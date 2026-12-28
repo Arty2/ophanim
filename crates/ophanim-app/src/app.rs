@@ -452,7 +452,7 @@ impl App {
         app.board.replace(start::scene());
         app.restore();
         app.board.unit = app.settings.unit;
-        app.board.grid_mm = app.settings.grid;
+        app.board.grid_mm = [app.settings.grid, app.settings.fine_grid];
         if let Some(style) = app.settings.style {
             app.board.style = style;
         }
@@ -837,7 +837,7 @@ impl App {
             Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
-            Command::NextHand => (!self.board.hand().is_clean(), true),
+            Command::NextHand => (!self.board.hand.is_clean(), true),
             Command::Areas => (self.board.areas, true),
             Command::Plan => (!self.side().is_level(), true),
             Command::Look(side) => (self.side() == *side, true),
@@ -1020,7 +1020,7 @@ impl App {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
-            Command::NextHand => self.board.next_hand(),
+            Command::NextHand => self.board.hand = self.board.hand.next(),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {

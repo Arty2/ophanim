@@ -132,6 +132,7 @@ impl Session {
                 pictures: self.document.pictures.without_data(),
                 plan: self.document.plan,
                 shader: self.document.shader,
+                hand: self.document.hand,
                 background: self.document.background,
             })?,
             side: Some(self.side),

@@ -130,6 +130,7 @@ pub fn start(app: &mut App, ctx: &Context) {
     let part = Part {
         area,
         has_floor: app.board.view().is_level(),
+        hand: app.board.hand,
     };
     let choice = app.exporting.choice;
     let behind = match (choice.ground, app.board.background) {

@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use crate::dash::Dash;
 use crate::drawing::{Object, ObjectId, Shape, Style};
 use crate::geom::{Bounds, Pt};
-use crate::hand::Hand;
 use crate::mesh::part_inside;
 use crate::outline::is_in;
 
@@ -90,7 +89,6 @@ const HIDDEN: f64 = 0.5;
 pub fn ghost(style: Style) -> Style {
     Style {
         dash: Dash::Dashed,
-        hand: Hand::Clean,
         width: style.width * HIDDEN,
         ..style
     }
@@ -275,7 +273,6 @@ mod tests {
         color: Rgb::WHITE,
         width: 5.0,
         dash: Dash::Solid,
-        hand: Hand::Clean,
     };
 
     fn long(shape: &Shape) -> f64 {

@@ -214,12 +214,12 @@ pub fn object(
     (map, canvas): (&Map, Rect),
     (shape, style): (&Shape, Style),
     color: Color32,
-    seed: u64,
+    look: pen::Look,
     burned: Burned<'_>,
 ) {
     let width = map.length(style.width).max(THINNEST);
     let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
-    for line in pen::pieces(shape, style, unit, seed) {
+    for line in pen::pieces(shape, style, unit, look) {
         let mut points: Vec<Pos2> = line.points.iter().map(|p| map.pos(*p)).collect();
         if line.is_closed {
             points.extend(points.first().copied());
@@ -301,7 +301,6 @@ mod tests {
     use ophanim_core::catalog::THINGS;
     use ophanim_core::dash::Dash;
     use ophanim_core::drawing::Rgb;
-    use ophanim_core::hand::Hand;
 
     #[test]
     fn what_lives_does_not_burn_except_trees() {
@@ -309,7 +308,6 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: Dash::Solid,
-            hand: Hand::Clean,
         };
         for thing in THINGS {
             let is = |words: &[&str]| thing.words.iter().any(|w| words.contains(w));

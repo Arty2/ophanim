@@ -1,12 +1,13 @@
 //! The menu of an object: its place in front of or behind the others, scaling and turning it,
 //! what it does in Play, and copying and deleting it. Holding the drag button still on the
-//! object opens it. Some rows open others under themselves.
+//! object opens it. Some rows open others beside the menu, so that its own never move.
 //!
 //! A selected screen has an icon in its middle that connects it to Seraphim.
 
 use egui::{Align2, Context, Event, FontId, Id, LayerId, Order as Layer, PointerButton, Pos2};
-use egui::{Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, CursorIcon, Painter, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use ophanim_core::board::{Tool, Way};
+use ophanim_core::dial::is_within;
 use ophanim_core::drawing::{Motion, Object, Order, Shape};
 use ophanim_core::geom::pt;
 use ophanim_core::model::Kind;
@@ -29,14 +30,18 @@ const VALUE: f32 = 13.0;
 const APART: f32 = 16.0;
 /// The arrow of a row that opens others.
 const ARROW: f32 = 16.0;
-/// How far in the rows are that another one opened.
-const INDENT: f32 = 14.0;
 /// The dot beside what's chosen.
 const DOT: f32 = 3.0;
 /// The space that sets copying and deleting apart, and the line in it.
 const GAP: f32 = 11.0;
 /// From the pointer, so that nothing is pointed at yet.
 const BESIDE: f32 = 14.0;
+/// Between the menu and what a row opened.
+const BETWEEN: f32 = 4.0;
+/// How far the pointer goes before it's told where it's heading, and how long it rests on
+/// another row before that takes over, seconds.
+const HEADING: f32 = 6.0;
+const RESTS: f64 = 0.25;
 /// The icon on a selected screen, and how far around it a press still counts.
 const LINK: f32 = 28.0;
 const LINK_REACH: f32 = 22.0;
@@ -46,6 +51,9 @@ const LINK_REACH: f32 = 22.0;
 pub struct Open {
     pub at: Pos2,
     section: Option<Section>,
+    /// Where the pointer's way began that's looked at, and when it has rested on another row.
+    from: Option<Pos2>,
+    rests: Option<f64>,
 }
 
 /// The rows that are kept apart, to keep the menu short.
@@ -56,13 +64,6 @@ enum Section {
     Picture,
     Motion,
 }
-
-const SECTIONS: [Section; 4] = [
-    Section::Arrange,
-    Section::Transform,
-    Section::Picture,
-    Section::Motion,
-];
 
 enum Does {
     Run(Command),
@@ -77,8 +78,6 @@ struct Row {
     does: Does,
     /// A gap goes before it.
     apart: bool,
-    /// Another one opened it.
-    inner: bool,
 }
 
 fn row(icon: Icon, text: &'static str, command: Command) -> Row {
@@ -88,7 +87,6 @@ fn row(icon: Icon, text: &'static str, command: Command) -> Row {
         value: None,
         does: Does::Run(command),
         apart: false,
-        inner: false,
     }
 }
 
@@ -103,25 +101,48 @@ fn first(row: Row) -> Row {
     Row { apart: true, ..row }
 }
 
-/// What it's among and how it looks, then what holds for it, deleting last. With the rows of
-/// the section that's open under its own.
-fn rows(app: &App, section: Option<Section>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for row in outer_rows(app) {
-        let open = match row.does {
-            Does::Open(of) if section == Some(of) => inner_rows(app, of),
-            _ => Vec::new(),
-        };
-        rows.push(row);
-        rows.extend(open.into_iter().map(|r| Row { inner: true, ..r }));
-    }
-    rows
-}
-
-fn outer_rows(app: &App) -> Vec<Row> {
+/// Where it is and how it goes; then what else can be done with it; then copying it, and
+/// deleting last.
+fn rows(app: &App) -> Vec<Row> {
     let mut rows = vec![opens(Icon::BringToFront, "arrange", Section::Arrange)];
     if app.board.can_scale() {
         rows.push(opens(Icon::AreaCustom, "transform", Section::Transform));
+    }
+    if let Some((now, _)) = app.board.motions() {
+        rows.push(Row {
+            value: Some(app.i18n.t(motion(now))),
+            ..opens(Icon::Activity, "motion", Section::Motion)
+        });
+    }
+    let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
+        (Icon::Unlocked, "unlock")
+    } else {
+        (Icon::Locked, "lock")
+    };
+    rows.push(row(icon, text, Command::Lock));
+    let mut deeds = deeds(app).into_iter();
+    rows.extend(deeds.next().map(first));
+    rows.extend(deeds);
+    rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
+    rows.push(row(Icon::TrashCan, "delete", Command::Delete));
+    rows
+}
+
+/// What can be done with only some objects.
+fn deeds(app: &App) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if app.board.can_reroll() {
+        rows.push(row(Icon::Renew, "reroll", Command::Reroll));
+    }
+    if let Some(lift) = app.board.selected_lift() {
+        rows.push(if lift < 0.5 {
+            row(Icon::ArrowUp, "raise", Command::Lift)
+        } else {
+            row(Icon::ArrowDown, "lower", Command::Lift)
+        });
+    }
+    if app.board.can_stand_up() {
+        rows.push(row(Icon::RotateClockwise, "stand-up", Command::StandUp));
     }
     if app.board.has_picture_selected() {
         rows.push(opens(Icon::Image, "picture", Section::Picture));
@@ -154,31 +175,6 @@ fn outer_rows(app: &App) -> Vec<Row> {
             _ => {}
         }
     }
-    let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
-        (Icon::Unlocked, "unlock")
-    } else {
-        (Icon::Locked, "lock")
-    };
-    rows.push(first(row(icon, text, Command::Lock)));
-    if let Some((now, _)) = app.board.motions() {
-        rows.push(Row {
-            value: Some(app.i18n.t(motion(now))),
-            ..opens(Icon::Activity, "motion", Section::Motion)
-        });
-    }
-    if let Some(lift) = app.board.selected_lift() {
-        rows.push(if lift < 0.5 {
-            row(Icon::ArrowUp, "raise", Command::Lift)
-        } else {
-            row(Icon::ArrowDown, "lower", Command::Lift)
-        });
-    }
-    if app.board.can_reroll() {
-        rows.push(row(Icon::Renew, "reroll", Command::Reroll));
-    }
-    if app.board.can_stand_up() {
-        rows.push(row(Icon::RotateClockwise, "stand-up", Command::StandUp));
-    }
     if app.board.selection().len() > 1 {
         let text = if app.board.is_group_selected() {
             "ungroup"
@@ -187,8 +183,6 @@ fn outer_rows(app: &App) -> Vec<Row> {
         };
         rows.push(row(Icon::GroupObjects, text, Command::Group));
     }
-    rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
-    rows.push(row(Icon::TrashCan, "delete", Command::Delete));
     rows
 }
 
@@ -261,7 +255,12 @@ fn motion(motion: Motion) -> &'static str {
 
 /// Opens it beside the pointer, for the selection.
 pub fn open(app: &mut App) {
-    app.menu = app.pointer.map(|at| Open { at, section: None });
+    app.menu = app.pointer.map(|at| Open {
+        at,
+        section: None,
+        from: None,
+        rests: None,
+    });
 }
 
 pub fn close(app: &mut App) {
@@ -275,48 +274,47 @@ struct Placed {
     rows: Vec<Row>,
     all: Rect,
     places: Vec<Rect>,
-    scale: f32,
 }
 
-/// How wide the menu is for all its texts to be on one line, also those of sections that are
-/// closed, so that it's as wide when they open.
-fn width(app: &App, ctx: &Context) -> f32 {
+impl Placed {
+    /// The row at `at`, and its place.
+    fn row(&self, at: Pos2) -> Option<(&Row, Rect)> {
+        let mut rows = self.rows.iter().zip(self.places.iter().copied());
+        rows.find(|(_, place)| place.contains(at))
+    }
+}
+
+/// How large the menu is for all its texts to be on one line, in the puck's units.
+fn size(app: &App, ctx: &Context, rows: &[Row]) -> Vec2 {
     let long = |text: String, size: f32| {
         let font = FontId::proportional(size);
         ctx.fonts_mut(|f| f.layout_no_wrap(text, font, theme::DIAL).size().x)
     };
-    let row = |row: &Row| {
-        let indent = if row.inner { INDENT } else { 0.0 };
+    let wide = |row: &Row| {
         let value = row.value.clone().map_or(0.0, |v| APART + long(v, VALUE));
         let arrow = match row.does {
             Does::Open(_) => PAD + ARROW,
             Does::Run(_) => 0.0,
         };
-        indent + PAD + ICON + 2.0 * PAD + long(app.i18n.t(row.text), TEXT) + value + arrow + PAD
+        PAD + ICON + 2.0 * PAD + long(app.i18n.t(row.text), TEXT) + value + arrow + PAD
     };
-    let all = SECTIONS.iter().flat_map(|s| rows(app, Some(*s)));
-    all.map(|r| row(&r)).fold(0.0, f32::max).ceil()
+    let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
+    let wide = rows.iter().map(wide).fold(0.0, f32::max).ceil();
+    vec2(wide, HIGH * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD)
 }
 
-/// The menu, as large as the puck, or as fits the window.
-fn placed(app: &App, ctx: &Context, open: Open, window: Rect) -> Placed {
-    let rows = rows(app, open.section);
-    let row = vec2(width(app, ctx), HIGH);
-    let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
-    let size = vec2(row.x, row.y * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD);
-    let scale = app.puck.unit(window).min(window.height() / size.y);
-    let size = size * scale;
-    let most = (window.max - size).max(window.min);
-    let min = pos2(open.at.x + BESIDE * scale, open.at.y).clamp(window.min, most);
+/// Rows from `min` down, `size` large with everything around them.
+fn put(rows: Vec<Row>, min: Pos2, size: Vec2, scale: f32) -> Placed {
     let mut top = min + Vec2::splat(PAD * scale);
+    let row = vec2(size.x - 2.0 * PAD * scale, HIGH * scale);
     let places = rows
         .iter()
         .map(|r| {
             if r.apart {
                 top.y += GAP * scale;
             }
-            let place = Rect::from_min_size(top, row * scale);
-            top.y += row.y * scale;
+            let place = Rect::from_min_size(top, row);
+            top.y += row.y;
             place
         })
         .collect();
@@ -324,7 +322,86 @@ fn placed(app: &App, ctx: &Context, open: Open, window: Rect) -> Placed {
         rows,
         all: Rect::from_min_size(min, size),
         places,
+    }
+}
+
+/// The menu, and what one of its rows opened, with the scale: as large as the puck, or as
+/// fits the window.
+fn placed(app: &App, ctx: &Context, open: Open, window: Rect) -> (Placed, Option<Placed>, f32) {
+    let rows = rows(app);
+    let of = |r: &Row| matches!(r.does, Does::Open(s) if open.section == Some(s));
+    let opened = rows.iter().position(of);
+    let inner = opened.and(open.section).map(|s| inner_rows(app, s));
+    let own = size(app, ctx, &rows);
+    // As large whatever is open.
+    let high = [
+        Section::Arrange,
+        Section::Transform,
+        Section::Picture,
+        Section::Motion,
+    ]
+    .map(|s| HIGH * inner_rows(app, s).len() as f32 + 2.0 * PAD);
+    let high = high.into_iter().fold(own.y, f32::max);
+    let scale = app.puck.unit(window).min(window.height() / high);
+    let fit = |min: Pos2, size: Vec2| min.clamp(window.min, (window.max - size).max(window.min));
+    let own = own * scale;
+    let menu = put(
+        rows,
+        fit(pos2(open.at.x + BESIDE * scale, open.at.y), own),
+        own,
         scale,
+    );
+    let fan = opened.zip(inner).map(|(i, inner)| {
+        let size = size(app, ctx, &inner) * scale;
+        let right = menu.all.right() + BETWEEN * scale;
+        let left = menu.all.left() - BETWEEN * scale - size.x;
+        let x = if right + size.x <= window.right() {
+            right
+        } else {
+            left
+        };
+        let y = menu.places[i].top() - PAD * scale;
+        put(inner, fit(pos2(x, y), size), size, scale)
+    });
+    (menu, fan, scale)
+}
+
+/// Opens what the pointer is on. While it heads for what's open, that stays, though the way
+/// leads over other rows; it gives way when the pointer turns elsewhere or rests.
+fn follow(open: &mut Open, menu: &Placed, fan: Option<&Placed>, at: Pos2, time: f64) {
+    let on = menu.row(at).map(|(row, _)| match row.does {
+        Does::Open(section) => Some(section),
+        Does::Run(_) => None,
+    });
+    let is_there = fan.is_some_and(|f| f.all.contains(at));
+    let Some(section) = on.filter(|s| !is_there && *s != open.section) else {
+        if on.is_some() || is_there {
+            (open.from, open.rests) = (Some(at), None);
+        }
+        return;
+    };
+    let from = open.from.unwrap_or(at);
+    let is_far = from.distance(at) >= HEADING;
+    let is_toward = fan.is_some_and(|f| {
+        let side = if f.all.left() > menu.all.left() {
+            f.all.left()
+        } else {
+            f.all.right()
+        };
+        let p = |p: Pos2| pt(f64::from(p.x), f64::from(p.y));
+        let ends = [f.all.top(), f.all.bottom()].map(|y| p(pos2(side, y)));
+        is_within([p(from), ends[0], ends[1]], p(at))
+    });
+    let has_rested = open.rests.is_some_and(|until| time >= until);
+    if fan.is_none() || has_rested || is_far && !is_toward {
+        (open.section, open.from, open.rests) = (section, Some(at), None);
+        return;
+    }
+    if is_far {
+        open.from = Some(at);
+    }
+    if is_far || open.rests.is_none() {
+        open.rests = Some(time + RESTS);
     }
 }
 
@@ -334,14 +411,23 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     if link_input(app, ui, window) {
         return true;
     }
-    let Some(open) = app.menu else {
+    let Some(mut open) = app.menu else {
         return false;
     };
     if app.board.selection().is_empty() {
         close(app);
         return true;
     }
-    let menu = placed(app, ui.ctx(), open, window);
+    let ctx = ui.ctx();
+    let (menu, fan, _) = placed(app, ctx, open, window);
+    let time = ui.input(|i| i.time);
+    if let Some(at) = ctx.pointer_latest_pos() {
+        follow(&mut open, &menu, fan.as_ref(), at, time);
+        app.menu = Some(open);
+        if let Some(until) = open.rests {
+            ctx.request_repaint_after_secs((until - time).max(0.0) as f32);
+        }
+    }
     for e in ui.input(|i| i.events.clone()) {
         let Event::PointerButton {
             pos,
@@ -352,22 +438,28 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         else {
             continue;
         };
-        if !menu.all.contains(pos) {
+        // What was in sight when it was pressed.
+        let on = [fan.as_ref(), Some(&menu)]
+            .into_iter()
+            .flatten()
+            .find(|m| m.all.contains(pos));
+        let Some(on) = on else {
             close(app);
             break;
-        }
-        let on = menu.places.iter().position(|r| r.contains(pos));
-        let row = on.and_then(|i| menu.rows.get(i));
-        let Some(row) = row.filter(|_| button == PointerButton::Primary) else {
+        };
+        let row = on.row(pos).filter(|_| button == PointerButton::Primary);
+        let Some((row, _)) = row else {
             continue;
         };
         match &row.does {
             Does::Open(section) => {
                 app.menu = Some(Open {
-                    section: Some(*section).filter(|s| open.section != Some(*s)),
+                    section: Some(*section),
+                    from: Some(pos),
+                    rests: None,
                     ..open
                 });
-                // The rows are elsewhere now.
+                // The rows are others now.
                 break;
             }
             Does::Run(command) if app.state(command).1 => {
@@ -400,12 +492,19 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     if app.board.selection().is_empty() {
         return;
     }
-    let menu = placed(app, ui.ctx(), open, window);
-    let pointer = ui.ctx().pointer_latest_pos();
+    let (menu, fan, scale) = placed(app, ui.ctx(), open, window);
     let painter = ui
         .ctx()
         .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu")));
-    let scale = menu.scale;
+    paint(app, &painter, &menu, open.section, scale);
+    if let Some(fan) = fan {
+        paint(app, &painter, &fan, None, scale);
+    }
+}
+
+/// One of its two parts; `opened` is the row that opened the other.
+fn paint(app: &App, painter: &Painter, menu: &Placed, opened: Option<Section>, scale: f32) {
+    let pointer = painter.ctx().pointer_latest_pos();
     let corner = CORNER * scale;
     painter.rect(
         menu.all,
@@ -424,22 +523,21 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
             Does::Run(command) => app.state(command),
             Does::Open(_) => (false, true),
         };
-        let is_hot = is_able && pointer.is_some_and(|p| place.contains(p));
+        let is_open = matches!(row.does, Does::Open(s) if opened == Some(s));
+        let is_hot = is_open || is_able && pointer.is_some_and(|p| place.contains(p));
         if is_hot {
             painter.rect_filled(*place, corner, theme::DIAL);
         }
         let color = match (is_hot, is_able) {
             (true, _) => theme::CANVAS,
             (_, false) => theme::OFF,
-            _ if row.inner && !is_on => theme::TEXT2,
             _ => theme::DIAL,
         };
-        let indent = if row.inner { INDENT * scale } else { 0.0 };
         let side = ICON * scale;
-        let icon = place.left_center() + vec2(indent + PAD * scale + side / 2.0, 0.0);
+        let icon = place.left_center() + vec2(PAD * scale + side / 2.0, 0.0);
         let square = |at, side| Rect::from_center_size(at, Vec2::splat(side));
         if let Some(face) = row.icon {
-            face.paint(&painter, square(icon, side), color);
+            face.paint(painter, square(icon, side), color);
         } else if is_on {
             painter.circle_filled(icon, DOT * scale, color);
         }
@@ -451,14 +549,10 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
             color,
         );
         let mut end = place.right_center() - vec2(PAD * scale, 0.0);
-        if let Does::Open(section) = row.does {
+        if let Does::Open(_) = row.does {
             let side = ARROW * scale;
-            let face = if open.section == Some(section) {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
-            face.paint(&painter, square(end - vec2(side / 2.0, 0.0), side), color);
+            let at = end - vec2(side / 2.0, 0.0);
+            Icon::ChevronRight.paint(painter, square(at, side), color);
             end.x -= side + PAD * scale;
         }
         if let Some(value) = &row.value {
@@ -498,8 +592,8 @@ fn link_input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return false;
     };
     let is_covered = app.menu.is_some_and(|open| {
-        let menu = placed(app, ctx, open, window);
-        menu.all.contains(at)
+        let (menu, fan, _) = placed(app, ctx, open, window);
+        menu.all.contains(at) || fan.is_some_and(|f| f.all.contains(at))
     });
     let reach = LINK_REACH * app.puck.unit(window);
     let is_pressed = ui.input(|i| {
@@ -541,4 +635,48 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
         resp.on_hover_text(app.i18n.t(tip));
     }
     icon.paint(ui.painter(), around(LINK), color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_row_opened_stays_while_the_pointer_heads_for_it() {
+        let rows = || {
+            vec![
+                opens(Icon::Copy, "arrange", Section::Arrange),
+                opens(Icon::Copy, "transform", Section::Transform),
+                row(Icon::Copy, "lock", Command::Lock),
+            ]
+        };
+        let menu = put(rows(), pos2(0.0, 0.0), vec2(200.0, 132.0), 1.0);
+        let fan = put(rows(), pos2(204.0, 0.0), vec2(200.0, 132.0), 1.0);
+        let mut open = Open {
+            at: Pos2::ZERO,
+            section: None,
+            from: None,
+            rests: None,
+        };
+        follow(&mut open, &menu, None, pos2(100.0, 20.0), 0.0);
+        assert_eq!(open.section, Some(Section::Arrange));
+        // Slanting over the next row, to the last choice.
+        for i in 1..=10 {
+            let part = i as f32 / 10.0;
+            let at = pos2(100.0, 20.0).lerp(pos2(230.0, 110.0), part);
+            follow(&mut open, &menu, Some(&fan), at, f64::from(part) * 0.1);
+            assert_eq!(open.section, Some(Section::Arrange), "{at:?}");
+        }
+        // Straight down.
+        let mut down = open;
+        follow(&mut down, &menu, Some(&fan), pos2(100.0, 20.0), 1.0);
+        follow(&mut down, &menu, Some(&fan), pos2(98.0, 60.0), 1.1);
+        assert_eq!(down.section, Some(Section::Transform));
+        // Resting on the way.
+        follow(&mut open, &menu, Some(&fan), pos2(100.0, 35.0), 2.0);
+        for time in [2.1, 2.2, 2.5] {
+            follow(&mut open, &menu, Some(&fan), pos2(120.0, 50.0), time);
+        }
+        assert_eq!(open.section, Some(Section::Transform));
+    }
 }

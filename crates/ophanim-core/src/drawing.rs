@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
-use crate::hand::Hand;
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::notes::{self, Side};
@@ -33,8 +32,6 @@ pub struct Style {
     pub width: f64,
     #[serde(default, skip_serializing_if = "Dash::is_solid")]
     pub dash: Dash,
-    #[serde(default, skip_serializing_if = "Hand::is_clean")]
-    pub hand: Hand,
 }
 
 impl Style {
@@ -1799,7 +1796,6 @@ mod tests {
             color: Rgb::WHITE,
             width: 1.0,
             dash: Dash::Solid,
-            hand: Hand::Clean,
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
@@ -1846,7 +1842,6 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: crate::dash::Dash::Solid,
-            hand: crate::hand::Hand::Clean,
         };
         d.add_with(style, line(100.0), traits);
         d.replace_with(|_| Some(vec![line(20.0), line(70.0)]));

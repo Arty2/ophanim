@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
 use crate::drawing::{Drawing, Object, ObjectId};
+use crate::hand::Hand;
 use crate::picture::{PictureId, Pictures, Videos};
 use crate::solid::Shader;
 
@@ -53,6 +54,8 @@ struct Contents<T> {
     plan: bool,
     #[serde(default, skip_serializing_if = "Shader::is_line")]
     shader: Shader,
+    #[serde(default, skip_serializing_if = "Hand::is_clean")]
+    hand: Hand,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<Background>,
 }
@@ -118,6 +121,7 @@ pub struct Document {
     /// Seen from above, as on a floor, rather than from the front.
     pub plan: bool,
     pub shader: Shader,
+    pub hand: Hand,
     pub background: Option<Background>,
 }
 
@@ -158,6 +162,7 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
         videos: document.pictures.videos().clone(),
         plan: document.plan,
         shader: document.shader,
+        hand: document.hand,
         background: document.background,
         versions: document
             .versions
@@ -199,6 +204,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
             videos: Videos::default(),
             plan: false,
             shader: Shader::Line,
+            hand: Hand::Clean,
             background: None,
         }
     } else {
@@ -224,6 +230,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         pictures,
         plan: contents.plan,
         shader: contents.shader,
+        hand: contents.hand,
         background: contents.background,
     })
 }
@@ -280,6 +287,7 @@ mod tests {
             pictures,
             plan: true,
             shader: Shader::Clay,
+            hand: Hand::Wobbly,
             background: None,
         }
     }
@@ -292,7 +300,6 @@ mod tests {
             color: Rgb([1, 2, 3]),
             width: 0.1,
             dash: Dash::DashDot,
-            hand: Default::default(),
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
         d.add(

@@ -9,9 +9,10 @@ use base64::engine::general_purpose::STANDARD as B64;
 use crate::drawing::{Drawing, FADED, Object, ObjectId, Rgb, Shape, Style};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
+use crate::hand::Hand;
 use crate::notes::{self, Written};
 use crate::paint::Dot;
-use crate::pen;
+use crate::pen::{self, Look};
 use crate::picture::Pictures;
 use crate::scene::{self, Covered, Seen};
 use crate::size;
@@ -77,6 +78,8 @@ pub struct Part {
     pub area: Bounds,
     /// With the floor's line, where that's in it: seen from above there's none.
     pub has_floor: bool,
+    /// Who draws its lines.
+    pub hand: Hand,
 }
 
 impl From<Bounds> for Part {
@@ -84,6 +87,7 @@ impl From<Bounds> for Part {
         Self {
             area,
             has_floor: false,
+            hand: Hand::Clean,
         }
     }
 }
@@ -115,7 +119,11 @@ pub fn svg_with(
     unit: Unit,
     bodies: Option<Bodies<'_>>,
 ) -> String {
-    let Part { area, has_floor } = part.into();
+    let Part {
+        area,
+        has_floor,
+        hand,
+    } = part.into();
     let none = HashMap::new();
     let drawn = bodies.map_or(&none, |b| b.drawn);
     let (w, h) = (area.width(), area.height());
@@ -187,7 +195,8 @@ pub fn svg_with(
                 (OUTLINE, body.dark)
             };
             let shown = covered.get(&o.id).map_or(&body.lines, |c| &c.shown);
-            lines(&mut out, shown, o.style, (color, dark), 0);
+            let look = Look { hand, seed: 0 };
+            lines(&mut out, shown, o.style, (color, dark), look);
             if let Some(shape) = &body.beside {
                 let shown = covered.get(&solid::beside(o.id));
                 let shown = shown.map_or(shape, |c| &c.shown);
@@ -196,11 +205,11 @@ pub fn svg_with(
                     shown,
                     o.style,
                     (o.style.color, 1.0),
-                    pen::seed(o, 0),
+                    Look::of(hand, o, 0),
                 );
             }
         } else {
-            object(&mut out, o, covered.get(&o.id), pictures, unit);
+            object(&mut out, o, covered.get(&o.id), pictures, (unit, hand));
         }
         paint(&mut out, o, covered.get(&o.id));
         if o.traits.faded {
@@ -259,7 +268,7 @@ fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures,
 }
 
 /// Only the lines of a shape, in some color, more or less of it.
-fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32), seed: u64) {
+fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32), look: Look) {
     // Writing to a String can't fail.
     let _ = writeln!(
         out,
@@ -268,7 +277,7 @@ fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32
         hex(color),
         style.width,
     );
-    for line in pen::pieces(shape, style, style.width, seed) {
+    for line in pen::pieces(shape, style, style.width, look) {
         path(out, &line.points, line.is_closed, line.weight * style.width);
     }
     out.push_str("</g>\n");
@@ -279,7 +288,7 @@ fn object(
     o: &Object,
     covered: Option<&Covered>,
     pictures: &Pictures,
-    unit: Unit,
+    (unit, hand): (Unit, Hand),
 ) {
     let color = hex(o.style.color);
     match &o.shape {
@@ -328,7 +337,7 @@ fn object(
         _ => {}
     }
     let seen = covered.map_or(&o.shape, |c| &c.shown);
-    let lines = pen::pieces(seen, o.style, o.style.width, pen::seed(o, 0));
+    let lines = pen::pieces(seen, o.style, o.style.width, Look::of(hand, o, 0));
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{color}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
@@ -345,7 +354,7 @@ fn object(
     }
     if let Some(hidden) = covered.and_then(|c| c.hidden.as_ref()) {
         let ghost = scene::ghost(o.style);
-        for line in pen::pieces(hidden, ghost, ghost.width, 0) {
+        for line in pen::pieces(hidden, ghost, ghost.width, Look::default()) {
             path(out, &line.points, line.is_closed, line.weight * ghost.width);
         }
     }
@@ -495,7 +504,6 @@ mod tests {
         color: Rgb([1, 2, 255]),
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
     };
 
     #[test]
@@ -567,7 +575,10 @@ mod tests {
         let d = Drawing::default();
         let floors = |top, bottom, has_floor| {
             let area = Bounds::of(pt(0.0, top), pt(1000.0, bottom));
-            let part = Part { area, has_floor };
+            let part = Part {
+                has_floor,
+                ..area.into()
+            };
             let text = svg(&d, &Pictures::default(), part, Behind::Nothing, Unit::Mm);
             text.matches("<line").count()
         };
@@ -593,7 +604,6 @@ mod tests {
             color: Rgb([255, 0, 0]),
             width: 5.0,
             dash: crate::dash::Dash::Solid,
-            hand: Default::default(),
         };
         let lit = d.add(style, model(0.0));
         d.add(style, model(3000.0));

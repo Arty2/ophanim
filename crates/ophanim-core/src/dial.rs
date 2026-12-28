@@ -247,7 +247,7 @@ impl Dial {
 }
 
 /// Whether `p` is in the triangle with these corners, or on its edge.
-fn is_within([a, b, c]: [Pt; 3], p: Pt) -> bool {
+pub fn is_within([a, b, c]: [Pt; 3], p: Pt) -> bool {
     let side = |a: Pt, b: Pt| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
     let sides = [side(a, b), side(b, c), side(c, a)];
     sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)

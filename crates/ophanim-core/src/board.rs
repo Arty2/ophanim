@@ -22,6 +22,7 @@ use crate::notes;
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
+use crate::settings::GRID;
 use crate::size;
 use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
 use crate::solid::Shader;
@@ -35,8 +36,6 @@ const PICK_PX: f64 = 8.0;
 const SNAP_PX: f64 = 10.0;
 /// The same for things in the room, which are large and wanted side by side.
 const BESIDE_PX: f64 = 20.0;
-/// Least distance between grid dots, pixels.
-const GRID_MIN_PX: f64 = 24.0;
 /// One of a chosen size may be this dense.
 const GRID_LEAST_PX: f64 = 8.0;
 /// The eraser's radius, pixels: the same on screen at any zoom.
@@ -551,6 +550,8 @@ enum Drag {
         fixed: Pt,
         corner: Pt,
     },
+    /// The point that what's selected turns about in Play.
+    Pivot,
     /// What's selected, wherever the press was.
     Handle {
         way: Way,
@@ -614,7 +615,7 @@ pub struct Board {
     pub style: Style,
     pub grid: bool,
     /// How far apart its dots are, millimetres; 0 has it follow the view.
-    pub grid_mm: f64,
+    pub grid_mm: [f64; 2],
     /// Whether what's drawn and moved snaps to the grid, while that shows.
     pub snap_grid: bool,
     /// Whether it snaps to other objects, and the ceiling.
@@ -633,6 +634,8 @@ pub struct Board {
     view: View,
     /// How the things in the room look. As with where it's seen from, another one is no change.
     pub shader: Shader,
+    /// Who draws all lines.
+    pub hand: Hand,
     /// The height of the ceiling to snap to, if there is one.
     pub ceiling: Option<f64>,
     pub background: Option<Background>,
@@ -691,10 +694,9 @@ impl Board {
                 color: Rgb::WHITE,
                 width: 5.0,
                 dash: Dash::Solid,
-                hand: Hand::Clean,
             },
             grid: true,
-            grid_mm: 0.0,
+            grid_mm: GRID,
             snap_grid: true,
             snap_objects: true,
             sizes: true,
@@ -704,6 +706,7 @@ impl Board {
             areas: false,
             view: View::Front,
             shader: Shader::Line,
+            hand: Hand::Clean,
             ceiling: None,
             background: None,
             stamp: Stamp::default(),
@@ -753,6 +756,7 @@ impl Board {
             areas: self.areas,
             view: View::of(document.plan),
             shader: document.shader,
+            hand: document.hand,
             background: document.background,
             stamp: std::mem::take(&mut self.stamp),
             ..Self::new(document.versions)
@@ -950,6 +954,7 @@ impl Board {
             pictures: Pictures::default(),
             plan: self.is_plan(),
             shader: self.shader,
+            hand: self.hand,
             background: self.background,
         };
         document.pictures = self.pictures.only(document.shown());
@@ -1362,30 +1367,28 @@ impl Board {
         if turn == 0.0 {
             return;
         }
-        let axis = common_axis(before, &self.selection);
         for id in &self.selection {
             let Some(o) = before.get(*id) else {
                 continue;
             };
+            let mut about = about;
             if way == Way::Pivot {
                 let Shape::Model(m) = &o.shape else {
                     continue;
                 };
                 if m.view() == View::Front {
-                    let spun = Shape::Model(turned_in_room(m, turn, axis));
+                    let spun = Shape::Model(turned_in_room(m, turn, None));
                     self.drawing.reshape(*id, spun);
                     continue;
                 }
+                // Each where it stands.
+                about = o.shape.frame().center();
             }
             let f = |q: Pt| q.turned(turn, about);
             self.drawing.set_shape(*id, o.shape.turned(turn, about));
             self.drawing.set_traits(*id, o.traits.map(f));
             self.drawing.set_paint(*id, o.painted(f));
             self.drawing.lead_notes(before, *id, f);
-        }
-        if way == Way::Pivot && axis.is_some() {
-            // Some may be in front now that weren't.
-            self.drawing.sort_by_nearness();
         }
     }
 
@@ -1500,7 +1503,9 @@ impl Board {
     /// already.
     fn press_right(&mut self, p: Pointer) -> bool {
         self.cancel();
-        let hit = self.drawing.hit(p.at, p.mm(PICK_PX));
+        let slack = p.mm(PICK_PX);
+        let hit = self.drawing.hit(p.at, slack);
+        let hit = hit.or_else(|| self.drawing.hit_locked(p.at, slack));
         let again = hit.is_some_and(|id| self.selection.contains(&id)) && !p.add;
         self.is_picked = true;
         let before = self.drawing.clone();
@@ -1679,11 +1684,45 @@ impl Board {
         self.drag = Some((drag, before));
     }
 
+    /// The only selected object with the point it turns about in Play, if there's one.
+    pub fn pivot(&self) -> Option<(ObjectId, Pt)> {
+        let o = self.only_selected().filter(|o| !o.traits.locked)?;
+        match o.traits.motion {
+            Motion::Hinge(at) | Motion::Motor(at) => Some((o.id, at)),
+            _ => None,
+        }
+    }
+
+    /// Moves that point to `at`, or to the nearest place on its object.
+    fn put_pivot(&mut self, at: Pt) {
+        let Some((id, _)) = self.pivot() else {
+            return;
+        };
+        let Some(o) = self.drawing.get(id) else {
+            return;
+        };
+        let b = o.shape.bounds();
+        let at = pt(at.x.clamp(b.min.x, b.max.x), at.y.clamp(b.min.y, b.max.y));
+        let mut traits = o.traits;
+        traits.motion = match traits.motion {
+            Motion::Motor(_) => Motion::Motor(at),
+            _ => Motion::Hinge(at),
+        };
+        self.drawing.set_traits(id, traits);
+    }
+
     fn press_select(&mut self, p: Pointer) -> Drag {
+        let is_on = |(_, at): (_, Pt)| at.dist(p.at) <= p.mm(PICK_PX);
+        if self.pivot().is_some_and(is_on) {
+            return Drag::Pivot;
+        }
         if self.tool == Tool::SelectRect {
             return self.press_marquee(p);
         }
-        if let Some(b) = self.selection_bounds().filter(|_| self.can_scale()) {
+        if let Some(b) = self
+            .selection_bounds()
+            .filter(|_| self.can_scale() && self.has_free_selected())
+        {
             let c = b.corners();
             if let Some(i) = (0..4).find(|i| c[*i].dist(p.at) <= p.mm(PICK_PX)) {
                 return Drag::Scale {
@@ -1757,6 +1796,7 @@ impl Board {
         };
         self.guides.clear();
         match &mut drag {
+            Drag::Pivot => self.put_pivot(p.at),
             Drag::Stroke(points) => {
                 if points.last() != Some(&p.at) {
                     points.push(p.at);
@@ -1897,11 +1937,12 @@ impl Board {
                 let caught = self.drawing.with_groups(caught);
                 self.pick(caught, true);
             }
-            Drag::Marquee { from, .. }
-                if self.tool == Tool::SelectRect && from.dist(p.at) <= p.mm(CLICK_PX) =>
-            {
-                // A click picks what's there.
-                let hit = self.drawing.hit(p.at, p.mm(PICK_PX)).into_iter().collect();
+            Drag::Marquee { from, .. } if from.dist(p.at) <= p.mm(CLICK_PX) => {
+                // A click picks what's there, also what's locked, to unlock it.
+                let slack = p.mm(PICK_PX);
+                let hit = self.drawing.hit(p.at, slack);
+                let locked = || self.drawing.hit_locked(p.at, slack).filter(|_| !p.add);
+                let hit = hit.or_else(locked).into_iter().collect();
                 let hit = self.drawing.with_groups(hit);
                 self.pick(hit, true);
             }
@@ -1991,8 +2032,6 @@ impl Board {
         if !self.tool.selects() && self.way.is_none() && !self.is_picked {
             self.selection.clear();
         }
-        // A locked one was only held for its menu.
-        self.selection = self.free_selected();
     }
 
     /// What's selected and not locked.
@@ -2210,7 +2249,8 @@ impl Board {
         change(&mut self.style);
         let before = self.drawing.clone();
         for id in &self.selection {
-            if let Some(mut style) = self.drawing.get(*id).map(|o| o.style) {
+            let free = self.drawing.get(*id).filter(|o| !o.traits.locked);
+            if let Some(mut style) = free.map(|o| o.style) {
                 change(&mut style);
                 self.drawing.set_style(*id, style);
             }
@@ -2233,24 +2273,6 @@ impl Board {
         let dash = self.dash().next();
         self.end_restyle();
         self.restyle(|s| s.dash = dash);
-        self.end_restyle();
-    }
-
-    /// Whose hand draws the first selected object's line, or else new objects'.
-    pub fn hand(&self) -> Hand {
-        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
-        selected.map_or(self.style, |o| o.style).hand
-    }
-
-    /// Gives new objects, and the selection, the next hand.
-    pub fn next_hand(&mut self) {
-        self.set_hand(self.hand().next());
-    }
-
-    /// Has the selection and what's drawn next look drawn like this.
-    pub fn set_hand(&mut self, hand: Hand) {
-        self.end_restyle();
-        self.restyle(|s| s.hand = hand);
         self.end_restyle();
     }
 
@@ -2288,31 +2310,32 @@ impl Board {
         self.selection.retain(|id| drawing.get(*id).is_some());
     }
 
-    /// How far apart the grid's dots are now, millimetres.
-    pub fn grid_step(&self, px_per_mm: f64) -> f64 {
-        if self.grid_mm <= 0.0 {
-            return Self::automatic_step(px_per_mm);
-        }
-        // From afar only every second, fifth or tenth is shown, and so on.
-        let least = GRID_LEAST_PX / px_per_mm / self.grid_mm;
-        self.grid_mm
-            * if least <= 1.0 {
-                1.0
+    /// How far apart the grid's large and small dots are now, millimetres. Seen from afar the
+    /// small ones are left out, and then only some of the large ones are shown.
+    pub fn grid_steps(&self, px_per_mm: f64) -> [f64; 2] {
+        let [large, small] = self.grid_mm;
+        let least = GRID_LEAST_PX / px_per_mm;
+        let large = if large >= least {
+            large
+        } else {
+            // Every second, fifth or tenth, and so on.
+            large * grid_step(1.0, least / large)
+        };
+        [
+            large,
+            if small >= least {
+                small.min(large)
             } else {
-                grid_step(1.0, least)
-            }
-    }
-
-    /// The same for a grid that has no size of its own.
-    pub fn automatic_step(px_per_mm: f64) -> f64 {
-        grid_step(px_per_mm, GRID_MIN_PX)
+                large
+            },
+        ]
     }
 
     fn snapping(&self, p: Pointer) -> Option<Snapping> {
         let has_grid = self.snap_grid && self.grid;
         (has_grid || self.snap_objects).then(|| Snapping {
             reach: p.mm(SNAP_PX),
-            grid: has_grid.then(|| self.grid_step(p.px_per_mm)),
+            grid: has_grid.then(|| self.grid_steps(p.px_per_mm)[1]),
             ceiling: self.ceiling.filter(|_| self.snap_objects),
         })
     }
@@ -2666,10 +2689,10 @@ impl Board {
     }
 
     /// What the first selected object does while the drawing plays, and what else it could.
-    /// `None` for a note, which gravity leaves alone.
+    /// `None` for a note, which gravity leaves alone, and for who moves by themselves.
     pub fn motions(&self) -> Option<(Motion, Vec<Motion>)> {
         let first = self.drawing.get(*self.selection.first()?)?;
-        if let Shape::Note { .. } = first.shape {
+        if !has_motion(&first.shape) {
             return None;
         }
         let at = Pt::default();
@@ -2691,6 +2714,9 @@ impl Board {
     /// else about its middle. Only lines can be springs and ropes: the rest stays then.
     pub fn set_motion(&mut self, motion: Motion, at: Option<Pt>) {
         self.change_traits(|o, t| {
+            if !has_motion(&o.shape) {
+                return;
+            }
             let b = o.shape.bounds();
             let inside = at.filter(|p| b.meets(&Bounds::of(*p, *p), PIVOT_OUT));
             let at = inside.unwrap_or(b.center());
@@ -2972,6 +2998,15 @@ fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
         turn: 0.0,
         mirrored: false,
         inverted,
+    }
+}
+
+/// Whether one can say what it does in Play: not for notes, people and animals.
+fn has_motion(shape: &Shape) -> bool {
+    match shape {
+        Shape::Note { .. } => false,
+        Shape::Model(m) => !m.kind().is_someone() && !matches!(m.kind(), Kind::Cat | Kind::Dog),
+        _ => true,
     }
 }
 
@@ -3734,8 +3769,15 @@ mod tests {
         b.drop_press();
         assert!(b.select_locked(at(0.0, -500.0)));
         assert_eq!(b.selection(), [id]);
-        b.leave_selection();
+        b.set_tool(Tool::Pen);
         assert!(b.selection().is_empty());
+        // A click selects it, but it can't be moved.
+        b.set_tool(Tool::Select);
+        drag(&mut b, at(0.0, -500.0), at(0.0, -500.0));
+        assert_eq!(b.selection(), [id]);
+        let was = b.drawing().clone();
+        drag(&mut b, at(0.0, -500.0), at(300.0, -500.0));
+        assert_eq!(b.drawing(), &was);
         assert!(b.select_locked(at(0.0, -500.0)));
         b.delete_selection();
         assert!(b.drawing().get(id).is_some());
@@ -3825,6 +3867,56 @@ mod tests {
     }
 
     #[test]
+    fn a_pivot_is_dragged_but_not_off_its_object() {
+        let (mut b, id) = rect_board();
+        b.set_motion(Motion::Hinge(Pt::default()), Some(pt(200.0, -900.0)));
+        b.set_tool(Tool::Select);
+        b.selection = vec![id];
+        let was = b.drawing().get(id).unwrap().shape.clone();
+        drag(&mut b, at(200.0, -900.0), at(400.0, -5000.0));
+        let o = b.drawing().get(id).unwrap();
+        let top = o.shape.bounds().min.y;
+        assert_eq!(o.traits.motion, Motion::Hinge(pt(400.0, top)));
+        assert_eq!(o.shape, was);
+        b.undo();
+        assert_eq!(b.pivot(), Some((id, pt(200.0, -900.0))));
+    }
+
+    #[test]
+    fn several_pivot_each_where_it_stands() {
+        for view in [View::Front, View::Above] {
+            let mut b = board();
+            b.set_plan(view == View::Above);
+            let ids = [0.0, 2000.0].map(|x| {
+                let chair = Model::new(Kind::Chair, view, pt(x, 0.0), 0);
+                b.drawing.add(b.style, Shape::Model(chair))
+            });
+            b.selection = ids.to_vec();
+            b.handle(Way::Pivot);
+            drag(&mut b, at(1300.0, 0.0), at(1000.0, 300.0));
+            for (id, x) in ids.into_iter().zip([0.0, 2000.0]) {
+                let m = b.drawing().get(id).unwrap().shape.model().unwrap().clone();
+                assert!(m.yaw() != 0.0, "{view:?}");
+                let c = b.drawing().get(id).unwrap().shape.frame().center();
+                assert!((c.x - x).abs() < 60.0, "{view:?} {}", c.x);
+            }
+        }
+    }
+
+    #[test]
+    fn people_and_animals_have_no_motion() {
+        let mut b = board();
+        for kind in [Kind::Person, Kind::Child, Kind::Cat, Kind::Dog] {
+            let shape = Shape::Model(Model::new(kind, View::Front, pt(0.0, 0.0), 0));
+            let id = b.drawing.add(b.style, shape);
+            b.selection = vec![id];
+            assert!(b.motions().is_none());
+            b.set_motion(Motion::Loose, None);
+            assert_eq!(b.drawing().get(id).unwrap().traits.motion, Motion::Fixed);
+        }
+    }
+
+    #[test]
     fn a_pivot_stays_at_its_place_when_a_size_is_typed() {
         let (mut b, id) = rect_board();
         b.set_motion(Motion::Hinge(Pt::default()), Some(pt(500.0, -500.0)));
@@ -3836,7 +3928,7 @@ mod tests {
     #[test]
     fn the_grid_and_the_objects_snap_each_by_itself() {
         let mut b = board();
-        b.grid_mm = 100.0;
+        b.grid_mm = [1000.0, 100.0];
         b.set_tool(Tool::Line);
         drag(&mut b, at(0.0, 0.0), at(430.0, 0.0));
         let end = |b: &mut Board| {
@@ -3940,12 +4032,12 @@ mod tests {
         b.set_tool(Tool::Stamp);
         b.stamp = stamp;
         b.style.color = Rgb([1, 2, 3]);
-        b.button(Button::Draw, true, at(5000.0, -3.0));
+        b.button(Button::Draw, true, at(5100.0, -3.0));
         assert_eq!(b.stamped().len(), 1);
-        b.button(Button::Draw, false, at(5000.0, -3.0));
+        b.button(Button::Draw, false, at(5100.0, -3.0));
         let placed = b.drawing().objects().last().unwrap();
         assert_eq!(placed.style.color, Rgb([1, 2, 3]));
-        assert_eq!(placed.shape.frame().max.x, 5500.0);
+        assert_eq!(placed.shape.frame().max.x, 5600.0);
         b.undo();
         assert_eq!(b.drawing().objects().len(), 1);
     }
@@ -4180,11 +4272,19 @@ mod tests {
     }
 
     #[test]
+    fn from_afar_the_grid_has_fewer_dots() {
+        let b = board();
+        assert_eq!(b.grid_steps(1.0), [1000.0, 200.0]);
+        assert_eq!(b.grid_steps(0.02), [1000.0, 1000.0]);
+        assert_eq!(b.grid_steps(0.005), [2000.0, 2000.0]);
+    }
+
+    #[test]
     fn the_grid_stays_as_it_was_set_with_another_drawing() {
         let mut b = board();
-        b.grid_mm = 250.0;
+        b.grid_mm = [500.0, 250.0];
         b.replace(Document::default());
-        assert_eq!(b.grid_mm, 250.0);
+        assert_eq!(b.grid_mm, [500.0, 250.0]);
     }
 
     #[test]
@@ -4424,13 +4524,13 @@ mod tests {
         // By its edge, away from the note, and back while it's still held.
         let edge = at(was.min.x, was.center().y);
         b.button(Button::Draw, true, edge);
-        b.moved(at(edge.at.x + 500.0, edge.at.y));
-        assert_eq!(note(&b, id).0, from + pt(500.0, 0.0));
+        b.moved(at(edge.at.x + 400.0, edge.at.y));
+        assert_eq!(note(&b, id).0, from + pt(400.0, 0.0));
         b.moved(edge);
         assert_eq!(note(&b, id).0, from);
-        b.moved(at(edge.at.x, edge.at.y + 300.0));
-        b.button(Button::Draw, false, at(edge.at.x, edge.at.y + 300.0));
-        assert_eq!(note(&b, id).0, from + pt(0.0, 300.0));
+        b.moved(at(edge.at.x, edge.at.y + 400.0));
+        b.button(Button::Draw, false, at(edge.at.x, edge.at.y + 400.0));
+        assert_eq!(note(&b, id).0, from + pt(0.0, 400.0));
         b.undo();
         assert_eq!(note(&b, id).0, from);
         // Both held at once go as far.

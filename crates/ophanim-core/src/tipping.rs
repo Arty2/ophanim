@@ -163,6 +163,8 @@ impl Tipping {
             let shape = Shape::Model(model.map(|p| p + off));
             Some((shape, o.traits, o.paint.clone()))
         });
+        // Notes stay where they are on what they're on.
+        tipped.take_notes_along(drawing, true);
         tipped
     }
 }
@@ -233,6 +235,40 @@ mod tests {
             let p = pt(300.0, 700.0);
             assert!(end.to_screen(p).dist(to.to_screen(p)) < 1e-6);
             assert!(end.to_world(end.to_screen(p)).dist(p) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn notes_stay_on_what_they_are_on() {
+        let mut front = start::scene().versions.remove(0);
+        let host = front.objects().iter().find(|o| {
+            let model = o.shape.model();
+            model.is_some_and(|m| m.nearness() > 300.0)
+        });
+        let host = std::sync::Arc::clone(host.unwrap());
+        let style = host.style;
+        let note = front.add(
+            style,
+            crate::drawing::Shape::Note {
+                text: String::new(),
+                at: host.shape.bounds().center(),
+                on: Some(host.id),
+                side: Default::default(),
+            },
+        );
+        let mut above = front.clone();
+        above.aim(Side::Above);
+        let view = View::default();
+        let mut tipping = Tipping::new((Side::Front, view), (Side::Above, view), &front);
+        while !tipping.is_over() {
+            tipping.advance(1.0 / 30.0);
+            let seen = tipping.tipped(if tipping.side() == Side::Front {
+                &front
+            } else {
+                &above
+            });
+            let around = |id| seen.get(id).unwrap().shape.bounds();
+            assert!(around(host.id).meets(&around(note), 0.0));
         }
     }
 

@@ -30,6 +30,9 @@ pub const MAP_MOST: f64 = 200.0;
 pub const UI_LEAST: f64 = 50.0;
 pub const UI_MOST: f64 = 200.0;
 
+/// The grid's dots until they're set: every 100 cm, and every 20 cm in between.
+pub const GRID: [f64; 2] = [1000.0, 200.0];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -65,8 +68,9 @@ pub struct Settings {
     /// edge, millimetres on the wall.
     pub floor: f64,
     pub ceiling: f64,
-    /// How far apart the grid's dots are, millimetres; 0 has it follow the view.
+    /// How far apart the grid's large dots are, and the small ones between them, millimetres.
     pub grid: f64,
+    pub fine_grid: f64,
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
@@ -98,7 +102,8 @@ impl Default for Settings {
             unit: Unit::default(),
             floor: 0.0,
             ceiling: 0.0,
-            grid: 0.0,
+            grid: GRID[0],
+            fine_grid: GRID[1],
             style: None,
             palette: Palette::default(),
             // Two who are easily told apart.
@@ -130,13 +135,17 @@ impl Settings {
         settings.remote_eye |= text.contains(r#""perspective": "remote""#);
         // Whatever makes no sense is as if it was never set.
         settings.style = settings.style.filter(Style::is_valid);
-        for edge in [
-            &mut settings.floor,
-            &mut settings.ceiling,
-            &mut settings.grid,
-        ] {
+        for edge in [&mut settings.floor, &mut settings.ceiling] {
             if !(0.0..=LONGEST).contains(edge) {
                 *edge = 0.0;
+            }
+        }
+        for (grid, usual) in [&mut settings.grid, &mut settings.fine_grid]
+            .into_iter()
+            .zip(GRID)
+        {
+            if !(1.0..=LONGEST).contains(grid) {
+                *grid = usual;
             }
         }
         if !(MAP_LEAST..=MAP_MOST).contains(&settings.map_size) {
@@ -213,7 +222,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys guide_seen unit floor ceiling grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -279,23 +288,20 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap(), off);
         // A calibration that makes no sense goes; the others stay.
         let mut calibrated = Settings::default();
-        let calibration = |width| Calibration {
+        let calibration = |mm| Calibration {
             display: "d".to_owned(),
             resolution: [1920, 1080],
             canvas: [1920, 1080],
             corners: crate::calibrate::square_corners(),
-            measured: crate::calibrate::Measured {
-                width,
-                height: width * 9.0 / 16.0,
-            },
+            mm,
         };
-        calibrated.set_calibration(calibration(4000.0));
-        calibrated.set_calibration(calibration(5000.0));
-        assert_eq!(calibrated.calibrations, [calibration(5000.0)], "replaced");
+        calibrated.set_calibration(calibration(2.0));
+        calibrated.set_calibration(calibration(3.0));
+        assert_eq!(calibrated.calibrations, [calibration(3.0)], "replaced");
         calibrated.calibrations.push(calibration(-1.0));
         calibrated.save(&path).unwrap();
         let back = Settings::load(&path).unwrap();
-        assert_eq!(back.calibrations, [calibration(5000.0)]);
+        assert_eq!(back.calibrations, [calibration(3.0)]);
         let hd = [1920, 1080];
         assert!(back.calibration("d", hd, [1280, 720]).is_some());
         assert!(back.calibration("d", [3840, 2160], hd).is_none());
@@ -304,13 +310,13 @@ mod tests {
         let (mut one, mut two) = (Settings::default(), Settings::default());
         one.save(&path).unwrap();
         let (mut was_one, mut was_two) = (one.clone(), two.clone());
-        one.set_calibration(calibration(3000.0));
+        one.set_calibration(calibration(4.0));
         one.save_since(&mut was_one, &path).unwrap();
         two.unit = two.unit.next();
         two.map = !two.map;
         two.save_since(&mut was_two, &path).unwrap();
         let both = Settings::load(&path).unwrap();
-        assert_eq!(both.calibrations, [calibration(3000.0)]);
+        assert_eq!(both.calibrations, [calibration(4.0)]);
         assert_eq!(both, two);
         // The one setting that was two.
         fs::write(&path, r#"{"schema_version": 2, "perspective": "remote"}"#).unwrap();

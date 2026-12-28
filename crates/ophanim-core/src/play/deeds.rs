@@ -571,7 +571,6 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
     };
 
     /// Someone at 0, and a thing at `x`.

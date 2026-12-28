@@ -2456,7 +2456,6 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
     };
     const NONE: Controls = Controls {
         across: 0.0,

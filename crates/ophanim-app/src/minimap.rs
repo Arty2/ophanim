@@ -256,7 +256,7 @@ impl Spot {
             ),
             Self::Lines => is(
                 "hand-drawn",
-                match app.board.hand() {
+                match app.board.hand {
                     Hand::Clean => "hand-clean",
                     Hand::Wobbly => "hand-wobbly",
                     Hand::Jittery => "hand-jittery",
