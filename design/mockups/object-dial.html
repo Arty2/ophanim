@@ -76,7 +76,7 @@ p{margin:12px 0 0;color:var(--dim);max-width:70ch}
 const C=(icon,name,o={})=>({icon,name,...o}),stay={stay:1};
 const order=[C('bring-to-front','Bring to front'),C('bring-forward','Bring forward',stay),C('send-backward','Send backward',stay),C('send-to-back','Send to back')];
 const turn=[C('reflect--horizontal','Flip horizontally'),C('reflect--vertical','Flip vertically'),C('scale','Scale'),C('rotate--clockwise','Rotate')];
-const pivot=[C('rotate--counterclockwise','Rotate counterclockwise',stay),C('rotate--360','Reset',stay),C('rotate--clockwise','Rotate clockwise',stay)];
+const pivot=[C('rotate--counterclockwise','Rotate CCW',stay),C('rotate--360','Reset',stay),C('rotate--clockwise','Rotate CW',stay)];
 const moves=[['connect','Swings'],['gears','Turns'],['pin','Fixed'],['download','Falls'],['cloud','Levitates'],['arrows--horizontal','Slides'],['waveform','Springs'],['curved-line--solid','Rope']].map(([i,n])=>C(i,n,{motion:n,stay:1}));
 const image=[C('cut-out','Remove background'),C('pause--filled','Pause'),C('ruler--alt','Set real length…'),C('image','Use as background')];
 const reroll=C('renew','Reroll'),stand=C('rotate--clockwise','Stand up another way');
