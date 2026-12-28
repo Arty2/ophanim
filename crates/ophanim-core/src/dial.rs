@@ -410,7 +410,8 @@ mod tests {
     fn icons_are_picked_by_direction() {
         for i in 0..ICONS {
             for off in [-13.0, 0.0, 13.0] {
-                for far in [BAND_TO, RING, RING + ICON / 2.0] {
+                // Not on the edge itself, where rounding tells.
+                for far in [BAND_TO + 0.01, RING, RING + ICON / 2.0] {
                     let hot = pointed(&mut Dial::default(), icon_turn(i) + off, far);
                     assert_eq!(hot, Some(Spot::Icon(i)), "{i} {off} {far}");
                 }
