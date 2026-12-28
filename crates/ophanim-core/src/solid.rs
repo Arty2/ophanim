@@ -124,6 +124,20 @@ impl Solid {
         }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
+        if let Some(layers) = model.layers() {
+            let mut solid = Self::of_layers(&layers, Shape::Model(model.clone()).lines());
+            if view == View::Isometric {
+                // It stands there upright: its head is nearer than its feet.
+                for c in &mut solid.corners {
+                    c.at[2] -= c.at[1] * std::f32::consts::FRAC_1_SQRT_2;
+                }
+            }
+            if let Some(chair) = model.emptied() {
+                let chair = Self::of(&chair).placed(&chair);
+                solid.corners.extend(chair.corners);
+            }
+            return solid;
+        }
         if let Some(parts) = crate::beast::parts(model.kind()).filter(|_| view != View::Above) {
             // Each leg on its own, before the others or behind them.
             let mut pieces = model.pieces().into_iter();
@@ -165,7 +179,8 @@ impl Solid {
     fn of_mesh(mesh: &Mesh, view: View) -> Self {
         let place = |(at, faces): (Spot, Spot)| {
             let (p, near) = view.see(faces);
-            corner(seen(view, at), [p.x, p.y, near])
+            // Isometrically all is a little larger than it's seen.
+            corner(seen(view, at), unit([p.x, p.y, near]))
         };
         let (mut lines, _) = mesh.seen(view);
         for p in lines.iter_mut().flatten() {
@@ -785,7 +800,7 @@ mod tests {
 
     #[test]
     fn everything_has_a_body_as_large_as_it_is() {
-        for view in [View::Front, View::Above] {
+        for view in View::ALL {
             for (kind, solid) in all(view) {
                 assert!(!solid.corners.is_empty(), "{kind:?}");
                 assert_eq!(solid.corners.len() % 3, 0);

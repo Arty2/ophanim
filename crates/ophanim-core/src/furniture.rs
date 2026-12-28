@@ -30,7 +30,7 @@ pub(crate) struct Cutout {
 }
 
 /// A child with one hand up, in the manner of the grown person.
-const CHILD: &[(f64, f64)] = &[
+pub(crate) const CHILD: &[(f64, f64)] = &[
     (0.5, 50.0),
     (-2.0, 30.0),
     (-5.0, 8.0),
@@ -126,7 +126,9 @@ pub(crate) fn is_cutout(kind: Kind) -> bool {
     )
 }
 
-pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
+/// What has one as it's drawn from the front, up the page from where it's made; from there
+/// it's never drawn otherwise.
+pub(crate) fn front(kind: Kind, number: u64) -> Option<Grown> {
     let symbol = |symbol: Symbol| {
         let mut lines = symbol.lines(symbol.standing_at(0.0));
         for p in lines.iter_mut().flatten() {
@@ -134,15 +136,34 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
         }
         hiding(lines)
     };
-    let (front, above) = match kind {
-        Kind::Person => (symbol(Symbol::Person), grown::person_above()),
-        Kind::Sitting => (symbol(Symbol::Sitting), grown::sitting_above()),
-        Kind::Child => (hiding(drawn(&[CHILD])), grown::child_above()),
-        Kind::Cat => (beast::standing(kind)?, grown::cat_above()),
-        Kind::Dog => (beast::standing(kind)?, grown::dog_above()),
+    match kind {
+        Kind::Person => Some(symbol(Symbol::Person)),
+        Kind::Sitting => Some(symbol(Symbol::Sitting)),
+        Kind::Child => Some(hiding(drawn(&[CHILD]))),
+        Kind::Cat | Kind::Dog => beast::standing(kind),
         Kind::Tree => {
             let mut front = grown::tree(number);
             front.lines = open_below(&front.lines);
+            Some(front)
+        }
+        _ => None,
+    }
+}
+
+/// How deep an animal is, centimetres.
+pub(crate) fn deep(kind: Kind) -> Option<f64> {
+    Some(Bounds::around(cutout(kind, 0)?.above.lines.into_iter().flatten())?.height())
+}
+
+pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
+    let front = front(kind, number)?;
+    let above = match kind {
+        Kind::Person => grown::person_above(),
+        Kind::Sitting => grown::sitting_above(),
+        Kind::Child => grown::child_above(),
+        Kind::Cat => grown::cat_above(),
+        Kind::Dog => grown::dog_above(),
+        _ => {
             let mut above = grown::tree_above(number);
             // As wide from above as from the front.
             let wide = |lines: &[Vec<Pt>]| {
@@ -153,9 +174,8 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
             for p in above.lines.iter_mut().chain(&mut above.pieces).flatten() {
                 *p = *p * k;
             }
-            (front, above)
+            above
         }
-        _ => return None,
     };
     // Marked in the same coordinates as it's drawn in, so it's placed with it.
     let lines = above.lines.len();
@@ -171,7 +191,7 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
 }
 
 /// A trunk grows out of the floor: without the line along it.
-fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+pub(crate) fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
     let low = lines.iter().flatten().map(|p| p.y).fold(f64::MAX, f64::min);
     let is_low = |w: &[Pt]| w.iter().all(|p| p.y < low + 0.5);
     let mut open = Vec::with_capacity(lines.len());
@@ -296,30 +316,58 @@ fn plank(m: &mut Mesh, corners: [(f64, f64); 4], y: [f64; 2]) {
 /// Enzo Mari's Sedia, 1123 xP (1973), facing right: planks 20 and strips 5 wide, all 2.5
 /// thick. The seat falls to the back, which leans on the sides.
 fn chair(m: &mut Mesh) {
-    for side in [-1.0, 1.0] {
-        let across = |from: f64, to: f64| [side * from, side * to];
-        m.block([2.5, 49.5], across(20.0, 22.5), [24.0, 44.0]);
-        m.block([2.5, 7.5], across(17.5, 20.0), [0.0, 41.4]);
-        m.block([44.5, 49.5], across(17.5, 20.0), [0.0, 43.8]);
-        // The back's strip.
-        plank(
-            m,
-            [(0.4, 83.6), (11.9, 23.7), (16.8, 24.6), (5.3, 84.5)],
-            across(22.5, 25.0),
-        );
-        plank(
-            m,
-            [(0.0, 41.5), (0.0, 44.0), (52.0, 47.0), (52.0, 44.5)],
-            across(0.0, 20.0),
-        );
+    for part in [
+        ChairPart::Strip(1),
+        ChairPart::Strip(0),
+        ChairPart::Seat,
+        ChairPart::Plank,
+    ] {
+        chair_part(m, part);
     }
-    m.block([0.0, 2.5], [-22.5, 22.5], [21.5, 41.5]);
-    m.block([49.5, 52.0], [-22.5, 22.5], [24.5, 44.4]);
-    plank(
-        m,
-        [(5.3, 84.5), (7.8, 85.0), (11.5, 65.4), (9.1, 64.9)],
-        [-25.0, 25.0],
-    );
+}
+
+/// What of the chair is before whoever sits on it from some sides, and behind them from others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChairPart {
+    /// The seat, with all that's under it.
+    Seat,
+    /// The back's strip at their right, 0, or at their left.
+    Strip(usize),
+    /// The plank on those.
+    Plank,
+}
+
+pub(crate) fn chair_part(m: &mut Mesh, part: ChairPart) {
+    match part {
+        ChairPart::Seat => {
+            for side in [-1.0, 1.0] {
+                let across = |from: f64, to: f64| [side * from, side * to];
+                m.block([2.5, 49.5], across(20.0, 22.5), [24.0, 44.0]);
+                m.block([2.5, 7.5], across(17.5, 20.0), [0.0, 41.4]);
+                m.block([44.5, 49.5], across(17.5, 20.0), [0.0, 43.8]);
+                plank(
+                    m,
+                    [(0.0, 41.5), (0.0, 44.0), (52.0, 47.0), (52.0, 44.5)],
+                    across(0.0, 20.0),
+                );
+            }
+            m.block([0.0, 2.5], [-22.5, 22.5], [21.5, 41.5]);
+            m.block([49.5, 52.0], [-22.5, 22.5], [24.5, 44.4]);
+        }
+        ChairPart::Strip(i) => {
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            plank(
+                m,
+                [(0.4, 83.6), (11.9, 23.7), (16.8, 24.6), (5.3, 84.5)],
+                [side * 22.5, side * 25.0],
+            );
+        }
+        ChairPart::Plank => plank(
+            m,
+            [(5.3, 84.5), (7.8, 85.0), (11.5, 65.4), (9.1, 64.9)],
+            [-25.0, 25.0],
+        ),
+    }
 }
 
 /// As large as IKEA's MARIUS.

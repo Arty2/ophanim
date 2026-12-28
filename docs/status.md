@@ -24,7 +24,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The controls, with the remote and the gamepad drawn from lines traced from 3D models | `app/controls.rs`, `app/outlines.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
-| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs` and `core/still.rs` (people, animals and trees from any side), `core/model.rs`, `core/snap.rs` |
 | Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
@@ -75,6 +75,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The six views and the round map: every view, its icons, resizing, folding up and opening, selecting on it, the three perspectives and the
   one from above, Depth, moving things from the front, left and isometrically, and playing from the left were tried with a mouse on
   Linux. By touch, with the remote, and the sizes of the icons on a projector: not tried.
+- People, animals and trees from the sides and isometrically: looked at on Linux, from the left and right in lines and Cell, and
+  isometrically in Cell and Clay. That the front and above are as they were was compared with the version before, line by line.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
@@ -117,4 +119,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
-3. Go on with [six cameras](proposals/cameras.md): steps 1 to 3 are built. Next are bodies for people, animals and trees (step 4), then Play in every camera.
+3. Go on with [six cameras](proposals/cameras.md): steps 1 to 4 are built. Next is Play in every camera (step 5), then Cell and Clay from all sides.

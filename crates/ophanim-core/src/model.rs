@@ -16,6 +16,9 @@ use crate::grown::Grown;
 use crate::letters::{self, Words};
 use crate::mesh::{Mesh, Spot, View};
 use crate::picture::PictureId;
+use crate::sight::Sight;
+use crate::solid::Layer;
+use crate::still::{Still, still};
 use crate::symbol::Symbol;
 
 /// What a model is.
@@ -1020,6 +1023,8 @@ impl Model {
     }
 
     fn seen(&self) -> Look {
+        let still = self.seen_still();
+        let is_still = still.is_some();
         let (mut lines, mut pieces) = if self.kind == Kind::Door && self.view == View::Above {
             let natural = self.natural();
             let place = self.place(&natural);
@@ -1037,8 +1042,12 @@ impl Model {
                 *p = *p + pt(-sin * aside, cos * aside);
             }
             (lines, Vec::new())
-        } else if let Some(cutout) = furniture::cutout(self.kind, self.number) {
+        } else if let Some(cutout) = furniture::cutout(self.kind, self.number).filter(|_| !is_still)
+        {
             self.seen_cutout(cutout)
+        } else if let Some(still) = still {
+            let pieces = still.layers.into_iter().flat_map(|l| l.pieces);
+            (still.lines, pieces.collect())
         } else {
             let mesh = self.mesh().unwrap_or_default();
             let (mut lines, mut pieces) = mesh.seen(self.view);
@@ -1047,7 +1056,7 @@ impl Model {
             }
             (lines, pieces)
         };
-        if let Some((eye, k)) = self.shrunk() {
+        if let Some((eye, k)) = self.shrunk().filter(|_| !is_still) {
             for p in lines.iter_mut().chain(&mut pieces).flatten() {
                 *p = eye + (*p - eye) * k;
             }
@@ -1065,6 +1074,56 @@ impl Model {
         }
     }
 
+    /// What's drawn by hand from the front, from a side where it isn't: its lines from its foot,
+    /// and its parts. `None` where it's its drawing, and for what's made of solids.
+    fn seen_still(&self) -> Option<Still> {
+        let turn = self.seen_yaw();
+        if !furniture::is_cutout(self.kind) || self.view == View::Above {
+            return None;
+        }
+        let (sin, cos) = turn.to_radians().sin_cos();
+        // A tree is another one from behind, and all others are the other way round.
+        let is_drawn = sin.abs() < SQUARE_ON && (self.kind != Kind::Tree || cos > 0.0);
+        if self.view.is_level() && is_drawn {
+            return None;
+        }
+        // Mirrored, it's what a mirror shows of one that's turned the other way.
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let mut still = still(self.kind, self.number, Sight::of(self.view, turn * side))?;
+        let natural = self.natural();
+        let of = |size: [f64; 3]| (size[0] * cos).hypot(size[1] * sin);
+        let wide = of(self.size) / of(natural.size);
+        let high = self.size[2] / natural.size[2];
+        let layers = still.layers.iter_mut();
+        let pieces = layers.flat_map(|layer| {
+            layer.near *= wide;
+            layer.deep *= wide;
+            &mut layer.pieces
+        });
+        for line in still.lines.iter_mut().chain(pieces) {
+            for p in line.iter_mut() {
+                *p = pt(p.x * wide * side, p.y * high);
+            }
+            if self.mirrored {
+                line.reverse();
+            }
+        }
+        if let Some((eye, k)) = self.shrunk() {
+            let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
+            for p in still.lines.iter_mut().chain(pieces).flatten() {
+                *p = eye + (*p - eye) * k;
+            }
+        }
+        Some(still)
+    }
+
+    /// The parts of what's seen from a side it isn't drawn from by hand, the farthest first, from
+    /// its foot.
+    pub(crate) fn layers(&self) -> Option<Vec<Layer>> {
+        let still = self.seen_still()?;
+        (self.kind != Kind::Tree).then_some(still.layers)
+    }
+
     fn seen_cutout(&self, cutout: Cutout) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
         let natural = self.natural();
         let k: [f64; 3] = std::array::from_fn(|i| self.size[i] / natural.size[i]);
@@ -1075,11 +1134,8 @@ impl Model {
         let (sin, cos) = self.seen_yaw().to_radians().sin_cos();
         let (to, is_swapped): (Box<dyn Fn(Pt) -> Pt>, bool) = match self.view {
             View::Front | View::Left | View::Back | View::Right | View::Isometric => {
-                // As wide as something round of its width and depth is from there.
-                let [w, d, _] = self.size;
-                let wide = (w * cos).hypot(d * sin) / w * k[0];
                 let is_swapped = self.is_other_way();
-                let wide = if is_swapped { -wide } else { wide };
+                let wide = if is_swapped { -k[0] } else { k[0] };
                 (Box::new(move |p| pt(p.x * wide, p.y * k[2])), is_swapped)
             }
             View::Above => {

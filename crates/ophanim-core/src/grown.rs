@@ -9,6 +9,7 @@ use crate::hand::hash;
 use crate::mesh::View;
 use crate::model::Kind;
 use crate::outline::{hull, limb, outline};
+use crate::sight::Sight;
 
 /// Numbers that look random, the same for the same tree or plant.
 pub(crate) struct Chance(u64);
@@ -97,65 +98,75 @@ fn clump(at: Pt, r: Pt, chance: &mut Chance) -> Vec<Vec<Pt>> {
 /// A tree three to six metres high, as architects draw them: a thin trunk that forks, under a
 /// crown of a few angular clumps, of which those in front hide the others.
 pub fn tree(number: u64) -> Grown {
+    tree_from(number, Sight::level(0.0))
+}
+
+/// The same tree from any side. From its front it's turned by nothing.
+pub(crate) fn tree_from(number: u64, sight: Sight) -> Grown {
     let mut chance = Chance::new(number);
     let c = &mut chance;
-    let mut wood = Vec::new();
-    // From the back to the front, each with its middle, half its size and its sides.
-    let mut crown: Vec<Vec<Vec<Pt>>> = Vec::new();
-    let mut inside: Vec<Vec<Pt>> = Vec::new();
+    // From the back to the front.
+    let mut crown: Vec<Clump> = Vec::new();
+    // Each with how far it is before the trunk.
+    let mut inside: Vec<([Pt; 2], f64)> = Vec::new();
+    let mut boughs: Vec<(Pt, f64)> = Vec::new();
+    let (fork, thick);
     let lean = c.between(-8.0, 8.0);
     match grows(number) {
         Grows::Round => {
-            let fork = pt(lean, c.between(120.0, 150.0));
+            fork = pt(lean, c.between(120.0, 150.0));
             let up = c.between(278.0, 305.0);
             let wide = c.between(92.0, 108.0);
-            crown.push(clump(pt(lean, up), pt(wide, 98.0), c));
+            crown.push(Clump::new(pt(lean, up), 0.0, pt(wide, 98.0), c));
             let side = if c.between(0.0, 1.0) > 0.5 { 1.0 } else { -1.0 };
-            for (way, low) in [
-                (side, c.between(215.0, 240.0)),
-                (-side, c.between(205.0, 230.0)),
+            for (way, low, before) in [
+                (side, c.between(215.0, 240.0), -52.0),
+                (-side, c.between(205.0, 230.0), 38.0),
             ] {
                 let out = lean + way * c.between(66.0, 86.0);
-                crown.push(clump(pt(out, low), pt(c.between(62.0, 74.0), 56.0), c));
+                let wide = c.between(62.0, 74.0);
+                crown.push(Clump::new(pt(out, low), before, pt(wide, 56.0), c));
             }
             let front = pt(lean + side * c.between(8.0, 24.0), c.between(228.0, 246.0));
-            crown.push(clump(front, pt(62.0, 48.0), c));
+            crown.push(Clump::new(front, 62.0, pt(62.0, 48.0), c));
             let tips = [
                 fork + pt(side * c.between(34.0, 46.0), c.between(62.0, 78.0)),
                 fork + pt(-side * c.between(40.0, 54.0), c.between(54.0, 70.0)),
                 fork + pt(-side * 6.0, c.between(96.0, 120.0)),
             ];
-            trunk(&mut wood, fork, 15.0, &tips);
-            inside.push(vec![
-                tips[2],
-                tips[2] + pt(side * 7.0, c.between(50.0, 70.0)),
-            ]);
-            for tip in [tips[0], tips[1]] {
+            thick = 15.0;
+            boughs = tips.into_iter().zip([-30.0, 24.0, 4.0]).collect();
+            let up = tips[2] + pt(side * 7.0, c.between(50.0, 70.0));
+            inside.push(([tips[2], up], 4.0));
+            for (tip, before) in [(tips[0], -30.0), (tips[1], 24.0)] {
                 let out = (tip - fork) * c.between(0.5, 0.7);
-                inside.push(vec![tip, tip + pt(out.x * 0.6, out.y)]);
+                inside.push(([tip, tip + pt(out.x * 0.6, out.y)], before));
             }
         }
         Grows::Wide => {
-            let fork = pt(lean, c.between(105.0, 130.0));
+            fork = pt(lean, c.between(105.0, 130.0));
             let up = c.between(255.0, 280.0);
-            crown.push(clump(
-                pt(lean + 25.0, up),
-                pt(c.between(112.0, 126.0), 84.0),
-                c,
-            ));
-            crown.push(clump(pt(lean - 88.0, up - 40.0), pt(76.0, 48.0), c));
-            crown.push(clump(pt(lean + 105.0, up - 45.0), pt(66.0, 50.0), c));
-            crown.push(clump(pt(lean + 28.0, up - 52.0), pt(80.0, 46.0), c));
+            let wide = c.between(112.0, 126.0);
+            for (x, y, before, size) in [
+                (25.0, 0.0, 0.0, pt(wide, 84.0)),
+                (-88.0, -40.0, -50.0, pt(76.0, 48.0)),
+                (105.0, -45.0, 30.0, pt(66.0, 50.0)),
+                (28.0, -52.0, 78.0, pt(80.0, 46.0)),
+            ] {
+                crown.push(Clump::new(pt(lean + x, up + y), before, size, c));
+            }
             let tips = [
                 fork + pt(c.between(62.0, 76.0), c.between(66.0, 80.0)),
                 fork + pt(-c.between(66.0, 82.0), c.between(66.0, 82.0)),
                 fork + pt(c.between(10.0, 20.0), c.between(96.0, 112.0)),
                 fork + pt(-c.between(18.0, 28.0), c.between(90.0, 108.0)),
             ];
-            trunk(&mut wood, fork, 18.0, &tips);
-            for tip in tips {
+            thick = 18.0;
+            boughs = tips.into_iter().zip([26.0, -40.0, 34.0, -16.0]).collect();
+            for (tip, before) in &boughs {
+                let tip = *tip;
                 let on = (tip - fork) * c.between(0.4, 0.6);
-                inside.push(vec![tip, tip + on]);
+                inside.push(([tip, tip + on], *before));
             }
         }
         Grows::Narrow => {
@@ -167,17 +178,16 @@ pub fn tree(number: u64) -> Grown {
                 let aside = (f64::from(i as u32 % 2) - 0.5) * c.between(14.0, 26.0);
                 let at = pt(lean * 0.5 + aside, tall * up);
                 let high = tall * c.between(0.15, 0.18);
-                crown.push(clump(at, pt(wide, high), c));
+                let before = [-8.0, 10.0, -6.0, 9.0][i];
+                crown.push(Clump::new(at, before, pt(wide, high), c));
             }
-            let tip = pt(lean * 0.5, tall * 0.42);
-            trunk(&mut wood, tip, 13.0, &[]);
-            inside.push(vec![tip, pt(lean, tall * 0.88)]);
+            fork = pt(lean * 0.5, tall * 0.42);
+            thick = 13.0;
+            inside.push(([fork, pt(lean, tall * 0.88)], 0.0));
             for (part, way) in [(0.45, 1.0), (0.55, -1.0), (0.66, 1.0), (0.75, -1.0)] {
                 let from = pt(lean * (0.5 + part * 0.4), tall * part);
-                inside.push(vec![
-                    from,
-                    from + pt(way * c.between(18.0, 28.0), c.between(26.0, 40.0)),
-                ]);
+                let to = from + pt(way * c.between(18.0, 28.0), c.between(26.0, 40.0));
+                inside.push(([from, to], 0.0));
             }
         }
         Grows::Pointed => {
@@ -188,7 +198,7 @@ pub fn tree(number: u64) -> Grown {
                 // Pointed above, blunt below.
                 let half = wide * c.between(0.94, 1.06);
                 let high = tall * 0.14;
-                crown.push(vec![hull(&[
+                let pieces = vec![hull(&[
                     at + pt(c.between(-9.0, 9.0), high),
                     at + pt(half * 0.62, high * 0.2),
                     at + pt(half, -high * c.between(0.6, 0.8)),
@@ -196,27 +206,83 @@ pub fn tree(number: u64) -> Grown {
                     at + pt(-half * 0.45, -high),
                     at + pt(-half, -high * c.between(0.5, 0.75)),
                     at + pt(-half * 0.6, high * 0.25),
-                ])]);
+                ])];
+                crown.push(Clump {
+                    at,
+                    before: 0.0,
+                    pieces,
+                });
                 up -= 0.17;
             }
-            let tip = pt(0.0, tall * 0.34);
-            trunk(&mut wood, tip, 14.0, &[]);
-            inside.push(vec![tip, pt(0.0, tall * 0.9)]);
+            fork = pt(0.0, tall * 0.34);
+            thick = 14.0;
+            inside.push(([fork, pt(0.0, tall * 0.9)], 0.0));
             for (part, way) in [(0.42, 1.0), (0.5, -1.0), (0.6, 1.0), (0.7, -1.0)] {
                 let far = (1.0 - part) * c.between(80.0, 100.0);
-                inside.push(vec![
-                    pt(0.0, tall * part),
-                    pt(way * far, tall * part + far * 0.7),
-                ]);
+                let to = pt(way * far, tall * part + far * 0.7);
+                inside.push(([pt(0.0, tall * part), to], 0.0));
             }
         }
     }
-    let mut layers = crown;
+    let place = |p: Pt, before: f64| sight.at(p.x, p.y, before);
+    let mut wood = Vec::new();
+    let tips: Vec<Pt> = boughs.iter().map(|(tip, far)| place(*tip, *far)).collect();
+    trunk(&mut wood, place(fork, 0.0), thick, &tips);
+    // The nearest last. Those drawn later are told to be a little nearer, so that hardly any
+    // two change places as it's turned.
+    let mut layers: Vec<(f64, Vec<Vec<Pt>>)> = crown
+        .into_iter()
+        .zip(0_u32..)
+        .map(|(clump, i)| clump.seen(sight, i))
+        .collect();
+    layers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut layers: Vec<_> = layers.into_iter().map(|(_, pieces)| pieces).collect();
     layers.push(wood);
     let mut grown = Grown::of(&layers);
     grown.lines.retain(|l| !is_speck(l, 6.0));
+    let inside = inside.into_iter();
+    let inside = inside.map(|(ends, before)| ends.map(|p| place(p, before)).to_vec());
     grown.lines.extend(inside);
     grown
+}
+
+/// A clump of a tree's crown, which looks the same from every side.
+struct Clump {
+    at: Pt,
+    /// How far before the trunk its middle is.
+    before: f64,
+    pieces: Vec<Vec<Pt>>,
+}
+
+impl Clump {
+    fn new(at: Pt, before: f64, r: Pt, chance: &mut Chance) -> Self {
+        Self {
+            at,
+            before,
+            pieces: clump(at, r, chance),
+        }
+    }
+
+    /// Where it's seen, and how near it counts as.
+    fn seen(self, sight: Sight, number: u32) -> (f64, Vec<Vec<Pt>>) {
+        /// How much nearer each counts as than the one drawn before it.
+        const NEARER: f64 = 55.0;
+        let (at, near) = sight.see(self.at.x, self.at.y, self.before);
+        let around = Bounds::around(self.pieces.iter().flatten().copied());
+        let wide = around.map_or(0.0, |b| b.width());
+        let high = around.map_or(1.0, |b| b.height());
+        let k = sight.round(wide, high).y / high;
+        let mut pieces = self.pieces;
+        if at == self.at && k == 1.0 {
+            // As it's drawn, to the last digit.
+            return (near + NEARER * f64::from(number), pieces);
+        }
+        for p in pieces.iter_mut().flatten() {
+            let off = *p - self.at;
+            *p = at + pt(off.x, off.y * k);
+        }
+        (near + NEARER * f64::from(number), pieces)
+    }
 }
 
 /// A trunk up to its fork, and boughs from there to their tips.

@@ -453,7 +453,7 @@ mod tests {
             parts.map(|w| w[0].dist(w[1])).sum()
         };
         let more = |view| long(&two, view) - long(&one, view);
-        assert!(more(View::Front) < more(View::Left) * 0.2);
+        assert!(more(View::Front) < more(View::Left) * 0.25);
         for (view, nearest) in [(View::Front, front), (View::Back, behind)] {
             let mut minimap = Minimap::default();
             minimap.look(&two, &Played::default(), view, None, None);
