@@ -107,8 +107,13 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   | | What it does | At real size |
   |---|---|---|
   | None | Depth isn't seen | Everything |
-  | Flat | As now: each thing by itself is smaller towards its back, and all stand on the floor's line | The front of each thing |
+  | Flat | Each thing by itself is smaller towards its back, as now, but seen from the floor's height | The front of each thing |
   | Receding | The whole room: what's farther is smaller and stands higher, up to where floor and wall meet | Only what's at the front edge of the room |
+
+  Flat has its eye at the floor, not 1600 mm up as now. Seen from up there, the far end of a long thing rises off the floor's line,
+  while what's behind it starts on the line again: a table's legs came out below the sofa before it. From the floor, all of
+  a thing stays on the line. So tables and seats show their undersides and not their tops, in the front view too.
+  Receding keeps its eye at 1600 mm.
 
   Shift+P goes through the three. In the dial, Perspective has the icon of the one that's on and opens the words None, Flat and Receding. The eye can be at the Wii Remote with either, as now with the flat one
   (`Perspective` in `core/eye.rs`, which gets the way apart from whose eye it is; settings from before open as they were).

@@ -104,7 +104,8 @@ const farthest=way=>Math.min(...[[0,0],ROOM,[ROOM[0],0],[0,ROOM[1]]].map(p=>see(
 // No perspective, one for each thing on its own, or one for the whole room.
 const WAYS=['none','flat','receding'];let deep=0;
 function seen(way,eye){
-  const all=[],edge=nearest(way),back=farthest(way);
+  // For flat, the eye is at the floor, so that all of a thing stands on its line, to its far end.
+  const all=[],edge=nearest(way),back=farthest(way),high=deep===2?-1600:0;
   for(const o of things){
     const [ys,yc]=[Math.sin(o.yaw||0),Math.cos(o.yaw||0)];
     const parts=o.parts.map(b=>{
@@ -123,10 +124,10 @@ function seen(way,eye){
       for(const f of FACES){
         const c=f.map(i=>spots[i]),at=mean(c);let n=cross(minus(c[1],c[0]),minus(c[2],c[0]));
         if(dot(n,minus(at,mid))<0)n=n.map(v=>-v);
-        const to=eye?minus([eye.x,-1600,front+eye.far],at):[0,0,1],long=Math.hypot(...n)*Math.hypot(...to);
+        const to=eye?minus([eye.x,high,front+eye.far],at):[0,0,1],long=Math.hypot(...n)*Math.hypot(...to);
         if(dot(n,to)>long*.002)faces.push([f,n.map(v=>v/Math.hypot(...n))]);
       }
-      const at=spots.map(([x,y,d])=>{const k=eye?eye.far/(eye.far+front-d):1;return eye?[eye.x+(x-eye.x)*k,-1600+(y+1600)*k]:[x,y]});
+      const at=spots.map(([x,y,d])=>{const k=eye?eye.far/(eye.far+front-d):1;return eye?[eye.x+(x-eye.x)*k,high+(y-high)*k]:[x,y]});
       all.push({o,at,faces,dim,near:mid[2]});
     }
   }
