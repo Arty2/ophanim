@@ -8,6 +8,7 @@ use eframe::egui_wgpu::RenderState;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
 use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
+use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Model;
 use ophanim_core::outline::triangles;
 use ophanim_core::solid::{self, Drawn, Shader, Solid};
@@ -25,9 +26,11 @@ pub type Bends = HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>>;
 /// What tells how something is lit now.
 pub struct Now<'a> {
     pub shader: Shader,
-    pub is_plan: bool,
+    pub side: Side,
     /// The eye it's seen from, in perspective.
     pub eye: Option<Eye>,
+    /// How bright each is, of 1.
+    pub light: &'a dyn Fn(&Object) -> f32,
     pub drawing: &'a Drawing,
     /// As it's drawn, before it's played.
     pub before: &'a Drawing,
@@ -36,11 +39,12 @@ pub struct Now<'a> {
     /// Shapes for a moment, as of someone who yawns.
     pub moved: &'a HashMap<ObjectId, Shape>,
     pub pose: u64,
-    pub is_calm: bool,
     /// What comes or goes, or burns: it's lines until it's all there.
     pub partly: Vec<ObjectId>,
     /// What someone who plays hides.
     pub pieces: &'a dyn Fn(ObjectId) -> Option<Vec<Vec<Pt>>>,
+    /// The body of someone who does something without Play.
+    pub body: &'a dyn Fn(ObjectId) -> Option<Solid>,
 }
 
 #[derive(Default)]
@@ -56,9 +60,11 @@ pub struct Lit {
     posed: Option<(u64, Drawing)>,
     /// Those who had a body of their own then.
     bent: HashMap<ObjectId, Solid>,
-    /// Seen from above, and whose eye it's seen from. Models are the same from wherever
+    /// From which side, and whose eye it's seen from. Models are the same from wherever
     /// they're seen.
-    from: (bool, Option<Eye>),
+    from: (Side, Option<Eye>),
+    /// How bright each of them was.
+    lights: Vec<f32>,
 }
 
 impl Lit {
@@ -136,8 +142,14 @@ impl Lit {
 
     /// Makes the bodies anew if something changed; gives whether that was so.
     pub fn make(&mut self, now: &Now<'_>) -> bool {
-        if self.from != (now.is_plan, now.eye) {
-            self.from = (now.is_plan, now.eye);
+        let lights: Vec<_> = now
+            .drawing
+            .objects()
+            .iter()
+            .map(|o| (now.light)(o))
+            .collect();
+        if self.from != (now.side, now.eye) || self.lights != lights {
+            (self.from, self.lights) = ((now.side, now.eye), lights);
             self.of = None;
         }
         let is_same = self
@@ -173,10 +185,15 @@ impl Lit {
             let Some([far, near]) = solid.reach() else {
                 continue;
             };
-            if now.shader == Shader::Clay && self.is_uneven(now) {
+            if now.shader == Shader::Clay && self.is_uneven() {
                 solid.uneven(now.pose.wrapping_add(o.id.0.wrapping_mul(7)));
             }
-            let [r, g, b] = o.style.color.0;
+            let light = self.lights.get(i).copied().unwrap_or(1.0);
+            let [r, g, b] = o
+                .style
+                .color
+                .0
+                .map(|v| (f32::from(v) * light).round() as u8);
             let ink = [r, g, b, 255];
             let long = (near - far).max(1.0);
             // What comes later in the drawing is in front of all that comes before.
@@ -227,8 +244,8 @@ impl Lit {
     }
 
     /// Clay is only touched while it moves.
-    fn is_uneven(&self, now: &Now<'_>) -> bool {
-        !now.is_calm && self.posed.is_some()
+    fn is_uneven(&self) -> bool {
+        self.posed.is_some()
     }
 
     fn solid(
@@ -239,6 +256,9 @@ impl Lit {
     ) -> Option<Solid> {
         if let Some(solid) = self.bent.get(&o.id) {
             return Some(solid.clone());
+        }
+        if let Some(solid) = (now.body)(o.id) {
+            return Some(solid);
         }
         let shape = now
             .moved

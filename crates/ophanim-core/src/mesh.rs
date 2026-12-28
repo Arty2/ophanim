@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt};
 use crate::outline::hull;
@@ -13,14 +15,26 @@ use crate::outline::hull;
 pub(crate) type Spot = [f64; 3];
 
 /// From where it's looked at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum View {
     /// As on a wall.
     #[default]
     Front,
+    Left,
+    Back,
+    Right,
     /// As on a floor.
     Above,
+    /// From the front left and above, with all lengths along the walls and upright true.
+    Isometric,
 }
+
+/// In the isometric view, how far a length along the floor's sides goes to the right, of 1:
+/// √3/2. Down it goes by a half, and what's upright is as long as it is.
+const ASLANT: f64 = 0.866_025_403_784_438_6;
 
 impl View {
     /// What a drawing is, seen from above or not.
@@ -28,12 +42,89 @@ impl View {
         if is_plan { Self::Above } else { Self::Front }
     }
 
+    /// All of them.
+    pub const ALL: [Self; 6] = [
+        Self::Front,
+        Self::Left,
+        Self::Back,
+        Self::Right,
+        Self::Above,
+        Self::Isometric,
+    ];
+
+    /// Whether it's level with the floor: what's upright is so on the page too.
+    pub fn is_level(self) -> bool {
+        !matches!(self, Self::Above | Self::Isometric)
+    }
+
+    /// Whether what's drawn by hand can be drawn on from there: it's on the wall, or on the
+    /// floor.
+    pub fn is_drawn_on(self) -> bool {
+        matches!(self, Self::Front | Self::Above)
+    }
+
+    /// How far round the room it is, degrees from the front by the left.
+    pub fn round(self) -> f64 {
+        match self {
+            Self::Front | Self::Above => 0.0,
+            Self::Isometric => 45.0,
+            Self::Left => 90.0,
+            Self::Back => 180.0,
+            Self::Right => 270.0,
+        }
+    }
+
+    /// How far down it looks, degrees.
+    pub fn down(self) -> f64 {
+        match self {
+            Self::Above => 90.0,
+            Self::Isometric => (1.0 / f64::sqrt(2.0)).atan().to_degrees(),
+            _ => 0.0,
+        }
+    }
+
     /// Where a point is seen, down the page, and how near it is.
-    pub(crate) fn see(self, [x, y, z]: Spot) -> (Pt, f64) {
+    pub fn see(self, [x, y, z]: Spot) -> (Pt, f64) {
         match self {
             Self::Front => (pt(x, -z), y),
+            Self::Left => (pt(y, -z), -x),
+            Self::Back => (pt(-x, -z), -y),
+            Self::Right => (pt(-y, -z), x),
             Self::Above => (pt(x, y), z),
+            Self::Isometric => (
+                pt((x + y) * ASLANT, (y - x) / 2.0 - z),
+                (y - x + z) * std::f64::consts::FRAC_1_SQRT_2,
+            ),
         }
+    }
+
+    /// The point that's seen there, and so near: the way back from [`Self::see`].
+    pub fn unsee(self, p: Pt, near: f64) -> Spot {
+        match self {
+            Self::Front => [p.x, near, -p.y],
+            Self::Left => [-near, p.x, -p.y],
+            Self::Back => [-p.x, -near, -p.y],
+            Self::Right => [near, -p.x, -p.y],
+            Self::Above => [p.x, p.y, near],
+            Self::Isometric => {
+                let sum = p.x / ASLANT;
+                let near = near * std::f64::consts::SQRT_2;
+                // Of y - x and z: half the first less the second is down, their sum is near.
+                let across = (p.y + near) / 1.5;
+                let (x, y) = ((sum - across) / 2.0, f64::midpoint(sum, across));
+                [x, y, near - across]
+            }
+        }
+    }
+
+    /// The point that's seen there and has this height: on the floor, where it's looked down
+    /// on. Looked at level, it's as near as `was`.
+    pub(crate) fn unsee_from(self, p: Pt, was: Spot) -> Spot {
+        if self == Self::Isometric {
+            let (sum, across) = (p.x / ASLANT, (p.y + was[2]) * 2.0);
+            return [(sum - across) / 2.0, f64::midpoint(sum, across), was[2]];
+        }
+        self.unsee(p, self.see(was).1)
     }
 }
 
@@ -515,14 +606,15 @@ impl Mesh {
         extent
     }
 
-    /// The nearest it touches what it stands on: a plant's leaves are nearer than its pot.
-    pub(crate) fn stands_at(&self) -> f64 {
+    /// The nearest it touches what it stands on, seen from there: a plant's leaves are nearer
+    /// than its pot.
+    pub(crate) fn stands_at(&self, view: View) -> f64 {
         /// What's this near its lowest point stands on the floor too, centimetres: also a movable
         /// wall's boards, that hang 2 above it.
         const ON_FLOOR: f64 = 2.5;
         let floor = self.extent()[0][2] + ON_FLOOR;
         let spots = self.spots.iter().chain(self.wires.iter().flatten());
-        let on = spots.filter(|s| s[2] <= floor).map(|s| s[1]);
+        let on = spots.filter(|s| s[2] <= floor).map(|s| view.see(*s).1);
         on.fold(f64::MIN, f64::max)
     }
 
@@ -532,13 +624,7 @@ impl Mesh {
         let faces: Vec<f64> = self
             .sides
             .iter()
-            .map(|s| {
-                let [_, y, z] = unit(self.normal(&s.corners));
-                match view {
-                    View::Front => y,
-                    View::Above => z,
-                }
-            })
+            .map(|s| view.see(unit(self.normal(&s.corners))).1)
             .collect();
         let is_seen = |i: usize| faces[i] > EDGE_ON || self.sides[i].is_sheet;
         let mut hiding = Vec::new();
@@ -627,12 +713,7 @@ impl Mesh {
     }
 
     fn seen_side(&self, i: usize, side: &Side, view: View) -> Option<Seen> {
-        let [x, y, z] = self.normal(&side.corners);
-        // Right, down and near.
-        let (right, down, near) = match view {
-            View::Front => (x, -z, y),
-            View::Above => (x, y, z),
-        };
+        let (Pt { x: right, y: down }, near) = view.see(self.normal(&side.corners));
         let seen: Vec<_> = side
             .corners
             .iter()

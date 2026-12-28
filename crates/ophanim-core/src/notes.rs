@@ -209,6 +209,63 @@ pub fn csv(rows: &[Vec<String>]) -> String {
     out
 }
 
+/// The rows of a table as [`csv`] writes it, or as a spreadsheet saves it again: with commas,
+/// semicolons or tabs, and quotes only where they're needed.
+pub fn from_csv(text: &str) -> Vec<Vec<String>> {
+    let text = text.trim_start_matches('\u{feff}');
+    let first = text.lines().next().unwrap_or_default();
+    let mut is_quoted = false;
+    let between = first.chars().find(|c| {
+        is_quoted ^= *c == '"';
+        !is_quoted && [',', ';', '\t'].contains(c)
+    });
+    let between = between.unwrap_or(',');
+    let mut rows = Vec::new();
+    let (mut row, mut cell) = (Vec::new(), String::new());
+    let mut is_quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if is_quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' => is_quoted = !is_quoted,
+            _ if is_quoted => cell.push(c),
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            c if c == between => row.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
+    // The apostrophe that made a text of what looks like a formula.
+    for cell in rows.iter_mut().flatten() {
+        if let Some(rest) = cell.strip_prefix('\'')
+            && rest.trim_start().starts_with(['=', '+', '-', '@'])
+        {
+            *cell = rest.to_owned();
+        }
+    }
+    rows
+}
+
+/// A note that comes from a table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    /// The one it was, if it has a number.
+    pub id: Option<ObjectId>,
+    pub text: String,
+    pub at: Option<Pt>,
+}
+
 /// A cell in quotes. One that a spreadsheet would take for a formula begins with an
 /// apostrophe, which makes it a text.
 fn quoted(cell: &str) -> String {
@@ -274,6 +331,19 @@ mod tests {
              \"2\",\"'=1+1\",\"' @SUM(A1)\"\r\n\
              \"3\",\"'-x\",\"'+30 210\"\r\n"
         );
+    }
+
+    #[test]
+    fn a_table_is_read_back_as_it_was_written() {
+        let rows = [
+            ["1", "a \"b\", c\nd", "", "-5"],
+            ["2", "=1+1", "Γάτα 3", "7' 10 1/2\""],
+        ];
+        let rows = rows.map(|row| row.map(str::to_owned).to_vec());
+        assert_eq!(from_csv(&csv(&rows)), rows);
+        // As spreadsheets of other countries save it.
+        assert_eq!(from_csv("1;a, b;2,5\n\n"), [["1", "a, b", "2,5"]]);
+        assert!(from_csv("").is_empty());
     }
 
     #[test]

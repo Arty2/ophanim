@@ -22,7 +22,7 @@ pub enum Deed {
     Snap,
     Sizes,
     Areas,
-    Squares,
+    Sectors,
     Forces,
     Map,
     Clear,
@@ -41,7 +41,10 @@ pub enum Deed {
     Annotate,
     Notes,
     Calibrate,
-    CheckCard,
+    /// The sheet of paper at its real size.
+    Paper,
+    /// The L-shaped square.
+    Square,
     Remote,
     Background,
     Plan,
@@ -59,7 +62,7 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Snap, &["snap", "snapping"]),
     (Deed::Sizes, &["dimensions", "sizes"]),
     (Deed::Areas, &["areas", "area"]),
-    (Deed::Squares, &["squares"]),
+    (Deed::Sectors, &["sectors"]),
     (Deed::Forces, &["forces", "force field"]),
     (Deed::Map, &["map", "minimap"]),
     (Deed::Clear, &["clear", "delete all"]),
@@ -78,7 +81,8 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Annotate, &["annotate", "note"]),
     (Deed::Notes, &["notes"]),
     (Deed::Calibrate, &["calibrate"]),
-    (Deed::CheckCard, &["card", "check card", "check", "ruler"]),
+    (Deed::Paper, &["paper", "card", "a4", "letter"]),
+    (Deed::Square, &["l-shape", "l shape", "set square", "ruler"]),
     (Deed::Remote, &["remote", "wii"]),
     (Deed::Background, &["background"]),
     (Deed::Plan, &["plan", "from above"]),
@@ -163,6 +167,8 @@ pub enum Wish {
     Do(Deed),
     /// One to so much.
     Scale(f64),
+    /// Draws with it.
+    Color(Rgb),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -334,6 +340,9 @@ pub fn wish(text: &str, own: &[String]) -> Option<Wish> {
     };
     // As it stands first: an object may be called `red 5`.
     let read = read(text);
+    if let (Some(color), true) = (read.color, read.before.len() == 1 && read.core.is_empty()) {
+        return Some(Wish::Color(color));
+    }
     let (meaning, read) = match find(text) {
         Some(meaning) => (meaning, Read::default()),
         None => {
@@ -427,21 +436,78 @@ fn edits(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Every word there is, one for each meaning, for `help`: things, then events, then the rest.
-/// The user's own are as they are, and the others in Greek if that's asked for.
-pub fn list(own: &[String], in_greek: bool) -> [Vec<String>; 3] {
-    let mut lists: [Vec<String>; 3] = Default::default();
+/// What the words are about, in the order they're listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Objects,
+    Actions,
+    Events,
+    Colors,
+    Settings,
+}
+
+impl About {
+    pub const ALL: [Self; 5] = [
+        Self::Objects,
+        Self::Actions,
+        Self::Events,
+        Self::Colors,
+        Self::Settings,
+    ];
+}
+
+impl Deed {
+    /// Whether it changes how the drawing looks or is drawn, and not what's in it.
+    pub fn is_setting(self) -> bool {
+        matches!(
+            self,
+            Self::Grid
+                | Self::Snap
+                | Self::Sizes
+                | Self::Areas
+                | Self::Sectors
+                | Self::Forces
+                | Self::Map
+                | Self::Background
+                | Self::Plan
+                | Self::Shader(_)
+                | Self::Perspective
+                | Self::Units
+                | Self::HandDrawn
+                | Self::Settings
+        )
+    }
+}
+
+/// Every word there is, one for each meaning, by what it's about. The user's own are as they
+/// are, and the others in Greek if that's asked for.
+pub fn list(own: &[String], in_greek: bool) -> [(About, Vec<String>); 5] {
+    let mut lists = About::ALL.map(|about| (about, Vec::new()));
+    let mut add = |about: About, word: String| {
+        if let Some((_, words)) = lists.iter_mut().find(|(a, _)| *a == about) {
+            words.push(word);
+        }
+    };
     let mut seen = Vec::new();
     for (word, meaning) in all(own) {
         let is_own = matches!(meaning, Meaning::What(What::Own(_)));
         if (is_own || greek::is_greek(&word) == in_greek) && !seen.contains(&meaning) {
             seen.push(meaning);
-            let at = match meaning {
-                Meaning::What(_) => 0,
-                Meaning::Event(_) => 1,
-                Meaning::Deed(_) | Meaning::Stop => 2,
+            let about = match meaning {
+                Meaning::What(_) => About::Objects,
+                Meaning::Event(_) | Meaning::Stop => About::Events,
+                Meaning::Deed(deed) if deed.is_setting() => About::Settings,
+                Meaning::Deed(_) => About::Actions,
             };
-            lists[at].push(word);
+            add(about, word);
+        }
+    }
+    let mut colors: Vec<Rgb> = Vec::new();
+    let names = if in_greek { greek::NAMES } else { COLORS };
+    for (name, color) in names {
+        if !colors.contains(color) {
+            colors.push(*color);
+            add(About::Colors, (*name).to_owned());
         }
     }
     lists
@@ -468,7 +534,7 @@ mod tests {
     #[test]
     fn every_word_is_known_in_greek_too() {
         let [english, greek] = [false, true].map(|in_greek| list(&[], in_greek));
-        for (a, b) in english.iter().zip(&greek) {
+        for ((_, a), (_, b)) in english.iter().zip(&greek) {
             // Things seen from above have no word of their own.
             let a = a.iter().filter(|w| !w.contains("from above"));
             assert_eq!(a.count(), b.len(), "{b:?}");
@@ -507,7 +573,7 @@ mod tests {
             ("ball".into(), MOST, red, size(1000.0, None))
         );
         assert_eq!(of("seesaw from above").0, "seesaw from above");
-        for none in ["", "3", "red", "blorb", "door door", "0 balls"] {
+        for none in ["", "3", "3 red", "blorb", "door door", "0 balls"] {
             assert_eq!(wish(none, &[]), None, "{none}");
         }
     }
@@ -529,6 +595,9 @@ mod tests {
         assert_eq!(wish("scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("Scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("1:25", &[]), Some(Wish::Scale(25.0)));
+        let red = Rgb([0xfa, 0x4d, 0x56]);
+        assert_eq!(wish("Red", &[]), Some(Wish::Color(red)));
+        assert_eq!(wish("κόκκινο", &[]), Some(Wish::Color(red)));
     }
 
     #[test]
@@ -556,8 +625,13 @@ mod tests {
 
     #[test]
     fn help_names_every_word_that_works() {
-        for word in list(&[], false).iter().flatten() {
-            assert!(wish(word, &[]).is_some(), "{word}");
+        for in_greek in [false, true] {
+            for (about, words) in list(&[], in_greek) {
+                assert!(!words.is_empty(), "{about:?}");
+                for word in words {
+                    assert!(wish(&word, &[]).is_some(), "{word}");
+                }
+            }
         }
     }
 }

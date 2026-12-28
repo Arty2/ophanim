@@ -9,7 +9,7 @@ use crate::body::{during, eased, mix};
 use crate::build::Build;
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
-use crate::outline::triangles;
+use crate::outline::{hull, triangles};
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -367,28 +367,64 @@ const PARTS: [(usize, &[usize]); 21] = [
 
 /// The same as triangles between the corners of what [`lines`] gives.
 static TRIANGLES: LazyLock<Vec<(usize, [usize; 3])>> = LazyLock::new(|| {
+    // `lines` has one more, at the raised shoulder.
+    let number = |i: usize| i + usize::from(i > 36);
+    let all = divided(STANDING, &PARTS);
+    all.into_iter()
+        .map(|(part, corners)| (part, corners.map(number)))
+        .collect()
+});
+
+/// The parts of a drawing, given by its corners, as triangles between those.
+fn divided(drawing: &[(f64, f64)], parts: &[(usize, &[usize])]) -> Vec<(usize, [usize; 3])> {
     let mut all = Vec::new();
-    for (part, corners) in PARTS {
+    for (part, corners) in parts {
         let around: Vec<Pt> = corners
             .iter()
-            .map(|i| pt(STANDING[*i].0, STANDING[*i].1))
+            .map(|i| pt(drawing[*i].0, drawing[*i].1))
             .collect();
         for t in triangles(&around) {
             let number = |p: &Pt| {
                 let i = around.iter().position(|c| c == p).unwrap_or_default();
-                // `lines` has one more, at the raised shoulder.
-                corners[i] + usize::from(corners[i] > 36)
+                corners[i]
             };
             if let [a, b, c] = &*t {
-                all.push((part, [number(a), number(b), number(c)]));
+                all.push((*part, [number(a), number(b), number(c)]));
             }
         }
     }
     all
-});
+}
+
+/// The parts of the child as it's drawn, as [`PARTS`] has those of the person.
+const CHILD_PARTS: [(usize, &[usize]); 16] = [
+    (0, &[0, 9, 10, 45, 46]),
+    (1, &[10, 11, 12, 21, 22, 32, 33, 43, 44, 45]),
+    (2, &[22, 23, 31, 32]),
+    (3, &[23, 24, 25, 26, 27, 28, 29, 30, 31]),
+    (4, &[0, 1, 8, 9]),
+    (5, &[1, 2, 7, 8]),
+    (6, &[2, 3, 4, 5, 6, 7]),
+    (7, &[0, 46, 47, 53]),
+    (8, &[53, 47, 48, 52]),
+    (9, &[52, 48, 49, 50, 51]),
+    (10, &[33, 34, 35, 42, 43]),
+    (11, &[35, 36, 40, 41, 42]),
+    (12, &[36, 37, 38, 39, 40]),
+    (13, &[21, 12, 13, 19, 20]),
+    (14, &[13, 14, 18, 19]),
+    (15, &[14, 15, 16, 17, 18]),
+];
+
+/// The pieces of the child, given as it's drawn, with the numbers of [`pieces`].
+pub(crate) fn child_pieces(drawing: &[(f64, f64)]) -> Vec<Numbered> {
+    let corner = |i: usize| drawing.get(i).map_or(Pt::default(), |(x, y)| pt(*x, *y));
+    let all = divided(drawing, &CHILD_PARTS).into_iter();
+    all.map(|(part, t)| (part, hull(&t.map(corner)))).collect()
+}
 
 /// A piece with the number of its part in [`PARTS`].
-type Numbered = (usize, Vec<Pt>);
+pub(crate) type Numbered = (usize, Vec<Pt>);
 
 /// What [`lines`] go around, in pieces without hollows that are always the same ones, with
 /// their number in [`PARTS`]; and the bun, if there's one.

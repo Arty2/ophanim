@@ -14,7 +14,7 @@ use ophanim_core::sound::{self, Call};
 
 use crate::app::App;
 use crate::canvas::Map;
-use crate::theme;
+use crate::{burning, theme};
 
 /// The most at once.
 const MOST: usize = 4;
@@ -121,7 +121,6 @@ pub fn advance(app: &mut App, ctx: &Context) {
 pub fn shake(app: &App, canvas: Rect) -> Vec2 {
     let scene = Scene {
         size: pt(f64::from(canvas.width()), f64::from(canvas.height())),
-        calm: app.settings.calm,
         ..Scene::default()
     };
     app.events.iter().fold(Vec2::ZERO, |sum, e| {
@@ -133,8 +132,8 @@ pub fn shake(app: &App, canvas: Rect) -> Vec2 {
 /// What it does to things that play. `sight` is what the canvas shows, millimetres.
 pub fn forces(app: &App, sight: Bounds) -> Forces {
     let mut forces = Forces {
+        gravity: app.settings.gravity,
         is_scary: app.events.iter().any(Event::is_scary),
-        is_calm: app.settings.calm,
         ..Forces::default()
     };
     for e in &app.events {
@@ -145,9 +144,8 @@ pub fn forces(app: &App, sight: Bounds) -> Forces {
             Kind::ZeroGravity => forces.gravity = 0.0,
             Kind::Rain | Kind::Thunderstorm => {
                 forces.is_slippery = true;
-                // Without flashes there's none to be hit by.
-                let strike = e.strike().filter(|_| !app.settings.calm);
-                forces.strike = strike
+                forces.strike = e
+                    .strike()
                     .map(|(number, part)| (number, sight.min.x + part * sight.width()))
                     .or(forces.strike);
             }
@@ -181,6 +179,7 @@ pub fn around_fire(app: &App, canvas: Rect, map: &Map, sprayed: Option<egui::Pos
         rain: app.events.iter().map(wets).sum(),
         water: (water > 0.0).then(|| f64::from(canvas.height()) * (1.0 - water)),
         sprayed: sprayed.map(place),
+        nozzle: burning::nozzle(map),
         stops: false,
     }
 }
@@ -196,7 +195,7 @@ pub fn sways(app: &App) -> (f64, f64) {
             Kind::Thunderstorm => wind += 1.2 * strength,
             Kind::Rain => wind += 0.4 * strength,
             Kind::Snow | Kind::Flood => wind += 0.25 * strength,
-            Kind::Earthquake if !app.settings.calm => quake += strength,
+            Kind::Earthquake => quake += strength,
             _ => {}
         }
     }
@@ -219,7 +218,7 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
     let sight = map.sight(canvas);
     let floor = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)) - canvas.min.to_vec2());
     let floor = floor.map(|p| pt(p.x.into(), p.y.into()));
-    let floor = (!app.board.is_plan()).then_some((floor[0], floor[1]));
+    let floor = app.board.view().is_level().then_some((floor[0], floor[1]));
     let pointer = app
         .playing
         .as_ref()
@@ -232,7 +231,6 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
         size: pt(f64::from(canvas.width()), f64::from(canvas.height())),
         tops: tops.chain(floor).collect(),
         pointer,
-        calm: app.settings.calm,
     };
     let painter = ui.painter_at(canvas);
     let at = |p: ophanim_core::geom::Pt| canvas.min + vec2(p.x as f32, p.y as f32);

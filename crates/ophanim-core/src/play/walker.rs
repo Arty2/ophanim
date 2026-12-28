@@ -34,6 +34,8 @@ const JUMP: f64 = 0.5;
 pub(super) const TALL: f64 = 1.83;
 /// A grown person, kilograms.
 const WEIGHT: f64 = 75.0;
+/// How far ahead of someone's middle their hand is on a door, of their height.
+const HAND_OUT: f64 = 0.33;
 /// The part of their height left when crouching.
 const CROUCHED: f64 = 0.6;
 /// The part of a standing person's drawing that's below the raised hand.
@@ -416,6 +418,12 @@ impl Using {
 }
 
 impl Figure {
+    /// Whether they push this about, or drive it.
+    pub(super) fn has(&self, body: RigidBodyHandle) -> bool {
+        self.hauls.is_some_and(|h| h.body == body)
+            || self.using.is_some_and(|u| u.is_driven() && u.body == body)
+    }
+
     pub(super) fn is_gone(&self) -> bool {
         self.leaving.is_some_and(|t| t >= LEAVES)
     }
@@ -522,14 +530,12 @@ impl Play {
         self.figures.iter().take(PLAYERS).any(Option::is_some)
     }
 
-    /// Where a player's figure is, millimetres.
-    /// Who isn't a player and still sits on the chair they're drawn on.
-    pub fn sitters(&self) -> Vec<ObjectId> {
-        let others = self.figures.iter().skip(PLAYERS).flatten();
-        let sitting = others.filter(|f| f.sat_there());
-        sitting.filter_map(Figure::on).collect()
+    /// What a player goes by in what's shown.
+    pub fn player(&self, player: usize) -> Option<ObjectId> {
+        Some(self.figures.get(player)?.as_ref()?.seen_as)
     }
 
+    /// Where a player's figure is, millimetres.
     pub fn figure_at(&self, player: usize) -> Option<Pt> {
         let figure = self.figures.get(player)?.as_ref()?;
         Some(to_mm(self.world.bodies.get(figure.body)?.translation()))
@@ -1295,16 +1301,19 @@ impl Play {
         };
         match using.role.what {
             Use::Open => {
+                self.stand_at(figure, &using);
                 self.open(using.id);
                 figure.looks.open();
                 return false;
             }
             Use::Lift => {
+                self.stand_at(figure, &using);
                 self.send(using.id);
                 figure.looks.open();
                 return false;
             }
             Use::Blow => {
+                self.stand_at(figure, &using);
                 self.turn_on(using.id);
                 figure.looks.open();
                 return false;
@@ -1356,6 +1365,27 @@ impl Play {
             figure.apart = foot - there;
         }
         true
+    }
+
+    /// Has someone turn to what they put a hand to, and stand as far from it as their arm
+    /// reaches: a door's handle, or the edge of anything else.
+    fn stand_at(&self, figure: &mut Figure, using: &Using) {
+        let Some(x) = self.x_of(figure) else { return };
+        let there = |p: Pt| f64::from(self.now(using.id, using.body, using.bounds, p).x);
+        let (a, b) = (there(using.bounds.min), there(using.bounds.max));
+        let (middle, half) = if using.role.what == Use::Open {
+            (there(using.role.to), 0.0)
+        } else {
+            (f64::midpoint(a, b), (a - b).abs() / 2.0)
+        };
+        let off = half + HAND_OUT * figure.height;
+        let is_right = self.free_side(figure, middle, off, x > middle);
+        let is_right = is_right.unwrap_or(x > middle);
+        figure.spot = Some(Spot {
+            x: middle + if is_right { off } else { -off },
+            looks_left: is_right,
+        });
+        figure.looks_left = is_right;
     }
 
     /// The nearest thing beside someone that can be pushed about.
@@ -1808,7 +1838,6 @@ impl Play {
 
     /// The figure as it moves.
     pub(super) fn drawn(&self, figure: &Figure) -> Option<Shape> {
-        let part = figure.looks.rests();
         let place = self.placed(figure)?;
         let mut lines = match &figure.above {
             Some(above) => {
@@ -1817,25 +1846,41 @@ impl Play {
             }
             None => figure.looks.lines(),
         };
-        if part > 0.6
-            && let Some(using) = figure.using
-            && using.role.what == Use::Drive
-        {
-            let rest = self.rest(figure, using);
-            lines = above(lines, rest.up + BELOW_WINDOW);
+        if let Some(window) = self.window(figure) {
+            lines = above(lines, window);
         }
-        let t = figure.leaving.unwrap_or(0.0);
-        let air = figure.air.max(eased(t / SWELLS));
-        if air > 0.0 {
-            lines = blown(lines, air, figure.here, figure.above.is_some());
-        }
-        if t > SWELLS {
-            lines = burst(&lines, t - SWELLS, figure.above.is_some());
-        }
+        lines = Self::bursting(figure, &lines, figure.above.is_some()).unwrap_or(lines);
         for p in lines.iter_mut().flatten() {
             *p = place(*p);
         }
         Some(Shape::Figure { lines })
+    }
+
+    /// How high the lower edge of the window is that who drives is seen in, in parts of their
+    /// height.
+    pub(super) fn window(&self, figure: &Figure) -> Option<f64> {
+        let using = figure.using.filter(|u| u.role.what == Use::Drive)?;
+        let up = self.rest(figure, using).up + BELOW_WINDOW;
+        (figure.looks.rests() > 0.6).then_some(up)
+    }
+
+    /// The lines of who's full of air, or burst.
+    pub(super) fn bursting(
+        figure: &Figure,
+        lines: &[Vec<Pt>],
+        is_above: bool,
+    ) -> Option<Vec<Vec<Pt>>> {
+        let t = figure.leaving.unwrap_or(0.0);
+        let air = figure.air.max(eased(t / SWELLS));
+        if air <= 0.0 {
+            return None;
+        }
+        let lines = blown(lines.to_vec(), air, figure.here, is_above);
+        Some(if t > SWELLS {
+            burst(&lines, t - SWELLS, is_above)
+        } else {
+            lines
+        })
     }
 
     /// What a figure hides, in pieces without hollows. Nothing if they're seen in a window,
@@ -1849,8 +1894,7 @@ impl Play {
             let Shape::Figure { lines } = self.drawn(figure)? else {
                 return None;
             };
-            let closed = lines.iter().filter(|l| l.first() == l.last());
-            return Some(closed.flat_map(|l| triangles(l)).collect());
+            return Some(filled(&lines));
         }
         let place = self.placed(figure)?;
         let pieces = match &figure.above {
@@ -1910,6 +1954,26 @@ impl Play {
         }
         // What they dropped through.
         passed.extend(figure.through);
+        // What's loose is only in the way of who's in a hurry, or drives. Who comes from above
+        // stands on it.
+        if !figure.is_running && on.is_none() && !self.is_plan {
+            let loose = self.movers.iter().filter(|m| {
+                matches!(m.motion, Motion::Loose | Motion::Propeller) && !self.is_animal(m.body)
+            });
+            for c in loose
+                .filter_map(|m| bodies.get(m.body))
+                .flat_map(|b| b.colliders())
+            {
+                let top = self
+                    .world
+                    .colliders
+                    .get(*c)
+                    .map(|c| c.compute_aabb().maxs.y);
+                if figure.rising > 0.0 || top.is_some_and(|top| foot.y < top - real(ON_TOP)) {
+                    passed.push(*c);
+                }
+            }
+        }
         // Nor is what anyone holds in the way.
         let others = self.figures.iter().flatten();
         for held in others.chain([figure]).filter_map(|f| f.carries) {
@@ -2065,10 +2129,15 @@ impl Play {
         let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation()) else {
             return;
         };
-        if figure.is_airy && !self.is_among(figure, at) {
+        let dt = 1.0 / STEPS;
+        let ahead = Vector::new(real(controls.across * 0.1), 0.0);
+        let is_among = self.is_among(figure, at) || self.is_among(figure, at + ahead);
+        let goes_through = !controls.run && !self.is_plan && controls.across != 0.0;
+        if is_among && goes_through && !figure.is_airy {
+            self.be_airy(figure, true);
+        } else if figure.is_airy && !is_among {
             self.be_airy(figure, false);
         }
-        let dt = 1.0 / STEPS;
         if !self.is_plan {
             self.drop_through(figure, controls.crouch);
         }
@@ -2370,6 +2439,12 @@ fn height_at(line: &[Vector], x: f32) -> f32 {
     }
 }
 
+/// What closed lines hide.
+pub(super) fn filled(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let closed = lines.iter().filter(|l| l.first() == l.last());
+    closed.flat_map(|l| triangles(l)).collect()
+}
+
 /// The parts of lines above a height.
 pub(super) fn above(lines: Vec<Vec<Pt>>, height: f64) -> Vec<Vec<Pt>> {
     let mut parts = Vec::new();
@@ -2473,7 +2548,7 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
+        heads: crate::heads::Heads::None,
     };
     const NONE: Controls = Controls {
         across: 0.0,
@@ -2631,7 +2706,10 @@ mod tests {
             d.add_with(style, shape, traits);
         }
         let mut play = Play::new(&d, false, None);
-        play.look_from(Some(crate::eye::Eye::standing(0.0)));
+        play.look_from(Some(crate::eye::Eye::flat(
+            0.0,
+            crate::eye::Held::default(),
+        )));
         run(&mut play, 0.5, NONE);
         for (kept, was) in play.kept().objects().iter().zip(d.objects()) {
             let (kept, was) = (kept.shape.model().unwrap(), was.shape.model().unwrap());

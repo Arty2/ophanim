@@ -12,11 +12,13 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     let circles = circles(from, to, r);
     let sights = in_sight(drawing, &circles);
     let mut place = 0;
+    let has_flat = drawing.view().is_drawn_on();
     drawing.replace_with(|o| {
         let circles: Vec<Pt> = seen_at(&sights, place).collect();
         place += 1;
         // Something to draw over: rubbing out a line on it mustn't take it away.
-        if o.traits.locked || matches!(o.shape, Shape::Picture { .. }) {
+        let is_away = !has_flat && o.shape.model().is_none();
+        if is_away || o.traits.locked || matches!(o.shape, Shape::Picture { .. }) {
             return None;
         }
         let reach = r + o.style.width / 2.0;
@@ -61,7 +63,9 @@ pub fn erase_connected(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     let circles = circles(from, to, r);
     let sights = in_sight(drawing, &circles);
     let objects = drawing.objects();
-    let is_free = |o: &Object| !o.traits.locked && !matches!(o.shape, Shape::Picture { .. });
+    let is_free = |o: &Object| {
+        !o.traits.locked && !matches!(o.shape, Shape::Picture { .. }) && drawing.reaches(o)
+    };
     let mut gone = vec![false; objects.len()];
     let mut next: Vec<usize> = (0..objects.len())
         .filter(|&place| {
@@ -246,7 +250,6 @@ mod tests {
     use crate::dash::Dash;
     use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
-    use crate::hand::Hand;
     use crate::mesh::View;
     use crate::model::{Kind, Model};
 
@@ -254,7 +257,7 @@ mod tests {
         color: Rgb::WHITE,
         width: 2.0,
         dash: Dash::Solid,
-        hand: Hand::Clean,
+        heads: crate::heads::Heads::None,
     };
 
     fn after(shape: Shape, from: Pt, to: Pt, r: f64) -> Vec<Shape> {

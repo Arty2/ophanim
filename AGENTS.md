@@ -27,7 +27,8 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - Expected failures return `Result`; no `unwrap`/`expect` on fallible paths outside tests and build scripts.
 - What users read goes in `assets/i18n/en/ophanim.ftl`, in plain words. Short sentences: tips and messages say it in one or two. Colors and sizes come from `theme.rs`, boxes from `dialog.rs`: an × at the top right closes each, so none has a Close button; the main button first at the right, Cancel last.
 - Large features for later are proposals in `docs/proposals/`.
-- New UI is sketched in `design/mockups/` and agreed before it's built.
+- New UI is sketched in `design/mockups/` and agreed before it's built. Never delete a mockup; once it's built, don't read it: the
+  app and the proposals say how things are.
 - Icons are always IBM Carbon, from `assets/icons/carbon/`; never draw our own; `build.rs` turns or joins
   them where Carbon lacks one. Never `folder--open`.
 - Rust follows Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/) (a copy may be in

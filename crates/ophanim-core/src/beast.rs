@@ -9,6 +9,7 @@ use crate::geom::{Pt, pt};
 use crate::grown::{Grown, ring};
 use crate::model::Kind;
 use crate::outline::{hull, limb};
+use crate::sight::Sight;
 
 /// The part of a step that a paw is on the floor.
 const ON_FLOOR: f64 = 0.62;
@@ -805,23 +806,23 @@ impl Beast {
     }
 
     fn seen(&self, now: &Stance) -> Seen {
+        self.seen_from(now, Sight::level(now.way))
+    }
+
+    /// As it's seen from anywhere. Looking right it's turned by nothing.
+    fn seen_from(&self, now: &Stance, sight: Sight) -> Seen {
+        let way = sight.turn();
         let pose = self.pose(now);
         let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs)) * (1.0 - now.lies[0]);
         let middle = self.middle();
         // They turn about their middle, which stays where it is.
-        let look = |way: f64| {
-            let (sin, cos) = way.to_radians().sin_cos();
-            move |p: Pt, right: f64| {
-                let ahead = p.x - middle;
-                (
-                    pt(middle + ahead * cos - right * sin, p.y),
-                    ahead * sin + right * cos,
-                )
-            }
+        let place = |p: Pt, right: f64| {
+            let (at, near) = sight.see(p.x - middle, p.y, right);
+            (pt(middle + at.x, at.y), near)
         };
-        let place = look(now.way);
         let at = |p: Pt, right: f64| place(p, right).0;
-        let is_right_near = now.way.to_radians().cos() >= 0.0;
+        let (ahead, across) = way.to_radians().sin_cos();
+        let is_right_near = across >= 0.0;
         // The hind leg and the front one, on the near side or the far one.
         let leg = |i: usize, is_far: bool| -> Part {
             let is_right = is_far != is_right_near;
@@ -869,11 +870,11 @@ impl Beast {
         let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
         let neck = [pose.chest, pose.chest + nape, pose.head];
         trunk.extend(bent(neck, [ribs, self.neck], &at));
-        let head = self.head(at(pose.head, 0.0), now.way, Self::ears(now));
-        let ahead = |p: Pt| place(p, 0.0).1;
+        let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
+        let near = |p: Pt| place(p, 0.0).1;
         let parts = vec![
             Part {
-                near: ahead(pose.pelvis),
+                near: near(pose.pelvis),
                 pieces: tail,
             },
             leg(0, true),
@@ -885,18 +886,21 @@ impl Beast {
             leg(0, false),
             leg(1, false),
             Part {
-                near: ahead(pose.head),
+                near: near(pose.head),
                 pieces: head,
             },
         ];
         // What's one from the side has a head before its chest from the front.
-        let is_apart = now.way.to_radians().cos().abs() < 0.7;
+        let is_apart = across.abs() < 0.7;
         let own = |range: std::ops::Range<usize>| -> Vec<Vec<Pt>> {
             let parts = parts[range].iter();
             parts.flat_map(|p| p.pieces.iter().cloned()).collect()
         };
         let mut layers = vec![own(0..1), own(1..2), own(2..3)];
-        if is_apart {
+        if is_apart && ahead < 0.0 {
+            // From behind it's the other way round, and the head goes into the neck.
+            layers = vec![own(2..3), own(1..2), own(3..7), own(0..1)];
+        } else if is_apart {
             layers.extend([own(3..6), own(6..7)]);
         } else {
             layers.push(own(3..7));
@@ -990,7 +994,14 @@ impl Beast {
                 snout,
             } => {
                 // It looks a little more to who looks than the rest: both ears show.
-                let turned = way + (90.0 - way) * GLANCES;
+                // From behind less so, and not at all from right behind it.
+                let (ahead, across) = way.to_radians().sin_cos();
+                let off = if ahead < 0.0 {
+                    90.0 * across
+                } else {
+                    90.0 - way.rem_euclid(360.0)
+                };
+                let turned = way + off * GLANCES;
                 let (sin, cos) = turned.to_radians().sin_cos();
                 let local = |p: Pt, right: f64| middle + pt(p.x * cos - right * sin, p.y);
                 pieces.push(hull(&ring(middle, skull, 12)));
@@ -1053,6 +1064,29 @@ pub(crate) fn stride(kind: Kind) -> Option<f64> {
 /// One as it is now; `None` for what isn't an animal.
 pub(crate) fn seen(kind: Kind, now: &Stance) -> Option<Seen> {
     Some(Beast::of(kind)?.seen(now))
+}
+
+/// The look at one, but never right along its back.
+fn beside(sight: Sight) -> Sight {
+    /// Seen this nearly along its back, of 1, it's turned a little, degrees: all of it is in
+    /// one line there, and no part is beside another.
+    const ALONG: f64 = 0.012;
+    const ASIDE: f64 = 0.8;
+    if sight.turn().to_radians().cos().abs() < ALONG {
+        sight.turned(ASIDE)
+    } else {
+        sight
+    }
+}
+
+/// One as it is now, looked at from where it's turned so much further, clockwise seen from above.
+pub(crate) fn seen_from(kind: Kind, now: &Stance, sight: impl Fn(f64) -> Sight) -> Option<Seen> {
+    Some(Beast::of(kind)?.seen_from(now, beside(sight(now.way))))
+}
+
+/// One that stands still, seen from anywhere.
+pub(crate) fn still(kind: Kind, sight: Sight) -> Option<Seen> {
+    Some(Beast::of(kind)?.seen_from(&Stance::STILL, beside(sight)))
 }
 
 /// About where one turns round, and how high it is.

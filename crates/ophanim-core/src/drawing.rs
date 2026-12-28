@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
-use crate::hand::Hand;
+use crate::heads::{self, Heads};
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::notes::{self, Side};
@@ -33,8 +33,9 @@ pub struct Style {
     pub width: f64,
     #[serde(default, skip_serializing_if = "Dash::is_solid")]
     pub dash: Dash,
-    #[serde(default, skip_serializing_if = "Hand::is_clean")]
-    pub hand: Hand,
+    /// The ends of a line that have an arrowhead. New lines have none.
+    #[serde(default, skip_serializing_if = "Heads::is_none")]
+    pub heads: Heads,
 }
 
 impl Style {
@@ -123,7 +124,7 @@ pub struct Traits {
     /// It's shown faintly.
     #[serde(skip_serializing_if = "is_false")]
     pub faded: bool,
-    /// A moving picture that stands still.
+    /// A moving picture that stands still, or a fan that's turned off.
     #[serde(skip_serializing_if = "is_false")]
     pub paused: bool,
     #[serde(skip_serializing_if = "is_fixed")]
@@ -319,12 +320,22 @@ impl Shape {
     /// A standing person yawning, so many seconds after they began to. `None` for others, and
     /// once it's over.
     pub fn yawning(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.yawning(seconds, into))
+    }
+
+    /// The same one waving.
+    pub(crate) fn waving(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.waving(seconds, into))
+    }
+
+    /// Someone with these lines, where they fill their frame, in place of their own.
+    fn moving(&self, lines: impl Fn(Symbol, Bounds) -> Option<Vec<Vec<Pt>>>) -> Option<Self> {
         if self.view() == Some(View::Above) {
             return None;
         }
         let (symbol, mirrored) = self.person()?;
         let (frame, turn) = (self.frame(), self.turn());
-        let mut lines = symbol.yawning(seconds, frame)?;
+        let mut lines = lines(symbol, frame)?;
         for p in lines.iter_mut().flatten() {
             if mirrored {
                 p.x = frame.min.x + frame.max.x - p.x;
@@ -810,6 +821,48 @@ impl Shape {
     }
 }
 
+impl Shape {
+    /// What's flat on the wall, seen from elsewhere than the front: in a mirror from behind, a
+    /// line from the sides, and aslant in the isometric view. `None` for what's in the room, or
+    /// nothing else from there.
+    pub fn on_wall(&self, view: View) -> Option<Self> {
+        if self.model().is_some() || view.is_drawn_on() {
+            return None;
+        }
+        let b = self.bounds();
+        Some(match view {
+            View::Back => self.flipped(false, Pt::default()),
+            View::Left | View::Right => {
+                let (top, bottom) = (pt(0.0, b.min.y), pt(0.0, b.max.y));
+                // It goes the way it was drawn, for its arrowheads.
+                let is_up = heads::ends(self).is_some_and(|[from, to]| from.y > to.y);
+                let (a, b) = if is_up { (bottom, top) } else { (top, bottom) };
+                Self::Line { a, b }
+            }
+            _ => {
+                let mut lines = self.lines();
+                if lines.iter().all(|l| l.len() < 2) || matches!(self, Self::Picture { .. }) {
+                    let [p, q, r, s] = b.corners();
+                    lines = vec![vec![p, q, r, s, p]];
+                }
+                for p in lines.iter_mut().flatten() {
+                    *p = view.see([p.x, 0.0, -p.y]).0;
+                }
+                match (self, lines.pop()) {
+                    // Still a line, which can have arrowheads.
+                    (Self::Line { .. } | Self::Stroke { .. }, Some(points)) => {
+                        Self::Stroke { points }
+                    }
+                    (_, last) => {
+                        lines.extend(last);
+                        Self::Figure { lines }
+                    }
+                }
+            }
+        })
+    }
+}
+
 impl Object {
     /// Whether the rectangles around both, with their lines, overlap.
     fn overlaps(&self, o: &Self) -> bool {
@@ -823,6 +876,14 @@ impl Object {
             self.shape,
             Shape::Picture { .. } | Shape::Text { .. } | Shape::Screen { .. } | Shape::Note { .. }
         )
+    }
+
+    /// The color it's drawn in. Pictures and notes have others of their own.
+    pub fn own_color(&self) -> Option<Rgb> {
+        match self.shape {
+            Shape::Picture { .. } | Shape::Note { .. } => None,
+            _ => Some(self.style.color),
+        }
     }
 
     /// Whether `p` is on the outline, or anywhere on a picture, text, note or screen, give or take
@@ -971,6 +1032,8 @@ pub enum Order {
 pub struct Drawing {
     objects: Vec<Arc<Object>>,
     next_id: u64,
+    /// From where what's in the room is seen.
+    view: View,
 }
 
 /// Compares the objects. Those shared by both aren't looked into, so comparing a drawing
@@ -1099,6 +1162,7 @@ impl Drawing {
             // With room for any more, and none is a guest's while it's played.
             next_id: last.map_or(0, |n| n.saturating_add(1)),
             objects: objects.into_iter().map(Arc::new).collect(),
+            view: View::default(),
         };
         drawing.notes_last();
         drawing.tidy_notes();
@@ -1197,7 +1261,10 @@ impl Drawing {
         let Some(area) = Bounds::around(around.iter().copied()) else {
             return Vec::new();
         };
-        let free = self.objects.iter().filter(|o| !o.traits.locked);
+        let free = self
+            .objects
+            .iter()
+            .filter(|o| !o.traits.locked && self.reaches(o));
         let near = free.filter(|o| area.meets(&o.shape.bounds(), 0.0));
         let is_caught = |o: &&Arc<Object>| {
             let points: Vec<_> = o.shape.lines().into_iter().flatten().collect();
@@ -1218,7 +1285,7 @@ impl Drawing {
         if !groups.is_empty() {
             let theirs = self.objects.iter().filter(|o| {
                 let is_grouped = o.traits.group.is_some_and(|g| groups.contains(&g));
-                is_grouped && !ids.contains(&o.id)
+                is_grouped && !ids.contains(&o.id) && self.reaches(o)
             });
             let theirs: Vec<_> = theirs.map(|o| o.id).collect();
             ids.extend(theirs);
@@ -1309,6 +1376,7 @@ impl Drawing {
     /// Looks at everything in the room from there, if it isn't already: `false` if it was.
     /// What's nearer comes in front of what's farther.
     pub fn aim(&mut self, view: View) -> bool {
+        self.view = view;
         let is_other = |o: &Arc<Object>| o.shape.view().is_some_and(|v| v != view);
         if !self.objects.iter().any(is_other) {
             return false;
@@ -1328,11 +1396,61 @@ impl Drawing {
         true
     }
 
+    /// From where it's seen.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// Whether something can be taken hold of from here: from the sides what's drawn by hand is
+    /// only looked at.
+    pub fn is_within_reach(&self, id: ObjectId) -> bool {
+        self.get(id).is_some_and(|o| self.reaches(o))
+    }
+
+    pub(crate) fn reaches(&self, o: &Object) -> bool {
+        self.view.is_drawn_on() || o.shape.model().is_some()
+    }
+
+    /// The same with what's flat as it is in `other`: it was only looked at from here.
+    #[must_use]
+    pub fn with_flat_of(mut self, other: &Self) -> Self {
+        self.replace_each(|o| {
+            let was = other.objects.iter().find(|w| w.id == o.id)?;
+            was.shape.model().is_none().then(|| Arc::clone(was))
+        });
+        self
+    }
+
+    /// As it's seen from here, with what's flat on the wall, where it is.
+    #[must_use]
+    pub fn on_wall(&self) -> Self {
+        let mut seen = self.clone();
+        if !self.view.is_drawn_on() {
+            seen.repose(|o| {
+                let shape = o.shape.on_wall(self.view)?;
+                Some((
+                    shape,
+                    Traits {
+                        role: None,
+                        ..o.traits
+                    },
+                    None,
+                ))
+            });
+        }
+        seen
+    }
+
     /// Puts what's nearer in front of what's farther, among the places things in the room
     /// have: what's flat stays where it is.
     pub fn sort_by_nearness(&mut self) {
-        let is_model = |o: &Arc<Object>| o.shape.model().is_some();
-        let near = |o: &Arc<Object>| o.shape.model().map_or(0.0, Model::nearness);
+        self.sort_by_near(|o| o.shape.model().map(Model::nearness));
+    }
+
+    /// Puts those that `f` has a nearness for in the order of that, among the places they have.
+    pub(crate) fn sort_by_near(&mut self, f: impl Fn(&Object) -> Option<f64>) {
+        let is_model = |o: &Arc<Object>| f(o).is_some();
+        let near = |o: &Arc<Object>| f(o).unwrap_or_default();
         let mut models: Vec<_> = self
             .objects
             .iter()
@@ -1368,8 +1486,8 @@ impl Drawing {
             .objects
             .iter()
             .filter_map(|o| {
-                let m = o.shape.model().filter(|m| m.view() == View::Front)?;
-                Some((o.id, m.from_wall(), m.reaches(), o.shape.bounds()))
+                let m = o.shape.model().filter(|m| m.view().is_level())?;
+                Some((o.id, m.nearness(), m.reaches(), o.shape.bounds()))
             })
             .collect();
         // Those that only touch, as they do when they're snapped together, hide nothing.
@@ -1401,7 +1519,7 @@ impl Drawing {
         }
         for ((id, was, ..), y) in models.into_iter().zip(places) {
             if was != y {
-                self.change_model(id, |m| m.put_from_wall(y));
+                self.change_model(id, |m| m.put_near(y));
             }
         }
     }
@@ -1451,13 +1569,31 @@ impl Drawing {
         }
     }
 
-    /// Has a thing on the wall stand with its back to it.
-    pub(crate) fn stand_against_wall(&mut self, id: ObjectId) {
+    /// Has a new thing stand with its back to the wall. Seen from the left or right, where
+    /// that's to be seen, it's in the middle of the others.
+    pub(crate) fn stand_among(&mut self, id: ObjectId) {
         let model = self.get(id).and_then(|o| o.shape.model());
-        if let Some(m) = model.filter(|m| m.view() == View::Front) {
-            let y = m.reaches();
-            self.change_model(id, |m| m.put_from_wall(y));
-        }
+        let Some(m) = model.filter(|m| m.view().is_level()) else {
+            return;
+        };
+        let near = match m.view() {
+            View::Front => m.reaches(),
+            View::Back => -m.reaches(),
+            _ => {
+                let others = self.objects.iter().filter(|o| o.id != id);
+                let near = others.filter_map(|o| Some(o.shape.model()?.nearness()));
+                let [least, most] = near.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| {
+                    [a.min(v), b.max(v)]
+                });
+                if least > most {
+                    0.0
+                } else {
+                    f64::midpoint(least, most)
+                }
+            }
+        };
+        self.change_model(id, |m| m.put_near(near));
+        self.sort_by_nearness();
     }
 
     /// Moves these objects to the front or back, keeping their order among themselves.
@@ -1510,7 +1646,9 @@ impl Drawing {
                         let is_largest = size(&shape) >= largest;
                         let role = o.traits.role.filter(|_| is_largest);
                         let traits = Traits { role, ..o.traits };
-                        let id = self.add_with(o.style, shape, traits);
+                        let heads = o.style.heads.left_on(&o.shape, &shape);
+                        let style = Style { heads, ..o.style };
+                        let id = self.add_with(style, shape, traits);
                         if is_largest {
                             became.insert(o.id, Some(id));
                         }
@@ -1557,12 +1695,28 @@ impl Drawing {
     /// The frontmost object with its outline at `p`, give or take `slack`, or that has solid
     /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| !o.traits.locked && (o.hit(p, slack) || o.covers(p)))
+        self.frontmost(|o| !o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
+    }
+
+    /// As [`Self::hit`], but whatever can be seen there, from any side and locked too.
+    pub fn seen_at(&self, p: Pt, slack: f64) -> Option<ObjectId> {
+        self.frontmost(|o| o.hit(p, slack) || o.covers(p))
+    }
+
+    /// This one and all in its color, but for those that are locked. Pictures and notes have
+    /// colors of their own, so they're by themselves.
+    pub fn in_color_of(&self, id: ObjectId) -> Vec<ObjectId> {
+        let this = self.get(id).and_then(Object::own_color);
+        let others = self.objects.iter().filter(|o| {
+            let is_same = this.is_some() && o.own_color() == this;
+            is_same && !o.traits.locked && o.id != id
+        });
+        std::iter::once(id).chain(others.map(|o| o.id)).collect()
     }
 
     /// As [`Self::hit`], but only locked ones.
     pub fn hit_locked(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| o.traits.locked && (o.hit(p, slack) || o.covers(p)))
+        self.frontmost(|o| o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
     }
 
     fn frontmost(&self, is_it: impl Fn(&Object) -> bool) -> Option<ObjectId> {
@@ -1680,7 +1834,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 1.0,
             dash: Dash::Solid,
-            hand: Hand::Clean,
+            heads: crate::heads::Heads::None,
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
@@ -1727,7 +1881,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: crate::dash::Dash::Solid,
-            hand: crate::hand::Hand::Clean,
+            heads: crate::heads::Heads::None,
         };
         d.add_with(style, line(100.0), traits);
         d.replace_with(|_| Some(vec![line(20.0), line(70.0)]));

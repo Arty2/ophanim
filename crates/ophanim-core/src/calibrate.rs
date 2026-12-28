@@ -10,15 +10,11 @@ use crate::geom::{Pt, pt};
 
 /// Where the measured rectangle starts, as a part of the canvas from each edge.
 pub const INSET: f64 = 0.05;
-/// The part of the canvas it covers, across and down.
-const COVERS: f64 = 1.0 - 2.0 * INSET;
 /// The least a pixel's depth counts, so that what's far outside the canvas of a very skewed
 /// projection stays in front.
 const NEAREST: f64 = 0.05;
 /// Pixels smaller or larger than this, millimetres, are a slip of the tape.
 const PIXEL: std::ops::RangeInclusive<f64> = 0.01..=100.0;
-/// How much the two directions may differ: more is a mistyped side.
-const LEAST_ALIKE: f64 = 0.5;
 
 /// A flat picture seen from an angle: takes four corners to any other four, and straight
 /// lines to straight lines.
@@ -30,20 +26,15 @@ pub struct Warp {
 
 impl Default for Warp {
     fn default() -> Self {
-        Self::stretch(1.0)
+        let same = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        Self {
+            there: same,
+            back: same,
+        }
     }
 }
 
 impl Warp {
-    /// Only makes everything `down` times as high.
-    pub fn stretch(down: f64) -> Self {
-        let scale = |k| [1.0, 0.0, 0.0, 0.0, k, 0.0, 0.0, 0.0, 1.0];
-        Self {
-            there: scale(down),
-            back: scale(1.0 / down),
-        }
-    }
-
     /// Takes each corner of `from` to the same one of `to`. `None` if either isn't a
     /// four-sided shape with its corners in order.
     pub fn between(from: [Pt; 4], to: [Pt; 4]) -> Option<Self> {
@@ -139,26 +130,9 @@ fn solve(from: [Pt; 4], to: [Pt; 4]) -> Option<[f64; 9]> {
     h.iter().all(|v| v.is_finite()).then_some(h)
 }
 
-/// What the tape said, millimetres.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Measured {
-    pub width: f64,
-    pub height: f64,
-}
-
-impl Measured {
-    /// What it'd be on a canvas with pixels of this size, millimetres.
-    pub fn of(canvas: [u32; 2], mm: Pt) -> Self {
-        let [w, h] = canvas.map(f64::from);
-        Self {
-            width: mm.x * w * COVERS,
-            height: mm.y * h * COVERS,
-        }
-    }
-}
-
 /// One display's calibration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Kept")]
 pub struct Calibration {
     /// Which display, as [`crate::devices::Display::key`] names it.
     pub display: String,
@@ -170,7 +144,39 @@ pub struct Calibration {
     /// Where the rectangle's corners were dragged to, as parts of the canvas from its top
     /// left: top left, top right, bottom right, bottom left.
     pub corners: [Pt; 4],
-    pub measured: Measured,
+    /// Millimetres in a pixel, which is square.
+    pub mm: f64,
+}
+
+/// A calibration as it's in the file.
+#[derive(Deserialize)]
+struct Kept {
+    display: String,
+    resolution: [u32; 2],
+    canvas: [u32; 2],
+    corners: [Pt; 4],
+    #[serde(default)]
+    mm: f64,
+    /// Up to 0.4.0-beta: how large the rectangle was, instead.
+    measured: Option<Measured>,
+}
+
+#[derive(Deserialize)]
+struct Measured {
+    width: f64,
+}
+
+impl From<Kept> for Calibration {
+    fn from(kept: Kept) -> Self {
+        let across = f64::from(kept.canvas[0]) * (1.0 - 2.0 * INSET);
+        Self {
+            display: kept.display,
+            resolution: kept.resolution,
+            canvas: kept.canvas,
+            corners: kept.corners,
+            mm: kept.measured.map_or(kept.mm, |m| m.width / across),
+        }
+    }
 }
 
 /// The corners before any is dragged.
@@ -192,36 +198,22 @@ pub fn squaring(corners: [Pt; 4], canvas: Pt) -> Option<Warp> {
 }
 
 impl Calibration {
-    /// Millimetres in a pixel, across and down.
-    pub fn mm_per_px(&self) -> Pt {
-        let [w, h] = self.canvas.map(f64::from);
-        pt(
-            self.measured.width / (w * COVERS),
-            self.measured.height / (h * COVERS),
-        )
-    }
-
     /// Whether it can be used. One from a file may say anything.
     pub fn is_valid(&self) -> bool {
-        let mm = self.mm_per_px();
         let near = |c: &Pt| (-1.0..=2.0).contains(&c.x) && (-1.0..=2.0).contains(&c.y);
-        PIXEL.contains(&mm.x)
-            && PIXEL.contains(&mm.y)
-            && (LEAST_ALIKE..=1.0 / LEAST_ALIKE).contains(&(mm.x / mm.y))
+        PIXEL.contains(&self.mm)
             && self.corners.iter().all(near)
             && self.warp(self.canvas).is_some()
     }
 
     /// How a canvas of this size is drawn so that a millimetre is as long across as down. The
-    /// corners only count on the canvas they were dragged on: elsewhere it's the pixels alone.
+    /// corners only count on the canvas they were dragged on: elsewhere nothing is bent.
     pub fn warp(&self, canvas: [u32; 2]) -> Option<Warp> {
-        let mm = self.mm_per_px();
-        let even = Warp::stretch(mm.x / mm.y);
         if !self.is_for(canvas) {
-            return Some(even);
+            return Some(Warp::default());
         }
         let [w, h] = canvas.map(f64::from);
-        Some(even.then(&squaring(self.corners, pt(w, h))?))
+        squaring(self.corners, pt(w, h))
     }
 
     /// Whether it was made on a canvas of this size.
@@ -265,10 +257,7 @@ mod tests {
             resolution: [3782, 1200],
             canvas: [3782, 1200],
             corners: square_corners(),
-            measured: Measured {
-                width: 11_130.0 * COVERS,
-                height: 3500.0 * COVERS,
-            },
+            mm: 2.94,
         }
     }
 
@@ -276,21 +265,29 @@ mod tests {
     fn a_square_of_a_metre_is_as_many_millimetres_each_way() {
         let c = calibration();
         assert!(c.is_valid());
-        let mm = c.mm_per_px();
-        assert!((mm.x - 2.943).abs() < 0.001 && (mm.y - 2.917).abs() < 0.001);
         let warp = c.warp([3782, 1200]).unwrap();
-        let metre = 1000.0 / mm.x;
+        let metre = 1000.0 / c.mm;
         let corner = warp.apply(pt(metre, -metre));
-        assert!((corner.x * mm.x - 1000.0).abs() < 1e-6);
-        assert!((corner.y * mm.y + 1000.0).abs() < 1e-6);
+        assert!((corner.x * c.mm - 1000.0).abs() < 1e-6);
+        assert!((corner.y * c.mm + 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn one_from_an_earlier_version_still_holds() {
+        let mut old = serde_json::to_value(calibration()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("mm");
+        let measured = serde_json::json!({"width": 2.94 * 3782.0 * 0.9, "height": 3175.2});
+        fields.insert("measured".to_owned(), measured);
+        let read: Calibration = serde_json::from_value(old).unwrap();
+        assert!(read.is_valid() && (read.mm - 2.94).abs() < 1e-9);
     }
 
     #[test]
     fn corners_go_where_they_were_dragged_only_on_their_canvas() {
         let mut c = calibration();
         c.corners[0] = pt(0.08, 0.02);
-        let even = c.mm_per_px().x / c.mm_per_px().y;
-        let from = pt(INSET * 3782.0, -(1.0 - INSET) * 1200.0 / even);
+        let from = pt(INSET * 3782.0, -(1.0 - INSET) * 1200.0);
         let to = c.warp([3782, 1200]).unwrap().apply(from);
         assert!(to.dist(pt(0.08 * 3782.0, -0.98 * 1200.0)) < 1e-6, "{to:?}");
         assert!(c.warp([1280, 800]).unwrap().is_straight());
@@ -301,9 +298,9 @@ mod tests {
         let mut crossed = calibration();
         crossed.corners.swap(0, 1);
         let mut short = calibration();
-        short.measured.width = 100.0;
+        short.mm = 0.001;
         let mut odd = calibration();
-        odd.measured.height = f64::NAN;
+        odd.mm = f64::NAN;
         for bad in [crossed, short, odd] {
             assert!(!bad.is_valid(), "{bad:?}");
         }

@@ -46,8 +46,7 @@ Done when: a sheet of all models at the map's size shows what each one is, also 
 - Now a plant is something to go behind (`Use::Behind` in `core/model.rs`). Petting takes that place. Trees are still
   climbed.
 - The hand goes to a leaf they can reach: a child takes a lower one than a grown-up.
-- The leaf moves as it does in a breeze (`core/grown.rs`). As it's an answer to a button, it also moves with
-  *Reduce motion* on.
+- The leaf moves as it does in a breeze (`core/grown.rs`).
 - People nobody plays may do it too, now and then, when they stand beside a plant.
 - Walking away or using it again ends it. It works from the front and from above.
 

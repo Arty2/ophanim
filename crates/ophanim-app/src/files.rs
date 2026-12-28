@@ -4,9 +4,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
+use ophanim_core::drawing::ObjectId;
 use ophanim_core::file::{self, Document, EXTENSION, OpenError};
+use ophanim_core::picture::VIDEOS;
 
 use crate::pictures::is_plan;
+use crate::tray::KINDS;
+
+/// The kinds of files that are one picture.
+const PICTURES: [&str; 7] = ["svg", "png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 /// How a job ended.
 #[derive(Debug)]
@@ -14,6 +20,10 @@ pub enum Done {
     /// The dialog was closed without a choice.
     Cancelled,
     Opened(PathBuf, Document),
+    /// Pictures, plans and 3D files were chosen to be placed. They aren't read here.
+    Import(Vec<PathBuf>),
+    /// A picture or video was chosen to be shown in place of this one. It isn't read here.
+    Replace(PathBuf, ObjectId),
     /// A plan was chosen, which isn't read here.
     Plan(PathBuf),
     Saved(PathBuf, Document),
@@ -64,6 +74,30 @@ impl Files {
                 Ok(document) => Done::Opened(path, document),
                 Err(e) => Done::OpenFailed(path, e),
             }
+        });
+    }
+
+    /// Asks for pictures, plans and 3D files to place. `kind` names them all.
+    pub fn import(&mut self, ctx: &egui::Context, kind: String) {
+        self.run(ctx, move || {
+            let kinds: Vec<_> = KINDS
+                .into_iter()
+                .filter(|kind| *kind != EXTENSION)
+                .chain(VIDEOS)
+                .chain([ophanim_core::plan::EXTENSION])
+                .collect();
+            let dialog = rfd::FileDialog::new().add_filter(kind, &kinds);
+            dialog.pick_files().map_or(Done::Cancelled, Done::Import)
+        });
+    }
+
+    /// Asks for a picture or a video to show in place of this one. `kind` names them.
+    pub fn replace(&mut self, ctx: &egui::Context, kind: String, id: ObjectId) {
+        self.run(ctx, move || {
+            let kinds: Vec<_> = PICTURES.into_iter().chain(VIDEOS).collect();
+            let dialog = rfd::FileDialog::new().add_filter(kind, &kinds);
+            let path = dialog.pick_file();
+            path.map_or(Done::Cancelled, |path| Done::Replace(path, id))
         });
     }
 

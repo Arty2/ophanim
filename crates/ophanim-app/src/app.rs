@@ -4,22 +4,23 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, PenMode, Tool, Way};
+use ophanim_core::board::{Ask, Board, PenMode, Pointer, Stamp, Tool, Way};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
+use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order, Rgb, Shape};
 use ophanim_core::events::Event;
-use ophanim_core::eye::{Eyed, Perspective};
+use ophanim_core::eye::{Eye, Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
-use ophanim_core::hand::Hand;
-use ophanim_core::minimap::Minimap;
+use ophanim_core::mesh::View as Side;
+use ophanim_core::minimap::{Minimap, within};
+use ophanim_core::play::Liven;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::tipping::Tipping;
-use ophanim_core::view::{UNCALIBRATED_MM_PER_PX, View};
+use ophanim_core::view::{Cameras, UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
 use crate::calibrate::Calibrating;
@@ -66,6 +67,8 @@ pub enum Command {
     New,
     /// Open this file, or ask which.
     Open(Option<PathBuf>),
+    /// Ask for pictures, plans and 3D files, and place them.
+    Import,
     Save,
     SaveAs,
     Undo,
@@ -75,11 +78,13 @@ pub enum Command {
     Mode(PenMode),
     /// The tool used before this one, and back.
     SwapTool,
+    /// The next press takes a color from the drawing, or no more.
+    PickColor,
     /// Turns what's held about its upright axis, or else swaps the last two tools.
     Aside {
         left: bool,
     },
-    /// Sends the lift of what's selected up or down.
+    /// Sends the lift of what's selected up or down, by half its way.
     Lift,
     /// Another shape for a plant or a tree.
     Reroll,
@@ -97,8 +102,10 @@ pub enum Command {
     SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
-    /// Show or hide the numbered squares.
-    Squares,
+    /// Show or hide the numbered sectors.
+    Sectors,
+    /// Have what happens be heard, or not.
+    Sounds,
     /// Show or hide arrows for the forces.
     Forces,
     /// Show or hide the map of the room.
@@ -107,13 +114,33 @@ pub enum Command {
     NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
+    /// The same only for the selection, not for what's drawn next.
+    LineStyle,
+    /// The selection in this color, not what's drawn next.
+    Color(Rgb),
+    /// Arrowheads at the next ends of the selected lines.
+    NextHeads,
+    /// Turns what's selected about its upright axis, degrees clockwise as seen from above.
+    Pivot(f64),
+    /// Has what's selected look to the front.
+    FaceFront,
+    /// Selects everything of the same kind.
+    SelectSimilar,
+    /// Asks for a picture to show in place of this one.
+    Replace(ObjectId),
+    /// Makes a box of a rectangle and a cylinder of a circle, or a ball of a circle.
+    Solid {
+        is_ball: bool,
+    },
+    /// Has someone do one of the things they do in Play, once.
+    Liven(ObjectId),
     /// Moves the selection to the front or back of the others.
     Order(Order),
     /// Locks the selection, or unlocks it.
     Lock,
     /// Shows the selection faintly, or as it is again.
     Fade,
-    /// Stops moving pictures, or lets them move.
+    /// Stops moving pictures, or lets them move; turns fans off, or on.
     Pause,
     /// What the selection does while the drawing plays.
     Motion(Motion),
@@ -143,8 +170,12 @@ pub enum Command {
     Panel(Panel),
     /// Open the box of words, or close it.
     Words,
+    /// The Dictionary with all its words.
+    AllWords,
     /// Play the drawing, or stop and put everything back.
     Play,
+    /// Play it with this player.
+    Start(usize),
     /// Stop playing and keep everything where it is.
     KeepPlay,
     /// Set the real size of the projection.
@@ -153,13 +184,21 @@ pub enum Command {
     Notes,
     /// Write this note.
     WriteNote(ObjectId),
-    /// Show or hide the sheet of A4 and the square.
-    Card,
+    /// Show or hide the sheet of paper.
+    Paper,
+    /// Show or hide the L-shaped square.
+    Square,
     Units,
     /// Show or hide areas.
     Areas,
     /// Seen from above, as on a floor, or from the front.
     Plan,
+    /// The room is seen from there.
+    Look(Side),
+    /// Looked down on at a slant, or from above.
+    Isometric,
+    /// What's farther is darker.
+    Depth,
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
@@ -167,8 +206,6 @@ pub enum Command {
     Perspective,
     /// Turn the view a quarter.
     TurnView,
-    /// How lines look drawn by hand, and the next way.
-    Hand(Hand),
     NextHand,
     /// Show or hide the puck and labels.
     Controls,
@@ -212,17 +249,34 @@ enum Leaving {
     GoBack,
 }
 
+impl Leaving {
+    /// Whether this Ophanim ends then, rather than going on with another drawing.
+    fn ends(&self) -> bool {
+        matches!(self, Self::Quit | Self::Update | Self::GoBack)
+    }
+}
+
 pub struct App {
     pub i18n: I18n,
     pub board: Board,
     pub view: View,
-    /// How far up the view was from the other side: from the front, or from above.
-    other_height: Option<f64>,
-    /// The room tips over to be seen from there.
+    /// Where each side of the room was looked at.
+    cameras: Cameras,
+    /// Whether the view is still to go to where the drawing is.
+    is_new: bool,
+    /// The place in the drawing the isometric view went along to.
+    followed: Option<Pt>,
+    /// The eye it was seen from last, how near what's pointed at is then, and the front of
+    /// the room.
+    pub eye: Option<Eye>,
+    pub near: f64,
+    pub front: f64,
+    /// The room turns to be seen from there.
     pub tipping: Option<Tipping>,
     pub minimap: Minimap,
-    /// Whether the icon that brings the map back is there.
+    /// Whether the icon in place of the map is there.
     pub waking: minimap::Waking,
+    pub on_map: minimap::Held,
     /// Whether the texts of a drawing that was just opened are still to be measured.
     has_new_texts: bool,
     pub path: Option<PathBuf>,
@@ -250,6 +304,8 @@ pub struct App {
     files: Files,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
+    /// The answer was not to save, so that the session isn't kept either.
+    is_dropped: bool,
     /// What to do once nothing is being written, and what was drawn when it was asked for.
     leaving_later: Option<(Leaving, Document)>,
     /// What to do once the save under way is done.
@@ -277,10 +333,17 @@ pub struct App {
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
+    /// Where the mouse was pressed on the canvas while it plays.
+    pub pressed: Option<Pointer>,
     /// Who fades in again after playing, and since when.
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    /// Who does something they were asked to.
+    pub liven: Option<Liven>,
+    /// The picture that the one in this file is to be shown in place of, once it's read; none if
+    /// it was in a drawing that's closed.
+    replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
@@ -292,8 +355,6 @@ pub struct App {
     pub calibrating: Option<Calibrating>,
     /// Where the remote points is being set.
     pub aiming: Option<Aiming>,
-    /// The sheet of A4 and the square show.
-    pub card: bool,
     pub real: real::Real,
     pub notes: notes::Notes,
     pub cutting: cutting::Cutting,
@@ -351,10 +412,16 @@ impl App {
             i18n: I18n::english(),
             board: Board::default(),
             view: View::new(UNCALIBRATED_MM_PER_PX),
-            other_height: None,
+            cameras: Cameras::default(),
+            is_new: true,
+            followed: None,
+            eye: None,
+            near: 0.0,
+            front: 0.0,
             tipping: None,
             minimap: Minimap::default(),
             waking: minimap::Waking::default(),
+            on_map: minimap::Held::default(),
             has_new_texts: true,
             path: None,
             controls: true,
@@ -371,6 +438,7 @@ impl App {
             clicked_middle: None,
             files: Files::default(),
             asking: None,
+            is_dropped: false,
             after_save: None,
             leaving_later: None,
             quit: false,
@@ -391,8 +459,11 @@ impl App {
             sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
+            pressed: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            liven: None,
+            replacing: None,
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
@@ -400,7 +471,6 @@ impl App {
             top: 0.0,
             calibrating: None,
             aiming: None,
-            card: false,
             real: real::Real::default(),
             notes: notes::Notes::default(),
             cutting: cutting::Cutting::default(),
@@ -426,7 +496,7 @@ impl App {
         app.board.replace(start::scene());
         app.restore();
         app.board.unit = app.settings.unit;
-        app.board.grid_mm = app.settings.grid;
+        app.board.grid_mm = [app.settings.grid, app.settings.fine_grid];
         if let Some(style) = app.settings.style {
             app.board.style = style;
         }
@@ -488,12 +558,23 @@ impl App {
         if let Some(kept) = kept.clone() {
             self.board = Board::restored(kept.document, kept.shown, kept.is_unsaved);
             self.path = kept.path;
+            self.board.look_from(kept.side);
+            self.cameras = kept.cameras;
         }
         self.keeper = Keeper::new(Some(file), kept);
     }
 
     fn session(&self) -> Session {
+        let mut cameras = self.cameras.clone();
+        let (side, view) = self
+            .tipping
+            .map_or((self.board.view(), self.view), |tipping| tipping.to());
+        if !self.is_new {
+            cameras.keep(side, &view);
+        }
         Session {
+            side,
+            cameras,
             path: self.path.clone(),
             is_unsaved: self.board.is_unsaved(),
             shown: self.board.shown().0,
@@ -516,7 +597,7 @@ impl App {
     /// How far the floor is above the window's bottom edge, and the ceiling below its top
     /// edge, millimetres on the wall. Seen from above there's neither.
     pub fn edges(&self) -> [f64; 2] {
-        if self.board.is_plan() {
+        if !self.board.view().is_level() {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
@@ -525,58 +606,100 @@ impl App {
         [floor, self.settings.ceiling.min(high - floor)]
     }
 
-    /// From the front to above and back, where the same things are in sight: up and down are
-    /// other ways in the room then.
-    fn look_from_elsewhere(&mut self, ctx: &Context) {
-        /// How much is left before the first of them, of the window's height.
-        const BEFORE: f64 = 0.1;
-        self.board.set_plan(!self.board.is_plan());
-        let now = self.view.origin.y;
-        let kept = self.other_height.replace(now);
-        self.view.origin.y = kept.unwrap_or(now);
-        let sight = canvas::sight(self, ctx);
-        let objects = self.board.drawing().objects().iter();
-        let bounds: Vec<_> = objects.map(|o| o.shape.bounds()).collect();
-        let is_first = kept.is_none() && self.board.is_plan();
-        let is_in_sight = |b: &Bounds| b.meets(&sight, 0.0);
-        if !is_first && bounds.iter().any(is_in_sight) {
-            return;
-        }
-        let aside = |b: &Bounds| b.min.x <= sight.max.x && b.max.x >= sight.min.x;
-        let near = bounds.into_iter().filter(aside).reduce(Bounds::union);
-        let Some(near) = near else {
-            return;
-        };
-        self.view.origin.y += if is_first && near.height() < sight.height() {
-            // All of it, in the middle.
-            near.center().y - sight.center().y
+    /// The side that looks down on the room, as it was chosen.
+    pub fn down(&self) -> Side {
+        if self.settings.isometric {
+            Side::Isometric
         } else {
-            near.min.y - sight.height() * BEFORE - sight.min.y
-        };
+            Side::Above
+        }
     }
 
-    /// Has the room tip over until it's seen from the other side, or be there at once if
-    /// nothing is to move.
-    fn tip(&mut self, ctx: &Context) {
+    /// The side it's seen from, or will be once the room has turned.
+    pub fn side(&self) -> Side {
+        self.tipping
+            .map_or(self.board.view(), |tipping| tipping.to().0)
+    }
+
+    /// Has the view be where it was on the side it's seen from now, or else in the middle of the
+    /// room, with the floor as high as it is from the front.
+    fn go_there(&mut self, ctx: &Context) {
+        let side = self.board.view();
+        self.view.raise(self.edges()[0]);
+        self.followed = None;
+        if self.cameras.go(side, &mut self.view) {
+            return;
+        }
+        let fresh = self.fresh_view();
+        self.view.unturn();
+        self.view.origin = fresh.origin;
+        if side == Side::Front {
+            return;
+        }
+        if side.is_level() {
+            let mut front = self.view;
+            self.cameras.go(Side::Front, &mut front);
+            self.view.origin.y = front.origin.y;
+        }
+        let drawing = self.board.drawing().on_wall();
+        let around = drawing.objects().iter().map(|o| o.shape.bounds());
+        if let Some(around) = around.reduce(Bounds::union) {
+            let off = around.center() - canvas::sight(self, ctx).center();
+            self.view.origin.x += off.x;
+            if !side.is_level() {
+                self.view.origin.y += off.y;
+            }
+        }
+    }
+
+    /// Has the room turn until it's seen from there, or be there at once if nothing is to move.
+    pub fn look_from(&mut self, ctx: &Context, side: Side) {
         self.end_tipping();
+        let from = (self.board.view(), self.view);
+        if from.0 == side {
+            return;
+        }
         menu::close(self);
         if self.before.is_some() {
             // What the settings go back to is the view from here.
             panels::close(self);
             panels::revert(self);
         }
-        let (from, was_plan) = (self.view, self.board.is_plan());
-        self.look_from_elsewhere(ctx);
-        self.view.raise(self.edges()[0]);
-        if !self.settings.calm {
-            self.tipping = Some(Tipping::new(from, self.view, !was_plan));
+        self.cameras.keep(from.0, &self.view);
+        self.board.look_from(side);
+        self.go_there(ctx);
+        // While it plays only the look at it changes, and it goes on.
+        if !self.settings.calm && self.playing.is_none() {
+            let room = self.board.drawing();
+            self.tipping = Some(Tipping::new(from, (side, self.view), room));
             // Until it's halfway.
-            self.board.set_plan(was_plan);
-            self.view = from;
+            self.board.look_from(from.0);
+            self.view = from.1;
         }
     }
 
-    /// Lets the room tip on. A click has it be there at once.
+    /// Looks from a side where things can be laid on the wall, for what's flat; gives whether it
+    /// had to.
+    pub fn look_at_wall(&mut self, ctx: &Context) -> bool {
+        self.end_tipping();
+        let is_away = !self.board.view().is_drawn_on();
+        if is_away {
+            self.look_from(ctx, Side::Front);
+            self.end_tipping();
+        }
+        is_away
+    }
+
+    /// Takes something in the hand to be placed.
+    pub fn take_stamp(&mut self, ctx: &Context, stamp: Stamp) {
+        if !stamp.is_in_room() {
+            self.look_at_wall(ctx);
+        }
+        self.board.stamp = stamp;
+        self.board.set_tool(Tool::Stamp);
+    }
+
+    /// Lets the room turn on. A click has it be there at once.
     fn go_on_tipping(&mut self, ctx: &Context) {
         let Some(tipping) = &mut self.tipping else {
             return;
@@ -588,8 +711,8 @@ impl App {
             self.end_tipping();
             return;
         }
-        if tipping.is_plan() != self.board.is_plan() {
-            self.board.set_plan(tipping.is_plan());
+        if tipping.side() != self.board.view() {
+            self.board.look_from(tipping.side());
         }
         self.view = tipping.view();
         ctx.request_repaint();
@@ -597,11 +720,71 @@ impl App {
 
     pub fn end_tipping(&mut self) {
         if let Some(tipping) = self.tipping.take() {
-            if tipping.goes_to_plan() != self.board.is_plan() {
-                self.board.set_plan(tipping.goes_to_plan());
+            let (side, view) = tipping.to();
+            if side != self.board.view() {
+                self.board.look_from(side);
             }
-            self.view = tipping.to();
+            self.view = view;
         }
+    }
+
+    /// What the map and the isometric view go along with, in the room: whoever is played, or
+    /// else what's selected.
+    pub fn followed(&self) -> Option<[f64; 3]> {
+        /// How high the middle of a player is, millimetres.
+        const MIDDLE: f64 = 900.0;
+        if let Some(playing) = &self.playing {
+            let [x, y, _] = playing.spot()?;
+            return Some([x, y, MIDDLE]);
+        }
+        let selected = self.board.selection().iter();
+        let models = selected.filter_map(|id| self.board.drawing().get(*id)?.shape.model());
+        let mut middles = models.map(|m| {
+            let [x, y, z] = m.at();
+            [x, y, z + m.size()[2] / 2.0]
+        });
+        let first = middles.next()?;
+        let (sum, count) = middles.fold((first, 1.0), |(sum, count), at| {
+            (std::array::from_fn(|i| sum[i] + at[i]), count + 1.0)
+        });
+        Some(sum.map(|v| v / count))
+    }
+
+    /// Has the isometric view go along with that, up to the end of the room. It waits while
+    /// something is held.
+    fn follow(&mut self, ctx: &Context) {
+        /// How fast it glides, a second.
+        const GLIDES: f64 = 8.0;
+        let is_held =
+            self.board.is_dragging() || self.panning || ctx.input(|i| i.pointer.any_down());
+        if self.board.view() != Side::Isometric || self.tipping.is_some() || is_held {
+            return;
+        }
+        let Some(to) = self.followed() else {
+            self.followed = None;
+            return;
+        };
+        let sight = canvas::sight(self, ctx);
+        let models = self.board.drawing().objects().iter();
+        let models = models.filter_map(|o| Some(o.shape.model()?.frame()));
+        let Some(room) = models.reduce(Bounds::union) else {
+            return;
+        };
+        let reach = pt(sight.width(), sight.height()) * 0.5;
+        let to = within(room, Some(Side::Isometric.see(to).0), reach);
+        // From where it was moved to it goes on by as much as what it follows.
+        let was = self.followed.unwrap_or(sight.center());
+        let left = was.dist(to);
+        if left <= self.view.to_mm(0.5) || self.settings.calm {
+            self.view.origin = self.view.origin + (to - was);
+            self.followed = Some(to);
+            return;
+        }
+        let dt = f64::from(ctx.input(|i| i.stable_dt));
+        let now = was.lerp(to, 1.0 - (-dt * GLIDES).exp());
+        self.view.origin = self.view.origin + (now - was);
+        self.followed = Some(now);
+        ctx.request_repaint();
     }
 
     /// Shows the drawing at one to `scale`, about the middle.
@@ -650,10 +833,26 @@ impl App {
             .map_or_else(|| self.i18n.t("untitled"), stem)
     }
 
+    /// Whether someone's doing something they were asked to with [`Command::Liven`].
+    pub fn lives(&self, id: ObjectId) -> bool {
+        self.liven.as_ref().is_some_and(|l| l.id() == id)
+    }
+
+    /// Whether there's a video or a picture with several frames among what's selected.
+    pub fn has_moving_picture(&self) -> bool {
+        self.board.any_selected(|o| match o.shape {
+            Shape::Picture { picture, .. } => {
+                self.pictures.moves(picture) || self.board.pictures().video(picture).is_some()
+            }
+            _ => false,
+        })
+    }
+
     /// Whether what `command` switches is on, and whether it would do anything now.
     pub fn state(&self, command: &Command) -> (bool, bool) {
         match command {
-            Command::Tool(tool) => (self.board.tool() == *tool, true),
+            Command::Tool(tool) => (self.board.tool() == *tool, self.board.can_take(*tool)),
+            Command::PickColor => (self.board.is_picking(), true),
             Command::Undo => (false, self.board.can_undo()),
             Command::Redo => (false, self.board.can_redo()),
             Command::Delete | Command::Flip { .. } => (false, self.board.has_free_selected()),
@@ -677,28 +876,45 @@ impl App {
             Command::SnapGrid => (self.board.snap_grid, self.board.grid),
             Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
-            Command::Squares => (self.board.squares, true),
+            Command::Sectors => (self.board.sectors, true),
+            Command::Sounds => (self.settings.sounds, true),
             Command::Forces => (self.forces, true),
             Command::Map => (self.settings.map, true),
-            Command::NextMode => (self.board.tool() == Tool::Pen, true),
+            Command::NextMode => (
+                self.board.tool() == Tool::Pen,
+                self.board.can_take(Tool::Pen),
+            ),
             Command::Mode(mode) => {
                 let is_on = self.board.tool() == Tool::Pen && self.board.mode == *mode;
-                (is_on, true)
+                (is_on, self.board.can_take(Tool::Pen))
             }
             Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
-            Command::Card => (self.card, true),
+            Command::Paper => (self.real.has_paper, true),
+            Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
-            Command::Hand(hand) => (self.board.hand() == *hand, true),
+            Command::FaceFront => (false, self.board.is_pivoted()),
+            Command::Liven(id) => (false, !self.lives(*id)),
+            Command::LineStyle | Command::Color(_) | Command::NextHeads => {
+                (false, self.board.has_free_selected())
+            }
+            Command::Replace(_) => {
+                let is_free = !self.files.is_busy() && self.replacing.is_none();
+                (false, is_free && self.board.has_free_selected())
+            }
             Command::NextDash => (!self.board.dash().is_solid(), true),
-            Command::NextHand => (!self.board.hand().is_clean(), true),
+            Command::NextHand => (!self.board.hand.is_clean(), true),
             Command::Areas => (self.board.areas, true),
-            Command::Plan => (self.board.is_plan(), true),
+            Command::Plan => (!self.side().is_level(), true),
+            Command::Look(side) => (self.side() == *side, true),
+            Command::Isometric => (self.settings.isometric, true),
+            Command::Depth => (self.settings.depth, true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
-            Command::Perspective => (
-                self.settings.perspective != Perspective::Off,
-                !self.board.is_plan(),
-            ),
+            Command::Perspective => match self.side() {
+                Side::Isometric => (false, false),
+                Side::Above => (self.settings.plan_perspective, true),
+                _ => (self.settings.perspective != Perspective::Off, true),
+            },
             Command::TurnView => (self.view.quarters() != 0, true),
             Command::Lock => (self.board.all_selected(|o| o.traits.locked), true),
             Command::Fade => (self.board.all_selected(|o| o.traits.faded), true),
@@ -709,13 +925,17 @@ impl App {
     }
 
     pub fn run(&mut self, ctx: &Context, command: Command) {
-        if self.playing.is_some() && !plays_on(&command) {
+        if self.playing.is_some() && !plays_on(&command) && !is_look(&command) {
             // Anything else is about the drawing as it was.
             self.playing = None;
         }
         match command {
             Command::New => self.leave(ctx, Leaving::New),
             Command::Open(path) => self.leave(ctx, Leaving::Open(path)),
+            Command::Import => {
+                let kind = self.i18n.t("import-kind");
+                self.files.import(ctx, kind);
+            }
             Command::Save => self.save(ctx, self.path.clone()),
             Command::SaveAs => self.save(ctx, None),
             Command::Undo => self.board.undo(),
@@ -723,6 +943,7 @@ impl App {
             Command::Tool(tool) => self.board.set_tool(tool),
             Command::Mode(mode) => self.board.take_pen(mode),
             Command::SwapTool => self.board.swap_tool(),
+            Command::PickColor => self.board.pick_color(),
             Command::Aside { left } => {
                 let at = canvas::pointer(self, ctx).filter(|_| self.board.holds_model());
                 if let Some(at) = at {
@@ -754,18 +975,37 @@ impl App {
             Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
             Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
-            Command::Squares => self.board.squares = !self.board.squares,
+            Command::Sectors => self.board.sectors = !self.board.sectors,
+            Command::Sounds => {
+                self.settings.sounds = !self.settings.sounds;
+                self.save_settings();
+            }
             Command::Forces => self.forces = !self.forces,
             Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
-                self.board.cancel();
+                let mode = self.board.mode;
                 // With another tool in hand it only takes the pen.
-                if self.board.tool() == Tool::Pen {
-                    self.board.mode = self.board.mode.next();
-                }
-                self.board.set_tool(Tool::Pen);
+                let is_pen = self.board.tool() == Tool::Pen;
+                self.board.take_pen(if is_pen { mode.next() } else { mode });
             }
             Command::NextDash => self.board.next_dash(),
+            Command::LineStyle => self.board.next_dash_of_selection(),
+            Command::Color(color) => self.board.restyle_selection(|s| s.color = color),
+            Command::NextHeads => self.board.next_heads(),
+            Command::Pivot(by) => self.board.pivot_selection(by),
+            Command::FaceFront => self.board.face_front(),
+            Command::SelectSimilar => self.board.select_similar(),
+            Command::Replace(id) => {
+                let kind = self.i18n.t("replace-kind");
+                self.files.replace(ctx, kind, id);
+            }
+            Command::Solid { is_ball } => self.board.make_solid(is_ball),
+            Command::Liven(id) => {
+                // Another each time.
+                let any = ctx.input(|i| i.time).to_bits();
+                let o = self.board.drawing().get(id);
+                self.liven = o.and_then(|o| Liven::new(o, any));
+            }
             Command::Order(order) => self.board.order(order),
             Command::Lock => self.board.lock_selection(),
             Command::Fade => self.board.fade_selection(),
@@ -806,7 +1046,8 @@ impl App {
             Command::ResetView => {
                 self.end_tipping();
                 self.view = self.fresh_view();
-                self.other_height = None;
+                self.cameras.forget(self.board.view());
+                self.go_there(ctx);
             }
             Command::Panel(panel) => {
                 let was = self.panel;
@@ -814,19 +1055,48 @@ impl App {
                 self.tray.is_top = None;
                 self.panel = (was != Some(panel)).then_some(panel);
             }
-            Command::Words => wordbox::toggle(self, ctx),
+            Command::Words => wordbox::toggle(self, ctx, false),
+            Command::AllWords => wordbox::toggle(self, ctx, true),
             Command::Play => playing::toggle(self, ctx),
+            Command::Start(player) => playing::start_with(self, ctx, player),
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
-            Command::Card => self.card = !self.card,
+            Command::Paper => self.real.has_paper = !self.real.has_paper,
+            Command::Square => self.real.has_square = !self.real.has_square,
             Command::Notes => self.notes.is_open = !self.notes.is_open,
             Command::WriteNote(id) => notes::write(self, ctx, id),
             Command::Units => self.board.unit = self.board.unit.next(),
             Command::Areas => self.board.areas = !self.board.areas,
-            Command::Plan => self.tip(ctx),
+            Command::Plan => {
+                let is_down = !self.side().is_level();
+                let to = if is_down {
+                    self.cameras.level()
+                } else {
+                    self.down()
+                };
+                self.look_from(ctx, to);
+            }
+            Command::Look(side) => self.look_from(ctx, side),
+            Command::Isometric => {
+                let is_down = !self.side().is_level();
+                self.settings.isometric = !self.settings.isometric;
+                self.save_settings();
+                if is_down {
+                    self.look_from(ctx, self.down());
+                }
+            }
+            Command::Depth => {
+                self.settings.depth = !self.settings.depth;
+                self.save_settings();
+            }
             Command::Shader(shader) => self.board.shader = shader,
             Command::Perspective => {
-                self.settings.perspective = self.settings.perspective.toggled();
+                let settings = &mut self.settings;
+                match self.board.view() {
+                    Side::Isometric => {}
+                    Side::Above => settings.plan_perspective = !settings.plan_perspective,
+                    _ => settings.perspective = settings.perspective.next(),
+                }
                 self.save_settings();
             }
             Command::NextShader => self.board.shader = self.board.shader.next(),
@@ -835,8 +1105,7 @@ impl App {
                 let middle = canvas::pixel(self, ctx, self.window.center());
                 self.view.turn_at(middle);
             }
-            Command::Hand(hand) => self.board.set_hand(hand),
-            Command::NextHand => self.board.next_hand(),
+            Command::NextHand => self.board.hand = self.board.hand.next(),
             Command::Debug => self.debug.open = !self.debug.open,
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
@@ -869,8 +1138,12 @@ impl App {
                     self.debug.open = false;
                 } else if self.panel.is_some() {
                     panels::close(self);
-                } else if self.card {
-                    self.card = false;
+                } else if self.real.is_on() {
+                    self.real.show_all(false);
+                } else if self.playing.is_some() && is_spread(ctx) {
+                    screen::toggle_spread(&self.screen, ctx);
+                } else if self.playing.is_some() && is_full_screen(ctx) {
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 } else if self.playing.is_some() {
                     self.playing = None;
                 } else if happening::put_out(self) {
@@ -879,7 +1152,10 @@ impl App {
                     menu::close(self);
                 } else if self.puck.is_open() {
                     puck::close(self);
-                } else if self.board.is_dragging() || self.board.handling().is_some() {
+                } else if self.board.is_dragging()
+                    || self.board.is_picking()
+                    || self.board.handling().is_some()
+                {
                     self.board.cancel();
                 } else if !self.board.selection().is_empty() {
                     self.board.deselect();
@@ -905,13 +1181,8 @@ impl App {
         puck::close(self);
         menu::close(self);
         self.board.cancel();
-        // What's on the canvas is there again after a restart: nothing to ask.
-        let restarts = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
-        let is_kept = restarts && self.running.is_some() && {
-            let session = self.session();
-            self.keeper.finish(session)
-        };
-        if self.board.is_unsaved() && !is_kept {
+        self.is_dropped = false;
+        if self.board.is_unsaved() {
             self.asking = Some(to);
         } else {
             self.go(ctx, to);
@@ -925,13 +1196,15 @@ impl App {
 
     /// Something wasn't written: says so, and stays open if it was about to close.
     pub fn failed_writing(&mut self, id: &str) {
-        self.leaving_later = None;
+        if self.leaving_later.take().is_some() {
+            // It goes on, so it's kept again.
+            self.is_dropped = false;
+        }
         self.message = Some(self.i18n.t(id));
     }
 
     fn go(&mut self, ctx: &Context, to: Leaving) {
-        let ends = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
-        if ends && self.is_writing() {
+        if to.ends() && self.is_writing() {
             self.message = Some(self.i18n.t("leaving-later"));
             self.leaving_later = Some((to, self.board.document()));
             return;
@@ -948,7 +1221,8 @@ impl App {
             }
             Leaving::Update | Leaving::GoBack => {
                 // The new copy opens it itself where the session is kept.
-                let open = self.path.clone().filter(|_| !self.keeps_session());
+                let is_kept = self.keep_or_drop();
+                let open = self.path.clone().filter(|_| !is_kept);
                 // It takes the place of this one, which gives it up first.
                 self.end_run();
                 let started = if to == Leaving::Update {
@@ -965,6 +1239,20 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Keeps what's on the canvas for the next start, or drops it if its changes weren't to be
+    /// saved. Gives whether it's kept.
+    fn keep_or_drop(&mut self) -> bool {
+        if self.running.is_none() {
+            return false;
+        }
+        if self.is_dropped {
+            self.keeper.drop_it();
+            return false;
+        }
+        let session = self.session();
+        self.keeper.finish(session)
     }
 
     fn end_run(&mut self) {
@@ -985,6 +1273,7 @@ impl App {
             Some(News::TakenBack(id)) => {
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                 self.running = self.folder.as_deref().and_then(Running::again);
+                self.is_dropped = false;
                 self.message = Some(self.i18n.t(id));
             }
         }
@@ -1004,7 +1293,7 @@ impl App {
         }
     }
 
-    /// Takes files dropped on the window: a drawing is opened, pictures are placed.
+    /// Takes files dropped on the window.
     fn take_dropped(&mut self, ctx: &Context) {
         let files: Vec<PathBuf> = ctx.input(|i| {
             let files = i.raw.dropped_files.iter().take(MOST_DROPPED);
@@ -1013,16 +1302,21 @@ impl App {
         if files.is_empty() || self.asking.is_some() {
             return;
         }
-        if let Some(drawing) = files.iter().find(|f| pictures::is_drawing(f)) {
-            self.run(ctx, Command::Open(Some(drawing.clone())));
-            return;
-        }
         let at = ophanim_win::os::pointer().and_then(|(x, y)| {
             let window = ctx.input(|i| i.viewport().inner_rect)?;
             let at = egui::pos2(x as f32, y as f32) / ctx.pixels_per_point();
             Some(at - window.min.to_vec2())
         });
-        self.dropped = (at.or(self.pointer), 0);
+        self.take_files(ctx, files, at.or(self.pointer));
+    }
+
+    /// A drawing is opened; pictures, plans and 3D files are placed there, or in the middle.
+    fn take_files(&mut self, ctx: &Context, files: Vec<PathBuf>, at: Option<egui::Pos2>) {
+        if let Some(drawing) = files.iter().find(|f| pictures::is_drawing(f)) {
+            self.run(ctx, Command::Open(Some(drawing.clone())));
+            return;
+        }
+        self.dropped = (at, 0);
         let (plans, pictures): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|f| pictures::is_plan(f));
         self.pictures.read(pictures);
@@ -1039,7 +1333,21 @@ impl App {
         let Some((path, read)) = self.pictures.poll(ctx) else {
             return;
         };
+        let is_it = |(_, file): &mut (Option<ObjectId>, PathBuf)| *file == path;
+        let replaced = self.replacing.take_if(is_it).map(|(id, _)| id);
         match read {
+            Ok(read) if replaced.is_some() && read.form.is_none() => {
+                let [w, h] = read.about.size;
+                // None if another drawing was opened since.
+                let new = replaced.flatten().and_then(|id| {
+                    self.playing = None;
+                    self.board
+                        .replace_picture(id, read.data, w / h, read.about.inverted)
+                });
+                if let (Some(new), Some(video)) = (new, read.video) {
+                    self.board.add_video(new, &video);
+                }
+            }
             Ok(read) => {
                 let Some(read) = tray::take_picture(self, ctx, &path, read) else {
                     return;
@@ -1049,7 +1357,7 @@ impl App {
                 let at = at.map(|at| at + apart);
                 *placed += 1;
                 self.playing = None;
-                canvas::place(self, read, at, ctx.pixels_per_point());
+                canvas::place(self, ctx, read, at);
             }
             Err(why) => {
                 tray::forget(self, &path);
@@ -1107,9 +1415,14 @@ impl App {
         // They were about the drawing before.
         panels::revert(self);
         self.tipping = None;
+        self.liven = None;
+        if let Some((id, _)) = &mut self.replacing {
+            *id = None;
+        }
         self.board.replace(document);
         self.view = self.fresh_view();
-        self.other_height = None;
+        self.cameras = Cameras::default();
+        self.is_new = true;
         self.has_new_texts = true;
         self.events.clear();
         self.burning = None;
@@ -1126,6 +1439,11 @@ impl App {
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
+            Done::Import(files) => self.take_files(ctx, files, None),
+            Done::Replace(path, id) => {
+                self.pictures.read([path.clone()]);
+                self.replacing = Some((Some(id), path));
+            }
             // It goes behind what's drawn.
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
@@ -1204,7 +1522,11 @@ impl App {
                 self.save(ctx, self.path.clone());
                 self.after_save = Some(to);
             }
-            Answer::Discard => self.go(ctx, to),
+            Answer::Discard => {
+                // Then it isn't there again after a restart either. What comes in its place is.
+                self.is_dropped = to.ends();
+                self.go(ctx, to);
+            }
             Answer::Save | Answer::Cancel => {}
         }
     }
@@ -1275,7 +1597,8 @@ impl App {
         self.nudge_keys(ctx);
         for (shortcut, command) in shortcuts() {
             // Those are the figure's while it's played.
-            let is_free = self.playing.is_none() || plays_on(&command);
+            // Ctrl with W is one who crouches and goes up.
+            let is_free = self.playing.is_none() || plays_on(&command) && command != Command::Quit;
             // Only the way out.
             let is_free = is_free && (!self.is_busy() || command == Command::Escape);
             if !is_free {
@@ -1303,16 +1626,39 @@ fn plays_on(command: &Command) -> bool {
             | Command::KeepPlay
             | Command::Escape
             | Command::Words
+            | Command::AllWords
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls
             | Command::Map
+            | Command::Depth
+            | Command::Isometric
             | Command::Forces
+            | Command::Sounds
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
             // It asks first, and stops it then.
             | Command::Quit
+    )
+}
+
+/// Whether it only changes how the drawing looks: from the dial or by a word it can be done
+/// while it plays too, but the keys are the players' then.
+fn is_look(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Grid
+            | Command::Sizes
+            | Command::Sectors
+            | Command::Areas
+            | Command::Shader(_)
+            | Command::NextShader
+            | Command::NextHand
+            | Command::Perspective
+            | Command::Plan
+            | Command::Look(_)
+            | Command::Units
     )
 }
 
@@ -1342,7 +1688,7 @@ fn type_size(board: &mut Board, ctx: &Context) {
 }
 
 /// The keys. A shortcut also matches with Shift held if none with Shift comes before it.
-fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
+pub fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
     let key = |k, c| (KeyboardShortcut::new(Modifiers::NONE, k), c);
     let shift = |k, c| (KeyboardShortcut::new(Modifiers::SHIFT, k), c);
     let ctrl = |k, c| (KeyboardShortcut::new(Modifiers::COMMAND, k), c);
@@ -1374,6 +1720,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),
         shift(Key::B, Command::NextHand),
+        shift(Key::K, Command::Square),
         ctrl_shift(Key::S, Command::SaveAs),
         ctrl_shift(Key::Z, Command::Redo),
         // As with B held on the remote.
@@ -1388,12 +1735,16 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::H, Command::Flip { vertical: false }),
         shift(Key::V, Command::Flip { vertical: true }),
         ctrl(Key::S, Command::Save),
+        ctrl(Key::W, Command::Quit),
         ctrl(Key::Z, Command::Undo),
         ctrl(Key::Y, Command::Redo),
         ctrl(Key::N, Command::New),
         ctrl(Key::O, Command::Open(None)),
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::Enter, Command::FullScreen),
+        ctrl(Key::Num1, Command::Start(0)),
+        ctrl(Key::Num2, Command::Start(1)),
+        key(Key::Enter, Command::Start(0)),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::G, Command::Group),
         ctrl(Key::Num0, Command::ResetView),
@@ -1425,7 +1776,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::E, Command::Tool(Tool::Eraser)),
         key(Key::G, Command::Grid),
         key(Key::M, Command::Sizes),
-        key(Key::Q, Command::Squares),
+        key(Key::Q, Command::Sectors),
         key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
@@ -1434,7 +1785,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::I, Command::Tool(Tool::Text)),
         key(Key::Y, Command::Tool(Tool::Measure)),
         key(Key::O, Command::Panel(Panel::Tray)),
-        key(Key::K, Command::Card),
+        key(Key::K, Command::Paper),
         key(Key::U, Command::Units),
         key(Key::F1, Command::Panel(Panel::Keys)),
         key(Key::F5, Command::Play),
@@ -1492,7 +1843,7 @@ impl eframe::App for App {
         exporting::poll(self, ctx);
         let news = self.updates.poll(ctx);
         self.hear(ctx, news);
-        if self.running.is_some() && !self.board.is_dragging() {
+        if self.running.is_some() && !self.board.is_dragging() && !self.is_dropped {
             let session = self.session();
             self.keeper.poll(ctx, session);
         }
@@ -1519,6 +1870,10 @@ impl eframe::App for App {
         // A click that ends it does nothing else.
         let is_tipping = self.tipping.is_some();
         self.go_on_tipping(&ctx);
+        if std::mem::take(&mut self.is_new) {
+            self.go_there(&ctx);
+        }
+        self.follow(&ctx);
         self.board.ceiling = canvas::ceiling_at(self, &ctx);
         aiming::input(self, &ctx);
         if self.calibrating.is_some() || self.aiming.is_some() {
@@ -1562,6 +1917,7 @@ impl eframe::App for App {
                 self.controls = true;
                 menu::open(self);
             }
+            Some(Ask::Color(color)) => puck::take_color(self, color),
             Some(Ask::Known { picture, drawn }) => {
                 typing::start(self, TypedWhat::Known { picture, drawn });
             }
@@ -1603,8 +1959,7 @@ impl eframe::App for App {
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.
-            let session = self.session();
-            self.keeper.finish(session);
+            self.keep_or_drop();
             self.end_run();
         }
     }

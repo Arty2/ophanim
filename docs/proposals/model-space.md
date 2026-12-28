@@ -74,7 +74,7 @@ pixels, so that they can overlap when they're moved on.
   edge, and what's in sight on a lighter ground. While it plays, the players are dots.
 - The lasso selects what it's drawn around or across. A group is picked, moved, turned and scaled as one; in play its
   things are still apart.
-- Every few seconds a breeze stirs a few leaves of trees and plants. *Reduce motion* turns that off.
+- Every few seconds a breeze stirs a few leaves of trees and plants.
 
 ## Steps
 

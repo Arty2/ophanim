@@ -98,7 +98,7 @@ impl Screen {
         }
         let found = settings.calibration(&self.key, self.resolution, self.canvas);
         self.is_calibrated = found.is_some();
-        self.mm_per_px = found.map(|c| c.mm_per_px().x);
+        self.mm_per_px = found.map(|c| c.mm);
         self.warp = found.and_then(|c: &Calibration| c.warp(self.canvas));
     }
 

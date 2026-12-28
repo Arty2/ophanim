@@ -50,8 +50,6 @@ pub fn field(app: &App, painter: &Painter, rect: Rect, map: &Map, drawing: &Draw
             && !playing.is_some_and(|p| p.is_fan(o.id))
             && !o.shape.pieces().is_empty()
     });
-    // Those who want it calm have still air.
-    let time = if app.settings.calm { 0.0 } else { time };
     let field = Field::new(&fans, forces.wind, forces.water, is_plan)
         .round(blocks.map(|o| o.shape.bounds()), time);
     let mut step = STEP;
