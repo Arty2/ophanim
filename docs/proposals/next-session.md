@@ -6,7 +6,7 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 ## How to work through it
 
 - Batches 1 to 8 in order. Each one ends with the checks in `AGENTS.md`, a look at it running on Linux, and its own commit.
-- New UI is sketched in `design/mockups/` and agreed before it's built: the fly-out menu, the Dictionary's keys page, the
+- New UI is sketched in `design/mockups/` and agreed before it's built: the fly-out menu, the dial's animation, the Dictionary's keys page, the
   Controls panel's two-player picture and the annotations panel. Sketch these first, together.
 - Bump the version once (0.3.4 → 0.3.5), update `CHANGELOG.md`, `docs/status.md`, `README.md` and `assets/i18n`.
 - Icons are taken from Carbon (`@carbon/icons` on the npm registry).
@@ -16,7 +16,7 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 | Change | Where |
 |---|---|
 | Ctrl+W closes the window, but not while playing: there it's Left Ctrl (crouch) with W (up) | `app/app.rs` |
-| Warn when closing with an unsaved drawing. Today closing doesn't ask, as the canvas is kept over a restart | `leave` in `app/app.rs` |
+| Every close with unsaved changes asks: Save, Don't save, Cancel. Today it doesn't, as the canvas is kept over a restart | `leave` in `app/app.rs` |
 | "Squares" is renamed "Sectors", also as a word | `.ftl`, `core/words.rs`, `core/greek.rs`, `core/speech.rs` |
 | The objects folder is renamed to stencils | `app/tray.rs`, `.ftl` |
 | Swap the icons of Clear and Erase connected, which is renamed "Erase Groups" | `items` in `app/puck.rs` |
@@ -25,8 +25,8 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 | A keys entry fans out of Dictionary | `app/puck.rs` |
 | Toolbar below the logo and wordmark; the annotations panel's button left of Settings | `app/chrome.rs`, `app/notes.rs` |
 | Buttons on the canvas have no background; hovered, they take the accent color | `app/theme.rs`, `app/dialog.rs`, `app/chrome.rs` |
-| Reduce motion covers only the menu's animation and the tipping between front and top view | `calm` in `app/` |
-| The menu of an object opens with an animation | `app/menu.rs` |
+| Reduce motion covers only the dial's animation and the tipping between front and top view | `calm` in `app/` |
+| The dial opens with an animation | `app/puck.rs` |
 | Sound words in capitals: WOOF, HISS, BLAH | `core/play/animals.rs`, `core/play/deeds.rs` |
 | The lasso shows only what was drawn, not the closing line | `app/canvas.rs` |
 | The Seraphim icon stays in the middle of the screen itself, also when a Monitor lifts (today: the middle of the whole object) | `link_place` in `app/menu.rs`, `glass` in `core/furniture.rs` |
@@ -66,7 +66,7 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 - **Scaling**: stencils can't be scaled, except people (height, within limits), plants (the plant, not the pot) and trees
   (crown and trunk), neither of the last two stretched. Drawn shapes, pictures and models still scale.
 - **People**: Reroll in their menu goes through the avatars, as − and + do.
-- **Seesaw**: one model, seen from the front and from above. The Spring toy is removed, with `thing-spring-plan`.
+- **Seesaw**: one model, seen from the front and from above. The Spring stencil is removed, with `thing-spring-plan`; lines can still be set to Springs.
 - **Ball**: a basketball, 24 cm across (today 22 cm), with its seams.
 - **Strelitzia**: leaves point in varied directions around the stem.
 - **Trees** move as plants do: leaves and branches sway, no wobble.
@@ -86,13 +86,14 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 | Action | Left Shift | Right Shift |
 | Crouch | Left Ctrl | Right Ctrl |
 | Jump | Left Alt | Right Alt |
-| Gamepad | View | Share |
+| Gamepad | View, on the first gamepad | View, on the second |
 
 - Menu on a gamepad opens the menu, or leaves Play.
 - **To check first:** egui may not tell left from right modifiers; if not, read them in `ophanim-win` or from winit.
 - **To check first:** on Greek and other European layouts Right Alt is AltGr, which Windows sends with a Left Ctrl. Player
   2's jump must not make Player 1 crouch.
-- **To check first:** XInput, which `win/gamepad.rs` uses, doesn't report the Share button.
+- Share isn't used: XInput, which `win/gamepad.rs` reads, doesn't report it. View starts whoever the gamepad belongs to
+  (`core/seats.rs`).
 - While playing, Ctrl with letters does nothing else (select all, save).
 - A double click on empty canvas goes to full screen; Escape leaves it first, then Play.
 
