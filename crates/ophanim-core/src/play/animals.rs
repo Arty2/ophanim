@@ -159,6 +159,15 @@ pub(super) struct Perch {
     at: Vector,
 }
 
+/// What an animal turns about, on the floor under its middle, and how large it is, of one in
+/// centimetres.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct About {
+    pub(super) at: Pt,
+    pub(super) wide: f64,
+    pub(super) high: f64,
+}
+
 impl Animal {
     /// What it sits or lies on.
     pub(super) fn perched(&self) -> Option<RigidBodyHandle> {
@@ -554,6 +563,15 @@ impl Animal {
 
     /// It as it is now, and where a point of it is in the drawing: `shape` is where it is.
     fn posed(&self, shape: &Shape) -> Option<(Seen, impl Fn(Pt) -> Pt + use<>)> {
+        let (now, about) = self.stance(shape)?;
+        let kind = self.kind;
+        let middle = beast::middle(kind)?;
+        let place = move |p: Pt| about.at + pt((p.x - middle) * about.wide, -p.y * about.high);
+        Some((beast::seen(kind, &now)?, place))
+    }
+
+    /// How it holds itself, and what it turns about: `shape` is where it is.
+    pub(super) fn stance(&self, shape: &Shape) -> Option<(Stance, About)> {
         /// How far from its back end, where it stood, the hands are that hold it, millimetres.
         const HANDS: f64 = 250.0;
         let b = shape.bounds();
@@ -592,8 +610,12 @@ impl Animal {
         let (from, to) = (whole.center().x, pt(b.center().x, b.max.y));
         let middle = beast::middle(kind)?;
         let aside = (middle - from) * (now.way.to_radians().cos() - 1.0);
-        let place = move |p: Pt| to + pt((p.x - from + aside) * across, -p.y * up);
-        Some((beast::seen(kind, &now)?, place))
+        let about = About {
+            at: to + pt((middle - from + aside) * across, 0.0),
+            wide: across,
+            high: up,
+        };
+        Some((now, about))
     }
 
     /// It as it is now: `shape` is where it is, and looks the way it does.

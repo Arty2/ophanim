@@ -11,7 +11,7 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::grown::Leaves;
 use ophanim_core::mesh::View;
 use ophanim_core::pad::{Button, Pad};
-use ophanim_core::play::{Controls, PLAYERS, Play, Pull, can_walk};
+use ophanim_core::play::{Controls, Elsewhere, PLAYERS, Play, Pull, can_walk};
 use ophanim_core::seats::Seats;
 use ophanim_core::solid::Solid;
 use ophanim_core::sound;
@@ -22,7 +22,12 @@ use crate::{canvas, happening, menu, puck, theme};
 pub struct Playing {
     play: Play,
     walker: Option<ObjectId>,
+    /// It as it is now, from the side it's played on.
     drawing: Drawing,
+    /// The side it's looked at from now, and the drawing from there if it's another one.
+    view: View,
+    elsewhere: Option<Elsewhere>,
+    eye: Option<Eye>,
     seats: Seats,
     calls: [Call; PLAYERS],
     /// It ends once everyone has left.
@@ -102,26 +107,56 @@ impl Playing {
 
     /// The drawing as it is now.
     pub fn drawing(&self) -> &Drawing {
-        &self.drawing
+        let there = self.elsewhere.as_ref().map(|e| &e.drawing);
+        there.unwrap_or(&self.drawing)
+    }
+
+    /// It as it's seen from a side, once it was seen as it `was`. `room` is the drawing before.
+    pub fn seen_from(&self, view: View, room: &Drawing, was: &Elsewhere) -> Elsewhere {
+        self.play.seen_from(view, room, None, was)
     }
 
     /// What someone hides, or what's bent; `None` for what hides what its shape does.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
-        self.play.pieces(id)
+        match &self.elsewhere {
+            Some(there) => there.pieces(id),
+            None => self.play.pieces(id),
+        }
     }
 
     pub fn is_someone(&self, id: ObjectId) -> bool {
         self.play.is_someone(id)
     }
 
-    /// Has it seen from there.
-    pub fn look_from(&mut self, eye: Option<Eye>) {
-        self.play.look_from(eye);
+    /// Has it seen from there. `room` is the drawing before it was played.
+    pub fn look_from(&mut self, view: View, eye: Option<Eye>, room: &Drawing) {
+        let own = self.play.view() == view;
+        self.play.look_from(eye.filter(|_| own));
+        let is_new = self.view != view;
+        (self.view, self.eye) = (view, eye);
+        if is_new {
+            self.elsewhere = None;
+            self.touched = None;
+            self.mouse = None;
+            self.look(room);
+        }
+    }
+
+    /// Works out how it's seen from another side.
+    fn look(&mut self, room: &Drawing) {
+        let is_elsewhere = self.play.view() != self.view;
+        self.elsewhere = is_elsewhere.then(|| {
+            let was = self.elsewhere.take().unwrap_or_default();
+            self.play.seen_from(self.view, room, self.eye, &was)
+        });
     }
 
     /// The bodies of those who move, for the shaders.
     pub fn solids(&self) -> HashMap<ObjectId, Solid> {
-        self.play.solids()
+        match &self.elsewhere {
+            Some(there) => there.solids(),
+            None => self.play.solids(),
+        }
     }
 
     /// Whether something moves so fast that a few poses a second aren't enough.
@@ -129,30 +164,19 @@ impl Playing {
         self.play.is_quick()
     }
 
-    /// Where each player is seen, and what they're on or at.
-    pub fn seen(&self) -> [Option<(Pt, Option<ObjectId>)>; PLAYERS] {
-        let on = self.play.on_things();
-        std::array::from_fn(|player| {
-            let id = self.play.player(player)?;
-            let there = self.drawing.get(id).map(|o| o.shape.bounds().center());
-            let at = there.or_else(|| self.play.figure_at(player))?;
-            let on = on.iter().find(|(who, _)| *who == id);
-            Some((at, on.map(|(_, what)| *what)))
-        })
+    /// Where each player is in the room.
+    pub fn spots(&self) -> [Option<[f64; 3]>; PLAYERS] {
+        std::array::from_fn(|player| self.play.spot_of(player))
     }
 
-    /// Who's on or at something, and what.
-    pub fn on_things(&self) -> Vec<(ObjectId, ObjectId)> {
-        self.play.on_things()
+    /// Where the first who's there is in the room.
+    pub fn spot(&self) -> Option<[f64; 3]> {
+        self.spots().into_iter().flatten().next()
     }
 
-    /// Who still sits on the chair they're drawn on.
-    pub fn sitters(&self) -> Vec<ObjectId> {
-        self.play.sitters()
-    }
-
+    /// And where they're seen.
     pub fn figure_at(&self) -> Option<Pt> {
-        self.play.figure_at(0).or_else(|| self.play.figure_at(1))
+        Some(self.view.see(self.spot()?).0)
     }
 
     /// Whether there's someone to walk about.
@@ -167,7 +191,7 @@ impl Playing {
 
     /// The words that are heard now, and who says them.
     pub fn words(&self) -> Vec<(ObjectId, Said)> {
-        self.play.words()
+        self.play.words_from(self.view)
     }
 
     /// Whether two play.
@@ -189,11 +213,15 @@ impl Playing {
 
     /// How strongly fans blow at a plant, of 1: to the left if it's less than 0.
     pub fn fanned(&self, plant: &Object) -> f64 {
-        self.play.wind_at(plant.shape.bounds())
+        let own = self.drawing.get(plant.id).unwrap_or(plant);
+        self.play.wind_at(own.shape.bounds())
     }
 
-    /// The air of the fans at a place, of 1.
+    /// The air of the fans at a place, of 1. It's only known on the side it's played on.
     pub fn air(&self, p: Pt) -> Pt {
+        if self.elsewhere.is_some() {
+            return Pt::default();
+        }
         self.play.air(p)
     }
 
@@ -205,8 +233,11 @@ impl Playing {
         self.play.is_fan(id)
     }
 
-    /// Gravity and friction on what falls and slides.
+    /// Gravity and friction on what falls and slides, from the side it's played on.
     pub fn pulls(&self) -> Vec<Pull> {
+        if self.elsewhere.is_some() {
+            return Vec::new();
+        }
         self.play.pulls()
     }
 
@@ -282,6 +313,9 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
     play.change(0, 0);
     app.playing = Some(Playing {
+        view: play.view(),
+        elsewhere: None,
+        eye: None,
         play,
         walker,
         drawing,
@@ -325,7 +359,7 @@ fn guest(style: Style) -> Style {
 pub fn keep(app: &mut App) {
     if let Some(playing) = app.playing.take() {
         let mut kept = playing.play.kept();
-        if !app.board.view().is_drawn_on() {
+        if !playing.play.view().is_drawn_on() {
             kept = kept.with_flat_of(app.board.drawing());
         }
         app.board.take_on(kept);
@@ -408,7 +442,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     for controls in &mut controls {
         controls.across = controls.across.clamp(-1.0, 1.0);
         controls.along = controls.along.clamp(-1.0, 1.0);
-        if app.board.is_plan() {
+        if app.board.is_plan() && playing.play.view() == View::Above {
             // As it looks, however the view is turned.
             let way = app.view.way(pt(controls.across, controls.along));
             (controls.across, controls.along) = (way.x, way.y);
@@ -417,18 +451,23 @@ pub fn advance(app: &mut App, ctx: &Context) {
     if let (Some(from), Some(to)) = (playing.mouse, mouse)
         && from != to
     {
-        playing.play.push_at(to, to - from, dt);
-        playing.play.drag(to);
-        let touched = playing.drawing.hit(to, 0.0);
+        let there = |id, p| playing.play.there(id, playing.view, p);
+        let (at, was) = (there(None, to), there(None, from));
+        let held = there(playing.play.holds(), to);
+        playing.play.push_at(at, at - was, dt);
+        playing.play.drag(held);
+        let touched = playing.drawing().seen_at(to, 0.0);
         if let Some(id) = touched.filter(|_| touched != playing.touched) {
             playing.play.brush(id);
         }
         playing.touched = touched;
     }
     if let Some((from, slack)) = press {
-        if let Some(id) = playing.drawing.hit(from, slack) {
+        if let Some(id) = playing.drawing().seen_at(from, slack) {
+            let there = |p| playing.play.there(Some(id), playing.view, p);
+            let (from, to) = (there(from), there(mouse.unwrap_or(from)));
             playing.play.grab(id, from);
-            playing.play.drag(mouse.unwrap_or(from));
+            playing.play.drag(to);
         }
     } else if !is_down {
         playing.play.drop_it();
@@ -437,6 +476,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let was_there = playing.play.has_anyone();
     playing.play.advance(dt, controls, &forces);
     playing.drawing = playing.play.posed();
+    playing.look(app.board.drawing());
     playing.rustle(dt);
     if was_there && !playing.play.has_anyone() {
         // Everyone has left.

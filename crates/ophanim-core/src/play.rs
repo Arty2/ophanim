@@ -28,6 +28,7 @@ mod antics;
 mod bodies;
 
 mod bystanders;
+mod cameras;
 mod deeds;
 mod fans;
 mod idling;
@@ -46,6 +47,7 @@ use animals::Animal;
 use antics::Antic;
 
 use bystanders::Talk;
+pub use cameras::Elsewhere;
 use deeds::Door;
 use fans::Fan;
 pub use liven::Liven;

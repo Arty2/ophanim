@@ -227,7 +227,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         Shader::Line
     };
     if let Some(playing) = &mut app.playing {
-        playing.look_from(eye);
+        playing.look_from(side, eye, app.board.drawing());
     }
     let mut pose = 0;
     let playing = app

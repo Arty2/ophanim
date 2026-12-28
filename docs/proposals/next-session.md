@@ -5,7 +5,7 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 
 ## How to work through it
 
-- Order: Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
+- Order: batch 6 is next. Play in every camera ([cameras](cameras.md), step 5) is built. Batches 3 and 7
   (stencils and the hen) are for a session of their own. Each batch ends with the checks in `AGENTS.md`, a look at it running
   on Linux, and its own draft pull request.
 - New UI is sketched in `design/mockups/` and agreed before it's built.
