@@ -162,8 +162,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - Models can be selected, moved, turned and put down from all sides. Dragging from the left or right moves them from and to
   the wall, which so far is only possible from above.
 - Isometrically, what's dragged moves along the floor, and what's drawn by hand is on the wall.
-- What's drawn by hand, text and pictures stay as they are in the front and above. From the back they're mirrored, as through
-  glass; from the left and right they're a line at the wall. The pen and shapes work only in the front and above.
+- What's drawn by hand and pictures stay as they are in the front and above. From the back they're mirrored, as through
+  glass; from the left and right they're a line at the wall. Text always faces the camera, but for 3D text. The pen and shapes work only in the front and above.
 - In Play, changing the camera only changes the look; today it ends Play. What's played goes on as it began: started from the front, left,
   back or right it has gravity, and started from above it's on the floor. Left and right on the controls stay those of the room.
 

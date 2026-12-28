@@ -34,6 +34,8 @@ they had in the latest version, as the owner chose.
   Show it as a dot on the selected object, to be dragged. The same for Turns.
 - **Puck**: thrown, it glides and slows down. (That moving to an outer fan doesn't close the first is built: `Dial::follow` in
   `core/dial.rs`.)
+- **Text**, but for 3D text, always faces the camera, from every side, as annotations do. So it has no Pivot. Today it's mirrored
+  from the back and only a line from the left and right. (`core/scene.rs`, `app/canvas.rs`)
 - **Post-its** keep their place on the thing or spot they're on while the room tips between front and top view
   (`core/tipping.rs`).
 - **Annotations panel**: title level with the export button; an import button left of it (the CSV it exports); a post-it
