@@ -36,6 +36,8 @@ mod paintings;
 mod petting;
 mod pulls;
 mod settling;
+mod tilting;
+mod touching;
 mod toys;
 mod walker;
 
@@ -48,6 +50,7 @@ use fans::Fan;
 use paintings::Painting;
 use petting::Petted;
 pub use pulls::{Pull, Pulls};
+use touching::Grab;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
@@ -258,6 +261,12 @@ pub struct Play {
     /// What an animal is up to with another or with someone, and when the next one is.
     antic: Option<Antic>,
     antics_at: f64,
+    /// What the mouse has hold of.
+    grab: Option<Grab>,
+    /// What has leaves that the mouse touched, and for how long they still move, seconds.
+    stirred: Vec<(ObjectId, f64)>,
+    /// What only stands there, but is loose while it plays, as it's on a seesaw.
+    boarded: Vec<ObjectId>,
 }
 
 impl std::fmt::Debug for Play {
@@ -327,7 +336,17 @@ impl Play {
             world.insert_collider(floor.friction(0.7), None);
         }
         // What's drawn in the air comes down.
-        let settled = (!is_plan).then(|| settling::settled(drawing));
+        let mut settled = (!is_plan).then(|| settling::settled(drawing));
+        let mut boarded = Vec::new();
+        if let Some(settled) = &mut settled {
+            boarded = tilting::on_boards(settled);
+            for id in &boarded {
+                if let Some(traits) = settled.get(*id).map(|o| o.traits) {
+                    let motion = Motion::Loose;
+                    settled.set_traits(*id, Traits { motion, ..traits });
+                }
+            }
+        }
         let drawing = settled.as_ref().unwrap_or(drawing);
         let mut play = Self {
             world,
@@ -361,6 +380,9 @@ impl Play {
             calls: (0, Call::Bark),
             antic: None,
             antics_at: antics::FIRST,
+            grab: None,
+            stirred: Vec::new(),
+            boarded,
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -735,7 +757,9 @@ impl Play {
         self.blow_on();
         self.pass_time();
         self.lift();
-        self.roam();
+        self.roam(gravity);
+        self.drag_on(gravity);
+        self.calm();
         self.world.step();
     }
 
@@ -1064,6 +1088,17 @@ impl Play {
     /// there as they were drawn.
     pub fn kept(&self) -> Drawing {
         let mut drawing = self.moved();
+        drawing.repose(|o| {
+            let motion = Motion::Fixed;
+            let was_still = self.boarded.contains(&o.id);
+            was_still.then(|| {
+                (
+                    o.shape.clone(),
+                    Traits { motion, ..o.traits },
+                    o.paint.clone(),
+                )
+            })
+        });
         for figure in self.figures.iter().flatten() {
             let Some((id, foot)) = figure.id.zip(self.foot(figure)) else {
                 continue;
@@ -1338,7 +1373,7 @@ mod tests {
     use crate::drawing::{Rgb, Style};
     use crate::mesh::View;
 
-    const STYLE: Style = Style {
+    pub(super) const STYLE: Style = Style {
         color: Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,

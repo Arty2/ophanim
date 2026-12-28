@@ -5,7 +5,7 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 
 ## How to work through it
 
-- Order: batch 5 with Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
+- Order: Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
   (stencils and the hen) are for a session of their own. Each batch ends with the checks in `AGENTS.md`, a look at it running
   on Linux, and its own draft pull request.
 - New UI is sketched in `design/mockups/` and agreed before it's built.
@@ -43,6 +43,8 @@ Built, with the keys, View and Menu as in the Controls panel. egui tells left fr
 Ctrl that Windows sends with AltGr. Neither was tried on Windows.
 
 ## 5. Play: the room and what moves in it
+
+Built.
 
 - Characters walk through objects unless they interact with them; their hands are at the right side of what they use.
 - The mouse can interact with plants, monitors, risers, trees, animals, fans and the rest.

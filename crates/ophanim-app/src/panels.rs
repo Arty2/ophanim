@@ -4,7 +4,9 @@
 use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
-use ophanim_core::settings::{MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST};
+use ophanim_core::settings::{
+    GRAVITIES, GRAVITY_MOST, MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST,
+};
 use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
 use ophanim_core::view::{self, View};
@@ -280,6 +282,7 @@ pub fn revert(app: &mut App) {
     now.remote_eye = was.remote_eye;
     now.sounds = was.sounds;
     now.calm = was.calm;
+    now.gravity = was.gravity;
     now.check_updates = was.check_updates;
     (now.map, now.map_size) = (was.map, was.map_size);
     now.ui_scale = was.ui_scale;
@@ -303,6 +306,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     map_row(app, ui);
     ui_row(app, ui);
     group(ui);
+    gravity_row(app, ui);
     switches(app, ui);
     Buttons::new(app.i18n.t("close"), Press::Close)
         .main(app.i18n.t("ok"), Press::Keep, true)
@@ -534,6 +538,41 @@ fn map_row(app: &mut App, ui: &mut Ui) {
         if app.settings.map {
             // Hidden, it keeps the size it had.
             app.settings.map_size = size.max(MAP_LEAST);
+        }
+    });
+}
+
+/// How strong gravity is in Play: it holds where it's as in a place one knows.
+fn gravity_row(app: &mut App, ui: &mut Ui) {
+    /// So near to one of them it's that one.
+    const HOLDS: f64 = 0.07;
+    let near = |g: f64| GRAVITIES.into_iter().find(|(_, at)| (at - g).abs() < HOLDS);
+    let was = app.settings.gravity;
+    let (mut slid, mut typed) = (was, was);
+    dialog::cells(ui, app.i18n.t("gravity"), |ui, wide| {
+        let field = egui::DragValue::new(&mut typed)
+            .range(0.0..=GRAVITY_MOST)
+            .speed(0.0)
+            .custom_formatter(|g, _| format!("{} g", (g * 100.0).round() / 100.0))
+            .custom_parser(|text| text.trim().trim_end_matches('g').trim().parse().ok());
+        match slider(
+            ui,
+            [wide(SLIDER), wide(SHORT)],
+            Slider::new(&mut slid, 0.0..=GRAVITY_MOST),
+            field,
+        ) {
+            [true, _] => {
+                let g = near(slid).map_or((slid * 20.0).round() / 20.0, |(_, at)| at);
+                app.settings.gravity = g;
+            }
+            [_, true] => app.settings.gravity = typed,
+            _ => {}
+        }
+        let at = GRAVITIES
+            .into_iter()
+            .find(|(_, at)| (at - was).abs() < 0.005);
+        if let Some((id, _)) = at {
+            ui.colored_label(theme::TEXT2, app.i18n.t(id));
         }
     });
 }

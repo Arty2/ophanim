@@ -32,6 +32,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
+| What the mouse does in Play; what stands on a seesaw | `core/play/touching.rs`; `core/play/tilting.rs` |
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The six views: what's seen from each, where each was looked at, and the room turning between them | `core/mesh.rs` (`View`), `core/view.rs` (`Cameras`), `core/tipping.rs`, `app/app.rs` |
@@ -74,6 +75,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
   above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
   save it, and opening it in a spreadsheet, not at all.
+- The mouse in Play: throwing a ball, sliding a chair with who sits on it, the phone and the Gravity row were looked at on Linux.
+  Lifting a cat, clicking a fan or the Monitor, and what tips a seesaw only in unit tests; falling asleep, taking pictures and
+  the other gravities weren't looked at.
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the

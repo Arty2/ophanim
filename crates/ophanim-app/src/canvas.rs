@@ -177,6 +177,17 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
+    if app.playing.is_some() && !is_covered && !is_aiming {
+        let from = ui.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.press_origin())
+        });
+        if let Some(from) = from.flatten().filter(|_| resp.contains_pointer()) {
+            let map = map.at_depth(app.eye, app.near);
+            app.pressed = Some(pointer_at(&map, from, egui::Modifiers::NONE));
+        }
+    }
     if resp.double_clicked() && !is_covered && !is_aiming {
         fill_screen(app, ui.ctx());
     }

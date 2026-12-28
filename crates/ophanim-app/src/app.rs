@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, PenMode, Stamp, Tool, Way};
+use ophanim_core::board::{Ask, Board, PenMode, Pointer, Stamp, Tool, Way};
 use ophanim_core::dial::Palette;
 use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
 use ophanim_core::events::Event;
@@ -310,6 +310,8 @@ pub struct App {
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
+    /// Where the mouse was pressed on the canvas while it plays.
+    pub pressed: Option<Pointer>,
     /// Who fades in again after playing, and since when.
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
@@ -429,6 +431,7 @@ impl App {
             sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
+            pressed: None,
             returning: None,
             yawn: canvas::Yawn::default(),
             scene: canvas::Scene::default(),

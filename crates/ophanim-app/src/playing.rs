@@ -31,11 +31,15 @@ pub struct Playing {
     rustling: Vec<(ObjectId, f64)>,
     /// Seconds since each player came, while they're here.
     came: [Option<f64>; PLAYERS],
-    /// Where the mouse was.
+    /// Where the mouse was, and what it was over.
     mouse: Option<Pt>,
+    touched: Option<ObjectId>,
     /// The first player was moved with the keys last, and not with a gamepad.
     by_keys: bool,
 }
+
+/// So near to something a press takes it, pixels.
+const NEAR: f64 = 8.0;
 
 /// How long 1 or 2 is held before it's more than a press.
 const HOLDS: f64 = 0.35;
@@ -220,6 +224,7 @@ impl Playing {
             let near = passing.iter().filter(|p| p.y > b.min.y && p.y < b.max.y);
             let near = near.map(|p| 1.0 - (p.x - b.center().x).abs() / RUSTLES);
             let much = near.fold(0.0, f64::max);
+            let much = much.max(self.play.stirred(tree.id));
             if much <= 0.0 {
                 continue;
             }
@@ -286,6 +291,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         rustling: Vec::new(),
         came: [None; PLAYERS],
         mouse: None,
+        touched: None,
         by_keys: false,
     });
 }
@@ -336,7 +342,11 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let here = app.pads.now;
     let typing = ctx.egui_wants_keyboard_input();
     let style = guest(app.board.style);
-    let mouse = canvas::pointer(app, ctx).map(|p| p.at);
+    let pointer = canvas::pointer(app, ctx);
+    let mouse = pointer.as_ref().map(|p| p.at);
+    // Where it was pressed: it may have gone on since.
+    let press = app.pressed.take().map(|p| (p.at, p.mm(NEAR)));
+    let is_down = ctx.input(|i| i.pointer.primary_down());
     let Some(playing) = &mut app.playing else {
         return;
     };
@@ -408,6 +418,20 @@ pub fn advance(app: &mut App, ctx: &Context) {
         && from != to
     {
         playing.play.push_at(to, to - from, dt);
+        playing.play.drag(to);
+        let touched = playing.drawing.hit(to, 0.0);
+        if let Some(id) = touched.filter(|_| touched != playing.touched) {
+            playing.play.brush(id);
+        }
+        playing.touched = touched;
+    }
+    if let Some((from, slack)) = press {
+        if let Some(id) = playing.drawing.hit(from, slack) {
+            playing.play.grab(id, from);
+            playing.play.drag(mouse.unwrap_or(from));
+        }
+    } else if !is_down {
+        playing.play.drop_it();
     }
     playing.mouse = mouse;
     let was_there = playing.play.has_anyone();

@@ -47,6 +47,11 @@ pub(super) struct Fan {
 }
 
 impl Fan {
+    #[cfg(test)]
+    pub(super) fn is_on(&self) -> bool {
+        self.is_on
+    }
+
     /// How far it has turned aside, degrees.
     fn aside(&self) -> f64 {
         SWINGS * (self.swing * std::f64::consts::TAU).sin()
