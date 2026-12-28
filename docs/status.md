@@ -66,6 +66,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
 - An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
   motions and pictures only in unit tests or not at all.
+- The menu's rows beside it, and the grid's two kinds of dots: looked at with a mouse on Linux. What levitates
+  and is pushed, and calibrations and hand-drawn lines from earlier
+  versions only in unit tests. Calibrating by one arm only: not tried.
 - The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person
   with a tape can check.
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
@@ -101,7 +104,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
 - Windows: lints pass for the Windows target.
-- The menu's rows beside it, the pivots' dots, selecting what's locked, the grid's two steps, the annotations panel, the Dictionary's list, the
+- The pivots' dots, clicking what's locked, the annotations panel, the Dictionary's list, the
   selection and the players on the map, the Controls panel with keys lighting up, and two players on one keyboard from Ctrl+2 were tried
   with a scripted mouse and keys on Linux. Throwing the dial, dragging the map, reading notes from a CSV and starting with View are only in unit
   tests or not checked, and so are both Alt keys, which Windows may take for itself.

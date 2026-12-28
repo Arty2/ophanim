@@ -132,6 +132,7 @@ fn solve(from: [Pt; 4], to: [Pt; 4]) -> Option<[f64; 9]> {
 
 /// One display's calibration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Kept")]
 pub struct Calibration {
     /// Which display, as [`crate::devices::Display::key`] names it.
     pub display: String,
@@ -144,8 +145,38 @@ pub struct Calibration {
     /// left: top left, top right, bottom right, bottom left.
     pub corners: [Pt; 4],
     /// Millimetres in a pixel, which is square.
-    #[serde(default)]
     pub mm: f64,
+}
+
+/// A calibration as it's in the file.
+#[derive(Deserialize)]
+struct Kept {
+    display: String,
+    resolution: [u32; 2],
+    canvas: [u32; 2],
+    corners: [Pt; 4],
+    #[serde(default)]
+    mm: f64,
+    /// Up to 0.4.0-beta: how large the rectangle was, instead.
+    measured: Option<Measured>,
+}
+
+#[derive(Deserialize)]
+struct Measured {
+    width: f64,
+}
+
+impl From<Kept> for Calibration {
+    fn from(kept: Kept) -> Self {
+        let across = f64::from(kept.canvas[0]) * (1.0 - 2.0 * INSET);
+        Self {
+            display: kept.display,
+            resolution: kept.resolution,
+            canvas: kept.canvas,
+            corners: kept.corners,
+            mm: kept.measured.map_or(kept.mm, |m| m.width / across),
+        }
+    }
 }
 
 /// The corners before any is dragged.
@@ -239,6 +270,17 @@ mod tests {
         let corner = warp.apply(pt(metre, -metre));
         assert!((corner.x * c.mm - 1000.0).abs() < 1e-6);
         assert!((corner.y * c.mm + 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn one_from_an_earlier_version_still_holds() {
+        let mut old = serde_json::to_value(calibration()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("mm");
+        let measured = serde_json::json!({"width": 2.94 * 3782.0 * 0.9, "height": 3175.2});
+        fields.insert("measured".to_owned(), measured);
+        let read: Calibration = serde_json::from_value(old).unwrap();
+        assert!(read.is_valid() && (read.mm - 2.94).abs() < 1e-9);
     }
 
     #[test]
