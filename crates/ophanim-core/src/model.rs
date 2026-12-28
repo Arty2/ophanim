@@ -1548,10 +1548,10 @@ mod tests {
     fn what_stands_on_castors_rolls_and_is_as_large_as_it_was_modelled() {
         for (kind, size) in [
             (Kind::Wall, [1600.0, 824.0, 3000.0]),
-            (Kind::MovableBoard, [1200.0, 800.0, 2060.0]),
-            (Kind::InoxChair, [702.0, 832.0, 836.0]),
-            (Kind::Sofa, [1932.0, 832.0, 836.0]),
-            (Kind::CoffeeTable, [800.0, 800.0, 480.0]),
+            (Kind::MovableBoard, [1215.0, 800.0, 2060.0]),
+            (Kind::InoxChair, [725.0, 855.0, 836.0]),
+            (Kind::Sofa, [1955.0, 855.0, 836.0]),
+            (Kind::CoffeeTable, [827.0, 827.0, 480.0]),
         ] {
             let m = model(kind, View::Front);
             assert_eq!(m.is_pushed(), Some(true), "{kind:?}");
@@ -1559,6 +1559,12 @@ mod tests {
                 assert!((is - should).abs() < 2.0, "{kind:?} is {:?}", m.size());
             }
         }
+    }
+
+    #[test]
+    fn the_steel_chair_and_the_sofa_are_of_one_set() {
+        let [chair, sofa] = [Kind::InoxChair, Kind::Sofa].map(|k| model(k, View::Front).size());
+        assert_eq!(chair[1..], sofa[1..]);
     }
 
     #[test]

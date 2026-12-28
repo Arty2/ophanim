@@ -349,6 +349,68 @@ impl Mesh {
         self.rings(&[(ring(a), true), (ring(b), true)], true);
     }
 
+    /// Round bars from one spot to the next, welded where they turn: cut aslant, without a line
+    /// between them. An end that's `inside` another bar as thick has none around it either.
+    pub(crate) fn welded(&mut self, path: &[Spot], r: f64, inside: [bool; 2]) {
+        const SIDES: u32 = 12;
+        /// How thick the end of one is that's inside another, so that it doesn't show.
+        const THIN: f64 = 0.9;
+        let ways: Vec<Spot> = path.windows(2).map(|w| unit(less(w[1], w[0]))).collect();
+        let (Some(first), Some(last)) = (ways.first(), ways.last()) else {
+            return;
+        };
+        let other = if first[2].abs() > 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let u = unit(cross(*first, other));
+        let v = cross(*first, u);
+        let around: Vec<Spot> = (0..SIDES)
+            .map(|i| {
+                let angle = f64::from(i) / f64::from(SIDES) * std::f64::consts::TAU;
+                let (sin, cos) = angle.sin_cos();
+                std::array::from_fn(|k| (u[k] * cos + v[k] * sin) * r)
+            })
+            .collect();
+        let ring = |at: Spot, around: &[Spot], thick: f64| -> Vec<Spot> {
+            let corner = |a: &Spot| std::array::from_fn(|k| at[k] + a[k] * thick);
+            around.iter().map(corner).collect()
+        };
+        let [from, to] = [path[0], path[path.len() - 1]];
+        let mut rings = Vec::with_capacity(path.len() + 2);
+        if inside[0] {
+            rings.push((ring(from, &around, THIN), false));
+            let on = std::array::from_fn(|k| from[k] + first[k] * r * 2.0);
+            rings.push((ring(on, &around, 1.0), false));
+        } else {
+            rings.push((ring(from, &around, 1.0), true));
+        }
+        let mut around = around;
+        for (w, at) in ways.windows(2).zip(&path[1..]) {
+            // Along the first bar, to the plane both are cut in, which faces between them.
+            let faces: Spot = std::array::from_fn(|k| w[0][k] + w[1][k]);
+            for a in &mut around {
+                let far = dot(*a, faces) / dot(w[0], faces);
+                *a = std::array::from_fn(|k| a[k] - w[0][k] * far);
+            }
+            rings.push((ring(*at, &around, 1.0), false));
+            // Square to the next one again.
+            for a in &mut around {
+                let far = dot(*a, w[1]);
+                *a = std::array::from_fn(|k| a[k] - w[1][k] * far);
+            }
+        }
+        if inside[1] {
+            let on = std::array::from_fn(|k| to[k] - last[k] * r * 2.0);
+            rings.push((ring(on, &around, 1.0), false));
+            rings.push((ring(to, &around, THIN), false));
+        } else {
+            rings.push((ring(to, &around, 1.0), true));
+        }
+        self.rings(&rings, true);
+    }
+
     /// What's round about an upright line: how wide it is, and where, from below. Where a
     /// width has `true` there's a line around it.
     pub(crate) fn round(&mut self, x: f64, y: f64, sides: u32, around: &[(f64, f64, bool)]) {

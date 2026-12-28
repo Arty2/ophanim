@@ -626,7 +626,7 @@ fn movable_board(m: &mut Mesh) {
         m.block([-56.0, 56.0], [-2.0, 2.0], [z, z + 4.0]);
     }
     m.block([-56.0, 56.0], [1.0, 3.0], [50.0, 202.0]);
-    swivelled(m, [57.0, 37.0], WHEEL);
+    swivelled(m, [58.0, 37.0], WHEEL);
 }
 
 /// The top of the sofa's back, on which a cat can be: from which x to which, how near and how high.
@@ -646,23 +646,27 @@ fn inox(m: &mut Mesh, legs: &[f64], cushions: &[[f64; 2]]) {
     let (Some(&left), Some(&right)) = (legs.first(), legs.last()) else {
         return;
     };
-    for &x in legs {
-        m.tube([x, 40.0, WHEEL], [x, 40.0, RAIL], TUBE);
-        m.tube([x, -40.0, WHEEL], [x, -40.0, TOP], TUBE);
-        m.tube([x, -40.0, RAIL], [x, 40.0, RAIL], TUBE);
-        // Not further out than the frame, as wide as they are.
-        let r = WHEEL / 2.0;
-        let x = x.clamp(left - TUBE + r, right + TUBE - r);
-        for y in [r - 40.0 - TUBE, 40.0 + TUBE - r] {
+    // What doesn't end on a wheel ends in another tube.
+    let welded = |m: &mut Mesh, path: &[Spot]| {
+        let is_inside = |end: Option<&Spot>| end.is_some_and(|s| s[2] > WHEEL);
+        m.welded(path, TUBE, [path.first(), path.last()].map(is_inside));
+    };
+    for (y, top) in [(-40.0, TOP), (40.0, RAIL)] {
+        let around = [(left, WHEEL), (left, top), (right, top), (right, WHEEL)];
+        welded(m, &around.map(|(x, z)| [x, y, z]));
+        for &x in legs {
+            if x > left && x < right {
+                welded(m, &[[x, y, WHEEL], [x, y, top]]);
+            }
             swivelled_wheel(m, [x, y], WHEEL);
         }
     }
-    for (y, z) in [(40.0, RAIL), (-40.0, RAIL), (-40.0, TOP)] {
-        m.tube([left, y, z], [right, y, z], TUBE);
+    welded(m, &[[left, -40.0, RAIL], [right, -40.0, RAIL]]);
+    for &x in legs {
+        welded(m, &[[x, -40.0, RAIL], [x, 40.0, RAIL]]);
     }
     for x in [left, right] {
-        m.tube([x, 26.0, RAIL], [x, 26.0, ARM], TUBE);
-        m.tube([x, 26.0, ARM], [x, -40.0, ARM], TUBE);
+        welded(m, &[[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]]);
     }
     for &x in cushions {
         m.block(x, [-40.0, 40.0], [RAIL, INOX_SEAT]);
@@ -685,7 +689,7 @@ fn coffee_table(m: &mut Mesh) {
         m.block([-outside, outside], out, [FRAME, TOP]);
         m.block(out, [-inside, inside], [FRAME, TOP]);
     }
-    swivelled(m, [37.0, 37.0], WHEEL);
+    swivelled(m, [40.0 - BAR / 2.0; 2], WHEEL);
     // The glass has slightly round corners. Its lower edge is on the frame, whose lines show there.
     let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
     let corner = |(i, (x, y)): (usize, (f64, f64))| {
