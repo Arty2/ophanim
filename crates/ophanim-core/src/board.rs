@@ -1161,7 +1161,8 @@ impl Board {
         let [id] = self.selection[..] else {
             return None;
         };
-        self.drawing.get(id)?.shape.model()?.lift()
+        let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
+        o.shape.model()?.lift()
     }
 
     /// Sends the selected thing's lift all the way up, or down if it's nearer to the top.
@@ -2744,7 +2745,7 @@ impl Board {
     pub fn screen_selection(&mut self) {
         self.cancel();
         let before = self.drawing.clone();
-        for id in &self.selection {
+        for id in &self.free_selected() {
             let shape = match before.get(*id).map(|o| &o.shape) {
                 Some(Shape::Rect { a, b, turn }) => Shape::Screen {
                     a: *a,
@@ -3777,6 +3778,7 @@ mod tests {
         assert_eq!(b.selection(), [id]);
         let was = b.drawing().clone();
         drag(&mut b, at(0.0, -500.0), at(300.0, -500.0));
+        b.screen_selection();
         assert_eq!(b.drawing(), &was);
         assert!(b.select_locked(at(0.0, -500.0)));
         b.delete_selection();

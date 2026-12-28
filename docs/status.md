@@ -66,6 +66,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
 - An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
   motions and pictures only in unit tests or not at all.
+- The menu's rows beside it, and the grid's two kinds of dots: looked at with a mouse on Linux. Dragging the point something
+  turns about, what levitates and is pushed, clicking what's locked, and calibrations and hand-drawn lines from earlier
+  versions only in unit tests. Calibrating by one arm only: not tried.
 - The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person
   with a tape can check.
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
