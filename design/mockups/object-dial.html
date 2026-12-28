@@ -93,11 +93,11 @@ const moves=[['connect','Swings'],['gears','Turns'],['pin','Fixed'],['download',
 const image=[C('cut-out','Remove background'),C('asset-movement','Replace…'),C('ruler--alt','Set real length…'),C('image','Use as background')];
 const reroll=C('renew','Reroll'),stand=C('rotate--clockwise','Stand up another way');
 const S={what:'Plant',where:'Middle',at:[.5,.5],open:true,fan:null,hot:{k:'mid',i:0},motion:'Falls',locked:false,runs:false,linked:false,dash:0,color:'rgb(255,255,255)',colors:false,paused:false,lives:'',up:0};
-// The color palette spreads the colors of the large dial along the fan: white, then twelve hues.
+// The color palette spreads the colors of the large dial along the fan, at the same angles: white at the left, then twelve hues.
 const styles=['Solid','Dashed','Dotted','Dot dash'];
 const hue=d=>{const c=o=>{const k=(o+d/30)%12;return Math.round((.65-.35*Math.max(-1,Math.min(1,Math.min(k-3,9-k))))*255)};return `rgb(${c(0)},${c(8)},${c(4)})`};
 const colors=['rgb(255,255,255)',...Array.from({length:12},(_,i)=>hue(i*30))],rgb=c=>'RGB '+c.match(/\d+/g).join(' ');
-const palette=colors.map(c=>C('','Color',{swatch:c,stay:1,value:rgb(c)}));
+const palette=colors.map(c=>C('','Color',{swatch:c,stay:1,value:rgb(c)})).reverse();
 // What only this kind has, at the right, and the actions in the middle.
 const turns=C('rotate','Pivot',{kids:pivot,does:1});
 // What the next press does, from low, halfway up, high and halfway down: halfway is always between the two.
@@ -147,9 +147,9 @@ const apart=()=>S.colors?13:24;
 const middle=()=>[['clientWidth',0],['clientHeight',1]].map(([k,i])=>{const v=win[k],m=Math.min(R+24,v/2);return Math.max(m,Math.min(v-m,S.at[i]*v))});
 // A fan is straight out from its icon. At the window's edge it turns around the ring, as little as it needs to fit.
 const fan=()=>{const l=S.fan==null?null:ring()[S.fan];if(!l||!l.kids)return[];
- const[x,y]=middle(),k=l.kids,fits=d=>k.every((_,i)=>{const[u,v]=xy(S.fan*45+d+(i-(k.length-1)/2)*apart(),FAN+24);return x+u>0&&y+v>0&&x+u<win.clientWidth&&y+v<win.clientHeight});
+ const[x,y]=middle(),k=l.kids,out=S.colors?150:S.fan*45,fits=d=>k.every((_,i)=>{const[u,v]=xy(out+d+(i-(k.length-1)/2)*apart(),FAN+24);return x+u>0&&y+v>0&&x+u<win.clientWidth&&y+v<win.clientHeight});
  let d=0;for(let n=0;n<=180;n+=3){if(fits(n)){d=n;break}if(fits(-n)){d=-n;break}}
- return k.map((t,i)=>({t,a:S.fan*45+d+(i-(k.length-1)/2)*apart()}))};
+ return k.map((t,i)=>({t,a:out+d+(i-(k.length-1)/2)*apart()}))};
 // Two actions are on the line from Motion to Draw.
 const PAIR=22,spots=()=>actions().map((t,i,l)=>{const[x,y]=l.length>1?xy(i?135:315,PAIR):[0,0];return{t,x,y}});
 // How far an icon goes from its middle, so that its circle fits closely, as in the dial.
