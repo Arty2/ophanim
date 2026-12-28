@@ -220,7 +220,7 @@ pub(crate) fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
 }
 
 /// A thing made of solids: a monitor lifted by `state` of 1, a fan with its blades turned by so
-/// many degrees. The number tells one plant from another.
+/// many degrees, a movable wall with so many of its ends open. The number tells one plant from another.
 pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
     match kind {
         Kind::Person
@@ -236,11 +236,14 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Steps => steps(m),
         Kind::Stool => stool(m),
         Kind::Table => table(m),
-        Kind::Sofa => sofa(m),
+        Kind::InoxChair => inox(m, &[-33.5, 33.5], &[[-31.5, 31.5]]),
+        Kind::Sofa => inox(m, &[-95.0, 0.0, 95.0], &[[-95.0, 0.0], [0.0, 95.0]]),
+        Kind::CoffeeTable => coffee_table(m),
         Kind::Bed => bed(m),
         Kind::Shelf => shelf(m),
         Kind::Door => door(m),
-        Kind::Wall => wall(m),
+        Kind::Wall => wall(m, state),
+        Kind::MovableBoard => movable_board(m),
         Kind::Car => car(m),
         Kind::Bicycle => bicycle(m),
         Kind::Strelitzia => strelitzia(m, number),
@@ -291,13 +294,9 @@ pub(crate) fn marks(kind: Kind) -> Vec<Vec<(f64, f64)>> {
             (25.0, -6.0),
             (25.0, 12.0),
         ]],
-        // The arms, the pillows behind and those one sits on.
-        Kind::Sofa => vec![
-            across(20.0, 37.0),
-            across(190.0, 37.0),
-            vec![(20.0, -18.75), (190.0, -18.75)],
-            vec![(105.0, -34.75), (105.0, 39.25)],
-        ],
+        // The back they lean on, and between the two seats.
+        Kind::InoxChair => vec![vec![(-31.5, -30.0), (31.5, -30.0)]],
+        Kind::Sofa => vec![vec![(-95.0, -30.0), (95.0, -30.0)], across(0.0, 40.0)],
         Kind::Bed => vec![frame([18.0, 58.0], [-31.0, 31.0])],
         // Its two doors.
         Kind::Shelf => vec![
@@ -437,23 +436,6 @@ fn table(m: &mut Mesh) {
     }
 }
 
-/// Two seats between two boards on legs to lean on.
-fn sofa(m: &mut Mesh) {
-    // From the front to the back.
-    let deep = |from: f64, to: f64| [41.25 - to, 41.25 - from];
-    for x in [0.0, 190.0] {
-        m.block([x, x + 20.0], deep(0.0, 80.0), [57.0, 60.0]);
-        for from in [2.5, 72.5] {
-            m.block([x + 7.5, x + 12.5], deep(from, from + 5.0), [0.0, 57.0]);
-        }
-    }
-    m.block([20.0, 190.0], deep(4.0, 76.0), [20.0, 33.0]);
-    for x in [20.0, 105.0] {
-        m.block([x, x + 85.0], deep(2.0, 60.0), [33.0, 49.0]);
-        m.block([x, x + 85.0], deep(60.0, 76.0), [33.0, 85.0]);
-    }
-}
-
 /// Enzo Mari's Letto, 1123 xL (1973): the mattress lies between the long boards. The slanted
 /// ones brace the legs.
 fn bed(m: &mut Mesh) {
@@ -548,10 +530,180 @@ fn castors(m: &mut Mesh, [x, y]: [f64; 2], high: f64) {
     }
 }
 
-/// On castors: 160 long, 300 high and 80 deep.
-fn wall(m: &mut Mesh) {
-    m.block([-80.0, 80.0], [-40.0, 40.0], [12.0, 300.0]);
-    castors(m, [66.0, 30.0], 12.0);
+/// How many ends a movable wall has.
+pub(crate) const WALL_ENDS: u8 = 2;
+
+/// Four castors as [`castors`], that have swivelled halfway round to who looks at the wall.
+fn swivelled(m: &mut Mesh, [x, y]: [f64; 2], high: f64) {
+    for (i, k) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        swivelled_wheel(m, [x * i, y * k], high);
+    }
+}
+
+/// One of them, so high.
+fn swivelled_wheel(m: &mut Mesh, [x, y]: [f64; 2], high: f64) {
+    let r = high / 2.0;
+    let off = r * 0.3 * std::f64::consts::FRAC_1_SQRT_2;
+    m.pipe([x - off, y - off, r], [x + off, y + off, r], r, 24);
+}
+
+/// On castors: 160 long, 300 high and 82.4 deep. Boards on a frame of 3 by 3 bars, which wires
+/// brace at its ends. It has no top, and so many of its ends are open, the right one first.
+fn wall(m: &mut Mesh, open: f64) {
+    const BAR: f64 = 3.0;
+    const BOARD: f64 = 1.2;
+    const HALF: f64 = 80.0;
+    /// Half as deep as the frame is, outside and inside.
+    const FRAME: f64 = 40.0;
+    const INSIDE: f64 = FRAME - BAR;
+    /// How high the wheels are, and with them the lowest bars that go all around.
+    const LOW: f64 = 9.0;
+    /// From where to where its boards and posts go.
+    const HIGH: [f64; 2] = [2.0, 300.0];
+    let is_open = |side: f64| open > if side > 0.0 { 0.5 } else { 1.5 };
+    // The frame makes room for the boards at its ends, so that it's as long with them.
+    let end = |side: f64| if is_open(side) { HALF } else { HALF - BOARD };
+    for side in [-1.0, 1.0] {
+        let deep = |from: f64, to: f64| [side * from, side * to];
+        m.block([-HALF, HALF], deep(FRAME, FRAME + BOARD), HIGH);
+        for z in [HIGH[0], LOW, 57.0, 105.0, 153.0, 201.0, 249.0, 297.0] {
+            let x = [BAR - end(-1.0), end(1.0) - BAR];
+            m.block(x, deep(INSIDE, FRAME), [z, z + BAR]);
+        }
+        let end = end(side);
+        // From so far inside its end.
+        let along = |from: f64, to: f64| [side * (end - from), side * (end - to)];
+        if !is_open(side) {
+            m.block([side * end, side * HALF], [-FRAME, FRAME], HIGH);
+        }
+        for y in [[-FRAME, -INSIDE], [INSIDE, FRAME]] {
+            m.block(along(BAR, 0.0), y, HIGH);
+        }
+        for z in [LOW, 57.0, 249.0, 297.0] {
+            m.block(along(BAR, 0.0), [-INSIDE, INSIDE], [z, z + BAR]);
+        }
+        for [low, high] in [[LOW + BAR, 57.0], [249.0 + BAR, 297.0]] {
+            for y in [-INSIDE, INSIDE] {
+                let x = side * (end - 0.5);
+                m.wire([[x, y, low], [x, -y, high]]);
+            }
+        }
+        // What the wheels are on.
+        m.block(along(18.0, 15.0), [-INSIDE, INSIDE], [LOW, LOW + BAR]);
+        for y in [[-27.0, -24.0], [24.0, 27.0]] {
+            m.block(along(15.0, BAR), y, [LOW, LOW + BAR]);
+        }
+    }
+    swivelled(m, [HALF - 11.5, 25.5], LOW);
+}
+
+/// How high the wheels under the movable board and the furniture of steel are.
+const WHEEL: f64 = 6.0;
+
+/// A board of 112 by 152 between two posts on feet with castors: 120 wide, 80 deep and 206 high.
+fn movable_board(m: &mut Mesh) {
+    for side in [-1.0, 1.0] {
+        let x = [side * 56.0, side * 60.0];
+        m.block(x, [-40.0, 40.0], [WHEEL, 10.0]);
+        m.block(x, [-3.0, 3.0], [10.0, 206.0]);
+        // What holds the post up from the front and from behind.
+        for way in [-1.0, 1.0] {
+            let end = |[near, low]: [f64; 2], [far, high]: [f64; 2]| {
+                [
+                    [x[0], way * near, low],
+                    [x[1], way * near, low],
+                    [x[1], way * far, high],
+                    [x[0], way * far, high],
+                ]
+            };
+            m.between_floors(
+                end([28.3, 10.0], [33.9, 10.0]),
+                end([3.0, 35.3], [3.0, 40.9]),
+            );
+        }
+    }
+    for z in [10.0, 46.0, 202.0] {
+        m.block([-56.0, 56.0], [-2.0, 2.0], [z, z + 4.0]);
+    }
+    m.block([-56.0, 56.0], [1.0, 3.0], [50.0, 202.0]);
+    swivelled(m, [58.0, 37.0], WHEEL);
+}
+
+/// The top of the sofa's back, on which a cat can be: from which x to which, how near and how high.
+pub(crate) const SOFA_BACK: ([f64; 2], f64, f64) = ([-95.0, 95.0], -40.0, 83.6);
+
+/// How high one sits on [`inox`]'s cushions.
+pub(crate) const INOX_SEAT: f64 = 38.0;
+
+/// Cushions in a frame of steel tubes on castors, 80 deep. It has legs at each of `legs`, and
+/// cushions from one x to another.
+fn inox(m: &mut Mesh, legs: &[f64], cushions: &[[f64; 2]]) {
+    const TUBE: f64 = 1.6;
+    /// The middle of the tubes the cushions lie on, and of those at the top and of the arms.
+    const RAIL: f64 = 28.0;
+    const TOP: f64 = 82.0;
+    const ARM: f64 = 62.0;
+    let (Some(&left), Some(&right)) = (legs.first(), legs.last()) else {
+        return;
+    };
+    // What doesn't end on a wheel ends in another tube.
+    let welded = |m: &mut Mesh, path: &[Spot]| {
+        let is_inside = |end: Option<&Spot>| end.is_some_and(|s| s[2] > WHEEL);
+        m.welded(path, TUBE, [path.first(), path.last()].map(is_inside));
+    };
+    for (y, top) in [(-40.0, TOP), (40.0, RAIL)] {
+        let around = [(left, WHEEL), (left, top), (right, top), (right, WHEEL)];
+        welded(m, &around.map(|(x, z)| [x, y, z]));
+        for &x in legs {
+            if x > left && x < right {
+                welded(m, &[[x, y, WHEEL], [x, y, top]]);
+            }
+            swivelled_wheel(m, [x, y], WHEEL);
+        }
+    }
+    welded(m, &[[left, -40.0, RAIL], [right, -40.0, RAIL]]);
+    for &x in legs {
+        welded(m, &[[x, -40.0, RAIL], [x, 40.0, RAIL]]);
+    }
+    for x in [left, right] {
+        welded(m, &[[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]]);
+    }
+    for &x in cushions {
+        m.block(x, [-40.0, 40.0], [RAIL, INOX_SEAT]);
+        m.block(x, [-40.0, -30.0], [INOX_SEAT, TOP]);
+    }
+}
+
+/// A sheet of glass on a frame of 2.8 by 2.8 bars, on castors: 80 by 80, and 48 high.
+fn coffee_table(m: &mut Mesh) {
+    const BAR: f64 = 2.8;
+    const FRAME: f64 = 43.2;
+    const TOP: f64 = FRAME + BAR;
+    const GLASS: f64 = 48.0;
+    let [inside, outside] = [40.0 - BAR, 40.0];
+    for side in [-1.0, 1.0] {
+        let out = [side * inside, side * outside];
+        for x in [[-outside, -inside], [inside, outside]] {
+            m.block(x, out, [WHEEL, FRAME]);
+        }
+        m.block([-outside, outside], out, [FRAME, TOP]);
+        m.block(out, [-inside, inside], [FRAME, TOP]);
+    }
+    swivelled(m, [40.0 - BAR / 2.0; 2], WHEEL);
+    // The glass has slightly round corners. Its lower edge is on the frame, whose lines show there.
+    let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+    let corner = |(i, (x, y)): (usize, (f64, f64))| {
+        (0..=3).map(move |k| {
+            let angle = (i as f64 + f64::from(k) / 3.0) * std::f64::consts::FRAC_PI_2;
+            [38.5 * x + angle.cos(), 38.5 * y + angle.sin(), GLASS]
+        })
+    };
+    let ring: Vec<Spot> = corners.into_iter().enumerate().flat_map(corner).collect();
+    m.wire(ring.iter().chain(ring.first()).copied());
+    m.pane(ring);
+    for (x, y) in corners {
+        m.wire([TOP, GLASS].map(|z| [39.2 * x, 39.2 * y, z]));
+    }
 }
 
 /// How high the car's body goes, up to its windows.

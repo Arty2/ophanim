@@ -1270,6 +1270,38 @@ impl Board {
         self.keep(before);
     }
 
+    /// The movable walls that are selected and can change.
+    fn selected_walls(&self) -> impl Iterator<Item = (ObjectId, &Model, u8)> {
+        let selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        selected.filter(|o| !o.traits.locked).filter_map(|o| {
+            let model = o.shape.model()?;
+            Some((o.id, model, model.open_ends()?))
+        })
+    }
+
+    /// How many ends of the selected movable wall are open, or of the first of them.
+    pub fn open_ends(&self) -> Option<u8> {
+        self.selected_walls().next().map(|(_, _, open)| open)
+    }
+
+    /// Opens one more end of all selected movable walls, or closes both once both are open.
+    pub fn open_next_end(&mut self) {
+        self.cancel();
+        let Some(open) = self.open_ends() else {
+            return;
+        };
+        let next = if open >= 2 { 0 } else { open + 1 };
+        let new: Vec<_> = self
+            .selected_walls()
+            .map(|(id, wall, _)| (id, wall.clone().with_open_ends(next)))
+            .collect();
+        let before = self.drawing.clone();
+        for (id, wall) in new {
+            self.drawing.reshape(id, Shape::Model(wall));
+        }
+        self.keep(before);
+    }
+
     /// Whether the selected fans run when Play starts; `None` if anything else is selected.
     pub fn fans(&self) -> Option<bool> {
         let is_fan = |o: &Object| o.shape.model().is_some_and(|m| m.kind() == Kind::Fan);
@@ -4761,6 +4793,26 @@ mod tests {
             b.undo();
             assert_eq!(b.drawing().objects(), was.objects());
         }
+    }
+
+    #[test]
+    fn walls_open_one_end_then_both_then_none() {
+        let (mut b, ids) = room(false, &[("wall", 0.0, 0.0), ("table", 4000.0, 0.0)]);
+        b.selection = vec![ids[1]];
+        assert_eq!(b.open_ends(), None);
+        b.selection = ids.clone();
+        let was = b.drawing().clone();
+        for open in [1, 2, 0, 1] {
+            b.open_next_end();
+            assert_eq!(b.open_ends(), Some(open));
+        }
+        let saved = serde_json::to_string(b.drawing().get(ids[0]).unwrap()).unwrap();
+        let read: Object = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.shape.model().unwrap().open_ends(), Some(1));
+        for _ in 0..4 {
+            b.undo();
+        }
+        assert_eq!(b.drawing().objects(), was.objects());
     }
 
     #[test]

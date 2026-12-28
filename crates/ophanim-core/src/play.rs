@@ -207,6 +207,14 @@ struct Top {
     line: Vec<Vector>,
 }
 
+/// A line that only cats go on.
+#[derive(Debug)]
+struct Ledge {
+    body: RigidBodyHandle,
+    /// As its body sees it.
+    line: [Vector; 2],
+}
+
 /// A spring or rope, with what each end is on and where.
 #[derive(Debug)]
 struct Link {
@@ -226,6 +234,7 @@ pub struct Play {
     movers: Vec<Mover>,
     links: Vec<Link>,
     tops: Vec<Top>,
+    ledges: Vec<Ledge>,
     /// The players, then everyone else who's there.
     figures: Vec<Option<Figure>>,
     /// Whom the first player walks about.
@@ -360,6 +369,7 @@ impl Play {
             movers: Vec::new(),
             links: Vec::new(),
             tops: Vec::new(),
+            ledges: Vec::new(),
             figures: (0..PLAYERS).map(|_| None).collect(),
             uses: Vec::new(),
             walker: None,
@@ -582,6 +592,10 @@ impl Play {
 
     /// What's there to stand on of a thing.
     fn add_top(&mut self, o: &Object, body: RigidBodyHandle, role: Role, home: Pt) {
+        if let Some(ledge) = o.shape.model().and_then(Model::ledge) {
+            let line = ledge.map(|p| to_metres(p - home));
+            self.ledges.push(Ledge { body, line });
+        }
         let mut line = match role.what {
             Use::Ride => return,
             // Over the whole of it.

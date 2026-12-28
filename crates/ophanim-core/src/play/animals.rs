@@ -883,6 +883,12 @@ impl Play {
         });
     }
 
+    /// All lines a cat can be on, and the bodies they're on.
+    fn perches(&self) -> impl Iterator<Item = (RigidBodyHandle, &[Vector])> {
+        let tops = self.tops.iter().map(|t| (t.body, &*t.line));
+        tops.chain(self.ledges.iter().map(|l| (l.body, l.line.as_slice())))
+    }
+
     /// Where a cat can jump up to: flat, with room for it, and nobody there.
     pub(super) fn ways_up(
         &self,
@@ -892,17 +898,17 @@ impl Play {
     ) -> Vec<(Vector, Option<Perch>)> {
         let room = animal.half.x * real(ROOM);
         let mut ways = Vec::new();
-        for top in &self.tops {
-            let Some(body) = self.world.bodies.get(top.body) else {
+        for (on, line) in self.perches() {
+            let Some(body) = self.world.bodies.get(on) else {
                 continue;
             };
             let is_car = |(_, body, role, _): &&(ObjectId, RigidBodyHandle, Role, Bounds)| {
-                *body == top.body && role.what == Use::Drive
+                *body == on && role.what == Use::Drive
             };
             if self.uses.iter().any(|u| is_car(&u)) {
                 continue;
             }
-            for ends in top.line.windows(2) {
+            for ends in line.windows(2) {
                 let [a, b] = [ends[0], ends[1]].map(|p| body.position().transform_point(p));
                 let (from, to) = (a.x.min(b.x) + room, a.x.max(b.x) - room);
                 // A seat may be a little lower at its back.
@@ -924,7 +930,7 @@ impl Play {
                     && self.is_clear(animal, at, feet);
                 if (0.2..FARTHEST).contains(&far) && is_free {
                     let perch = Perch {
-                        body: top.body,
+                        body: on,
                         at: body.position().inverse_transform_point(feet),
                     };
                     ways.push((feet, Some(perch)));
@@ -937,16 +943,17 @@ impl Play {
     /// Where it can jump down to from what it's on: the ground beside that.
     fn ways_down(&self, animal: &Animal, at: Vector) -> Vec<(Vector, Option<Perch>)> {
         let on = animal.perch.map(|p| p.body);
-        let top = self.tops.iter().find(|t| Some(t.body) == on);
-        let body = on.and_then(|b| self.world.bodies.get(b));
-        let (Some(top), Some(body)) = (top, body) else {
+        let Some(body) = on.and_then(|b| self.world.bodies.get(b)) else {
             return Vec::new();
         };
-        let ends = top
-            .line
-            .iter()
+        let lines = self.perches().filter(|(of, _)| Some(*of) == on);
+        let ends = lines
+            .flat_map(|(_, line)| line)
             .map(|p| body.position().transform_point(*p).x);
         let (from, to) = ends.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        if from > to {
+            return Vec::new();
+        }
         let off = animal.half.x * 1.3;
         let mut ways = Vec::new();
         for x in [from - off, to + off] {
@@ -1161,6 +1168,25 @@ mod tests {
             }
             assert_eq!(ups > 1, word == "cat", "{word}: {ups}");
         }
+    }
+
+    #[test]
+    fn a_cat_jumps_onto_a_sofas_seats_and_its_back() {
+        let (mut play, _) = scene(&[("sofa", 1500.0), ("cat", 0.0)], None);
+        let (mut on_seat, mut on_back) = (false, false);
+        for _ in 0..(600.0 * STEPS) as u32 {
+            run(&mut play, 1.5 / STEPS);
+            let a = &play.animals[0];
+            if a.perch.is_some() && a.leap.is_none() {
+                let foot = play.world.bodies[a.body].translation().y - a.half.y;
+                on_seat |= (foot - 0.38).abs() < 0.03;
+                on_back |= (foot - 0.836).abs() < 0.03;
+            }
+            if on_seat && on_back {
+                break;
+            }
+        }
+        assert!(on_seat && on_back, "{on_seat} {on_back}");
     }
 
     #[test]

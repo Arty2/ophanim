@@ -142,6 +142,11 @@ const TURNS: f64 = 12.0;
 /// How wide something is that two can sit on, as a sofa, millimetres.
 const SEATS_TWO: f64 = 900.0;
 
+/// Where they sit then, from its one end to its other, of 1, and how near to that someone else
+/// takes the seat.
+const SEATS: [f64; 2] = [0.25, 0.75];
+const TAKES: f64 = 0.2;
+
 /// Whether two so tall fit on it beside each other, `k` of [`TALL`].
 pub(super) fn seats_two(role: &Role, k: f64) -> bool {
     role.what == Use::SitFront && (role.to.x - role.from.x).abs() >= SEATS_TWO * k
@@ -1217,6 +1222,18 @@ impl Play {
             }
             let [from, to] = [role.from, role.to].map(|p| self.now(*id, *body, *bounds, p));
             let along = match role.what {
+                Use::SitFront if seats_two(role, k) => {
+                    let others = self.figures.iter().flatten().filter_map(|f| f.using);
+                    let sit: Vec<_> = others.filter(|u| u.id == *id).map(|u| u.along).collect();
+                    let is_free = |s: &f64| sit.iter().all(|other| (other - s).abs() >= TAKES);
+                    let far =
+                        |s: &f64| f64::from((from.x + (to.x - from.x) * real(*s) - foot.x).abs());
+                    let free = SEATS.into_iter().filter(is_free);
+                    let Some(seat) = free.min_by(|a, b| far(a).total_cmp(&far(b))) else {
+                        continue;
+                    };
+                    seat
+                }
                 Use::SitFront if (to.x - from.x).abs() > 1e-3 => {
                     f64::from((foot.x - from.x) / (to.x - from.x)).clamp(0.12, 0.88)
                 }
@@ -2525,7 +2542,7 @@ pub(super) fn burst(lines: &[Vec<Pt>], since: f64, is_above: bool) -> Vec<Vec<Pt
 mod tests {
     use super::*;
     use crate::catalog::THINGS;
-    use crate::play::tests::drawn_box;
+    use crate::play::tests::{drawn_box, scene};
 
     const STYLE: Style = Style {
         color: crate::drawing::Rgb::WHITE,
@@ -2620,6 +2637,30 @@ mod tests {
     }
 
     #[test]
+    fn each_takes_a_seat_of_a_sofa_and_a_third_none() {
+        let people = [
+            ("sofa", 0.0),
+            ("person", 300.0),
+            ("person", 420.0),
+            ("person", 500.0),
+        ];
+        let (mut play, ids) = scene(&people, None);
+        run(&mut play, 0.2, NONE);
+        let mut sit = Vec::new();
+        for i in 0..3 {
+            let Some(mut figure) = play.figures.get_mut(i).and_then(Option::take) else {
+                continue;
+            };
+            figure.using = None;
+            play.use_that(&mut figure, ids[0]);
+            sit.push(figure.using.map(|u| u.along));
+            play.figures[i] = Some(figure);
+        }
+        assert_eq!(sit[..2], [Some(0.75), Some(0.25)]);
+        assert!(sit.get(2).is_none_or(Option::is_none), "{sit:?}");
+    }
+
+    #[test]
     fn a_bed_throws_up_who_jumps_on_it() {
         let (mut play, _) = beside("bed", 0.0);
         let jump = Controls { jump: true, ..NONE };
@@ -2679,7 +2720,7 @@ mod tests {
     #[test]
     fn furniture_is_dragged_while_the_button_is_held_and_a_car_stays() {
         let mut far = Vec::new();
-        for word in ["steps", "chair", "sofa", "bed", "fan", "car"] {
+        for word in ["steps", "sofa", "chair", "bed", "fan", "car"] {
             let (mut play, id) = beside(word, 600.0);
             let x = |play: &Play| play.kept().get(id).unwrap().shape.bounds().center().x;
             let was = x(&play);
@@ -2699,7 +2740,9 @@ mod tests {
         let rolls = far[0];
         assert!(rolls > 900.0, "{far:?}");
         let is_slower = |d: &f64| (300.0..rolls * 0.8).contains(d);
-        assert!(far[1..].iter().all(is_slower), "{far:?}");
+        // The sofa is on castors too.
+        assert!(!is_slower(&far[1]), "{far:?}");
+        assert!(far[2..].iter().all(is_slower), "{far:?}");
     }
 
     #[test]

@@ -127,6 +127,16 @@ pub const THINGS: &[Thing] = &[
     room("thing-stool", &["stool"], Kind::Stool),
     room("thing-table", &["table", "desk"], Kind::Table),
     room("thing-sofa", &["sofa", "couch", "settee"], Kind::Sofa),
+    room(
+        "thing-inox-chair",
+        &["inox chair", "steel chair"],
+        Kind::InoxChair,
+    ),
+    room(
+        "thing-coffee-table",
+        &["coffee table", "glass table", "low table"],
+        Kind::CoffeeTable,
+    ),
     room("thing-bed", &["bed"], Kind::Bed),
     room(
         "thing-shelf",
@@ -176,6 +186,11 @@ pub const THINGS: &[Thing] = &[
         "thing-wall",
         &["movable wall", "wall", "partition"],
         Kind::Wall,
+    ),
+    room(
+        "thing-movable-board",
+        &["movable board", "board", "whiteboard", "pinboard"],
+        Kind::MovableBoard,
     ),
     room("thing-car", &["car", "auto", "alfasud"], Kind::Car),
     room(

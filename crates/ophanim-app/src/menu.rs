@@ -289,6 +289,17 @@ fn actions(app: &App) -> Vec<Item> {
         };
         all.push(item(icon, text, Command::Lift));
     }
+    if let Some(open) = app.board.open_ends() {
+        let value = match open {
+            0 => "open-ends-none",
+            1 => "open-ends-one",
+            _ => "open-ends-two",
+        };
+        all.push(Item {
+            value: Some(app.i18n.t(value)),
+            ..item(Icon::Compare, "open-ends", Command::OpenEnd)
+        });
+    }
     if app.board.can_stand_up() {
         all.push(item(Icon::RotateClockwise, "stand-up", Command::StandUp));
     }
@@ -574,6 +585,7 @@ fn stays(command: &Command) -> bool {
         Command::Order(Order::Forward | Order::Backward)
             | Command::Motion(_)
             | Command::Reroll
+            | Command::OpenEnd
             | Command::Lift
             | Command::StandUp
             | Command::Screen
