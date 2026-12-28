@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::drawing::Shape;
 use crate::file::{self, Document, OpenError, write_atomic};
+use crate::mesh::View as Side;
 use crate::picture::{MAX_BYTES, PictureId};
+use crate::view::Cameras;
 
 /// The session file's name.
 pub const FILE: &str = "session.json";
@@ -30,6 +32,9 @@ pub struct Session {
     /// Which version was shown.
     pub shown: usize,
     pub document: Document,
+    /// From where the room was looked at, and where each side was moved to.
+    pub side: Side,
+    pub cameras: Cameras,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -40,6 +45,10 @@ struct Contents {
     shown: usize,
     /// A drawing file's text, without the pictures.
     drawing: String,
+    #[serde(default)]
+    side: Option<Side>,
+    #[serde(default)]
+    cameras: Cameras,
 }
 
 impl Session {
@@ -93,6 +102,8 @@ impl Session {
             // Without them it isn't what's in the file.
             is_unsaved: kept.is_unsaved || lost > 0,
             shown: kept.shown,
+            side: kept.side.unwrap_or(Side::of(document.plan)),
+            cameras: kept.cameras,
             document,
         }))
     }
@@ -121,8 +132,11 @@ impl Session {
                 pictures: self.document.pictures.without_data(),
                 plan: self.document.plan,
                 shader: self.document.shader,
+                hand: self.document.hand,
                 background: self.document.background,
             })?,
+            side: Some(self.side),
+            cameras: self.cameras.clone(),
         };
         write_atomic(path, &serde_json::to_vec(&kept)?)?;
         self.tidy(&folder);
@@ -211,6 +225,8 @@ mod tests {
             is_unsaved: false,
             shown: 1,
             document: board.document(),
+            side: Side::Left,
+            cameras: Cameras::default(),
         };
         session.save(&path).unwrap();
         assert_eq!(Session::load(&path).unwrap(), Some(session.clone()));

@@ -1,6 +1,6 @@
 //! The tray: ready-made objects, Ophanim's and the user's own, to place with a click.
 //!
-//! The user's are files in two folders, `assets\objects` beside the app and `objects` in the
+//! The user's are files in two folders, `assets\stencils` beside the app and `stencils` in the
 //! data folder: drawings, SVGs and pictures. Their names are what they're called, and a
 //! `.toml` file of the same name can say more ([`About`]).
 
@@ -27,19 +27,22 @@ use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
 use crate::{theme, wordbox};
 
-const FOLDER: &str = "objects";
+const FOLDER: &str = "stencils";
 /// How often the folders are looked into while the tray is open.
 const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
-/// The kinds of files that are objects.
-const KINDS: [&str; 10] = [
+/// The kinds of files that are objects, a drawing first.
+pub const KINDS: [&str; 10] = [
     "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
 ];
 /// The height of a picture that doesn't say, millimetres.
 const HEIGHT: f64 = 500.0;
-/// Points for a millimetre: a car is some 140 wide, a cat can still be told.
-const SCALE: f32 = 0.034;
+/// Points for a millimetre: a car is some 200 wide, and a cat can be told well.
+const SCALE: f32 = 0.048;
+/// What would be higher than this is drawn smaller than the rest: a tree. A little more than a
+/// door, points.
+const TALLEST: f32 = 116.0;
 /// Room around a thing, and under it for its name.
 const AROUND: f32 = 8.0;
 const UNDER: f32 = 20.0;
@@ -276,7 +279,7 @@ pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
     let own = app.tray.words().nth(i).map(|(_, own)| own.clone());
     if let Some(own) = own {
         let mut wanted = wanted;
-        if own.about.floor && !app.board.is_plan() {
+        if own.about.floor && app.board.view().is_level() {
             wanted.at.y = 0.0;
         }
         fetch(app, ctx, own, Some(wanted));
@@ -333,8 +336,7 @@ fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
         if fetch.is_late || fetch.tool != app.board.tool() {
             return;
         }
-        app.board.stamp = stamp;
-        app.board.set_tool(Tool::Stamp);
+        app.take_stamp(ctx, stamp);
         return;
     };
     let stamp = match wanted.size {
@@ -419,8 +421,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     });
     if let Some(thing) = thing {
         app.tray.choose_another();
-        app.board.stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.is_plan());
-        app.board.set_tool(Tool::Stamp);
+        let stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.view());
+        app.take_stamp(&ctx, stamp);
         app.panel = None;
     }
     if let Some(own) = own {
@@ -464,23 +466,25 @@ fn names(ui: &mut Ui, own: &[Own]) -> Option<Own> {
     clicked
 }
 
-/// The things with their pictures' sizes, all at one scale, so that they show how large they
-/// are beside each other.
+/// The things with their pictures' sizes, all at one scale but for the highest, so that they show
+/// how large they are beside each other.
 fn cells(app: &App, ui: &Ui, things: &[&'static Thing], view: View) -> Vec<Cell> {
     let font = egui::FontId::proportional(NAME);
     let cell = |thing: &&'static Thing| {
         let lines = thing.lines(view);
         let bounds = Bounds::around(lines.iter().flatten().copied())?;
+        let scale = SCALE.min(TALLEST / (bounds.height() as f32).max(1.0));
         let name = app.i18n.t(thing.id);
         let name = ui
             .painter()
             .layout_no_wrap(name, font.clone(), egui::Color32::PLACEHOLDER);
-        let size = vec2(bounds.width() as f32, bounds.height() as f32) * SCALE;
+        let size = vec2(bounds.width() as f32, bounds.height() as f32) * scale;
         let wide = size.x.max(name.size().x) + 2.0 * AROUND;
         Some(Cell {
             thing,
             lines,
             bounds,
+            scale,
             name,
             high: size.y,
             wide,
@@ -509,6 +513,8 @@ struct Cell {
     thing: &'static Thing,
     lines: Vec<Vec<Pt>>,
     bounds: Bounds,
+    /// Points for a millimetre.
+    scale: f32,
     name: std::sync::Arc<egui::Galley>,
     /// The picture's height and the cell's width.
     high: f32,
@@ -530,7 +536,7 @@ fn cell(ui: &mut Ui, c: &Cell, high: f32) -> bool {
     for points in &c.lines {
         let at = |p: &Pt| {
             let v = *p - foot;
-            floor + vec2(v.x as f32, v.y as f32) * SCALE
+            floor + vec2(v.x as f32, v.y as f32) * c.scale
         };
         painter.add(Paint::line(points.iter().map(at).collect(), line));
     }

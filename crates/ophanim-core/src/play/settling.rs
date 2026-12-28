@@ -16,11 +16,8 @@ fn stands(o: &Object) -> bool {
     match o.shape.model() {
         Some(model) => {
             let kind = model.kind();
-            let is_free = matches!(
-                kind,
-                Kind::Ball | Kind::Balloon | Kind::Rocket | Kind::Form | Kind::Text
-            );
-            !is_free
+            let is_free = matches!(kind, Kind::Ball | Kind::Balloon | Kind::Rocket);
+            !is_free && !is_lump(kind)
         }
         None => o.shape.person().is_some(),
     }

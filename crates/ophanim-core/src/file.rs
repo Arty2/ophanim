@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
 use crate::drawing::{Drawing, Object, ObjectId};
+use crate::hand::Hand;
 use crate::picture::{PictureId, Pictures, Videos};
 use crate::solid::Shader;
 
@@ -16,8 +17,9 @@ use crate::solid::Shader;
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
 /// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
-/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room; 8 adds notes.
-const SCHEMA_VERSION: u32 = 8;
+/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room; 8 adds notes;
+/// 9 adds boxes and cylinders made of flat shapes, and arrowheads.
+const SCHEMA_VERSION: u32 = 9;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -53,6 +55,8 @@ struct Contents<T> {
     plan: bool,
     #[serde(default, skip_serializing_if = "Shader::is_line")]
     shader: Shader,
+    #[serde(default, skip_serializing_if = "Hand::is_clean")]
+    hand: Hand,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     background: Option<Background>,
 }
@@ -118,6 +122,7 @@ pub struct Document {
     /// Seen from above, as on a floor, rather than from the front.
     pub plan: bool,
     pub shader: Shader,
+    pub hand: Hand,
     pub background: Option<Background>,
 }
 
@@ -158,6 +163,7 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
         videos: document.pictures.videos().clone(),
         plan: document.plan,
         shader: document.shader,
+        hand: document.hand,
         background: document.background,
         versions: document
             .versions
@@ -199,6 +205,7 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
             videos: Videos::default(),
             plan: false,
             shader: Shader::Line,
+            hand: Hand::Clean,
             background: None,
         }
     } else {
@@ -224,8 +231,44 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         pictures,
         plan: contents.plan,
         shader: contents.shader,
+        hand: if contents.hand.is_clean() {
+            old_hand(text)
+        } else {
+            contents.hand
+        },
         background: contents.background,
     })
+}
+
+/// Whose hand drew most of a drawing from when each object had its own, up to 0.4.0-beta.
+fn old_hand(text: &str) -> Hand {
+    #[derive(Deserialize)]
+    struct Style {
+        #[serde(default)]
+        hand: Hand,
+    }
+    #[derive(Deserialize)]
+    struct Styled {
+        style: Style,
+    }
+    #[derive(Deserialize)]
+    struct Old {
+        versions: Vec<Objects<Styled>>,
+    }
+    // Later ones have none there, and needn't be read twice.
+    if !text.contains("\"hand\"") {
+        return Hand::Clean;
+    }
+    let Ok(old) = serde_json::from_str::<Old>(text) else {
+        return Hand::Clean;
+    };
+    let objects = || old.versions.iter().flat_map(|v| &v.objects);
+    let count = |hand| objects().filter(|o| o.style.hand == hand).count();
+    let hands = [Hand::Wobbly, Hand::Jittery, Hand::Clean];
+    hands
+        .into_iter()
+        .max_by_key(|h| count(*h))
+        .unwrap_or_default()
 }
 
 /// Saves a drawing. A crash part-way leaves the file that was there.
@@ -280,6 +323,7 @@ mod tests {
             pictures,
             plan: true,
             shader: Shader::Clay,
+            hand: Hand::Wobbly,
             background: None,
         }
     }
@@ -292,7 +336,7 @@ mod tests {
             color: Rgb([1, 2, 3]),
             width: 0.1,
             dash: Dash::DashDot,
-            hand: Default::default(),
+            heads: crate::heads::Heads::None,
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
         d.add(
@@ -332,6 +376,27 @@ mod tests {
             },
         );
         d
+    }
+
+    #[test]
+    fn lines_drawn_by_hand_in_an_earlier_version_stay_so() {
+        let old = |hands: [&str; 3]| {
+            let object = |(id, hand): (usize, &str)| {
+                format!(
+                    r#"{{"id":{id},"style":{{"color":[9,9,9],"width":5.0{hand}}},"shape":{{"line":{{"a":[0.0,0.0],"b":[5.0,0.0]}}}}}}"#
+                )
+            };
+            let all: Vec<_> = hands.into_iter().enumerate().map(object).collect();
+            let text = format!(
+                r#"{{"schema_version":2,"versions":[{{"objects":[{}]}}]}}"#,
+                all.join(",")
+            );
+            read(&text).unwrap().hand
+        };
+        let jittery = r#","hand":"jittery""#;
+        assert_eq!(old([jittery, "", jittery]), Hand::Jittery);
+        assert_eq!(old([jittery, "", ""]), Hand::Clean);
+        assert_eq!(old(["", "", ""]), Hand::Clean);
     }
 
     #[test]

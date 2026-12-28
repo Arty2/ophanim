@@ -1,11 +1,12 @@
 //! Calibrating the size of a projection: drag the corners of a grid until it's square, then
-//! make the arms of an L-shaped square as long as they say, by a tape.
+//! make an arm of an L-shaped square as long as it says, by a tape. Pixels are square, so the
+//! other arm goes along.
 
 use egui::{Button, Context, Event, Key, Modifiers, Order, PointerButton, Pos2};
 use egui::{Rect, RichText, Stroke, Ui, vec2};
-use ophanim_core::calibrate::{Calibration, Measured, Warp, square_corners, squaring};
+use ophanim_core::calibrate::{Calibration, Warp, square_corners, squaring};
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::square;
+use ophanim_core::square::Measure;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
@@ -38,12 +39,11 @@ pub struct Calibrating {
     held: Option<(Held, egui::Vec2)>,
     /// The corner the arrow keys move; without one they make the arm longer or shorter.
     chosen: Option<usize>,
-    /// Millimetres in a pixel across.
+    /// Millimetres in a pixel.
     mm: f64,
-    /// How many times as much it is down: not every projector's pixels are square.
-    down: f64,
     /// The upright arm is the one that's made longer or shorter.
     is_upright: bool,
+    measure: Measure,
     /// The window filled the display before.
     was_full: bool,
 }
@@ -59,7 +59,7 @@ enum Held {
 pub fn start(app: &mut App, ctx: &Context) {
     app.board.cancel();
     app.panel = None;
-    app.card = false;
+    app.real.show_all(false);
     // A projector is calibrated as it's used: all of it.
     let was_full = fill(ctx);
     let known = app.settings.calibration(
@@ -67,17 +67,14 @@ pub fn start(app: &mut App, ctx: &Context) {
         app.screen.resolution(),
         app.screen.canvas(),
     );
-    let mm = known.map_or_else(
-        || Pt::default() + pt(1.0, 1.0) * app.screen.mm_per_px(),
-        Calibration::mm_per_px,
-    );
+    let mm = known.map_or_else(|| app.screen.mm_per_px(), |c| c.mm);
     app.calibrating = Some(Calibrating {
         corners: known.map_or_else(square_corners, |c| c.corners),
         held: None,
         chosen: None,
-        mm: mm.x,
-        down: mm.y / mm.x,
+        mm,
         is_upright: false,
+        measure: Measure::from(app.board.unit),
         was_full,
     });
     app.screen.set_plain(true);
@@ -141,7 +138,7 @@ impl Calibrating {
             resolution: app.screen.resolution(),
             canvas,
             corners: self.corners,
-            measured: Measured::of(canvas, pt(self.mm, self.mm * self.down)),
+            mm: self.mm,
         };
         made.is_valid().then_some(made)
     }
@@ -157,8 +154,7 @@ impl Calibrating {
 
     /// How the grid is drawn, points of the window up from its left bottom.
     fn warp(&self, window: Rect) -> Option<Warp> {
-        let even = Warp::stretch(1.0 / self.down);
-        Some(even.then(&squaring(self.corners, size(window))?))
+        squaring(self.corners, size(window))
     }
 
     /// Points in a millimetre across.
@@ -169,16 +165,14 @@ impl Calibrating {
     fn arms(&self, window: Rect, ppp: f64) -> Option<Arms> {
         let warp = self.warp(window)?;
         let (all, scale) = (size(window), self.per_mm(ppp));
-        // Before the warp down is this much longer or shorter.
-        let high = all.y * self.down;
-        let room = pt(all.x * (PART - CORNER.x), high * (PART - CORNER.y));
+        let room = pt(all.x * (PART - CORNER.x), all.y * (PART - CORNER.y));
         let long = match self.held {
             Some((Held::Arm(_, long), _)) => long,
-            _ => square::longest(room * (1.0 / scale)),
+            _ => self.measure.longest(room * (1.0 / scale)),
         };
         Some(Arms {
             long,
-            corner: pt(all.x * CORNER.x, -high * CORNER.y),
+            corner: pt(all.x * CORNER.x, -all.y * CORNER.y),
             scale,
             warp,
             window,
@@ -191,19 +185,13 @@ impl Calibrating {
             return;
         };
         let long = arms.length(self.is_upright);
-        let down = if self.is_upright { self.down } else { 1.0 };
-        self.set_length(long, long / (self.mm * down) + px);
+        self.set_length(long, long / self.mm + px);
     }
 
-    /// Has the chosen arm, of `long` millimetres, be this many pixels long. The level one takes
-    /// the upright one along, as pixels are nearly square.
+    /// Has the chosen arm, of `long` millimetres, be this many pixels long: the other one goes
+    /// along.
     fn set_length(&mut self, long: f64, px: f64) {
-        let mm = long / px.max(SHORTEST);
-        if self.is_upright {
-            self.down = (mm / self.mm).clamp(ALIKE.0, ALIKE.1);
-        } else {
-            self.mm = mm.clamp(PIXEL.0, PIXEL.1);
-        }
+        self.mm = (long / px.max(SHORTEST)).clamp(PIXEL.0, PIXEL.1);
     }
 
     fn drag_arm(&mut self, to: Pos2, window: Rect, ppp: f64) {
@@ -214,7 +202,7 @@ impl Calibrating {
         let at = arms.warp.undo(pt(to.x.into(), to.y.into()));
         // The corner stays where it is.
         let long = if self.is_upright {
-            (arms.corner.y - at.y) / self.down
+            arms.corner.y - at.y
         } else {
             at.x - arms.corner.x
         };
@@ -222,8 +210,6 @@ impl Calibrating {
     }
 }
 
-/// How much taller than wide a pixel may be.
-const ALIKE: (f64, f64) = (0.6, 1.6);
 /// The finest and coarsest pixels, millimetres.
 const PIXEL: (f64, f64) = (0.02, 50.0);
 
@@ -312,7 +298,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
             app.screen.follow(&ctx, window, &app.settings);
             app.view = app.fresh_view();
             // Straight to the proof.
-            app.card = true;
+            app.real.show_all(true);
             app.calibrating = None;
         }
         Some(Done::Forget) => {
@@ -394,11 +380,6 @@ fn grid(painter: &egui::Painter, window: Rect, c: &Calibrating) {
     }
 }
 
-/// A length with its unit.
-fn length(app: &App, mm: f64) -> String {
-    app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n)
-}
-
 enum Done {
     Save(Calibration),
     /// Back to what's shown without any calibration.
@@ -415,12 +396,11 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
     let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::MEDIUM, |ui| {
         let long = c
             .arms(window, ppp)
-            .map_or(square::ARMS[0], |arms| arms.length(c.is_upright));
-        let long = length(app, long);
-        dialog::tip(ui, 4, |ui| {
+            .map_or(c.measure.arms()[0], |arms| arms.length(c.is_upright));
+        let long = real::length(app, long);
+        dialog::tip(ui, 3, |ui| {
             ui.label(t("calibrate-corners"));
             ui.label(app.i18n.t_args("calibrate-bar", &[("long", long.into())]));
-            ui.label(t("calibrate-upright"));
         });
         ui.add_space(4.0);
         // Held down, it goes on.
@@ -442,7 +422,7 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
                 }
             };
             press(ui, "−", -1.0, c);
-            let mm = if c.is_upright { c.mm * c.down } else { c.mm };
+            let mm = c.mm;
             let args = [("size", format!("{mm:.3}").into())];
             let now = RichText::new(app.i18n.t_args("calibrate-pixel", &args)).size(TEXT * 1.2);
             ui.add_sized(vec2(wide, side.y), egui::Label::new(now));
@@ -450,10 +430,14 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
         });
         ui.add_space(4.0);
         let [w, h] = app.screen.canvas().map(f64::from);
-        let all = pt(w * c.mm, h * c.mm * c.down);
+        let all = pt(w * c.mm, h * c.mm);
+        let unit = app.board.unit;
         let args = [
-            ("width", app.board.unit.text(all.x).into()),
-            ("height", length(app, all.y).into()),
+            ("width", unit.text(all.x).into()),
+            (
+                "height",
+                (unit.text(all.y) + &unit_name(unit, &app.i18n)).into(),
+            ),
         ];
         ui.vertical_centered(|ui| {
             ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-all", &args));
@@ -466,7 +450,7 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
                 ui.vertical_centered(press).inner
             };
             if press(left, "calibrate-reset", true) {
-                (c.corners, c.down) = (square_corners(), 1.0);
+                c.corners = square_corners();
                 (c.chosen, c.is_upright) = (None, false);
             }
             if press(right, "calibrate-remove", app.screen.is_calibrated()) {

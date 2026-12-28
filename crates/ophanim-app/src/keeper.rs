@@ -91,6 +91,25 @@ impl Keeper {
     }
 }
 
+impl Keeper {
+    /// Forgets what was kept: the next start has nothing to put back.
+    pub fn drop_it(&mut self) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        // What's still being written would be there again.
+        if let Some(e) = self.job.take().and_then(failure) {
+            tracing::warn!("keeping the session: {e}");
+        }
+        self.kept = None;
+        if let Err(e) = std::fs::remove_file(file)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!("dropping the session: {e}");
+        }
+    }
+}
+
 fn failure(job: JoinHandle<io::Result<()>>) -> Option<io::Error> {
     job.join()
         .unwrap_or_else(|_| Err(io::Error::other("the thread panicked")))

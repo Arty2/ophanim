@@ -265,14 +265,23 @@ impl Symbol {
     /// The person yawning, so many seconds after they began: as they're drawn before and
     /// after. `None` once it's over, or for one who doesn't.
     pub fn yawning(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
-        if self != Self::Person || !(0.0..front::YAWN).contains(&seconds) {
-            return None;
-        }
-        let mut lines = front::lines(Gesture::yawning(seconds), &DRAWN);
+        let is_on = self == Self::Person && (0.0..front::YAWN).contains(&seconds);
+        is_on.then(|| self.moved_by(Gesture::yawning(seconds), into))
+    }
+
+    /// The same one waving with the raised arm.
+    pub(crate) fn waving(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
+        let is_on = self == Self::Person && (0.0..front::WAVE).contains(&seconds);
+        is_on.then(|| self.moved_by(Gesture::waving(seconds), into))
+    }
+
+    /// The standing person's lines in the middle of a gesture.
+    fn moved_by(self, gesture: Gesture, into: Bounds) -> Vec<Vec<Pt>> {
+        let mut lines = front::lines(gesture, &DRAWN);
         for p in lines.iter_mut().flatten() {
             *p = pt(p.x * 10.0, p.y * -10.0);
         }
-        Some(self.fitted(&lines, into))
+        self.fitted(&lines, into)
     }
 
     /// Lines in its millimetres, where it fills `into`.

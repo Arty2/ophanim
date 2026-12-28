@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Context, Key, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
 use ophanim_core::geom::pt;
+use ophanim_core::mesh::View;
 use ophanim_core::plan;
 
 use crate::app::App;
@@ -159,6 +160,9 @@ fn place(app: &mut App, ctx: &Context, open: Open, is_known: bool) {
     let size = plan::scale(&app.plans.scale).and_then(|s| plan::real(page.paper, s));
     app.playing = None;
     let size = size.filter(|_| is_known);
+    app.end_tipping();
+    app.look_from(ctx, View::Above);
+    app.end_tipping();
     canvas::place_plan(app, page, size, ctx.pixels_per_point());
 }
 

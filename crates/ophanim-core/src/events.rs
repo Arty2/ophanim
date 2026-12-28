@@ -69,8 +69,6 @@ pub struct Scene {
     /// The upper sides of what's drawn, left end first, for rain and snow to land on.
     pub tops: Vec<(Pt, Pt)>,
     pub pointer: Option<Pt>,
-    /// Lightning and shaking are left out.
-    pub calm: bool,
 }
 
 /// Something to paint over the drawing.
@@ -172,7 +170,7 @@ impl Event {
 
     /// How far the whole picture is off its place, pixels.
     pub fn shake(&self, scene: &Scene) -> Pt {
-        if self.kind != Kind::Earthquake || scene.calm {
+        if self.kind != Kind::Earthquake {
             return Pt::default();
         }
         // Strongly, then less.
@@ -341,9 +339,6 @@ impl Event {
     }
 
     fn lightning(&self, scene: &Scene, unit: f64, here: f64, marks: &mut Vec<Mark>) {
-        if scene.calm {
-            return;
-        }
         let Some((strike, since)) = self.struck(self.age) else {
             return;
         };
@@ -594,7 +589,6 @@ mod tests {
             size: pt(3782.0, 1200.0),
             tops: vec![(pt(1000.0, 700.0), pt(2000.0, 700.0))],
             pointer: None,
-            calm: false,
         }
     }
 
@@ -669,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn lightning_is_dim_and_rare_and_can_be_left_out() {
+    fn lightning_is_dim_and_rare() {
         let mut storm = Event::new(Kind::Thunderstorm, 3, 5.0, true);
         let mut flashes = Vec::new();
         let mut was = false;
@@ -689,22 +683,10 @@ mod tests {
         }
         assert!(flashes.len() > 10);
         assert!(flashes.windows(2).all(|w| w[1] - w[0] > 1.0));
-        let calm = Scene {
-            calm: true,
-            ..scene()
-        };
-        storm.age = flashes[1];
-        assert!(
-            !storm
-                .marks(&calm)
-                .iter()
-                .any(|m| matches!(m, Mark::Veil { .. }))
-        );
         let quake = Event {
             age: 1.0,
             ..Event::new(Kind::Earthquake, 1, 1.0, false)
         };
-        assert_eq!(quake.shake(&calm), Pt::default());
         assert!(quake.shake(&scene()).len() > 0.1);
     }
 }

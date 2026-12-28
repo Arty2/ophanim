@@ -220,6 +220,11 @@ impl Pictures {
         self.waiting.extend(files);
     }
 
+    /// Whether a picture that was shown already has several frames.
+    pub fn moves(&self, id: PictureId) -> bool {
+        self.shown.iter().any(|(key, s)| key.0 == id && s.moves)
+    }
+
     pub fn is_reading(&self) -> bool {
         self.reading.is_some() || !self.waiting.is_empty()
     }

@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use crate::dash::Dash;
 use crate::drawing::{Object, ObjectId, Shape, Style};
 use crate::geom::{Bounds, Pt};
-use crate::hand::Hand;
 use crate::mesh::part_inside;
 use crate::outline::is_in;
 
@@ -90,7 +89,6 @@ const HIDDEN: f64 = 0.5;
 pub fn ghost(style: Style) -> Style {
     Style {
         dash: Dash::Dashed,
-        hand: Hand::Clean,
         width: style.width * HIDDEN,
         ..style
     }
@@ -275,7 +273,7 @@ mod tests {
         color: Rgb::WHITE,
         width: 5.0,
         dash: Dash::Solid,
-        hand: Hand::Clean,
+        heads: crate::heads::Heads::None,
     };
 
     fn long(shape: &Shape) -> f64 {
@@ -313,7 +311,7 @@ mod tests {
     #[test]
     fn what_leans_out_in_perspective_is_hidden_there_too() {
         let table = Model::new(Kind::Table, View::Front, pt(3000.0, 0.0), 0);
-        let leaning = Shape::Model(table.eyed(Some(Eye::standing(0.0))));
+        let leaning = Shape::Model(table.eyed(Some(Eye::flat(0.0, crate::eye::Held::default()))));
         let (plain, drawn) = (leaning.bounds(), leaning.drawn());
         assert!(drawn.min.x < plain.min.x - 50.0);
         // Before only what leans out.

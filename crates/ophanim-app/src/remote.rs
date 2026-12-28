@@ -27,7 +27,7 @@ use ophanim_win::remote::Remote as Device;
 use crate::app::{App, Command};
 use crate::keyboard::Ask;
 use crate::playing::Playing;
-use crate::{canvas, puck, theme};
+use crate::{canvas, menu, puck, theme};
 
 /// How often a remote is looked for while there's none.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -224,6 +224,15 @@ impl Remote {
             controls(&self.input)
         } else {
             Controls::default()
+        }
+    }
+
+    /// What it says now.
+    pub fn held_now(&self) -> Input {
+        if self.is_connected() {
+            self.input
+        } else {
+            Input::default()
         }
     }
 
@@ -585,6 +594,13 @@ pub fn act(app: &mut App, ctx: &Context) {
             // While someone's walked about it's theirs.
             Act::Play if app.playing.as_ref().is_some_and(Playing::has_figure) => continue,
             Act::Play => Command::Play,
+            Act::Menu if app.playing.is_some() => Command::Play,
+            Act::Menu if app.board.selection().is_empty() => Command::Puck,
+            Act::Menu => {
+                menu::open(app);
+                continue;
+            }
+            Act::Start(player) => Command::Start(player),
         };
         // Behind the box of words nothing happens; the same button closes it.
         let is_behind = app.words.is_some() && command != Command::Words;

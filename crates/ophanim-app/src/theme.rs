@@ -9,8 +9,6 @@ use ophanim_core::drawing::Rgb;
 pub const CANVAS: Color32 = Color32::BLACK;
 /// Behind the puck: the drawing shows through, dimmed by half.
 pub const VEIL: Color32 = Color32::from_black_alpha(128);
-/// Behind the open dial, whose names and thin lines need it darker.
-pub const DIAL_VEIL: Color32 = Color32::from_black_alpha(204);
 pub const GRID_DOT: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
 /// Boxes and menus are black too: their edges set them apart.
 pub const PANEL: Color32 = Color32::BLACK;
@@ -40,6 +38,10 @@ pub const EMBER: Color32 = Color32::from_rgb(0xff, 0x8a, 0x2e);
 
 /// The puck's and dial's icons and text.
 pub const DIAL: Color32 = Color32::WHITE;
+/// What isn't meant now on the dial, and that if it's switched on. Opaque, or what's behind
+/// would show through.
+pub const DIM: Color32 = Color32::from_rgb(0x7a, 0x7a, 0x7a);
+pub const ACCENT_DIM: Color32 = Color32::from_rgb(0x23, 0x80, 0x7f);
 /// What can't be used now, on the dial.
 pub const OFF: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
 pub const RADIUS: u8 = 6;
@@ -79,6 +81,11 @@ pub fn apply(ctx: &egui::Context) {
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     // What it lacks is taken from egui's own.
     monospace.insert(0, MONOSPACED.to_owned());
+    // It has the arrows that egui's own font lacks.
+    for family in [FontFamily::Proportional, light()] {
+        let fallbacks = fonts.families.entry(family).or_default();
+        fallbacks.push(MONOSPACED.to_owned());
+    }
     for (family, file) in [
         (FontFamily::Proportional, "segoeui.ttf"),
         (light(), "segoeuisl.ttf"),

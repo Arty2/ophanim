@@ -23,12 +23,15 @@ const SCHEMA_VERSION: u32 = 2;
 const MOST_DISPLAYS: usize = 32;
 
 /// The smallest map that anything's to be seen on, and the largest, percent.
-pub const MAP_LEAST: f64 = 25.0;
-pub const MAP_MOST: f64 = 250.0;
+pub const MAP_LEAST: f64 = 60.0;
+pub const MAP_MOST: f64 = 200.0;
 /// How small and how large the dial and the menu can be made, percent: still read, and still
 /// inside a window.
 pub const UI_LEAST: f64 = 50.0;
 pub const UI_MOST: f64 = 200.0;
+
+/// The grid's dots until they're set: every 100 cm, and every 20 cm in between.
+pub const GRID: [f64; 2] = [1000.0, 200.0];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,10 +49,20 @@ pub struct Settings {
     pub map_size: f64,
     /// How large the dial and the menu of an object are, percent.
     pub ui_scale: f64,
-    /// Whose eye things in the room are seen from.
+    /// How depth is seen from the front, left, back and right.
     pub perspective: Perspective,
+    /// Whether things are seen to rise from the floor, from above.
+    pub plan_perspective: bool,
+    /// Whether the eye is where the Wii Remote is, while it sees the sensor bar.
+    pub remote_eye: bool,
+    /// Without perspective, what's farther is darker.
+    pub depth: bool,
+    /// Whether the room is looked down on at a slant, and not from above.
+    pub isometric: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
+    /// How strong gravity is in Play, of the Earth's.
+    pub gravity: f64,
     /// The settings were shown once, at the first start.
     pub guide_seen: bool,
     pub unit: Unit,
@@ -57,8 +70,9 @@ pub struct Settings {
     /// edge, millimetres on the wall.
     pub floor: f64,
     pub ceiling: f64,
-    /// How far apart the grid's dots are, millimetres; 0 has it follow the view.
+    /// How far apart the grid's large dots are, and the small ones between them, millimetres.
     pub grid: f64,
+    pub fine_grid: f64,
     /// What new objects look like; `None` until it's changed.
     pub style: Option<Style>,
     pub palette: Palette,
@@ -69,6 +83,16 @@ pub struct Settings {
     /// The remote's, one for each display.
     aims: Vec<Aim>,
 }
+
+/// Where gravity is known from, and how strong it is there, of the Earth's: the slider holds
+/// at each.
+pub const GRAVITIES: [(&str, f64); 4] = [
+    ("gravity-station", 0.0),
+    ("gravity-moon", 0.17),
+    ("gravity-earth", 1.0),
+    ("gravity-jupiter", 2.53),
+];
+pub const GRAVITY_MOST: f64 = 3.0;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -81,12 +105,18 @@ impl Default for Settings {
             map_size: 100.0,
             ui_scale: 100.0,
             perspective: Perspective::Off,
+            plan_perspective: false,
+            remote_eye: false,
+            depth: true,
+            isometric: false,
             greek_keys: false,
+            gravity: 1.0,
             guide_seen: false,
             unit: Unit::default(),
             floor: 0.0,
             ceiling: 0.0,
-            grid: 0.0,
+            grid: GRID[0],
+            fine_grid: GRID[1],
             style: None,
             palette: Palette::default(),
             // Two who are easily told apart.
@@ -114,19 +144,28 @@ impl Settings {
             return Err(io::Error::other("made by a newer version"));
         }
         settings.schema_version = SCHEMA_VERSION;
+        // Up to 0.3 the one setting said both.
+        settings.remote_eye |= text.contains(r#""perspective": "remote""#);
         // Whatever makes no sense is as if it was never set.
         settings.style = settings.style.filter(Style::is_valid);
-        for edge in [
-            &mut settings.floor,
-            &mut settings.ceiling,
-            &mut settings.grid,
-        ] {
+        for edge in [&mut settings.floor, &mut settings.ceiling] {
             if !(0.0..=LONGEST).contains(edge) {
                 *edge = 0.0;
             }
         }
+        for (grid, usual) in [&mut settings.grid, &mut settings.fine_grid]
+            .into_iter()
+            .zip(GRID)
+        {
+            if !(1.0..=LONGEST).contains(grid) {
+                *grid = usual;
+            }
+        }
         if !(MAP_LEAST..=MAP_MOST).contains(&settings.map_size) {
             settings.map_size = 100.0;
+        }
+        if !(0.0..=GRAVITY_MOST).contains(&settings.gravity) {
+            settings.gravity = 1.0;
         }
         if !(UI_LEAST..=UI_MOST).contains(&settings.ui_scale) {
             settings.ui_scale = 100.0;
@@ -199,7 +238,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective greek_keys guide_seen unit floor ceiling grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -265,23 +304,20 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap(), off);
         // A calibration that makes no sense goes; the others stay.
         let mut calibrated = Settings::default();
-        let calibration = |width| Calibration {
+        let calibration = |mm| Calibration {
             display: "d".to_owned(),
             resolution: [1920, 1080],
             canvas: [1920, 1080],
             corners: crate::calibrate::square_corners(),
-            measured: crate::calibrate::Measured {
-                width,
-                height: width * 9.0 / 16.0,
-            },
+            mm,
         };
-        calibrated.set_calibration(calibration(4000.0));
-        calibrated.set_calibration(calibration(5000.0));
-        assert_eq!(calibrated.calibrations, [calibration(5000.0)], "replaced");
+        calibrated.set_calibration(calibration(2.0));
+        calibrated.set_calibration(calibration(3.0));
+        assert_eq!(calibrated.calibrations, [calibration(3.0)], "replaced");
         calibrated.calibrations.push(calibration(-1.0));
         calibrated.save(&path).unwrap();
         let back = Settings::load(&path).unwrap();
-        assert_eq!(back.calibrations, [calibration(5000.0)]);
+        assert_eq!(back.calibrations, [calibration(3.0)]);
         let hd = [1920, 1080];
         assert!(back.calibration("d", hd, [1280, 720]).is_some());
         assert!(back.calibration("d", [3840, 2160], hd).is_none());
@@ -290,14 +326,18 @@ mod tests {
         let (mut one, mut two) = (Settings::default(), Settings::default());
         one.save(&path).unwrap();
         let (mut was_one, mut was_two) = (one.clone(), two.clone());
-        one.set_calibration(calibration(3000.0));
+        one.set_calibration(calibration(4.0));
         one.save_since(&mut was_one, &path).unwrap();
         two.unit = two.unit.next();
         two.map = !two.map;
         two.save_since(&mut was_two, &path).unwrap();
         let both = Settings::load(&path).unwrap();
-        assert_eq!(both.calibrations, [calibration(3000.0)]);
+        assert_eq!(both.calibrations, [calibration(4.0)]);
         assert_eq!(both, two);
+        // The one setting that was two.
+        fs::write(&path, r#"{"schema_version": 2, "perspective": "remote"}"#).unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert!(old.remote_eye && old.perspective == Perspective::Flat);
         for bad in ["{", r#"{"schema_version": 99}"#] {
             fs::write(&path, bad).unwrap();
             Settings::load(&path).unwrap_err();

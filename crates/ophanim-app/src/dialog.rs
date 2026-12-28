@@ -403,12 +403,10 @@ pub fn check(ui: &mut Ui, value: &mut bool, text: String) -> bool {
     .inner
 }
 
-/// An icon to click. Whether it was.
+/// An icon to click, in the accent color when it's pointed at. Whether it was clicked.
 pub fn icon(ui: &mut Ui, size: Vec2, icon: Icon, color: Color32, name: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
+    let color = if resp.hovered() { theme::ACCENT } else { color };
     let part = Vec2::splat(size.y * 0.56);
     icon.paint(
         ui.painter(),

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = 25.4;
 const INCHES_PER_FOOT: f64 = 12.0;
 /// Inches are written to the nearest of these parts, as on a tape measure.
 const INCH_PARTS: u64 = 8;
@@ -42,6 +42,26 @@ impl Unit {
             Self::Cm => trimmed(format!("{:.1}", mm / 10.0)),
             Self::M => format!("{:.2}", mm / 1000.0),
             Self::Feet => feet(mm),
+        }
+    }
+
+    /// A place, which may be before where it's measured from: `-240`.
+    pub fn signed(self, mm: f64) -> String {
+        let text = self.text(mm.abs());
+        let is_none = !text.contains(|c: char| ('1'..='9').contains(&c));
+        if mm < 0.0 && !is_none {
+            format!("-{text}")
+        } else {
+            text
+        }
+    }
+
+    /// A place typed: [`Self::parse_from_none`], or that before where it's measured from.
+    pub fn parse_signed(self, text: &str) -> Option<f64> {
+        let text = text.trim().trim_start_matches('\'');
+        match text.strip_prefix(['-', '−']) {
+            Some(text) => self.parse_from_none(text).map(|mm| -mm),
+            None => self.parse_from_none(text),
         }
     }
 

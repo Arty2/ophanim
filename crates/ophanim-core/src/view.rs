@@ -1,6 +1,11 @@
 //! Which part of the drawing is on screen, and how large.
 
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
 use crate::geom::{Pt, pt};
+use crate::mesh::View as Side;
 
 /// Millimetres one pixel stands for until the display is calibrated: about what an 11 m wide
 /// projection of 3782 pixels gives.
@@ -30,7 +35,8 @@ pub struct View {
     mm_per_px: f64,
     /// Quarter turns clockwise: a plan on the floor is seen from all sides.
     quarters: u8,
-    /// How high the drawing is for its width, while the room tips over.
+    /// How wide and how high the drawing is, of 1, while the room turns or tips over.
+    wide: f64,
     high: f64,
     /// How far it's aside then, pixels.
     aside: Pt,
@@ -51,6 +57,7 @@ impl View {
             zoom: 1.0,
             mm_per_px,
             quarters: 0,
+            wide: 1.0,
             high: 1.0,
             aside: Pt::default(),
         }
@@ -74,12 +81,14 @@ impl View {
         self.raised = mm / self.mm_per_px;
     }
 
-    /// The same with the drawing only so `high`, of 1, and `line`, a point in it, at `screen`.
+    /// The same with the drawing only so `wide` and `high`, of 1, and `line`, a point in it, at
+    /// `screen`.
     #[must_use]
-    pub fn lowered(mut self, high: f64, line: Pt, screen: Pt) -> Self {
+    pub fn squeezed(mut self, [wide, high]: [f64; 2], line: Pt, screen: Pt) -> Self {
         /// Any less, and nothing could be found back.
         const LEAST: f64 = 1e-3;
-        (self.high, self.aside) = (high.max(LEAST), Pt::default());
+        (self.wide, self.high) = (wide.max(LEAST), high.max(LEAST));
+        self.aside = Pt::default();
         self.aside = screen - self.to_screen(line);
         self
     }
@@ -96,12 +105,12 @@ impl View {
     pub fn to_world(&self, screen: Pt) -> Pt {
         let from = screen - self.aside + pt(0.0, self.raised);
         let off = quarter_turned(from, 4 - self.quarters) * (1.0 / self.px_per_mm());
-        self.origin + pt(off.x, off.y / self.high)
+        self.origin + pt(off.x / self.wide, off.y / self.high)
     }
 
     pub fn to_screen(&self, world: Pt) -> Pt {
         let off = world - self.origin;
-        let from = quarter_turned(pt(off.x, off.y * self.high), self.quarters);
+        let from = quarter_turned(pt(off.x * self.wide, off.y * self.high), self.quarters);
         from * self.px_per_mm() - pt(0.0, self.raised) + self.aside
     }
 
@@ -139,6 +148,11 @@ impl View {
         self.origin = self.origin + (fixed - self.to_world(screen));
     }
 
+    /// Has nothing be turned.
+    pub fn unturn(&mut self) {
+        self.quarters = 0;
+    }
+
     /// The scale as written: `1:10`, or `2:1` when it's larger than real.
     pub fn scale_text(&self) -> String {
         written(self.scale())
@@ -147,6 +161,64 @@ impl View {
     /// How many times larger what's real is.
     pub fn scale(&self) -> f64 {
         1.0 / self.zoom
+    }
+}
+
+/// Where each side of the room was looked at last, so that nothing done from one moves another.
+/// The scale is the same for all.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cameras {
+    kept: BTreeMap<Side, Place>,
+    /// The side the room was looked at from last, for going back from above.
+    level: Side,
+}
+
+/// Where a view is: all of it that isn't the scale.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Place {
+    origin: Pt,
+    quarters: u8,
+}
+
+impl Cameras {
+    /// Keeps where `view` is on that side. From the front, left, back and right that's where to
+    /// go back to.
+    pub fn keep(&mut self, side: Side, view: &View) {
+        let (origin, quarters) = (view.origin, view.quarters);
+        self.kept.insert(side, Place { origin, quarters });
+        if side.is_level() {
+            self.level = side;
+        }
+    }
+
+    /// Has `view` be where it was on that side; `false` if it never was there.
+    pub fn go(&self, side: Side, view: &mut View) -> bool {
+        let kept = self.kept.get(&side).filter(|p| p.is_valid());
+        if let Some(place) = kept {
+            (view.origin, view.quarters) = (place.origin, place.quarters);
+        }
+        kept.is_some()
+    }
+
+    /// Has that side be as if it was never looked from.
+    pub fn forget(&mut self, side: Side) {
+        self.kept.remove(&side);
+    }
+
+    /// The front, left, back or right, whichever was looked from last.
+    pub fn level(&self) -> Side {
+        if self.level.is_level() {
+            self.level
+        } else {
+            Side::Front
+        }
+    }
+}
+
+impl Place {
+    fn is_valid(&self) -> bool {
+        self.origin.is_finite() && self.quarters < 4
     }
 }
 
@@ -237,6 +309,34 @@ mod tests {
         ] {
             assert_eq!(round_scale(slid), to);
         }
+    }
+
+    #[test]
+    fn going_round_leaves_the_front_as_it_was() {
+        let mut cameras = Cameras::default();
+        let mut view = View::new(2.9);
+        view.pan(pt(-123.4, 56.7));
+        let front = view;
+        cameras.keep(Side::Front, &view);
+        for side in Side::ALL.into_iter().filter(|s| *s != Side::Front) {
+            cameras.go(side, &mut view);
+            // Moved, turned and made larger there.
+            view.pan(pt(37.1, -11.3));
+            view.turn_at(pt(500.0, 300.0));
+            cameras.keep(side, &view);
+        }
+        assert_eq!(cameras.level(), Side::Right);
+        assert!(cameras.go(Side::Front, &mut view));
+        assert_eq!(view, front, "to the last bit");
+        // At another scale it keeps the point at its bottom left.
+        cameras.go(Side::Left, &mut view);
+        view.zoom_at(pt(200.0, 100.0), 3.0);
+        cameras.go(Side::Front, &mut view);
+        assert_eq!(view.to_world(Pt::default()), front.to_world(Pt::default()));
+        // And after a restart.
+        let text = serde_json::to_string(&cameras).unwrap();
+        assert_eq!(serde_json::from_str::<Cameras>(&text).unwrap(), cameras);
+        assert!(!Cameras::default().go(Side::Front, &mut view));
     }
 
     proptest! {

@@ -50,6 +50,10 @@ impl std::ops::Mul<f64> for Pt {
 
 impl Pt {
     /// Distance from the origin.
+    pub fn dot(self, other: Pt) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+
     pub fn len(self) -> f64 {
         self.x.hypot(self.y)
     }

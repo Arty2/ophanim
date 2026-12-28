@@ -14,6 +14,8 @@ const LONGER: f64 = 11.0;
 const UNTOLD: f64 = 9.0;
 /// How often they go on doing nothing instead, of 1.
 const RESTS: f64 = 0.35;
+/// How often they take a picture of an animal instead of stroking it, of 1.
+const SNAPS: f64 = 1.0 / 3.0;
 /// How far they go for something, and wave at someone, metres.
 const FAR: f64 = 2.6;
 const WAVES_AT: f64 = 4.0;
@@ -82,7 +84,7 @@ impl Play {
     /// once they haven't been told anything for a while.
     pub(super) fn idle(&mut self, figure: &mut Figure, is_player: bool) {
         let dt = 1.0 / STEPS;
-        // Who sat there when it began only reads and talks.
+        // Who sat there when it began only looks at their phone and talks.
         if self.is_plan || figure.id.is_none() && !is_player {
             return;
         }
@@ -143,10 +145,10 @@ impl Play {
     pub(super) fn frighten(&self, figure: &mut Figure) {
         let is_scared = self.is_scary && !figure.leaving_or_full();
         let own = figure.seen_as.0;
-        figure.looks.scare(is_scared, self.is_calm, own);
+        figure.looks.scare(is_scared, own);
         let may = figure.is_free() && !figure.is_moving;
         if let Some(above) = &mut figure.above {
-            above.fear.set(is_scared, self.is_calm, own);
+            above.fear.set(is_scared, own);
             above.fear.advance(1.0 / STEPS, may);
         }
     }
@@ -318,6 +320,12 @@ impl Play {
             What::Use(id) | What::Sit(id) => {
                 figure.spot = None;
                 figure.looks_left = spot.looks_left;
+                let is_animal = self.animals.iter().any(|a| a.id == id);
+                let which = figure.seen_as.0 ^ figure.idles.count << 24 ^ 4 << 60;
+                if is_animal && hash(which) < SNAPS {
+                    figure.looks.photograph();
+                    return;
+                }
                 if !self.use_that(figure, id) {
                     self.go_home(figure);
                 }
@@ -466,7 +474,7 @@ mod tests {
         for _ in 0..80 {
             wait(&mut play, 0.1, true);
             let words = play.words().into_iter();
-            cried.extend(words.filter(|(_, s)| s.text == "wah").map(|(id, _)| id));
+            cried.extend(words.filter(|(_, s)| s.text == "WAH").map(|(id, _)| id));
         }
         assert!(!cried.is_empty() && cried.iter().all(|id| *id == ids[2]));
         assert!(play.talks.is_empty() && play.antic.is_none());

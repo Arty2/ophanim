@@ -2,10 +2,11 @@
 //! the controls.
 
 use egui::{Context, Slider, Ui, vec2};
-use ophanim_core::board::Board;
 use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
-use ophanim_core::settings::{MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST};
+use ophanim_core::settings::{
+    GRAVITIES, GRAVITY_MOST, MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST,
+};
 use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
 use ophanim_core::view::{self, View};
@@ -83,7 +84,11 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Background => background(app, ui),
         Panel::Settings => settings(app, ui),
         Panel::Keys => {
-            controls::panel(&app.i18n, ui);
+            let held = controls::Held {
+                remote: app.remote.held_now(),
+                pad: app.pads.merged(),
+            };
+            controls::panel(&app.i18n, &held, ui);
             Buttons::new(app.i18n.t("close"), Press::Close)
         }
     });
@@ -241,7 +246,7 @@ impl Before {
             unit: app.board.unit,
             shader: app.board.shader,
             has_grid: app.board.grid,
-            view: app.tipping.map_or(app.view, |t| t.to()),
+            view: app.tipping.map_or(app.view, |t| t.to().1),
         }
     }
 }
@@ -265,7 +270,7 @@ pub fn revert(app: &mut App) {
     app.board.unit = before.unit;
     app.board.shader = before.shader;
     app.board.grid = before.has_grid;
-    app.board.grid_mm = before.settings.grid;
+    app.board.grid_mm = [before.settings.grid, before.settings.fine_grid];
     let was = &before.settings;
     if app.view.scale() != before.view.scale() || app.settings.floor != was.floor {
         // Both move it about. Otherwise it's where one went meanwhile.
@@ -274,12 +279,15 @@ pub fn revert(app: &mut App) {
     // Only what's in the box: the rest may have changed meanwhile.
     let (now, was) = (&mut app.settings, before.settings);
     now.perspective = was.perspective;
+    now.remote_eye = was.remote_eye;
     now.sounds = was.sounds;
     now.calm = was.calm;
+    now.gravity = was.gravity;
     now.check_updates = was.check_updates;
     (now.map, now.map_size) = (was.map, was.map_size);
     now.ui_scale = was.ui_scale;
-    (now.floor, now.ceiling, now.grid) = (was.floor, was.ceiling, was.grid);
+    (now.floor, now.ceiling) = (was.floor, was.ceiling);
+    (now.grid, now.fine_grid) = (was.grid, was.fine_grid);
     // Something else may have saved them since.
     app.save_settings();
 }
@@ -298,6 +306,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     map_row(app, ui);
     ui_row(app, ui);
     group(ui);
+    gravity_row(app, ui);
     switches(app, ui);
     Buttons::new(app.i18n.t("close"), Press::Close)
         .main(app.i18n.t("ok"), Press::Keep, true)
@@ -416,10 +425,16 @@ fn looks(app: &mut App, ui: &mut Ui) {
     dialog::cells(ui, app.i18n.t("perspective"), |ui, wide| {
         for (this, id) in [
             (Perspective::Off, "off"),
-            (Perspective::Standing, "perspective-standing"),
-            (Perspective::Remote, "remote"),
+            (Perspective::Flat, "perspective-flat"),
+            (Perspective::Receding, "perspective-receding"),
         ] {
-            let from = &mut app.settings.perspective;
+            let way = &mut app.settings.perspective;
+            dialog::pick_in(ui, wide(WORD), way, this, app.i18n.t(id));
+        }
+    });
+    dialog::cells(ui, app.i18n.t("perspective-eye"), |ui, wide| {
+        for (this, id) in [(false, "perspective-standing"), (true, "remote")] {
+            let from = &mut app.settings.remote_eye;
             dialog::pick_in(ui, wide(WORD), from, this, app.i18n.t(id));
         }
     });
@@ -527,6 +542,41 @@ fn map_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// How strong gravity is in Play: it holds where it's as in a place one knows.
+fn gravity_row(app: &mut App, ui: &mut Ui) {
+    /// So near to one of them it's that one.
+    const HOLDS: f64 = 0.07;
+    let near = |g: f64| GRAVITIES.into_iter().find(|(_, at)| (at - g).abs() < HOLDS);
+    let was = app.settings.gravity;
+    let (mut slid, mut typed) = (was, was);
+    dialog::cells(ui, app.i18n.t("gravity"), |ui, wide| {
+        let field = egui::DragValue::new(&mut typed)
+            .range(0.0..=GRAVITY_MOST)
+            .speed(0.0)
+            .custom_formatter(|g, _| format!("{} g", (g * 100.0).round() / 100.0))
+            .custom_parser(|text| text.trim().trim_end_matches('g').trim().parse().ok());
+        match slider(
+            ui,
+            [wide(SLIDER), wide(SHORT)],
+            Slider::new(&mut slid, 0.0..=GRAVITY_MOST),
+            field,
+        ) {
+            [true, _] => {
+                let g = near(slid).map_or((slid * 20.0).round() / 20.0, |(_, at)| at);
+                app.settings.gravity = g;
+            }
+            [_, true] => app.settings.gravity = typed,
+            _ => {}
+        }
+        let at = GRAVITIES
+            .into_iter()
+            .find(|(_, at)| (at - was).abs() < 0.005);
+        if let Some((id, _)) = at {
+            ui.colored_label(theme::TEXT2, app.i18n.t(id));
+        }
+    });
+}
+
 /// How large the dial and the menu of an object are.
 fn ui_row(app: &mut App, ui: &mut Ui) {
     let was = app.settings.ui_scale;
@@ -550,32 +600,36 @@ fn ui_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// How far apart the grid's dots are, or that there are none.
+/// How far apart the grid's large and small dots are, or that there are none.
 fn grid_row(app: &mut App, ui: &mut Ui) {
     let unit = app.board.unit;
-    let (is_shown, mm) = (app.board.grid, app.settings.grid);
     dialog::cells(ui, app.i18n.t("grid"), |ui, wide| {
-        let mut now = is_shown.then_some(mm > 0.0);
-        for (this, id) in [(None, "off"), (Some(false), "grid-auto")] {
-            dialog::pick_in(ui, wide(SHORT), &mut now, this, app.i18n.t(id));
+        for (this, id) in [(false, "off"), (true, "on")] {
+            dialog::pick_in(ui, wide(SHORT), &mut app.board.grid, this, app.i18n.t(id));
         }
-        let own = if now == Some(false) { 0.0 } else { mm };
-        let shown = if own > 0.0 {
-            own
-        } else {
-            Board::automatic_step(app.view.px_per_mm())
-        };
-        let (mut slid, mut typed) = (shown, shown);
-        let field = length(&mut typed, unit, GRID_MOST, &app.i18n);
         let size = [wide(SLIDER - 2.0 * SHORT), wide(WORD)];
-        (app.board.grid, app.settings.grid) =
-            match slider(ui, size, Slider::new(&mut slid, GRID_SLID), field) {
-                [true, _] => (true, (slid / GRID_SNAPS).round() * GRID_SNAPS),
-                [_, true] => (true, typed.max(GRID_LEAST)),
-                _ => (now.is_some(), own),
-            };
-        app.board.grid_mm = app.settings.grid;
+        if let Some(mm) = apart(ui, size, app.settings.grid, unit, &app.i18n) {
+            (app.board.grid, app.settings.grid) = (true, mm);
+        }
     });
+    dialog::cells(ui, app.i18n.t("fine-grid"), |ui, wide| {
+        let size = [wide(SLIDER), wide(WORD)];
+        if let Some(mm) = apart(ui, size, app.settings.fine_grid, unit, &app.i18n) {
+            (app.board.grid, app.settings.fine_grid) = (true, mm);
+        }
+    });
+    app.board.grid_mm = [app.settings.grid, app.settings.fine_grid];
+}
+
+/// Asks how far apart dots are; gives what it's changed to.
+fn apart(ui: &mut Ui, size: [f32; 2], now: f64, unit: Unit, i18n: &I18n) -> Option<f64> {
+    let (mut slid, mut typed) = (now, now);
+    let field = length(&mut typed, unit, GRID_MOST, i18n);
+    match slider(ui, size, Slider::new(&mut slid, GRID_SLID), field) {
+        [true, _] => Some((slid / GRID_SNAPS).round() * GRID_SNAPS),
+        [_, true] => Some(typed.max(GRID_LEAST)),
+        _ => None,
+    }
 }
 
 /// What goes after a length: feet are written with their marks.

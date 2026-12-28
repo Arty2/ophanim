@@ -10,7 +10,7 @@ use ophanim_core::drawing::{Object, ObjectId, Shape};
 use ophanim_core::size;
 
 use crate::app::App;
-use crate::canvas::Map;
+use crate::canvas::{self, Map};
 use crate::theme;
 
 const FONT: f32 = 15.0;
@@ -42,6 +42,9 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
+        if !app.board.drawing().is_within_reach(o.id) {
+            return false;
+        }
         // Notes are all as large, and what lives shows none.
         if let Shape::Note { .. } = o.shape {
             return false;
@@ -62,7 +65,8 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
         .filter(shown)
         .filter_map(|o| {
             let text = size::of(&o.shape, app.board.unit)?;
-            let rect = place(painter, map, &o.shape, &text)?;
+            let map = canvas::map_of(app, map, o);
+            let rect = place(painter, &map, &o.shape, &text)?;
             Some(Label {
                 id: o.id,
                 locked: o.traits.locked,
@@ -110,7 +114,7 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     if app.editing.is_some() {
         return true;
     }
-    if !app.board.tool().selects() || app.board.is_dragging() {
+    if !app.board.tool().selects() || app.board.is_dragging() || app.board.is_picking() {
         return false;
     }
     let pressed = ui.input(|i| {
@@ -147,7 +151,8 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
     if app.board.areas {
         areas(app, painter, map);
     }
-    let editable = app.board.tool().selects() && !app.board.is_dragging();
+    let editable =
+        app.board.tool().selects() && !app.board.is_dragging() && !app.board.is_picking();
     for l in labels(app, painter, map) {
         let typed = app.editing.as_ref().is_some_and(|e| e.of == l.id);
         if typed {
