@@ -124,6 +124,16 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - In Play, changing the camera only changes the look; today it ends Play. What's played goes on as it began: started from the front, left,
   back or right it has gravity, and started from above it's on the floor. Left and right on the controls stay those of the room.
 
+## Being tried in the mockup
+
+Neither is decided.
+
+- **Far things darker:** without perspective, a thing's lines are darker the farther it is, from the front of the room to its end.
+  In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color.
+- **A floor that recedes:** in perspective, what's farther stands higher, up to where floor and wall meet. Either far things
+  are smaller too, as in a real perspective, or everything keeps its real size and only stands higher. With the first, only what's
+  at the front edge of the room is at real size on the wall, which today everything is.
+
 ## 5. Steps
 
 Each is a commit that works by itself.

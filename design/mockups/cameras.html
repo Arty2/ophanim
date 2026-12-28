@@ -29,7 +29,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-
 #grip:focus-visible{outline:2px solid var(--accent);border-radius:6px}
 #off{position:absolute;top:24px;right:24px;width:44px;height:44px;touch-action:none}#off svg{width:32px;height:32px;fill:currentColor}
 #map[hidden],#off[hidden]{display:none}
-#try{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}#try input{accent-color:var(--accent)}label{display:flex;gap:8px;align-items:center;min-height:44px}
+#try{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}#try select{font:inherit;color:var(--ink);background:#000;border:1px solid #8d8d8d;border-radius:6px;min-height:36px;padding:0 8px}#try input{accent-color:var(--accent)}label{display:flex;gap:8px;align-items:center;min-height:44px}
 #map button{position:absolute;width:44px;height:44px;margin:-22px;opacity:0;transition:opacity .15s}
 #map:hover button,#map:focus-within button,#map.open button{opacity:1}
 #map button svg{width:32px;height:32px;fill:currentColor}
@@ -55,7 +55,9 @@ main{max-width:70ch;margin:auto;padding:16px}p{color:var(--dim)}
   </div>
   <button id="off" hidden></button>
 </div>
-<main><div id="try"><label>Map size <input type="range" id="size" min="50" max="200" value="100"></label><label><input type="checkbox" id="shown" checked> Map shown (Shift+Q)</label></div>
+<main><div id="try"><label>Map size <input type="range" id="size" min="50" max="200" value="100"></label><label><input type="checkbox" id="shown" checked> Map shown (Shift+Q)</label>
+<label><input type="checkbox" id="dims" checked> Far things darker, without perspective</label>
+<label>Floor in perspective <select id="ground"><option value="true">Recedes, far things smaller</option><option value="raised">Recedes, all at real size</option><option value="none">Flat, as in Ophanim now</option></select></label></div>
 <p>Point at the map, tab into it, or tap it. The angles look from the front (bottom), left, back and right. The eye goes to the view from above, or isometric, and back to the front. At the corners: isometric or from above (top right), perspective (bottom right), Line, Cell and Clay (top left), and the size, which is dragged (bottom left; a double click puts it back). Dragged smaller than the least, the map holds there for a bit and then folds up into an icon. Click that to change the view, or drag it down and to the left to open the map.</p>
 <p>The map never shows what the big view does: it's from above beside an isometric view, and from the front beside one from above. It's never in perspective. Click something in the big view or on the map to select it. The map and the isometric view follow what's selected, or else whoever walks, up to the room's edge. Every view but the front has arrows at its sides, and each keeps where they moved it.</p></main>
 <script>
@@ -76,9 +78,15 @@ const things=[
  {id:'box',at:[6600,3700],parts:[box(0,0,0,600,600,600)]},
  {id:'walker',at:[1000,3100],parts:[]}];
 const walker=things.at(-1);let picked=null,cam='front';
+// Along the wall, up to it and towards the front, so that every view has someone who comes nearer.
+const STOPS=[[1000,3000],[3550,3000],[3550,500],[3550,4200],[3550,3000],[7800,3000],[1000,3000]];
+const PATH=STOPS.slice(1).map((b,i)=>[STOPS[i],b,Math.hypot(b[0]-STOPS[i][0],b[1]-STOPS[i][1])]),LONG=PATH.reduce((n,p)=>n+p[2],0);
 function walk(t){
-  const span=6200,at=(t*900)%(2*span),right=at<span;walker.at[0]=1000+(right?at:2*span-at);
-  const s=Math.sin(t*6)*.45,f=right?1:-1;
+  let left=(t*900)%LONG,n=0;
+  while(left>PATH[n][2])left-=PATH[n++][2];
+  const [a,b,long]=PATH[n],f=1;
+  walker.at=a.map((v,i)=>v+(b[i]-v)*left/long);walker.yaw=Math.atan2(b[1]-a[1],b[0]-a[0]);
+  const s=Math.sin(t*6)*.45;
   walker.parts=[box(0,0,820,260,420,640),box(0,0,1510,210,170,250),box(f*110,0,1590,40,40,50),
    box(0,-110,0,130,130,820,s),box(0,110,0,130,130,820,-s),box(0,-265,800,90,90,620,-s),box(0,265,800,90,90,620,s)];
 }
@@ -91,18 +99,25 @@ const minus=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((n,v,i)=>n+v*b[i],0)
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 // Everything as it's seen, the farthest first. As in Ophanim, an eye leaves each thing's front as large as it is, and
 // makes only what's behind that smaller.
+// With a floor that recedes, the edge of the room nearest to the eye is at real size.
+const nearest=way=>Math.max(...[[0,0],ROOM,[ROOM[0],0],[0,ROOM[1]]].map(p=>see([...p,0],way)[2]));
+const farthest=way=>Math.min(...[[0,0],ROOM,[ROOM[0],0],[0,ROOM[1]]].map(p=>see([...p,0],way)[2]));
+let ground='true';
 function seen(way,eye){
-  const all=[];
+  const all=[],edge=nearest(way),back=farthest(way);
   for(const o of things){
+    const [ys,yc]=[Math.sin(o.yaw||0),Math.cos(o.yaw||0)];
     const parts=o.parts.map(b=>{
       const spots=[];
       for(const h of[0,1])for(const d of[-.5,.5])for(const w of[-.5,.5]){
         const up=(h-1)*b.h,x=w*b.w+Math.sin(b.lean)*up;
-        spots.push(see([o.at[0]+b.x+x,o.at[1]+b.y+d*b.d,b.z+b.h+Math.cos(b.lean)*up],way));
+        const px=b.x+x,py=b.y+d*b.d;
+        spots.push(see([o.at[0]+px*yc-py*ys,o.at[1]+px*ys+py*yc,b.z+b.h+Math.cos(b.lean)*up],way));
       }
       return spots;
     });
-    const front=Math.max(...parts.flat().map(p=>p[2]));
+    const own=Math.max(...parts.flat().map(p=>p[2])),front=eye&&ground==='true'?edge:own;
+    const up=eye&&ground==='raised'?1600*(1-eye.far/(eye.far+edge-own)):0,dim=Math.max(0,Math.min(1,(edge-own)/(edge-back)));
     for(const spots of parts){
       const mid=mean(spots),faces=[];
       for(const f of FACES){
@@ -111,18 +126,18 @@ function seen(way,eye){
         const to=eye?minus([eye.x,-1600,front+eye.far],at):[0,0,1],long=Math.hypot(...n)*Math.hypot(...to);
         if(dot(n,to)>long*.002)faces.push([f,n.map(v=>v/Math.hypot(...n))]);
       }
-      const at=spots.map(([x,y,d])=>{const k=eye?eye.far/(eye.far+front-d):1;return eye?[eye.x+(x-eye.x)*k,-1600+(y+1600)*k]:[x,y]});
-      all.push({o,at,faces,near:mid[2]});
+      const at=spots.map(([x,y,d])=>{const k=eye?eye.far/(eye.far+front-d):1;return eye?[eye.x+(x-eye.x)*k,-1600+(y+1600)*k-up]:[x,y]});
+      all.push({o,at,faces,dim,near:mid[2]});
     }
   }
   return all.sort((a,b)=>a.near-b.near);
 }
 const LIGHT=[-.45,-.75,.48],STYLES=['Line','Cell','Clay'];let style=0;
-function draw(g,all,to,width,style){
+function draw(g,all,to,width,style,dims=0){
   g.lineWidth=width;g.lineJoin='round';
-  for(const {o,at,faces} of all)for(const [f,n] of faces){
-    const lit=Math.max(0,dot(n,LIGHT)),tone=style===1?(lit>.6?225:lit>.3?150:85):70+150*lit,fill=style?`rgb(${tone},${tone},${tone})`:'#000';
-    g.fillStyle=fill;g.strokeStyle=o.id===picked?'#3ddbd9':style===0?'#e4e4e4':style===1?'#000':fill;
+  for(const {o,at,faces,dim} of all)for(const [f,n] of faces){
+    const by=1-.58*dim*dims,lit=Math.max(0,dot(n,LIGHT)),tone=by*(style===1?(lit>.6?225:lit>.3?150:85):70+150*lit),ink=228*by,fill=style?`rgb(${tone},${tone},${tone})`:'#000';
+    g.fillStyle=fill;g.strokeStyle=o.id===picked?'#3ddbd9':style===0?`rgb(${ink},${ink},${ink})`:style===1?'#000':fill;
     g.beginPath();f.forEach(i=>g.lineTo(...to(at[i])));g.closePath();g.fill();g.stroke();
   }
 }
@@ -193,12 +208,21 @@ function frame(ms){
   const [g,w,h]=sized($('#main'));centre=glide(centre,followed(w/SCALE/large('iso')),part);
   const [turn,tip,x,y,floor,by]=now(),scale=SCALE*by,to=p=>[(p[0]-x)*scale+w/2,(p[1]-y)*scale+floor];
   g.strokeStyle='#666';g.lineWidth=1.25;g.beginPath();
-  if(tip<.01){g.moveTo(0,floor);g.lineTo(w,floor)}
-  else [[0,0],[ROOM[0],0],[ROOM[0],ROOM[1]],[0,ROOM[1]],[0,0]].forEach(p=>g.lineTo(...to(see([...p,0],[turn,tip]))));
-  g.stroke();
   // On the way to a view without perspective the eye goes far away.
   const eye=isDeep&&tip<.5?{x,far:5000/(1-tip/.5)}:null;
-  drawn=seen([turn,tip],eye);draw(g,drawn,to,1.5,style);
+  const rim=[[0,0],[ROOM[0],0],ROOM,[0,ROOM[1]],[0,0]].map(p=>see([...p,0],[turn,tip])),edge=nearest([turn,tip]);
+  const recedes=eye&&ground!=='none',at=d=>eye.far/(eye.far+edge-d);
+  if(tip<.01){g.moveTo(0,floor);g.lineTo(w,floor)}
+  if(recedes&&tip<.01){
+    // Where the floor ends, and with things that get smaller its sides too.
+    const y=to([0,-1600*(1-at(farthest([turn,tip])))])[1];
+    if(ground==='raised'){g.moveTo(0,y);g.lineTo(w,y)}
+    else rim.forEach(([x,,d],i)=>g[i?'lineTo':'moveTo'](...to([eye.x+(x-eye.x)*at(d),-1600*(1-at(d))])));
+  }else if(tip>=.01)rim.forEach((p,i)=>g[i?'lineTo':'moveTo'](...to(p)));
+  g.stroke();
+  drawn=seen([turn,tip],eye);
+  // From above it would tell how high things are, and not how far.
+  draw(g,drawn,to,1.5,style,$('#dims').checked&&!eye?Math.max(0,1-Math.max(0,tip-.62)/.9):0);
   if(!map.hidden)small(part);
   requestAnimationFrame(frame);
 }
@@ -250,6 +274,7 @@ function resize(px){
   map.style.setProperty('--map',to+'px');$('#size').value=to/2.4;
   grip.setAttribute('aria-valuemin',50);grip.setAttribute('aria-valuemax',200);grip.setAttribute('aria-valuenow',Math.round(to/2.4));
 }
+$('#ground').onchange=e=>{ground=e.target.value};
 $('#size').oninput=e=>resize(2.4*e.target.value);
 const reach=e=>{const b=$('#stage').getBoundingClientRect();return(b.right-36-e.clientX+e.clientY-b.top-36)/2/PART};
 function hold(e,off){
