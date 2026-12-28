@@ -31,6 +31,7 @@ mod bystanders;
 mod deeds;
 mod fans;
 mod idling;
+mod liven;
 mod manners;
 mod paintings;
 mod petting;
@@ -47,6 +48,7 @@ use antics::Antic;
 use bystanders::Talk;
 use deeds::Door;
 use fans::Fan;
+pub use liven::Liven;
 use paintings::Painting;
 use petting::Petted;
 pub use pulls::{Pull, Pulls};
@@ -419,9 +421,10 @@ impl Play {
         }
         for o in drawing.objects().iter().filter(|o| !o.traits.locked) {
             play.link(o, &bodies);
-            // Fans run when it starts.
+            // Fans run when it starts, but for those that are turned off.
             let is_fan = o.traits.role.is_some_and(|r| r.what == Use::Blow);
-            if is_fan && !is_plan && o.traits.motion == Motion::Fixed {
+            let is_off = o.traits.paused;
+            if is_fan && !is_off && !is_plan && o.traits.motion == Motion::Fixed {
                 play.turn_on(o.id);
             }
         }
@@ -1284,7 +1287,7 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
             hull(&points)
         }
         // A block, or it would be made of thousands of lines.
-        Shape::Model(model) if matches!(model.kind(), Kind::Form | Kind::Text) => {
+        Shape::Model(model) if is_lump(model.kind()) => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }
@@ -1325,6 +1328,14 @@ fn is_convex(points: &[Pt]) -> bool {
         .sum();
     let first = turns.clone().find(|t| *t != 0.0).unwrap_or(0.0);
     turns.all(|t| t * first >= 0.0) && around.abs() < std::f64::consts::TAU * 1.5
+}
+
+/// Whether it's one lump, also while it stands still.
+fn is_lump(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Form | Kind::Text | Kind::Block | Kind::Cylinder | Kind::Roll
+    )
 }
 
 /// Whether what levitates goes up by itself: only a balloon and a rocket.
@@ -1377,6 +1388,7 @@ mod tests {
         color: Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     /// Things of the catalog with their places, and something else. A person walks.

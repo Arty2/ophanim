@@ -10,6 +10,7 @@ use crate::drawing::{Drawing, FADED, Object, ObjectId, Rgb, Shape, Style};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::Hand;
+use crate::heads;
 use crate::notes::{self, Written};
 use crate::paint::Dot;
 use crate::pen::{self, Look};
@@ -36,7 +37,7 @@ pub const PATTERN: f64 = 0.4;
 pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
     let around = |o: &Object| {
         let b = o.shape.drawn();
-        let half = o.style.width / 2.0;
+        let half = o.style.width / 2.0 + heads::reach(o.style);
         Bounds {
             min: b.min - pt(half, half),
             max: b.max + pt(half, half),
@@ -352,6 +353,11 @@ fn object(
             line.weight * o.style.width,
         );
     }
+    if let Some(heads) = covered.and_then(|c| heads::seen(&o.shape, &c.shown, o.style)) {
+        for head in heads.lines() {
+            path(out, &head, false, o.style.width);
+        }
+    }
     if let Some(hidden) = covered.and_then(|c| c.hidden.as_ref()) {
         let ghost = scene::ghost(o.style);
         for line in pen::pieces(hidden, ghost, ghost.width, Look::default()) {
@@ -504,6 +510,7 @@ mod tests {
         color: Rgb([1, 2, 255]),
         width: 5.0,
         dash: crate::dash::Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     #[test]
@@ -604,6 +611,7 @@ mod tests {
             color: Rgb([255, 0, 0]),
             width: 5.0,
             dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         let lit = d.add(style, model(0.0));
         d.add(style, model(3000.0));

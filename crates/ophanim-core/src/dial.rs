@@ -290,7 +290,7 @@ pub fn place(turn: f64, far: f64) -> Pt {
 }
 
 /// How far to turn from one direction to another, the short way.
-fn apart(from: f64, to: f64) -> f64 {
+pub(crate) fn apart(from: f64, to: f64) -> f64 {
     (to - from + 180.0).rem_euclid(360.0) - 180.0
 }
 

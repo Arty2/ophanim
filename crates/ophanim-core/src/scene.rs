@@ -273,6 +273,7 @@ mod tests {
         color: Rgb::WHITE,
         width: 5.0,
         dash: Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     fn long(shape: &Shape) -> f64 {

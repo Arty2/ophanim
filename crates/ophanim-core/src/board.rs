@@ -14,6 +14,7 @@ use crate::file::{Background, Document, Fit, TILES};
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
+use crate::heads::{self, Heads};
 use crate::history::History;
 use crate::letters;
 use crate::mesh::View;
@@ -216,6 +217,14 @@ pub enum Way {
     Rotate,
     /// About the upright axis, for what stands in the room.
     Pivot,
+}
+
+/// What a lift does next: halfway is always between the other two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifting {
+    Raise,
+    Halfway,
+    Lower,
 }
 
 /// A ready-made object, with its style if it has one of its own, and its paint.
@@ -603,6 +612,8 @@ pub struct Board {
     is_picked: bool,
     /// The last change was a nudge that may still be going on.
     nudging: bool,
+    /// What the lift of was last sent halfway down, rather than up.
+    lowers: Option<ObjectId>,
     /// What the next press does to it.
     way: Option<Way>,
     /// The next press takes a color from the drawing, whatever the tool.
@@ -684,6 +695,7 @@ impl Board {
             pictures: Pictures::default(),
             selection: Vec::new(),
             is_picked: false,
+            lowers: None,
             nudging: false,
             way: None,
             picking: false,
@@ -694,6 +706,7 @@ impl Board {
                 color: Rgb::WHITE,
                 width: 5.0,
                 dash: Dash::Solid,
+                heads: crate::heads::Heads::None,
             },
             grid: true,
             grid_mm: GRID,
@@ -1077,6 +1090,40 @@ impl Board {
         all
     }
 
+    /// Shows another picture in this one's place, as large as fits in it with these proportions,
+    /// its width by its height.
+    pub fn replace_picture(
+        &mut self,
+        id: ObjectId,
+        data: Arc<[u8]>,
+        proportion: f64,
+        inverted: bool,
+    ) -> Option<PictureId> {
+        self.cancel();
+        let o = self.drawing.get(id)?;
+        let Shape::Picture { turn, .. } = o.shape else {
+            return None;
+        };
+        let (frame, traits) = (o.shape.frame(), o.traits);
+        if !proportion.is_finite() || proportion <= 0.0 {
+            return None;
+        }
+        let before = self.drawing.clone();
+        let wide = frame.width().min(frame.height() * proportion);
+        let half = pt(wide, wide / proportion) * 0.5;
+        let picture = self.pictures.add(data);
+        let at = Bounds::of(frame.center() - half, frame.center() + half);
+        let mut shape = picture_in(picture, at, inverted);
+        if let Shape::Picture { turn: new, .. } = &mut shape {
+            *new = turn;
+        }
+        self.drawing.reshape(id, shape);
+        let paused = false;
+        self.drawing.set_traits(id, Traits { paused, ..traits });
+        self.keep(before);
+        Some(picture)
+    }
+
     /// Shows another picture of the same size in place of one, in these objects. If it's
     /// `dark`, its dark parts are shown light from now on.
     pub fn swap_picture(&mut self, ids: &[ObjectId], was: PictureId, data: Arc<[u8]>, dark: bool) {
@@ -1165,18 +1212,37 @@ impl Board {
         o.shape.model()?.lift()
     }
 
-    /// Sends the selected thing's lift all the way up, or down if it's nearer to the top.
+    /// What [`Self::lift_selection`] does, if a lift is selected.
+    pub fn next_lift(&self) -> Option<Lifting> {
+        let lift = self.selected_lift()?;
+        Some(if !(0.25..=0.75).contains(&lift) {
+            Lifting::Halfway
+        } else if self.lowers.is_some() && self.lowers.as_ref() == self.selection.first() {
+            Lifting::Lower
+        } else {
+            Lifting::Raise
+        })
+    }
+
+    /// Sends the selected thing's lift up or down by half its way, and back from its ends.
     pub fn lift_selection(&mut self) {
         self.cancel();
-        let (Some(lift), [id]) = (self.selected_lift(), &*self.selection) else {
+        let (Some(next), Some(lift), [id]) =
+            (self.next_lift(), self.selected_lift(), &*self.selection)
+        else {
             return;
         };
         let (id, before) = (*id, self.drawing.clone());
         if let Some(o) = before.get(id)
             && let Some(model) = o.shape.model()
         {
-            let lift = if lift < 0.5 { 1.0 } else { 0.0 };
-            let shape = Shape::Model(model.clone().lifted(lift));
+            let to = match next {
+                Lifting::Raise => 1.0,
+                Lifting::Halfway => 0.5,
+                Lifting::Lower => 0.0,
+            };
+            self.lowers = (lift > to).then_some(id);
+            let shape = Shape::Model(model.clone().lifted(to));
             self.drawing.reshape(id, shape);
         }
         self.keep(before);
@@ -1200,6 +1266,107 @@ impl Board {
             }
         }
         self.keep(before);
+    }
+
+    /// Whether the selected fans run when Play starts; `None` if anything else is selected.
+    pub fn fans(&self) -> Option<bool> {
+        let is_fan = |o: &Object| o.shape.model().is_some_and(|m| m.kind() == Kind::Fan);
+        let are_fans = self.all_selected(is_fan);
+        are_fans.then(|| !self.all_selected(|o| o.traits.paused))
+    }
+
+    /// Whether something flat that can be a solid is selected, see [`Self::make_solid`].
+    pub fn can_be_solid(&self) -> bool {
+        let is_seen = matches!(self.view, View::Front | View::Above);
+        let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        let is_flat = |o: &Object| matches!(o.shape, Shape::Rect { .. } | Shape::Ellipse { .. });
+        is_seen && selected.any(|o| !o.traits.locked && is_flat(o))
+    }
+
+    /// Whether there's a circle among what [`Self::make_solid`] changes, to make a ball of.
+    pub fn can_be_ball(&self) -> bool {
+        let is_circle = |id: &ObjectId| {
+            let o = self.drawing.get(*id);
+            o.is_some_and(|o| matches!(o.shape, Shape::Ellipse { .. }))
+        };
+        self.can_be_solid() && self.free_selected().iter().any(is_circle)
+    }
+
+    /// Makes boxes of the selected rectangles and cylinders of circles, or only balls of
+    /// circles: as deep as their shorter side.
+    pub fn make_solid(&mut self, is_ball: bool) {
+        self.cancel();
+        let before = self.drawing.clone();
+        for id in &self.free_selected() {
+            let Some(o) = before.get(*id) else { continue };
+            let Some(model) = Model::of_flat(&o.shape, self.view, is_ball) else {
+                continue;
+            };
+            let shape = Shape::Model(model);
+            // It does what a ball does, unless it was told to do something else.
+            if o.traits.motion == usual_motion(&o.shape) {
+                let motion = usual_motion(&shape);
+                self.drawing.set_traits(*id, Traits { motion, ..o.traits });
+            }
+            self.drawing.reshape(*id, shape);
+        }
+        self.keep(before);
+    }
+
+    /// Turns what's selected in the room so many degrees clockwise about its upright axis, each
+    /// where it stands.
+    pub fn pivot_selection(&mut self, by: f64) {
+        self.pivot_each(|_| by);
+    }
+
+    /// Has what's selected in the room look to the front again.
+    pub fn face_front(&mut self) {
+        self.pivot_each(|m| -m.yaw());
+    }
+
+    /// Whether [`Self::face_front`] would do something.
+    pub fn is_pivoted(&self) -> bool {
+        let is_turned = |id: &ObjectId| {
+            let o = self.drawing.get(*id);
+            o.and_then(|o| o.shape.model())
+                .is_some_and(|m| m.yaw() != 0.0)
+        };
+        self.free_selected().iter().any(is_turned)
+    }
+
+    fn pivot_each(&mut self, by: impl Fn(&Model) -> f64) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let free = self.free_selected();
+        let selection = std::mem::take(&mut self.selection);
+        for id in free {
+            let turn = before.get(id).and_then(|o| o.shape.model()).map(&by);
+            if let Some(turn) = turn {
+                let now = self.drawing.clone();
+                self.selection = vec![id];
+                self.turn_about(&now, Way::Pivot, turn, Pt::default());
+            }
+        }
+        self.selection = selection;
+        self.keep(before);
+    }
+
+    /// Selects everything of the same kind as what's selected, also in groups.
+    pub fn select_similar(&mut self) {
+        self.cancel();
+        let drawing = &self.drawing;
+        let like: Vec<_> = self
+            .selection
+            .iter()
+            .filter_map(|id| drawing.get(*id))
+            .collect();
+        let is_like =
+            |o: &Object| !o.traits.locked && like.iter().any(|l| is_similar(&l.shape, &o.shape));
+        let alike = drawing.objects().iter();
+        let alike = alike.filter(|o| is_like(o) && drawing.reaches(o));
+        let ids = drawing.with_groups(alike.map(|o| o.id).collect());
+        self.pick(ids, true);
+        self.is_picked = true;
     }
 
     /// The object whose size is offered for typing: the one selected, else the last drawn.
@@ -1292,6 +1459,11 @@ impl Board {
     /// Whether an object is held, to move or turn.
     pub fn holds_object(&self) -> bool {
         matches!(self.drag, Some((Drag::Move { .. }, _)))
+    }
+
+    /// Whether [`Button::Select`] holds an object, to move it or for its menu.
+    pub fn is_select_held(&self) -> bool {
+        self.press.is_some_and(|p| p.button == Button::Select) && self.holds_object()
     }
 
     /// Turns what's held `by` more degrees clockwise about where it's held, in steps of 15°.
@@ -2288,6 +2460,15 @@ impl Board {
         self.selection.clear();
     }
 
+    /// Changes the selection's style, and not that of new objects.
+    pub fn restyle_selection(&mut self, change: impl Fn(&mut Style)) {
+        let own = self.style;
+        self.end_restyle();
+        self.restyle(change);
+        self.end_restyle();
+        self.style = own;
+    }
+
     /// Changes the style new objects get, and the selection's.
     ///
     /// Until [`Self::end_restyle`], further changes are part of the same undo step.
@@ -2322,6 +2503,36 @@ impl Board {
         self.end_restyle();
         self.restyle(|s| s.dash = dash);
         self.end_restyle();
+    }
+
+    /// Gives only the selection the next way to break up a line.
+    pub fn next_dash_of_selection(&mut self) {
+        let dash = self.dash().next();
+        self.restyle_selection(|s| s.dash = dash);
+    }
+
+    /// The arrowheads of the selected lines, or of the first; `None` if anything else is
+    /// selected.
+    pub fn heads(&self) -> Option<Heads> {
+        let first = self
+            .selection
+            .first()
+            .and_then(|id| self.drawing.get(*id))?;
+        self.all_selected(|o| heads::can_have(&o.shape))
+            .then_some(first.style.heads)
+    }
+
+    /// Gives the selected lines arrowheads, at their other ends, at both or none.
+    pub fn next_heads(&mut self) {
+        if let Some(heads) = self.heads().map(Heads::next) {
+            self.restyle_selection(|s| s.heads = heads);
+        }
+    }
+
+    /// The color of the first selected object, or else new objects'.
+    pub fn color(&self) -> Rgb {
+        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
+        selected.map_or(self.style, |o| o.style).color
     }
 
     /// Ends a run of restyles: the next one is an undo step of its own.
@@ -2701,6 +2912,12 @@ impl Board {
         !self.selection.is_empty() && objects.all(is_so)
     }
 
+    /// Whether that's so of any selected object.
+    pub fn any_selected(&self, is_so: impl Fn(&Object) -> bool) -> bool {
+        let mut objects = self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        objects.any(is_so)
+    }
+
     /// Changes something about the selected objects, as one step.
     fn change_traits(&mut self, change: impl Fn(&Object, &mut Traits)) {
         self.cancel();
@@ -2745,17 +2962,23 @@ impl Board {
         }
         let at = Pt::default();
         let mut all = vec![
-            Motion::Fixed,
-            Motion::Loose,
             Motion::Hinge(at),
             Motion::Motor(at),
-            Motion::Slider,
+            Motion::Fixed,
+            Motion::Loose,
             Motion::Propeller,
+            Motion::Slider,
         ];
         if is_line(&first.shape) {
             all.extend([Motion::Spring, Motion::Rope]);
         }
         Some((first.traits.motion, all))
+    }
+
+    /// Whether the first selected object does what such a one usually does.
+    pub fn has_usual_motion(&self) -> bool {
+        let first = self.selection.first().and_then(|id| self.drawing.get(*id));
+        first.is_some_and(|o| o.traits.motion == usual_motion(&o.shape))
     }
 
     /// Has what's selected do this while the drawing plays, about `at` if that's on it, and
@@ -3049,12 +3272,30 @@ fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
     }
 }
 
+/// What such a thing does in Play as long as nothing else is said.
+fn usual_motion(shape: &Shape) -> Motion {
+    match shape.model().map(Model::kind) {
+        Some(Kind::Ball | Kind::Text) => Motion::Loose,
+        Some(Kind::Balloon | Kind::Rocket) => Motion::Propeller,
+        _ => Motion::Fixed,
+    }
+}
+
 /// Whether one can say what it does in Play: not for notes, people and animals.
 fn has_motion(shape: &Shape) -> bool {
     match shape {
         Shape::Note { .. } => false,
         Shape::Model(m) => !m.kind().is_someone() && !matches!(m.kind(), Kind::Cat | Kind::Dog),
         _ => true,
+    }
+}
+
+/// Whether two are the same kind of thing: two chairs, two circles, two pictures.
+fn is_similar(a: &Shape, b: &Shape) -> bool {
+    match (a, b) {
+        (Shape::Model(a), Shape::Model(b)) => a.kind() == b.kind() && a.form() == b.form(),
+        (Shape::Symbol { symbol: a, .. }, Shape::Symbol { symbol: b, .. }) => a == b,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
 
@@ -4311,6 +4552,7 @@ mod tests {
             .puff(ids[0], pt(0.0, -900.0), 50.0, Rgb::WHITE, true);
         b.selection = ids.clone();
         b.lift_selection();
+        b.lift_selection();
         let o = b.drawing.get(ids[0]).unwrap();
         let dots = o.paint.as_ref().unwrap().dots(&o.shape);
         assert!(!dots.is_empty());
@@ -4812,5 +5054,224 @@ mod tests {
         // The longer piece is the right one.
         let on = b.drawing().get(note(&b, id).1.unwrap()).unwrap();
         assert!(on.shape.bounds().min.x > 200.0);
+    }
+
+    fn model(b: &Board, id: ObjectId) -> &Model {
+        b.drawing.get(id).and_then(|o| o.shape.model()).unwrap()
+    }
+
+    fn long_line() -> Shape {
+        Shape::Line {
+            a: pt(0.0, 0.0),
+            b: pt(1000.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn a_lift_stops_halfway_between_its_ends() {
+        let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0)]);
+        b.selection = ids;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let next = b.next_lift().unwrap();
+            b.lift_selection();
+            seen.push((next, b.selected_lift().unwrap()));
+        }
+        use Lifting::{Halfway, Lower, Raise};
+        let round = [(Halfway, 0.5), (Raise, 1.0), (Halfway, 0.5), (Lower, 0.0)];
+        assert_eq!(seen[..4], round);
+        assert_eq!(seen[4], round[0]);
+        // One step each.
+        b.undo();
+        assert_eq!(b.selected_lift(), Some(0.0));
+    }
+
+    #[test]
+    fn a_selection_is_styled_without_the_pen() {
+        let mut b = board();
+        let id = b.drawing.add(b.style, long_line());
+        b.selection = vec![id];
+        let pen = b.style;
+        b.next_dash_of_selection();
+        b.restyle_selection(|s| s.color = Rgb([1, 2, 3]));
+        b.next_heads();
+        let now = |b: &Board| b.drawing.get(id).unwrap().style;
+        assert_eq!(now(&b).dash, Dash::Dashed);
+        assert_eq!((now(&b).color, b.color()), (Rgb([1, 2, 3]), Rgb([1, 2, 3])));
+        assert_eq!(b.heads(), Some(Heads::End));
+        assert_eq!(b.style, pen);
+        b.undo();
+        assert_eq!(b.heads(), Some(Heads::None));
+        b.undo();
+        assert_eq!(now(&b).color, pen.color);
+        b.undo();
+        assert_eq!(now(&b), pen);
+        assert!(!b.can_undo());
+    }
+
+    #[test]
+    fn what_is_erased_keeps_the_arrowheads_at_its_ends() {
+        let mut b = board();
+        let style = Style {
+            heads: Heads::Both,
+            ..b.style
+        };
+        b.drawing.add(style, long_line());
+        let middle = b.drawing.objects()[0].shape.bounds().center();
+        crate::erase::erase(&mut b.drawing, middle, middle, 5.0);
+        let heads: Vec<_> = b.drawing.objects().iter().map(|o| o.style.heads).collect();
+        assert_eq!(heads, [Heads::Start, Heads::End]);
+    }
+
+    #[test]
+    fn similar_ones_are_of_the_same_kind() {
+        let things = [
+            ("chair", 0.0, 0.0),
+            ("table", 2000.0, 0.0),
+            ("chair", 4000.0, 0.0),
+        ];
+        let (mut b, ids) = room(false, &things);
+        let locked = b.drawing.get(ids[2]).unwrap().clone();
+        let traits = Traits {
+            locked: true,
+            ..locked.traits
+        };
+        let fourth = b.drawing.add_with(locked.style, locked.shape, traits);
+        b.selection = vec![ids[0]];
+        b.select_similar();
+        assert_eq!(b.selection, [ids[0], ids[2]]);
+        assert!(!b.selection.contains(&fourth));
+        // It stays selected with the menu closed, whatever the tool.
+        b.leave_selection();
+        assert_eq!(b.selection.len(), 2);
+    }
+
+    #[test]
+    fn a_step_of_pivoting_turns_each_where_it_stands() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 2000.0, 0.0)]);
+        b.selection = ids.clone();
+        let yaw = |b: &Board, i: usize| model(b, ids[i]).yaw();
+        let was = ids
+            .iter()
+            .map(|id| b.drawing.get(*id).unwrap().shape.bounds());
+        let was: Vec<_> = was.map(|b| b.center().x).collect();
+        assert!(!b.is_pivoted());
+        b.pivot_selection(15.0);
+        assert!((yaw(&b, 0) - 15.0).abs() < 1e-9 && (yaw(&b, 1) - 15.0).abs() < 1e-9);
+        for (id, x) in ids.iter().zip(was) {
+            let now = b.drawing.get(*id).unwrap().shape.bounds().center().x;
+            assert!((now - x).abs() < 300.0);
+        }
+        assert_eq!(b.selection, ids);
+        b.pivot_selection(-15.0);
+        assert!(yaw(&b, 0).abs() < 1e-9);
+        b.pivot_selection(-15.0);
+        b.pivot_selection(-15.0);
+        assert!(b.is_pivoted());
+        b.face_front();
+        assert!(!b.is_pivoted());
+        // One step each, for all of them.
+        b.undo();
+        assert!(yaw(&b, 0) != 0.0 && yaw(&b, 1) != 0.0);
+    }
+
+    #[test]
+    fn flat_shapes_get_as_deep_as_their_shorter_side() {
+        for (plan, round) in [(false, Kind::Roll), (true, Kind::Cylinder)] {
+            let mut b = board();
+            b.set_plan(plan);
+            let (p, q) = (pt(100.0, -900.0), pt(500.0, -100.0));
+            let turn = 0.0;
+            let rect = Shape::Rect { a: p, b: q, turn };
+            let circle = Shape::Ellipse {
+                a: p,
+                b: pt(500.0, -500.0),
+                turn,
+            };
+            let id = b.drawing.add(b.style, rect);
+            let other = b.drawing.add(b.style, circle);
+            b.selection = vec![id, other];
+            assert!(b.can_be_solid() && b.can_be_ball());
+            let was = b.drawing.clone();
+            b.make_solid(false);
+            assert_eq!(
+                (model(&b, id).kind(), model(&b, other).kind()),
+                (Kind::Block, round)
+            );
+            let [w, d, h] = model(&b, id).size();
+            let size = if plan { [w, h, d] } else { [w, d, h] };
+            assert_eq!(size, [400.0, 400.0, 800.0]);
+            for id in [id, other] {
+                let [now, was] = [&b.drawing, &was].map(|d| d.get(id).unwrap().shape.bounds());
+                assert!(now.min.dist(was.min) < 2.0, "{now:?} {was:?}");
+                assert!(now.max.dist(was.max) < 2.0, "{now:?} {was:?}");
+            }
+            assert!(!b.can_be_solid());
+            b.undo();
+            // A ball only of the circle.
+            b.make_solid(true);
+            assert_eq!(b.drawing.get(id), was.get(id));
+            assert_eq!(model(&b, other).kind(), Kind::Ball);
+            assert_eq!(b.drawing.get(other).unwrap().traits.motion, Motion::Loose);
+            assert!(b.drawing.get(id).unwrap().traits.motion == Motion::Fixed);
+        }
+    }
+
+    #[test]
+    fn a_turned_rectangle_stays_turned_as_a_box() {
+        for plan in [false, true] {
+            let mut b = board();
+            b.set_plan(plan);
+            let rect = Shape::Rect {
+                a: pt(100.0, -900.0),
+                b: pt(700.0, -700.0),
+                turn: 30.0,
+            };
+            let was = rect.bounds();
+            let id = b.drawing.add(b.style, rect);
+            b.selection = vec![id];
+            b.make_solid(false);
+            let now = b.drawing.get(id).unwrap().shape.bounds();
+            assert!(now.min.dist(was.min) < 2.0, "{plan} {now:?} {was:?}");
+            assert!(now.max.dist(was.max) < 2.0, "{plan} {now:?} {was:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_is_replaced_within_its_frame() {
+        let mut b = board();
+        let first = b.pictures.add(vec![1].into());
+        let at = Bounds::of(pt(0.0, -400.0), pt(800.0, 0.0));
+        let id = b.drawing.add(b.style, picture_in(first, at, false));
+        let paused = Traits {
+            paused: true,
+            ..Traits::default()
+        };
+        b.drawing.set_traits(id, paused);
+        b.replace_picture(id, vec![2].into(), 1.0, false).unwrap();
+        let o = b.drawing.get(id).unwrap();
+        let frame = o.shape.frame();
+        assert_eq!((frame.width(), frame.height()), (400.0, 400.0));
+        assert_eq!(frame.center(), at.center());
+        assert!(!o.traits.paused);
+        assert!(
+            b.replace_picture(id, vec![3].into(), f64::NAN, false)
+                .is_none()
+        );
+        b.undo();
+        assert_eq!(b.drawing.get(id).unwrap().shape.frame(), at);
+    }
+
+    #[test]
+    fn a_fan_is_turned_off_and_on() {
+        let (mut b, ids) = room(false, &[("fan", 0.0, 0.0), ("chair", 3000.0, 0.0)]);
+        b.selection = vec![ids[0]];
+        assert_eq!(b.fans(), Some(true));
+        b.pause_selection();
+        assert_eq!(b.fans(), Some(false));
+        b.pause_selection();
+        assert_eq!(b.fans(), Some(true));
+        b.selection = ids;
+        assert_eq!(b.fans(), None);
     }
 }

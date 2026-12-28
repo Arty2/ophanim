@@ -425,6 +425,7 @@ mod tests {
                     color: Rgb::WHITE,
                     width: 5.0,
                     dash: Default::default(),
+                    heads: crate::heads::Heads::None,
                 },
                 shape: shape.clone(),
                 traits: *traits,

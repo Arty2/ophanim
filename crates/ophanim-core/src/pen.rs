@@ -4,6 +4,7 @@
 use crate::drawing::{Object, Shape, Style};
 use crate::geom::Pt;
 use crate::hand::Hand;
+use crate::heads::heads;
 
 /// A line to draw, with round ends.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +71,12 @@ pub fn pieces(shape: &Shape, style: Style, unit: f64, look: Look) -> Vec<Drawn> 
             weight: by_hand[k * of / all].weight,
         }));
     }
+    // Whole, also where the line is dashed.
+    for (i, head) in heads(shape, style).iter().enumerate() {
+        let seed = look.seed.wrapping_add((i as u64 + 1) << 48);
+        let by_hand = look.hand.draw(head, style.width, seed);
+        drawn.extend(by_hand.into_iter().map(open));
+    }
     drawn
 }
 
@@ -89,6 +96,25 @@ mod tests {
     use crate::geom::pt;
 
     #[test]
+    fn an_arrowhead_is_whole_on_a_dashed_line() {
+        let line = Shape::Line {
+            a: pt(0.0, 0.0),
+            b: pt(2000.0, 0.0),
+        };
+        let style = Style {
+            color: Rgb::WHITE,
+            width: 5.0,
+            dash: Dash::Dashed,
+            heads: crate::heads::Heads::Both,
+        };
+        let bent = |look| {
+            let all = pieces(&line, style, 5.0, look);
+            all.iter().filter(|d| d.points.len() == 3).count()
+        };
+        assert_eq!(bent(Look::default()), 2);
+    }
+
+    #[test]
     fn dashes_and_the_hand_go_together() {
         let rect = Shape::Rect {
             a: pt(0.0, 0.0),
@@ -99,6 +125,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         let one = pieces(&rect, clean, 5.0, Look::default());
         assert!(one.len() == 1 && one[0].is_closed && one[0].points.len() == 4);

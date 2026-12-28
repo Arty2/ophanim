@@ -257,6 +257,7 @@ mod tests {
         color: Rgb::WHITE,
         width: 2.0,
         dash: Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     fn after(shape: Shape, from: Pt, to: Pt, r: f64) -> Vec<Shape> {

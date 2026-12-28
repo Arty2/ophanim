@@ -407,6 +407,7 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     #[test]

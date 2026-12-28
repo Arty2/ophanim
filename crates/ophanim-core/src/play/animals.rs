@@ -11,6 +11,8 @@ use crate::solid::{Layer, Solid};
 
 /// How long an animal is glad, seconds.
 pub(super) const GLAD: f64 = 1.6;
+/// How soon it begins to hop then.
+const HOPS: f64 = 0.5;
 /// How far they go from where they were put, metres, and how fast, metres a second.
 const ROAMS: f64 = 0.8;
 const PACE: f64 = 0.42;
@@ -423,7 +425,7 @@ impl Animal {
         self.hops += dt;
         // Stroked, a cat puts its back up instead.
         let is_free = !self.is_held && self.leap.is_none() && !purrs && !is_scared;
-        if self.glad < 0.5 && self.hops >= GLAD && self.is_up() && is_free {
+        if self.glad < HOPS && self.hops >= GLAD && self.is_up() && is_free {
             self.hops = 0.0;
         }
         let is_glad = self.glad < GLAD;
@@ -452,6 +454,26 @@ impl Animal {
         let step = mix(STEP, stride, self.runs);
         self.steps += gone.abs() / (2.0 * f64::from(self.half.y) * step);
         gone
+    }
+
+    /// Has it sit down, hop or only wag its tail where it is, and nothing else.
+    pub(super) fn begin(&mut self, sits: bool, hops: bool) {
+        self.next = f64::INFINITY;
+        self.stood = if sits { SITS_AFTER } else { 0.0 };
+        // It hops for joy at first, and wags its tail for a while then.
+        self.glad = if hops {
+            0.0
+        } else if sits {
+            GLAD
+        } else {
+            HOPS
+        };
+    }
+
+    /// Has it stand still again.
+    pub(super) fn finish(&mut self) {
+        self.stood = f64::NEG_INFINITY;
+        self.glad = GLAD;
     }
 
     /// Whether it wags its tail by itself: a while now and then.

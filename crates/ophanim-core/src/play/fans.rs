@@ -242,6 +242,20 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_turned_off_stands_still_until_someone_turns_it_on() {
+        let (play, ids) = scene(&[("fan", 0.0)], None);
+        assert!(play.fans.iter().any(|f| f.is_on));
+        let mut drawing = play.before.clone();
+        let traits = Traits {
+            paused: true,
+            ..drawing.get(ids[0]).unwrap().traits
+        };
+        drawing.set_traits(ids[0], traits);
+        let play = Play::new(&drawing, false, None);
+        assert!(!play.fans.iter().any(|f| f.is_on));
+    }
+
+    #[test]
     fn a_fan_blows_the_plants_to_both_sides_and_passes_over_a_ball() {
         let things = [("person", -500.0), ("fan", 0.0), ("ball", 900.0)];
         let (mut play, ids) = scene(&things, None);

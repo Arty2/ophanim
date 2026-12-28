@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
+use crate::heads::Heads;
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::notes::{self, Side};
@@ -32,6 +33,9 @@ pub struct Style {
     pub width: f64,
     #[serde(default, skip_serializing_if = "Dash::is_solid")]
     pub dash: Dash,
+    /// The ends of a line that have an arrowhead. New lines have none.
+    #[serde(default, skip_serializing_if = "Heads::is_none")]
+    pub heads: Heads,
 }
 
 impl Style {
@@ -120,7 +124,7 @@ pub struct Traits {
     /// It's shown faintly.
     #[serde(skip_serializing_if = "is_false")]
     pub faded: bool,
-    /// A moving picture that stands still.
+    /// A moving picture that stands still, or a fan that's turned off.
     #[serde(skip_serializing_if = "is_false")]
     pub paused: bool,
     #[serde(skip_serializing_if = "is_fixed")]
@@ -316,12 +320,22 @@ impl Shape {
     /// A standing person yawning, so many seconds after they began to. `None` for others, and
     /// once it's over.
     pub fn yawning(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.yawning(seconds, into))
+    }
+
+    /// The same one waving.
+    pub(crate) fn waving(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.waving(seconds, into))
+    }
+
+    /// Someone with these lines, where they fill their frame, in place of their own.
+    fn moving(&self, lines: impl Fn(Symbol, Bounds) -> Option<Vec<Vec<Pt>>>) -> Option<Self> {
         if self.view() == Some(View::Above) {
             return None;
         }
         let (symbol, mirrored) = self.person()?;
         let (frame, turn) = (self.frame(), self.turn());
-        let mut lines = symbol.yawning(seconds, frame)?;
+        let mut lines = lines(symbol, frame)?;
         for p in lines.iter_mut().flatten() {
             if mirrored {
                 p.x = frame.min.x + frame.max.x - p.x;
@@ -1615,7 +1629,9 @@ impl Drawing {
                         let is_largest = size(&shape) >= largest;
                         let role = o.traits.role.filter(|_| is_largest);
                         let traits = Traits { role, ..o.traits };
-                        let id = self.add_with(o.style, shape, traits);
+                        let heads = o.style.heads.left_on(&o.shape, &shape);
+                        let style = Style { heads, ..o.style };
+                        let id = self.add_with(style, shape, traits);
                         if is_largest {
                             became.insert(o.id, Some(id));
                         }
@@ -1796,6 +1812,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 1.0,
             dash: Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
@@ -1842,6 +1859,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         d.add_with(style, line(100.0), traits);
         d.replace_with(|_| Some(vec![line(20.0), line(70.0)]));

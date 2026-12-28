@@ -254,6 +254,9 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Balloon => balloon(m),
         Kind::Fan => fan(m, state),
         Kind::Rocket => rocket(m),
+        Kind::Block => m.block([-50.0, 50.0], [-50.0, 50.0], [0.0, 100.0]),
+        Kind::Cylinder => m.round(0.0, 0.0, 48, &[(50.0, 0.0, true), (50.0, 100.0, true)]),
+        Kind::Roll => m.wheel([0.0, 0.0, 50.0], 50.0, 100.0),
     }
 }
 

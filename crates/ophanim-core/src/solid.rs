@@ -888,6 +888,7 @@ mod tests {
             color: crate::drawing::Rgb::WHITE,
             width: 5.0,
             dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         let (a, b) = (pt(0.0, -1000.0), pt(1000.0, 0.0));
         let picture = |a, b| Shape::Picture {

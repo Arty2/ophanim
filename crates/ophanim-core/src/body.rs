@@ -1376,6 +1376,21 @@ impl Body {
         self.face_us();
     }
 
+    /// Has who sits take out their phone now, or nod off.
+    pub(crate) fn begin_pastime(&mut self, naps: bool) {
+        /// So many times it's one or the other at least once.
+        const MOST: u64 = 200;
+        let which = (0..MOST).find(|n| self.is_nap(*n) == naps).unwrap_or(0);
+        self.quiet = QUIET + which as f64 * (SITS_WITH_IT + PAUSES);
+    }
+
+    /// Has them do that only for so many seconds more.
+    pub(crate) fn end_pastime(&mut self, left: f64) {
+        if let Some((_, since)) = self.pastime() {
+            self.quiet += (SITS_WITH_IT - left - since).max(0.0);
+        }
+    }
+
     /// Slaps hands with someone before them.
     pub fn greet(&mut self) {
         self.greeted = 0.0;

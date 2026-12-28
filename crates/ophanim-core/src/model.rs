@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::drawing::{REACH, Role, Use};
+use crate::drawing::{REACH, Role, Shape, Use};
 use crate::eye::Eye;
 use crate::form::{Form, Placed, WAYS};
 use crate::furniture::{self, Cutout};
@@ -62,10 +62,17 @@ pub enum Kind {
     Form,
     /// Letters.
     Text,
+    /// A plain box, made of a rectangle that was drawn.
+    Block,
+    /// A cylinder, made of a circle that was drawn on the floor.
+    Cylinder,
+    /// A cylinder on its side, made of a circle on the wall.
+    Roll,
 }
 
 impl Kind {
-    /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything.
+    /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything, and what's
+    /// made of flat shapes.
     pub const ALL: [Self; 29] = [
         Self::Person,
         Self::Sitting,
@@ -354,6 +361,29 @@ impl Model {
     /// What it says, if it's a text.
     pub fn text(&self) -> Option<&str> {
         self.text.as_ref().map(|t| &*t.text)
+    }
+
+    /// What a flat shape is with depth, as deep as its shorter side: a box of a rectangle, and a
+    /// cylinder of a circle, or a ball. `None` for other shapes, and where nothing flat is seen
+    /// from.
+    pub(crate) fn of_flat(shape: &Shape, view: View, is_ball: bool) -> Option<Self> {
+        let (kind, turn) = match shape {
+            Shape::Rect { turn, .. } if !is_ball => (Kind::Block, *turn),
+            Shape::Ellipse { turn, .. } if is_ball => (Kind::Ball, *turn),
+            Shape::Ellipse { turn, .. } if view == View::Above => (Kind::Cylinder, *turn),
+            Shape::Ellipse { turn, .. } => (Kind::Roll, *turn),
+            _ => return None,
+        };
+        let b = shape.frame();
+        let (wide, high) = (b.width(), b.height());
+        let short = wide.min(high);
+        let (foot, size) = match view {
+            View::Front => (pt(b.center().x, b.max.y), [wide, short, high]),
+            View::Above => (b.center(), [wide, high, short]),
+            _ => return None,
+        };
+        let model = Self::new(kind, view, foot, 0).sized(size);
+        Some(model.turned(turn, b.center()))
     }
 
     /// The same one saying something else, in letters as large; `None` if there's nothing to
@@ -1025,6 +1055,8 @@ impl Model {
             | Kind::Fan
             | Kind::Form
             | Kind::Text
+            | Kind::Block
+            | Kind::Cylinder
             | Kind::Sitting => Some(false),
             _ => None,
         }
@@ -1284,7 +1316,7 @@ impl Model {
                 let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
                 along(Use::Open, [hinge, 0.0, 0.0], [lock, 0.0, 0.0])
             }
-            Kind::Table | Kind::Riser | Kind::Form | Kind::Text => {
+            Kind::Table | Kind::Riser | Kind::Form | Kind::Text | Kind::Block | Kind::Cylinder => {
                 let [w, d, h] = self.size;
                 let half = ((w * cos).abs() + (d * sin).abs()) / 2.0;
                 let top = foot - pt(0.0, h);
@@ -1333,7 +1365,7 @@ impl Model {
                 let z = 49.0;
                 self.seat(&see, [105.0, -19.0, z], [105.0, 35.0, z], 80.0)
             }
-            Kind::Person | Kind::Ball | Kind::Balloon | Kind::Rocket => None,
+            Kind::Person | Kind::Ball | Kind::Roll | Kind::Balloon | Kind::Rocket => None,
         }
     }
 
