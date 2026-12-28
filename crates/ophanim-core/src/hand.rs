@@ -77,6 +77,15 @@ impl Hand {
             Self::Wobbly => (WOBBLY, 0),
             Self::Jittery => (JITTERY, 1),
         };
+        // A point that's there twice is no corner, nor has it a way.
+        let mut single = Vec::new();
+        let line = if line.windows(2).any(|w| w[0] == w[1]) {
+            single.extend_from_slice(line);
+            single.dedup();
+            &single
+        } else {
+            line
+        };
         let length: f64 = line.windows(2).map(|w| w[0].dist(w[1])).sum();
         // A dot, or what would take forever.
         if length <= 0.0 || !length.is_finite() {
@@ -188,6 +197,15 @@ pub(crate) fn hash(mut x: u64) -> f64 {
 mod tests {
     use super::*;
     use crate::geom::polyline_distance;
+
+    #[test]
+    fn a_point_that_is_there_twice_changes_nothing() {
+        let [a, b, c] = [pt(0.0, 0.0), pt(900.0, 0.0), pt(900.0, 900.0)];
+        for hand in [Hand::Wobbly, Hand::Jittery] {
+            let once = hand.draw(&[a, b, c], 5.0, 7);
+            assert_eq!(hand.draw(&[a, a, b, b, c, c], 5.0, 7), once);
+        }
+    }
 
     #[test]
     fn stays_near_the_line_and_on_its_corners() {

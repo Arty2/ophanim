@@ -157,11 +157,7 @@ impl Session {
 
 /// A picture as it was kept: `None` if it's gone or has changed.
 fn read_picture(folder: &Path, id: PictureId) -> Option<Vec<u8>> {
-    let file = folder.join(id.to_string());
-    if fs::metadata(&file).ok()?.len() > MAX_BYTES as u64 {
-        return None;
-    }
-    let data = fs::read(file).ok()?;
+    let data = file::read_at_most(&folder.join(id.to_string()), MAX_BYTES as u64).ok()?;
     (PictureId::of(&data) == id).then_some(data)
 }
 

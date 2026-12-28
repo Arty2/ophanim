@@ -1,6 +1,6 @@
 //! Drawing files: JSON, `.ophanim`, in millimetres.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -284,10 +284,27 @@ pub fn save(document: &Document, path: &Path) -> io::Result<()> {
 /// # Errors
 /// If the file can't be read or isn't a drawing.
 pub fn open(path: &Path) -> Result<Document, OpenError> {
-    if fs::metadata(path)?.len() > MAX_FILE {
-        return Err(OpenError::Invalid);
+    let text = String::from_utf8(read_at_most(path, MAX_FILE)?);
+    from_json(&text.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?)
+}
+
+/// What's in a file that has no more than `most` bytes. One that grows meanwhile, or doesn't
+/// tell its size, is read no further than that either.
+///
+/// # Errors
+/// If the file can't be read or is larger.
+pub fn read_at_most(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let too_large = || io::Error::from(io::ErrorKind::FileTooLarge);
+    let file = fs::File::open(path)?;
+    if file.metadata()?.len() > most {
+        return Err(too_large());
     }
-    from_json(&fs::read_to_string(path)?)
+    let mut data = Vec::new();
+    file.take(most.saturating_add(1)).read_to_end(&mut data)?;
+    if data.len() as u64 > most {
+        return Err(too_large());
+    }
+    Ok(data)
 }
 
 /// Writes through a temporary file and a rename, so a crash never leaves half a file.
@@ -415,6 +432,21 @@ mod tests {
             "temporary file left"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_more_is_read_than_is_allowed() {
+        let path = std::env::temp_dir().join(format!("ophanim-most-{}", std::process::id()));
+        fs::write(&path, b"12345").unwrap();
+        assert_eq!(read_at_most(&path, 5).unwrap(), b"12345");
+        let is_refused = |path: &Path, most: u64| {
+            read_at_most(path, most).is_err_and(|e| e.kind() == io::ErrorKind::FileTooLarge)
+        };
+        assert!(is_refused(&path, 4));
+        fs::remove_file(&path).unwrap();
+        // It says that it has nothing, and never ends.
+        #[cfg(unix)]
+        assert!(is_refused(Path::new("/dev/zero"), 1000));
     }
 
     #[test]

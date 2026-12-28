@@ -603,7 +603,20 @@ impl Model {
             new.at[1] += x * sin + by(1) * cos;
         }
         new.look = OnceLock::new();
+        if self.pot().is_some() && self.tilt != 0.0 {
+            // It's tilted about its middle, which is elsewhere too.
+            let by = self.potted() - new.potted();
+            new.at[0] += by.x;
+            new.at[2] -= by.y;
+        }
         new
+    }
+
+    /// The middle of its pot's foot as it's drawn from the front.
+    fn potted(&self) -> Pt {
+        let front = self.clone().eyed(None).aimed(View::Front);
+        let foot = front.place(&front.natural())([0.0; 3]);
+        (front.foot() + front.view.see(foot).0).turned(front.tilt, front.middle())
     }
 
     /// Which one of its kind it is.
@@ -1837,6 +1850,12 @@ mod tests {
                     assert!((now.pot().unwrap() - model.pot().unwrap()).abs() < 1e-6);
                 }
                 assert_ne!(now.size(), model.size());
+            }
+            let mut tilted = new.aimed(View::Front);
+            tilted.tilt = 40.0;
+            for view in [View::Front, View::Back, View::Left] {
+                let now = tilted.clone().aimed(view).another().another();
+                assert!(now.potted().dist(tilted.potted()) < 1e-6, "{kind:?}");
             }
         }
     }

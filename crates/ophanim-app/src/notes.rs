@@ -11,7 +11,7 @@ use egui::{
 use ophanim_core::board::Tool;
 use ophanim_core::catalog;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
-use ophanim_core::file::write_atomic;
+use ophanim_core::file::{read_at_most, write_atomic};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::notes::{self, Note, Told};
 use ophanim_core::units::Unit;
@@ -371,12 +371,14 @@ fn export(app: &mut App, ctx: &Context) {
 
 /// Asks for such a table, and takes its notes.
 fn import(app: &mut App, ctx: &Context) {
+    /// The largest table read: far more notes than anyone writes.
+    const MOST: u64 = 16 << 20;
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let dialog = rfd::FileDialog::new().add_filter("CSV", &["csv"]);
         // Fails only if the app is gone.
-        let _ = tx.send(dialog.pick_file().map(std::fs::read));
+        let _ = tx.send(dialog.pick_file().map(|path| read_at_most(&path, MOST)));
         ctx.request_repaint();
     });
     app.notes.opening = Some(rx);

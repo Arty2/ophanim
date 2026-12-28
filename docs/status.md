@@ -91,7 +91,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - People turned about out of how they're drawn from the front, and sitting from the side, and the other people and children: looked at on
   Linux as pictures made by the core, in lines, and some in the app. Onionskin, the floor's line from every side and the Timer in Play
-  were tried on Linux; the arrows for swinging and floating only in unit tests.
+  were tried on Linux, as were the arrows for swinging, turning, floating and sliding.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
   core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
