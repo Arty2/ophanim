@@ -4,7 +4,7 @@
 //! Places are pixels of the canvas from its top left. Inside, the gas has its own unit, a cell.
 //! Nothing in the drawing changes: whoever shows it asks how much is left.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::drawing::ObjectId;
 use crate::geom::{Bounds, Pt, pt};
@@ -359,7 +359,8 @@ impl Gas {
 pub struct Fire {
     gas: Gas,
     size: Pt,
-    burning: HashMap<ObjectId, Burning>,
+    /// In order, so that the same fire always burns the same way.
+    burning: BTreeMap<ObjectId, Burning>,
     start: Option<ObjectId>,
     sparks: Vec<(Pt, Pt, f32)>,
     seed: u64,
@@ -376,7 +377,7 @@ impl Fire {
         Self {
             gas: Gas::new(size),
             size,
-            burning: HashMap::new(),
+            burning: BTreeMap::new(),
             start: Some(start),
             sparks: Vec::new(),
             seed,
@@ -863,8 +864,8 @@ mod tests {
             assert!(left(&fire, 1) > 0.1);
         }
         let mut fire = lit;
-        for i in 0..240 {
-            // To and fro over it.
+        // To and fro over it: most take some ten seconds, and none of many took fifteen.
+        for i in 0..600 {
             let (x, y) = (f64::from(i % 26) * 2.0, f64::from(i / 26 % 3) * 12.0);
             let sprayed = Some(pt(20.0 + x, 70.0 + y));
             let around = Around {
@@ -875,6 +876,18 @@ mod tests {
             fire.advance(STEP, SIZE, &things(), &around);
         }
         assert!(!fire.is_burning());
+    }
+
+    #[test]
+    fn the_same_fire_burns_the_same_way_each_time() {
+        let [one, other] = [(); 2].map(|()| {
+            let mut fire = Fire::new(SIZE, ObjectId(1), 7, 1.0);
+            burn(&mut fire, 6.0, &Around::default());
+            // Both burn: the order in which they do counts.
+            assert!(left(&fire, 1) < 1.0 && left(&fire, 2) < 1.0);
+            fire
+        });
+        assert_eq!(one.gas.air, other.gas.air);
     }
 
     #[test]
