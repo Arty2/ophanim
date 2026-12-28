@@ -1,12 +1,13 @@
-//! The card: a sheet of A4 and an L-shaped square at their real size, whatever the view shows,
-//! to hold real ones against and to drag about. They lie over the drawing and aren't part of it.
+//! A sheet of paper and an L-shaped square at their real size, whatever the view shows, to hold
+//! real ones against and to drag about. They lie over the drawing and aren't part of it.
 
 use egui::{
     Align2, Area, Context, Event, FontId, Frame, Id, Order, PointerButton, Pos2, Stroke, StrokeKind,
 };
 use egui::{CursorIcon, Painter, Rect, Shape, Ui};
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::square::{self, A4};
+use ophanim_core::square::{self, Measure};
+use ophanim_core::units::{self, Unit};
 use ophanim_core::view::View;
 
 use crate::app::App;
@@ -29,10 +30,25 @@ const FROM: f64 = 32.0;
 /// moved.
 #[derive(Debug, Default)]
 pub struct Real {
+    /// Which of them show.
+    pub has_paper: bool,
+    pub has_square: bool,
     square: Option<Pt>,
     sheet: Option<Pt>,
     /// What's dragged, and from the pointer to it.
     held: Option<(Which, Pt)>,
+}
+
+impl Real {
+    /// Whether any of them shows.
+    pub fn is_on(&self) -> bool {
+        self.has_paper || self.has_square
+    }
+
+    /// Shows both, or neither.
+    pub fn show_all(&mut self, is_on: bool) {
+        (self.has_paper, self.has_square) = (is_on, is_on);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,11 +60,13 @@ enum Which {
 /// Both as they are now.
 struct Placed {
     map: Map,
+    measure: Measure,
     /// How long the square's long arm is.
     long: f64,
     /// Its corner.
     square: Pt,
-    /// The sheet's top left; `None` where one doesn't fit.
+    has_square: bool,
+    /// The sheet's top left; `None` where one doesn't fit, or shouldn't show.
     sheet: Option<Pt>,
     /// Millimetres in a point.
     mm: f64,
@@ -58,8 +76,11 @@ fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
     let map = canvas::map(app, ui.ctx()).with_view(View::new(app.screen.mm_per_px()));
     let mm = app.screen.mm_per_px() * f64::from(ui.ctx().pixels_per_point());
     let all = pt(window.width().into(), window.height().into()) * mm;
-    // Always 1 by 0.5 m, to hold a tape against, also where that's more than the window.
-    let long = square::ARMS[0];
+    let measure = Measure::from(app.board.unit);
+    // Always 1 by 0.5 m, or 36 by 18 inches, to hold a tape against, also where that's more
+    // than the window.
+    let long = measure.arms()[0];
+    let paper = measure.paper();
     // All of each stays in the window.
     let within = |p: Pt, high: f64, size: Pt| {
         pt(
@@ -72,19 +93,21 @@ fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
     let covered = f64::from(notes::covers(app, ui.ctx(), window)) * mm;
     let square = app.real.square.unwrap_or(pt(covered + from, -from));
     let square = within(square, 0.0, pt(long, long / 2.0));
-    let nook = square + pt(1.0, -1.0) * (square::width(long) + from / 2.0) - pt(0.0, A4.y);
-    let beside = square + pt(long + from / 2.0, -A4.y);
-    let fits_nook = square::width(long) + from / 2.0 + A4.x <= long;
+    let nook = square + pt(1.0, -1.0) * (square::width(long) + from / 2.0) - pt(0.0, paper.y);
+    let beside = square + pt(long + from / 2.0, -paper.y);
+    let fits_nook = square::width(long) + from / 2.0 + paper.x <= long;
     let sheet = app
         .real
         .sheet
         .unwrap_or(if fits_nook { nook } else { beside });
-    let has_room = A4.x <= all.x && A4.y <= all.y;
+    let has_room = paper.x <= all.x && paper.y <= all.y;
     Placed {
         map,
+        measure,
         long,
         square,
-        sheet: has_room.then(|| within(sheet, -A4.y, A4)),
+        has_square: app.real.has_square,
+        sheet: (has_room && app.real.has_paper).then(|| within(sheet, -paper.y, paper)),
         mm,
     }
 }
@@ -93,19 +116,20 @@ impl Placed {
     fn at(&self, pos: Pos2) -> Option<(Which, Pt)> {
         let p = self.map.world(pos);
         let near = f64::from(REACH) * self.mm;
-        if square::is_on(self.long, p - self.square, near) {
+        if self.has_square && square::is_on(self.long, p - self.square, near) {
             return Some((Which::Square, self.square - p));
         }
         let sheet = self.sheet?;
         let on = p - sheet;
-        let is_on = (0.0..=A4.x).contains(&on.x) && (0.0..=A4.y).contains(&on.y);
+        let paper = self.measure.paper();
+        let is_on = (0.0..=paper.x).contains(&on.x) && (0.0..=paper.y).contains(&on.y);
         is_on.then(|| (Which::Sheet, sheet - p))
     }
 }
 
 /// Drags them; gives whether they have the pointer, which then isn't the canvas's.
 pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
-    if !app.card {
+    if !app.real.is_on() {
         app.real.held = None;
         return false;
     }
@@ -135,7 +159,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                     // stays when the square goes.
                     let now = placed(app, ui, window);
                     app.real.square = Some(now.square);
-                    app.real.sheet = now.sheet;
+                    app.real.sheet = now.sheet.or(app.real.sheet);
                 }
             }
             _ => {}
@@ -155,7 +179,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
 }
 
 pub fn show(app: &App, ui: &Ui, window: Rect) {
-    if !app.card {
+    if !app.real.is_on() {
         return;
     }
     let now = placed(app, ui, window);
@@ -163,7 +187,7 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     let line = Stroke::new(LINE, theme::DIAL);
     if let Some(sheet) = now.sheet {
         let on = |p: Pt| now.map.pos(sheet + p);
-        let (outline, fold) = square::sheet();
+        let (outline, fold) = square::sheet(now.measure.paper());
         painter.add(Shape::convex_polygon(
             outline.map(on).to_vec(),
             theme::CANVAS,
@@ -173,7 +197,11 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         // As large as in the sheet's drawing, but not too small to read.
         let size = (64.0 / now.mm) as f32;
         let font = FontId::proportional(size.clamp(TEXT * 0.75, 128.0));
-        painter.text(on(A4 * 0.5), Align2::CENTER_CENTER, "A4", font, theme::TEXT);
+        let (middle, name) = (on(now.measure.paper() * 0.5), now.measure.paper_name());
+        painter.text(middle, Align2::CENTER_CENTER, name, font, theme::TEXT);
+    }
+    if !now.has_square {
+        return;
     }
     draw(
         app,
@@ -186,7 +214,7 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
 
 /// While they show, a way to put them away.
 pub fn exit(app: &mut App, ctx: &Context) {
-    if !app.card {
+    if !app.real.is_on() {
         return;
     }
     Area::new(Id::unique("exit calibration"))
@@ -195,10 +223,18 @@ pub fn exit(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             Frame::window(ui.style()).show(ui, |ui| {
                 if ui.button(app.i18n.t("calibration-exit")).clicked() {
-                    app.card = false;
+                    app.real.show_all(false);
                 }
             });
         });
+}
+
+/// How long an arm of the square is, with its unit: `1000 mm`, or `36"`.
+pub fn length(app: &App, mm: f64) -> String {
+    match app.board.unit {
+        Unit::Feet => units::inches(mm),
+        unit => unit.text(mm) + &unit_name(unit, &app.i18n),
+    }
 }
 
 /// The square, with how long its arms are: `on` says where a place of it is in the window. Its
@@ -229,10 +265,10 @@ pub fn draw(
     for (arm, line) in arms {
         painter.add(Shape::line(arm.into_iter().map(&on).collect(), line));
     }
-    for [a, b] in square::marks(long) {
+    for [a, b] in Measure::from(app.board.unit).marks(long) {
         painter.line_segment([on(a), on(b)], Stroke::new(MARK, theme::DIAL));
     }
-    let name = |mm: f64| app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n);
+    let name = |mm: f64| length(app, mm);
     let gap = egui::vec2(6.0, 6.0);
     for (at, align, by, text) in [
         (

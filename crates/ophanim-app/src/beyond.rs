@@ -1,8 +1,9 @@
-//! The canvas doesn't move by itself: what doesn't fit the window isn't seen. An arrow at the
-//! side says there's more that way, and brings the nearest of it into view.
+//! Arrows at the sides of every view but the front, which only moves when it's dragged. Each
+//! brings the nearest that's beyond its side into view, or else moves on a little.
 
 use egui::{Area, Context, Id, Order, Rect, Vec2, pos2};
 use ophanim_core::geom::pt;
+use ophanim_core::mesh::View;
 
 use crate::app::App;
 use crate::chrome::MARGIN;
@@ -17,6 +18,8 @@ const ROOM: f32 = 48.0;
 const MOST: f32 = 0.8;
 /// What sticks out less than this isn't missed, points.
 const HARDLY: f32 = 1.0;
+/// How far it goes with nothing beyond, of the width that's seen.
+const ON: f32 = 0.2;
 
 /// How far left and right the view would have to move to show the nearest thing beyond its
 /// sides, points; `None` on a side with nothing beyond.
@@ -33,26 +36,42 @@ fn beyond(things: impl Iterator<Item = Rect>, seen: Rect) -> [Option<f32>; 2] {
     nearest.map(|over| over.map(|over| (over + ROOM).min(seen.width() * MOST)))
 }
 
+/// With nothing beyond a side it goes on by a part of the width, as long as some of `all` stays
+/// in sight.
+fn onward(all: Rect, seen: Rect) -> [f32; 2] {
+    let left = [
+        seen.right() - ROOM - all.left(),
+        all.right() - seen.left() - ROOM,
+    ];
+    left.map(|left| left.clamp(0.0, seen.width() * ON))
+}
+
 pub fn show(app: &mut App, ctx: &Context, window: Rect) {
+    if app.side() == View::Front {
+        return;
+    }
     let mut seen = window;
     seen.min.x += notes::covers(app, ctx, window);
     let drawing = app.board.drawing();
-    let things = drawing
+    let things: Vec<_> = drawing
         .objects()
         .iter()
-        .map(|o| canvas::on_window(app, ctx, o.shape.bounds()));
-    let [left, right] = beyond(things, seen);
+        .map(|o| canvas::of_object(app, ctx, o))
+        .collect();
+    let all = things.iter().copied().reduce(Rect::union).unwrap_or(seen);
+    let on = onward(all, seen);
+    let [left, right] = beyond(things.into_iter(), seen);
     let middle = seen.center().y - SIZE / 2.0;
     let sides = [
         (
-            left,
+            left.unwrap_or(on[0]),
             1.0,
             Icon::ChevronLeft,
             "beyond-left",
             seen.left() + MARGIN,
         ),
         (
-            right,
+            right.unwrap_or(on[1]),
             -1.0,
             Icon::ChevronRight,
             "beyond-right",
@@ -60,9 +79,6 @@ pub fn show(app: &mut App, ctx: &Context, window: Rect) {
         ),
     ];
     for (by, way, icon, tip, x) in sides {
-        let Some(by) = by else {
-            continue;
-        };
         let name = app.i18n.t(tip);
         let pressed = Area::new(Id::unique(tip))
             .order(Order::Foreground)
@@ -96,5 +112,9 @@ mod tests {
         assert_eq!(beyond(both.into_iter(), seen), [Some(148.0), Some(148.0)]);
         let long = beyond([thing(0.0, 5000.0)].into_iter(), seen);
         assert_eq!(long, [None, Some(800.0)]);
+        // With nothing more it goes on a little, until only the end of it is left.
+        assert_eq!(onward(thing(300.0, 700.0), seen), [200.0, 200.0]);
+        assert_eq!(onward(thing(900.0, 1300.0), seen), [52.0, 200.0]);
+        assert_eq!(onward(thing(970.0, 1300.0), seen)[0], 0.0);
     }
 }

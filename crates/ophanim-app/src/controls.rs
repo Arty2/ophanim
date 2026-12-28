@@ -67,7 +67,12 @@ const LEFT: Groups = &[
     ),
     (
         "keys-size",
-        &[("Ctrl K", "calibrate"), ("K", "key-card"), ("U", "units")],
+        &[
+            ("Ctrl K", "calibrate"),
+            ("K", "paper"),
+            ("Shift K", "l-square"),
+            ("U", "units"),
+        ],
     ),
 ];
 

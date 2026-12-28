@@ -488,7 +488,7 @@ fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
         .board
         .only_selected()
         .filter(|o| is_free && is_screen(o))?;
-    let b = canvas::on_window(app, ctx, o.shape.bounds());
+    let b = canvas::of_object(app, ctx, o);
     Some((o, b.center()))
 }
 

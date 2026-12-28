@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.3.4). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.0). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
@@ -10,7 +10,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The dial: what's at each place, and what it opens; drawing it, and what it does | `core/dial.rs`; `app/puck.rs` |
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, a square to measure, squaring up; the card with that square and an A4 | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
@@ -24,7 +24,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The controls, with the remote and the gamepad drawn from lines traced from 3D models | `app/controls.rs`, `app/outlines.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
-| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/model.rs`, `core/snap.rs` |
+| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs` and `core/still.rs` (people, animals and trees from any side), `core/model.rs`, `core/snap.rs` |
 | Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
@@ -33,8 +33,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
-| What a new drawing begins with; the map of the room, from the side that isn't seen | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
-| The room tipping over between the views from the front and from above | `core/tipping.rs`, `core/view.rs`, `app/app.rs` |
+| What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
+| The six views: what's seen from each, where each was looked at, and the room turning between them | `core/mesh.rs` (`View`), `core/view.rs` (`Cameras`), `core/tipping.rs`, `app/app.rs` |
+| Perspective, and what's farther being darker | `core/eye.rs`, `app/canvas.rs` |
 | Arrows to what's off the window's sides | `app/beyond.rs` |
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
@@ -53,16 +54,16 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
-- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse,
-  and so were its size, the last tool, the tool each icon remembers, Select rectangle and Select by color. Import's dialog, and
-  Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
+- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors and some of its fans were used with a mouse,
+  and so were its size, the last tool, the tool each icon remembers, Select rectangle, Select by color and the color picker. Import's
+  dialog, and Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
-  Ctrl with the middle button, annotations on the left, the card's Exit calibration and the pen's ring: tried on Linux with a
+  Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
 - An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
   motions and pictures only in unit tests or not at all.
-- The card: showing and dragging the square and the sheet, with a mouse on Linux. Whether they're as large as real ones only a person
+- The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person
   with a tape can check.
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
   above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
@@ -73,6 +74,11 @@ run on Windows, with a real Wii Remote or with a projector.**
   core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
   real photograph was tried.
+- The six views and the round map: every view, its icons, resizing, folding up and opening, selecting on it, the three perspectives and the
+  one from above, Depth, moving things from the front, left and isometrically, and playing from the left were tried with a mouse on
+  Linux. By touch, with the remote, and the sizes of the icons on a projector: not tried.
+- People, animals and trees from the sides and isometrically: looked at on Linux, from the left and right in lines and Cell, and
+  isometrically in Cell and Clay. That the front and above are as they were was compared with the version before, line by line.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
@@ -100,7 +106,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
-4. Calibrate, then hold a tape against the card's square: is 1 m within 5 mm? Does a sheet of A4 fit the one on the card?
+4. Calibrate, then hold a tape against the L-shaped square: is 1 m within 5 mm? Does a sheet of A4 fit the one that's shown?
 5. Say `three red balls` in the Dictionary: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?
@@ -118,4 +124,4 @@ The [plan for the next session](proposals/next-session.md) comes first. Then:
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
-3. Agree on [six cameras and a round map](proposals/cameras.md) and its mockup, then build it step by step.
+3. Go on with [six cameras](proposals/cameras.md): steps 1 to 4 are built. Next is Play in every camera (step 5), then Cell and Clay from all sides.

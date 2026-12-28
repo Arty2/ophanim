@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, ColorImage, Context, Id, Painter, Rect, TextureHandle, TextureOptions};
+use egui::emath::Rot2;
+use egui::{Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect};
+use egui::{TextureHandle, TextureOptions, Vec2};
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
@@ -14,39 +16,20 @@ impl Icon {
     /// the SVG at its own 32 px size and scaling it down to 16–20 px blurs every edge.
     /// Each size is drawn once and kept.
     pub fn paint(self, painter: &Painter, rect: Rect, color: Color32) {
-        self.paint_as(painter, rect, color, Drawing::Icon);
-    }
-
-    /// As [`Self::paint`], turned clockwise by so many degrees.
-    pub fn paint_turned(self, painter: &Painter, rect: Rect, color: Color32, turn: f32) {
-        let [width, height] = [rect.width(), rect.height()].map(|s| pixels(painter.ctx(), s));
-        let Some(tex) = self.texture(painter.ctx(), [width, height]) else {
-            return;
-        };
-        let mut mesh = egui::Mesh::with_texture(tex.id());
-        mesh.add_rect_with_uv(rect, WHOLE, color);
-        mesh.rotate(
-            egui::emath::Rot2::from_angle(turn.to_radians()),
-            rect.center(),
-        );
-        painter.add(mesh);
-    }
-
-    /// Paints the icon's outline around where [`Self::paint`] would put it in `rect`, to
-    /// clear what's behind it.
-    pub fn paint_outline(self, painter: &Painter, rect: Rect, color: Color32) {
-        let rect = rect.expand2(rect.size() * (OUTLINE_ROOM / SIDE));
-        self.paint_as(painter, rect, color, Drawing::Outline);
-    }
-
-    fn paint_as(self, painter: &Painter, rect: Rect, color: Color32, drawing: Drawing) {
         use egui::emath::GuiRounding as _;
         let ctx = painter.ctx();
         let rect = rect.round_to_pixels(ctx.pixels_per_point());
         let px = [pixels(ctx, rect.width()), pixels(ctx, rect.height())];
-        if let Some(tex) = self.texture_of(ctx, px, drawing) {
+        if let Some(tex) = self.texture(ctx, px) {
             painter.image(tex.id(), rect, WHOLE, color);
         }
+    }
+
+    /// Paints an outline around where [`Self::paint_turned`] would put the icon, to clear
+    /// what's behind it.
+    pub fn paint_outline(self, painter: &Painter, at: Pos2, size: f32, turn: f32, color: Color32) {
+        let size = size * (1.0 + 2.0 * OUTLINE_ROOM / SIDE);
+        self.paint_mesh(painter, at, (size, turn), color, Drawing::Outline);
     }
 
     /// How far it goes from its middle, of its side, for a circle to fit closely around it.
@@ -69,6 +52,30 @@ impl Icon {
                 .insert(self, reach);
         });
         reach
+    }
+
+    /// The same in the middle of `at`, so large, turned clockwise by `turn` radians.
+    pub fn paint_turned(self, painter: &Painter, at: Pos2, size: f32, turn: f32, color: Color32) {
+        self.paint_mesh(painter, at, (size, turn), color, Drawing::Icon);
+    }
+
+    fn paint_mesh(
+        self,
+        painter: &Painter,
+        at: Pos2,
+        (size, turn): (f32, f32),
+        color: Color32,
+        drawing: Drawing,
+    ) {
+        let px = pixels(painter.ctx(), size);
+        let Some(tex) = self.texture_of(painter.ctx(), [px; 2], drawing) else {
+            return;
+        };
+        let mut mesh = Mesh::with_texture(tex.id());
+        let rect = Rect::from_center_size(at, Vec2::splat(size));
+        mesh.add_rect_with_uv(rect, WHOLE, color);
+        mesh.rotate(Rot2::from_angle(turn), at);
+        painter.add(mesh);
     }
 
     /// The icon drawn white at `px`, from the cache or drawn now.

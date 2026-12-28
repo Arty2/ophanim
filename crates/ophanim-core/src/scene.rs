@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn what_leans_out_in_perspective_is_hidden_there_too() {
         let table = Model::new(Kind::Table, View::Front, pt(3000.0, 0.0), 0);
-        let leaning = Shape::Model(table.eyed(Some(Eye::standing(0.0))));
+        let leaning = Shape::Model(table.eyed(Some(Eye::flat(0.0, crate::eye::Held::default()))));
         let (plain, drawn) = (leaning.bounds(), leaning.drawn());
         assert!(drawn.min.x < plain.min.x - 50.0);
         // Before only what leans out.

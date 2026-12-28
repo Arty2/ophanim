@@ -1,9 +1,9 @@
 //! The dial the puck opens into: where everything on it is, what a pointer is at, and what
 //! that opens; and the colors it offers and the line widths it steps through.
 //!
-//! Twelve icons go around it. Those with more to choose fan out beside themselves, and a few
-//! of those open words, farther out still. The middle has the two colors, with the line and
-//! every other color around them.
+//! Twelve icons go around it. Those with more to choose fan out beside themselves. The
+//! middle has the two colors, the last tool and a color picker, with the line and
+//! more colors around them. What sizes the dial is on the ring, between two icons.
 //!
 //! What's picked depends mostly on the direction from the center, so there's nothing small to
 //! hit, as hands shake. Lengths are in the dial's own units, angles in degrees clockwise from
@@ -17,12 +17,15 @@ use crate::geom::{Pt, pt};
 /// Icons around the dial, the first straight up.
 pub const ICONS: usize = 12;
 
+/// The ring has a place more than that, for the handle that sizes the dial: at the lower left,
+/// as the map's.
+const PLACES: usize = ICONS + 1;
+const SIZE_PLACE: usize = 8;
+
 /// Where they are, from the center.
 pub const RING: f64 = 105.0;
 /// Where the icons that fan out are.
 pub const FAN: f64 = 153.0;
-/// Where the words are.
-pub const WORDS: f64 = 197.0;
 /// An icon's side.
 pub const ICON: f64 = 35.0;
 /// Where the line and the colors around the middle are.
@@ -32,7 +35,7 @@ pub const GROUND: f64 = BAND + 11.0;
 /// The two colors in the middle: their radius, and how far each is from the center.
 pub const DISC: f64 = ICON * 0.68 + ICON / 32.0;
 pub const DISC_AT: f64 = 19.0;
-/// The last tool and the handle that sizes the dial, beside the colors: how far each is from
+/// The last tool and the color picker, beside the colors: how far each is from
 /// the center, their icons' side, and what they keep within, with a circle around them.
 pub const ASIDE: f64 = 43.5;
 pub const SMALL: f64 = 30.0;
@@ -48,8 +51,8 @@ pub const COLORS: usize = 13;
 /// How much of a turn each takes.
 pub const COLOR_TURN: f64 = 2.0 * HALF_COLORS / COLORS as f64;
 
-/// How far the dial goes without a fan, with one, and with words.
-pub const EDGES: [f64; 3] = [134.0, 179.0, 213.0];
+/// How far the dial goes without a fan, and with one.
+pub const EDGES: [f64; 2] = [134.0, 179.0];
 
 // How far each part goes for the pointer.
 const ASIDE_NEAR: f64 = 20.0;
@@ -60,8 +63,8 @@ const FAN_FROM: f64 = (RING + FAN) / 2.0;
 /// On the way to a fan from the icon it's of, beside it.
 const FAN_NEAR: f64 = 186.0;
 const FAN_TO: f64 = 191.0;
-const WORDS_FROM: f64 = 179.0;
-const WORDS_TO: f64 = 229.0;
+/// Between two icons of a fan.
+const STEP: f64 = 21.0;
 /// How much of the way to the next icon in a fan still counts as this one.
 const HALFWAY: f64 = 0.62;
 /// Turning this far along the line is one step of its width.
@@ -84,8 +87,6 @@ pub enum Spot {
     Icon(usize),
     /// One of those fanned out, clockwise.
     Choice(usize),
-    /// One of the words, clockwise.
-    Word(usize),
     /// The line, with its dashes and width.
     Line,
     /// One of the colors around the middle: see [`color`].
@@ -96,16 +97,16 @@ pub enum Spot {
     Other,
     /// The tool before this one.
     Last,
+    /// Takes a color from the drawing.
+    Picker,
     /// What the dial is made larger and smaller by.
     Size,
 }
 
 /// What fans out of an icon.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Fan {
-    /// For each choice, how wide the words are that it opens, clockwise and with the space
-    /// around them. Most open none.
-    pub choices: Vec<Vec<f64>>,
+    pub count: usize,
     /// The one straight out from the icon; without one, they're evenly to both its sides.
     pub usual: Option<usize>,
 }
@@ -115,14 +116,8 @@ impl Fan {
     pub fn turn(&self, icon: usize, i: usize) -> f64 {
         let middle = self
             .usual
-            .map_or((self.choices.len() as f64 - 1.0) / 2.0, |i| i as f64);
-        icon_turn(icon) + (i as f64 - middle) * self.step()
-    }
-
-    /// Between two choices.
-    fn step(&self) -> f64 {
-        // Many stand a little closer.
-        if self.choices.len() > 9 { 18.5 } else { 21.0 }
+            .map_or((self.count as f64 - 1.0) / 2.0, |i| i as f64);
+        icon_turn(icon) + (i as f64 - middle) * STEP
     }
 }
 
@@ -134,8 +129,6 @@ pub type Fans = [Fan; ICONS];
 pub struct Dial {
     /// The icon that's fanned out.
     pub fan: Option<usize>,
-    /// Which of its choices has its words open.
-    pub words: Option<usize>,
     pub hot: Option<Spot>,
     /// Where the pointer is, in the dial's units.
     now: Pt,
@@ -153,7 +146,7 @@ impl Dial {
         (self.from, self.rests) = (Some(self.now), None);
         self.hot = self.at(fans, self.now);
         if self.hot.is_none() {
-            (self.fan, self.words) = (None, None);
+            self.fan = None;
         }
     }
 
@@ -169,8 +162,7 @@ impl Dial {
             return;
         };
         let is_far = from.dist(there.now) >= HEADING;
-        let is_open = there.fan == self.fan && (self.words.is_none() || there.words == self.words);
-        if is_open {
+        if there.fan == self.fan {
             // Shorter moves add up to one that tells where it's heading.
             there.from = Some(if is_far { there.now } else { from });
             *self = there;
@@ -198,24 +190,16 @@ impl Dial {
         None
     }
 
-    /// Whether going from `from` to `to` heads for something that's open: in a triangle from
-    /// there to both ends of a choice, or of a word when it's past the icons already.
+    /// Whether going from `from` to `to` heads for one of the fan's choices: in a triangle
+    /// from there to both sides of it.
     fn is_toward(&self, fans: &Fans, from: Pt, to: Pt) -> bool {
-        let Some(fan) = self.fan else {
+        let Some(icon) = self.fan else {
             return false;
         };
-        let is_past = to.dist(Pt::default()) > FAN_FROM;
-        let (ends, far) = match self.words.filter(|_| is_past) {
-            Some(of) => (words(fan, &fans[fan], of), WORDS),
-            None => {
-                let choice = |i| (fans[fan].turn(fan, i), fans[fan].step());
-                ((0..fans[fan].choices.len()).map(choice).collect(), FAN)
-            }
-        };
-        ends.iter().any(|(turn, wide)| {
-            let half = wide / 2.0;
-            let corners = [from, place(turn - half, far), place(turn + half, far)];
-            is_within(corners, to)
+        let fan = fans[icon];
+        (0..fan.count).any(|i| {
+            let side = |way: f64| place(fan.turn(icon, i) + way * STEP / 2.0, FAN);
+            is_within([from, side(-1.0), side(1.0)], to)
         })
     }
 
@@ -223,26 +207,16 @@ impl Dial {
         let far = v.dist(Pt::default());
         let turn = turn_of(v);
         if far < BAND_TO {
-            (self.fan, self.words) = (None, None);
+            self.fan = None;
             return Some(middle(v));
         }
-        if let (Some(fan), Some(of)) = (self.fan, self.words)
-            && (WORDS_FROM..WORDS_TO).contains(&far)
-        {
-            let on = words(fan, &fans[fan], of);
-            let hit = |w: &(f64, f64)| apart(w.0, turn).abs() <= w.1 / 2.0;
-            if let Some(i) = on.iter().position(hit) {
-                return Some(Spot::Word(i));
-            }
-        }
         let open = self.fan.filter(|_| far > FAN_FROM);
-        if let Some(icon) = open.filter(|i| !fans[*i].choices.is_empty()) {
+        if let Some(icon) = open.filter(|i| fans[*i].count > 0) {
             let fan = &fans[icon];
             let off = |i: &usize| apart(fan.turn(icon, *i), turn).abs();
-            let nearest = (0..fan.choices.len()).min_by(|a, b| off(a).total_cmp(&off(b)));
-            let reach = fan.step() * HALFWAY;
+            let nearest = (0..fan.count).min_by(|a, b| off(a).total_cmp(&off(b)));
+            let reach = STEP * HALFWAY;
             if let Some(i) = nearest.filter(|i| off(i) < reach && far < FAN_TO) {
-                self.words = (!fan.choices[i].is_empty()).then_some(i);
                 return Some(Spot::Choice(i));
             }
             return self.hot.filter(|_| far < FAN_NEAR);
@@ -250,9 +224,13 @@ impl Dial {
         if far > RING_TO {
             return None;
         }
-        let i = (turn / 360.0 * ICONS as f64).round() as usize % ICONS;
-        self.words = None;
-        self.fan = (!fans[i].choices.is_empty()).then_some(i);
+        let at = (turn / 360.0 * PLACES as f64).round() as usize % PLACES;
+        if at == SIZE_PLACE {
+            self.fan = None;
+            return Some(Spot::Size);
+        }
+        let i = at - usize::from(at > SIZE_PLACE);
+        self.fan = (fans[i].count > 0).then_some(i);
         Some(Spot::Icon(i))
     }
 
@@ -264,8 +242,7 @@ impl Dial {
 
     /// How far out it goes now.
     pub fn edge(&self) -> f64 {
-        let open = usize::from(self.fan.is_some()) + usize::from(self.words.is_some());
-        EDGES[open]
+        EDGES[usize::from(self.fan.is_some())]
     }
 }
 
@@ -279,7 +256,7 @@ fn is_within([a, b, c]: [Pt; 3], p: Pt) -> bool {
 /// What's in the middle, which is turned.
 fn middle(v: Pt) -> Spot {
     let v = v.turned(-TILT, Pt::default());
-    for (spot, x) in [(Spot::Last, ASIDE), (Spot::Size, -ASIDE)] {
+    for (spot, x) in [(Spot::Last, ASIDE), (Spot::Picker, -ASIDE)] {
         if v.dist(pt(x, 0.0)) < ASIDE_NEAR {
             return spot;
         }
@@ -319,21 +296,16 @@ fn apart(from: f64, to: f64) -> f64 {
 
 /// Where an icon is.
 pub fn icon_turn(i: usize) -> f64 {
-    i as f64 * 360.0 / ICONS as f64
+    place_turn(i + usize::from(i >= SIZE_PLACE))
 }
 
-/// Where the middle of each word is, and how much of a turn it takes, when they open from
-/// the choice `of`.
-pub fn words(icon: usize, fan: &Fan, of: usize) -> Vec<(f64, f64)> {
-    let turns = fan.choices[of].iter().map(|w| (w / WORDS).to_degrees());
-    let all: f64 = turns.clone().sum();
-    let mut from = fan.turn(icon, of) - all / 2.0;
-    turns
-        .map(|wide| {
-            from += wide;
-            (from - wide / 2.0, wide)
-        })
-        .collect()
+/// Where the handle that sizes the dial is.
+pub fn size_turn() -> f64 {
+    place_turn(SIZE_PLACE)
+}
+
+fn place_turn(place: usize) -> f64 {
+    place as f64 * 360.0 / PLACES as f64
 }
 
 /// One of the colors: white first, at the left, then every hue.
@@ -418,14 +390,14 @@ pub fn step_width(now: f64, thicker: bool) -> f64 {
 mod tests {
     use super::*;
 
-    /// Four fan out of the first, the second straight out, and seven of the seventh, of
-    /// which the second has words.
+    /// Four fan out of the first, the second straight out, and seven of the seventh.
     fn fans() -> Fans {
         let mut fans = Fans::default();
-        fans[0].choices = vec![Vec::new(); 4];
-        fans[0].usual = Some(1);
-        fans[6].choices = vec![Vec::new(); 7];
-        fans[6].choices[1] = vec![60.0, 50.0, 55.0];
+        fans[0] = Fan {
+            count: 4,
+            usual: Some(1),
+        };
+        fans[6].count = 7;
         fans
     }
 
@@ -437,7 +409,7 @@ mod tests {
     #[test]
     fn icons_are_picked_by_direction() {
         for i in 0..ICONS {
-            for off in [-14.0, 0.0, 14.0] {
+            for off in [-13.0, 0.0, 13.0] {
                 for far in [BAND_TO, RING, RING + ICON / 2.0] {
                     let hot = pointed(&mut Dial::default(), icon_turn(i) + off, far);
                     assert_eq!(hot, Some(Spot::Icon(i)), "{i} {off} {far}");
@@ -468,31 +440,13 @@ mod tests {
     #[test]
     fn choices_go_clockwise_about_their_icon_or_from_the_usual_one() {
         let turns = |count: usize, usual| {
-            let choices = vec![Vec::new(); count];
-            let fan = Fan { choices, usual };
+            let fan = Fan { count, usual };
             (0..count).map(|i| fan.turn(3, i)).collect::<Vec<_>>()
         };
-        assert_eq!(turns(3, None), [69.0, 90.0, 111.0]);
-        assert_eq!(turns(1, None), [90.0]);
-        assert_eq!(turns(4, Some(1)), [69.0, 90.0, 111.0, 132.0]);
-    }
-
-    #[test]
-    fn words_open_from_their_choice_and_close_beside_it() {
-        let mut dial = Dial::default();
-        pointed(&mut dial, 180.0, RING);
-        let of = fans()[6].turn(6, 1);
-        assert_eq!(pointed(&mut dial, of, FAN), Some(Spot::Choice(1)));
-        assert_eq!((dial.words, dial.edge()), (Some(1), EDGES[2]));
-        for (i, (turn, wide)) in words(6, &fans()[6], 1).into_iter().enumerate() {
-            for off in [-0.45, 0.0, 0.45] {
-                let hot = pointed(&mut dial, turn + off * wide, WORDS);
-                assert_eq!(hot, Some(Spot::Word(i)));
-            }
-        }
-        let next = fans()[6].turn(6, 2);
-        assert_eq!(pointed(&mut dial, next, FAN), Some(Spot::Choice(2)));
-        assert_eq!(dial.words, None);
+        let at = icon_turn(3);
+        assert_eq!(turns(3, None), [at - 21.0, at, at + 21.0]);
+        assert_eq!(turns(1, None), [at]);
+        assert_eq!(turns(4, Some(1)), [at - 21.0, at, at + 21.0, at + 42.0]);
     }
 
     /// Moves there in steps as a hand would, a hundredth of a second each, from `time` on.
@@ -510,7 +464,7 @@ mod tests {
     #[test]
     fn a_fan_stays_open_on_the_way_to_any_of_its_choices() {
         for icon in [0, 6] {
-            for i in 0..fans()[icon].choices.len() {
+            for i in 0..fans()[icon].count {
                 let mut dial = Dial::default();
                 let from = place(icon_turn(icon), RING);
                 dial.point(&fans(), from, 1.0);
@@ -535,7 +489,7 @@ mod tests {
         let mut dial = Dial::default();
         let from = place(icon_turn(6), RING);
         // Toward the last choice, but only as far as the next icon.
-        let on = place(208.0, 122.0);
+        let on = place(196.0, 121.0);
         dial.point(&fans(), from, 1.0);
         let time = moved(&mut dial, from, on, 0.0);
         assert_eq!((dial.fan, dial.hot), (Some(6), Some(Spot::Icon(6))));
@@ -550,24 +504,6 @@ mod tests {
         );
         assert_eq!(dial.rest(&fans(), time + 0.26), None);
         assert_eq!((dial.fan, dial.hot), (None, Some(Spot::Icon(7))));
-    }
-
-    #[test]
-    fn words_stay_open_on_the_way_to_them() {
-        let of = place(fans()[6].turn(6, 1), FAN);
-        for (i, (turn, _)) in words(6, &fans()[6], 1).into_iter().enumerate() {
-            let mut dial = Dial::default();
-            pointed(&mut dial, 180.0, RING);
-            dial.point(&fans(), of, 1.0);
-            moved(&mut dial, of, place(turn, WORDS), 0.0);
-            assert_eq!(dial.hot, Some(Spot::Word(i)));
-        }
-        // Along the fan they close.
-        let mut dial = Dial::default();
-        pointed(&mut dial, 180.0, RING);
-        dial.point(&fans(), of, 1.0);
-        moved(&mut dial, of, place(fans()[6].turn(6, 2), FAN), 0.0);
-        assert_eq!((dial.words, dial.hot), (None, Some(Spot::Choice(2))));
     }
 
     #[test]
@@ -586,7 +522,7 @@ mod tests {
         let mut dial = Dial::default();
         pointed(&mut dial, 0.0, RING);
         assert_eq!(pointed(&mut dial, 0.0, 260.0), None);
-        assert_eq!((dial.fan, dial.words), (None, None));
+        assert_eq!(dial.fan, None);
         assert_eq!(pointed(&mut dial, 90.0, RING_TO + 1.0), None);
         // An icon with nothing to fan out closes what another had open.
         pointed(&mut dial, 0.0, RING);
@@ -605,7 +541,7 @@ mod tests {
         }
         // Beside the colors, and clear of them.
         assert_eq!(pointed(&mut dial, 60.0, ASIDE), Some(Spot::Last));
-        assert_eq!(pointed(&mut dial, 240.0, ASIDE), Some(Spot::Size));
+        assert_eq!(pointed(&mut dial, 240.0, ASIDE), Some(Spot::Picker));
     }
 
     #[test]
@@ -627,6 +563,22 @@ mod tests {
     }
 
     #[test]
+    fn its_handle_is_on_the_ring_with_a_place_of_its_own() {
+        let mut dial = Dial::default();
+        pointed(&mut dial, icon_turn(0), RING);
+        assert_eq!(pointed(&mut dial, size_turn(), RING), Some(Spot::Size));
+        assert_eq!(dial.fan, None);
+        let turns: Vec<_> = (0..ICONS).map(icon_turn).chain([size_turn()]).collect();
+        for (i, a) in turns.iter().enumerate() {
+            for b in &turns[..i] {
+                assert!(apart(*a, *b).abs() > 27.0, "{a} {b}");
+            }
+        }
+        // At the lower left.
+        assert!((210.0..240.0).contains(&size_turn()));
+    }
+
+    #[test]
     fn dragging_its_handle_outward_makes_it_larger() {
         assert_eq!(sized(100.0, 40.0, 50.0), 125.0);
         assert_eq!(sized(80.0, 40.0, 20.0), 40.0);
@@ -636,12 +588,12 @@ mod tests {
     fn it_is_the_same_twice_as_large() {
         let (mut one, mut two) = (Dial::default(), Dial::default());
         for turn in (0..360).step_by(7) {
-            // Out and back in, so that fans and words open too.
-            for far in [30.0, BAND, RING, FAN, WORDS, FAN, RING] {
+            // Out and back in, so that fans open too.
+            for far in [30.0, BAND, RING, FAN, RING] {
                 let p = place(turn.into(), far);
                 one.point(&fans(), p, 1.0);
                 two.point(&fans(), p * 2.0, 2.0);
-                let open = |d: Dial| (d.fan, d.words, d.hot);
+                let open = |d: Dial| (d.fan, d.hot);
                 assert_eq!(open(one), open(two), "{turn} {far}");
             }
         }

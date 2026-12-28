@@ -22,9 +22,9 @@ shows black as nothing.
 | --- | --- | --- |
 | <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as if made of clay, in soft light"></a> |
 
-| Action Ring | Shape Detection |
-| --- | --- |
-| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The Action Ring: the two colors, the line and 13 more colors in the middle, twelve icons around them on a ring, and three more fanned out of the pen"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
+| Action Ring | Minimap | Shape Detection |
+| --- | --- | --- |
+| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="250" alt="The Action Ring: two colors, the line, 13 more colors, the last tool and a color picker in the middle, twelve icons and a corner to resize it by on a ring around them, and three more icons fanned out of the pen"></a> | <a href="./docs/screenshots/minimap.png"><img src="./docs/screenshots/minimap.png" width="250" alt="The round minimap with the room seen isometrically. On its edge are the four sides to look from, the kind of view, perspective, render, lines, and a corner to resize it by"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="330" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
 
 Ophanim is fully usable with just a mouse and keyboard, or with a gamepad. A Wii Remote is optional.
 
@@ -46,7 +46,7 @@ over the whole display.
 2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
    screen says. The other arm can be corrected in the same way.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
-   tape measure and a real sheet of paper.
+   tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
 
 Each display keeps its own calibration. A projector that has been moved must be calibrated again.
 
@@ -58,8 +58,8 @@ person holding it stands somewhere else.
 
 Lines and shapes can be drawn freehand or made regular, and their sizes are shown beside them. Exact lengths can also be
 typed. The app comes with ready-made objects at usual sizes, such as furniture, plants, cars and people. Pictures, videos,
-3D models and PDF plans can be placed too. A drawing can have several versions, can be seen from the front or from above, and
-can be exported as SVG or PNG.
+3D models and PDF plans can be placed too. A drawing can have several versions, and can be exported as
+SVG or PNG. It can be seen from the front, left, back and right, from above and isometrically, with or without perspective.
 
 ### Words
 

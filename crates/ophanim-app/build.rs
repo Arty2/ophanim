@@ -47,7 +47,20 @@ fn generate_icons(assets: &Path) {
     // Carbon's panel on the right, seen in a mirror.
     let mirrored =
         |name| carbon(name).replace("<path ", "<path transform=\"matrix(-1 0 0 1 32 0)\" ");
+    // Carbon's angle without the little circle at its tip, which points up: from the front to
+    // the middle of the round map.
+    let angle = carbon("angle");
+    let arms = angle.find("<path d=\"M9,24").expect("the angle's arms");
+    let after = arms + angle[arms..].find("/>").expect("their end") + 2;
+    let angle = [
+        &angle[..arms],
+        "<g transform=\"rotate(120 16 16) translate(.3 -3)\">\
+         <path d=\"M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z\"/>",
+        &angle[after..].replace("</svg>", "</g></svg>"),
+    ]
+    .concat();
     let made = [
+        ("angle-plain", angle),
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
         ("left-panel--close", mirrored("right-panel--close")),

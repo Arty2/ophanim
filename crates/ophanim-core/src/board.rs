@@ -186,6 +186,11 @@ impl Tool {
         }
     }
 
+    /// Whether it puts something in the drawing, rather than taking hold of what's there.
+    pub fn is_drawing(self) -> bool {
+        !self.selects() && !matches!(self, Self::Eraser | Self::EraseAll)
+    }
+
     /// Whether it goes from one point to another, rather than between corners.
     fn is_line(self) -> bool {
         matches!(self, Self::Line | Self::Measure | Self::Known(_))
@@ -241,8 +246,8 @@ struct Another {
 /// its middle from above.
 fn foot(b: Bounds, view: View) -> Pt {
     match view {
-        View::Front => pt(b.center().x, b.max.y),
         View::Above => b.center(),
+        _ => pt(b.center().x, b.max.y),
     }
 }
 
@@ -254,9 +259,8 @@ impl Stamp {
         size: Size,
         style: Option<Style>,
         number: u64,
-        is_plan: bool,
+        view: View,
     ) -> Self {
-        let view = View::of(is_plan);
         let objects = thing
             .seen_from(view)
             .placed_as(Pt::default(), size, number, view);
@@ -286,13 +290,7 @@ impl Stamp {
         else {
             return;
         };
-        *self = Self::of_thing(
-            thing,
-            size,
-            self.style(),
-            number.wrapping_add(1),
-            self.view == View::Above,
-        );
+        *self = Self::of_thing(thing, size, self.style(), number.wrapping_add(1), self.view);
     }
 
     fn style(&self) -> Option<Style> {
@@ -310,7 +308,7 @@ impl Stamp {
             number,
         }) = self.another
         {
-            *self = Self::of_thing(thing, size, self.style(), number, view == View::Above);
+            *self = Self::of_thing(thing, size, self.style(), number, view);
             return;
         }
         self.view = view;
@@ -403,6 +401,13 @@ impl Stamp {
         })
     }
 
+    /// Whether all of it stands in the room, and can be put there from every side.
+    pub fn is_in_room(&self) -> bool {
+        self.objects
+            .iter()
+            .all(|(shape, ..)| shape.model().is_some())
+    }
+
     pub fn width(&self) -> f64 {
         self.bounds().map_or(0.0, |b| b.width())
     }
@@ -482,6 +487,8 @@ pub enum Ask {
     /// The real length of what measures `drawn` millimetres in a picture:
     /// [`Board::scale_known`].
     Known { picture: ObjectId, drawn: f64 },
+    /// Draw with this color, which was picked.
+    Color(Rgb),
 }
 
 /// A pointer's position and what's held with it.
@@ -597,6 +604,8 @@ pub struct Board {
     nudging: bool,
     /// What the next press does to it.
     way: Option<Way>,
+    /// The next press takes a color from the drawing, whatever the tool.
+    picking: bool,
     tool: Tool,
     /// The tool before this one, and what the pen made of a stroke then.
     last_tool: Option<(Tool, PenMode)>,
@@ -620,8 +629,8 @@ pub struct Board {
     pub unit: Unit,
     /// Whether areas are written in closed shapes.
     pub areas: bool,
-    /// Seen from above, as on a floor: nothing stands on the bottom edge.
-    plan: bool,
+    /// From where it's seen. From above nothing stands on the bottom edge.
+    view: View,
     /// How the things in the room look. As with where it's seen from, another one is no change.
     pub shader: Shader,
     /// The height of the ceiling to snap to, if there is one.
@@ -674,6 +683,7 @@ impl Board {
             is_picked: false,
             nudging: false,
             way: None,
+            picking: false,
             tool: Tool::Pen,
             last_tool: None,
             latest: LATEST,
@@ -692,7 +702,7 @@ impl Board {
             mode: PenMode::default(),
             unit: Unit::default(),
             areas: false,
-            plan: false,
+            view: View::Front,
             shader: Shader::Line,
             ceiling: None,
             background: None,
@@ -741,7 +751,7 @@ impl Board {
             mode: self.mode,
             unit: self.unit,
             areas: self.areas,
-            plan: document.plan,
+            view: View::of(document.plan),
             shader: document.shader,
             background: document.background,
             stamp: std::mem::take(&mut self.stamp),
@@ -772,6 +782,9 @@ impl Board {
     }
 
     fn take_tool(&mut self, tool: Tool, mode: PenMode) {
+        if !self.can_take(tool) {
+            return;
+        }
         self.is_picked = false;
         self.cancel();
         let is_other = tool != self.tool || tool == Tool::Pen && mode != self.mode;
@@ -824,20 +837,44 @@ impl Board {
 
     /// Whether it's seen from above, as on a floor.
     pub fn is_plan(&self) -> bool {
-        self.plan
+        self.view == View::Above
+    }
+
+    /// From where it's seen.
+    pub fn view(&self) -> View {
+        self.view
     }
 
     /// Sees the drawing from above, or from the front: what's in the room is seen from
     /// there, and what's flat stays as it is.
     pub fn set_plan(&mut self, is_plan: bool) {
+        self.look_from(View::of(is_plan));
+    }
+
+    /// Sees the drawing from there. Where nothing can be drawn by hand, the tool that would is
+    /// put down, and what's flat isn't selected.
+    pub fn look_from(&mut self, view: View) {
         self.cancel();
-        self.plan = is_plan;
+        self.view = view;
         self.aim_all();
+        if !self.can_take(self.tool) {
+            self.set_tool(Tool::Select);
+        }
+        let drawing = &self.drawing;
+        self.selection.retain(|id| drawing.is_within_reach(*id));
+    }
+
+    /// Whether a tool does anything from here: drawing by hand is on the wall or the floor.
+    pub fn can_take(&self, tool: Tool) -> bool {
+        let is_for_all = matches!(tool, Tool::Eraser | Tool::EraseAll | Tool::Symbol(_))
+            || tool.selects()
+            || tool == Tool::Stamp && self.stamp.is_in_room();
+        is_for_all || self.view.is_drawn_on()
     }
 
     /// Has all versions seen from there, and what's in the file: only looking isn't a change.
     fn aim_all(&mut self) {
-        let view = View::of(self.plan);
+        let view = self.view;
         let others = self.versions.iter_mut().map(|(drawing, _)| drawing);
         for drawing in others.chain(&mut self.saved.versions) {
             drawing.aim(view);
@@ -847,7 +884,7 @@ impl Board {
 
     /// Has the drawing shown, and what's to be placed, seen from where the board is.
     fn aim(&mut self) {
-        let view = View::of(self.plan);
+        let view = self.view;
         self.drawing.aim(view);
         self.stamp.aim(view);
     }
@@ -900,11 +937,18 @@ impl Board {
 
     /// Every version with the pictures they show, for saving.
     pub fn document(&self) -> Document {
-        let versions = (0..self.versions.len()).map(|i| self.version(i).clone());
+        let versions = (0..self.versions.len()).map(|i| {
+            let mut drawing = self.version(i).clone();
+            if !self.view.is_drawn_on() {
+                // A file is as from the front, or from above.
+                drawing.aim(View::Front);
+            }
+            drawing
+        });
         let mut document = Document {
             versions: versions.collect(),
             pictures: Pictures::default(),
-            plan: self.plan,
+            plan: self.is_plan(),
             shader: self.shader,
             background: self.background,
         };
@@ -933,7 +977,7 @@ impl Board {
         self.set_tool(Tool::Select);
         let before = self.drawing.clone();
         let id = self.pictures.add(data);
-        let model = Model::of_form(id, form, View::of(self.plan), foot);
+        let model = Model::of_form(id, form, self.view, foot);
         self.selection = vec![self.drawing.add(self.style, Shape::Model(model))];
         self.keep(before);
     }
@@ -975,7 +1019,7 @@ impl Board {
         self.drawing.reorder(&[id], Order::Back);
         self.selection.clear();
         self.keep(before);
-        self.plan = true;
+        self.view = View::Above;
         self.aim();
         if !is_known {
             self.set_tool(Tool::Known(id));
@@ -1424,6 +1468,13 @@ impl Board {
         self.nudging = false;
         let mut again = false;
         match button {
+            Button::Draw if self.picking => {
+                if let Some(color) = self.color_at(p) {
+                    self.picking = false;
+                    self.ask = Some(Ask::Color(color));
+                }
+                return;
+            }
             Button::Draw => {
                 if !self.tool.selects() && self.way.is_none() {
                     self.is_picked = false;
@@ -1462,6 +1513,27 @@ impl Board {
         again
     }
 
+    /// Has the next press take the color of what's there, or no more. The tool and what's
+    /// selected stay as they are.
+    pub fn pick_color(&mut self) {
+        let is_picking = self.picking;
+        self.cancel();
+        self.picking = !is_picking;
+    }
+
+    pub fn is_picking(&self) -> bool {
+        self.picking
+    }
+
+    /// The color of the object at `p`, also of one that's locked. A picture and a note have
+    /// none to give.
+    pub fn color_at(&self, p: Pointer) -> Option<Rgb> {
+        let slack = p.mm(PICK_PX);
+        let hit = self.drawing.hit(p.at, slack);
+        let id = hit.or_else(|| self.drawing.hit_locked(p.at, slack))?;
+        self.drawing.get(id)?.own_color()
+    }
+
     /// Selects what's at `p` to open its menu, whatever the tool; `false` if there's nothing.
     pub fn select_at(&mut self, p: Pointer) -> bool {
         let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
@@ -1482,7 +1554,7 @@ impl Board {
         }
         let before = self.drawing.clone();
         self.reshape(&before, |q| q + by);
-        if self.plan || self.holds_model() {
+        if self.is_plan() || self.holds_model() {
             self.drawing.sort_by_nearness();
         }
         if !self.nudging {
@@ -1572,7 +1644,7 @@ impl Board {
         }
         self.cancel();
         // It may have been made for the other view.
-        self.stamp.aim(View::of(self.plan));
+        self.stamp.aim(self.view);
         let before = self.drawing.clone();
         let drag = match self.tool {
             Tool::Pen if self.mode == PenMode::Spray => Drag::Spray {
@@ -1734,7 +1806,7 @@ impl Board {
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
                             if let Shape::Model(m) = &o.shape
-                                && m.view() == View::Front
+                                && m.view().is_level()
                             {
                                 let spun = Shape::Model(turned_in_room(m, turn, axis));
                                 turned.reshape(*id, spun);
@@ -1768,7 +1840,7 @@ impl Board {
             } => match way {
                 Way::Scale => self.scale_about(&before, *about, *from, p),
                 Way::Rotate | Way::Pivot => {
-                    let far = if *way == Way::Rotate || self.plan {
+                    let far = if *way == Way::Rotate || self.is_plan() {
                         let toward = |p: Pt| (p - *about).y.atan2((p - *about).x);
                         (toward(p.at) - toward(*from)).to_degrees()
                     } else {
@@ -1838,7 +1910,7 @@ impl Board {
                     recognize(&points, p.mm(SHAPE_PX)).filter(|_| self.mode == PenMode::Shapes);
                 let shape = shape.map(|shape| match shape {
                     // Seen from the front, a slanting line is a stair.
-                    Shape::Line { a, b } if !self.plan => stair(a, b).unwrap_or(shape),
+                    Shape::Line { a, b } if !self.is_plan() => stair(a, b).unwrap_or(shape),
                     shape => shape,
                 });
                 let points = simplify(&points, p.mm(SIMPLIFY_PX));
@@ -1904,6 +1976,7 @@ impl Board {
     /// Drops what the press started, as if it never happened.
     pub fn cancel(&mut self) {
         self.guides.clear();
+        self.picking = false;
         let had_way = self.way.take().is_some();
         if let Some((_, before)) = self.drag.take() {
             self.drawing = before;
@@ -1960,7 +2033,7 @@ impl Board {
         let before = self.drawing.clone();
         self.drawing.reorder(&self.selection, order);
         self.end_restyle();
-        if self.plan {
+        if self.is_plan() {
             self.drawing.stand_apart(&[], &self.selection);
         } else if matches!(order, Order::Back | Order::Backward) {
             self.drawing.stand_apart(&self.selection, &self.selection);
@@ -2118,7 +2191,8 @@ impl Board {
 
     pub fn select_all(&mut self) {
         self.set_tool(Tool::Select);
-        let free = self.drawing.objects().iter().filter(|o| !o.traits.locked);
+        let is_free = |o: &&Arc<Object>| !o.traits.locked && self.drawing.reaches(o);
+        let free = self.drawing.objects().iter().filter(is_free);
         self.selection = free.map(|o| o.id).collect();
     }
 
@@ -2289,16 +2363,21 @@ impl Board {
     /// Where a symbol goes for a pointer at `p`: around it, but always on the floor, so
     /// only left and right need aiming.
     fn placed(&mut self, symbol: Symbol, p: Pointer) -> Bounds {
-        if self.plan {
+        if !self.view.is_level() {
             let b = symbol.standing_at(p.at.x);
-            let up = pt(0.0, p.at.y - b.center().y);
+            let on = if self.is_plan() {
+                b.center().y
+            } else {
+                b.max.y
+            };
+            let up = pt(0.0, p.at.y - on);
             return Bounds::of(b.min + up, b.max + up);
         }
         let bounds = symbol.standing_at(p.at.x);
         let Some(how) = self.snapping(p) else {
             return bounds;
         };
-        let person = Model::new(kind_of(symbol), View::Front, pt(p.at.x, 0.0), 0);
+        let person = Model::new(kind_of(symbol), self.view, pt(p.at.x, 0.0), 0);
         if let Some(by) = self
             .stand_beside(&[person], &[], p)
             .filter(|by| by.x != 0.0)
@@ -2361,20 +2440,20 @@ impl Board {
 
     /// Someone in the room, in the middle of these bounds or at their foot.
     fn person_at(&self, symbol: Symbol, at: Bounds) -> Shape {
-        let view = View::of(self.plan);
+        let view = self.view;
         let foot = match view {
-            View::Front => pt(at.center().x, at.max.y),
             View::Above => at.center(),
+            _ => pt(at.center().x, at.max.y),
         };
         Shape::Model(Model::new(kind_of(symbol), view, foot, 0))
     }
 
     /// Has a thing that's new in the room stand where its place in the order is.
     fn settle(&mut self, id: ObjectId) {
-        if self.plan {
+        if self.is_plan() || self.view == View::Isometric {
             self.drawing.sort_by_nearness();
         } else {
-            self.drawing.stand_against_wall(id);
+            self.drawing.stand_among(id);
         }
     }
 
@@ -2395,7 +2474,7 @@ impl Board {
             let host = self.note_on(*id).and_then(|on| ids.get(on.0 as usize));
             self.drawing.put_on(*id, host.copied());
         }
-        if self.plan {
+        if self.is_plan() || self.view == View::Isometric {
             self.drawing.sort_by_nearness();
         } else if let [id] = ids[..] {
             // Several keep how they stand among themselves.
@@ -2410,7 +2489,7 @@ impl Board {
     /// selects the last if the tool keeps a selection.
     pub fn insert(&mut self, mut stamp: Stamp, at: &[Pt]) {
         self.cancel();
-        stamp.aim(View::of(self.plan));
+        stamp.aim(self.view);
         let before = self.drawing.clone();
         let held = std::mem::replace(&mut self.stamp, stamp);
         for at in at {
@@ -2460,7 +2539,7 @@ impl Board {
     pub fn add_text_3d(&mut self, text: &str, at: Pt, high: f64) {
         self.cancel();
         let text = tidy_text(text).map(|t| shortened(&t));
-        let view = View::of(self.plan);
+        let view = self.view;
         let model = text.and_then(|t| Model::of_text(&t, view, at, high));
         let Some(model) = model else {
             return;
@@ -2509,10 +2588,25 @@ impl Board {
             return;
         }
         let foot = pt(b.center().x, b.max.y);
-        let fixed = if self.plan { b.center() } else { foot };
+        let fixed = if self.is_plan() { b.center() } else { foot };
         let shape = shape.map(|p| fixed + (p - fixed) * k);
         self.drawing.reshape(picture, shape);
         self.keep(before);
+    }
+
+    /// Selects what was pointed at elsewhere, as on the map, or nothing. With `adds` it's as well
+    /// as the others, or no longer.
+    pub fn point_to(&mut self, id: Option<ObjectId>, adds: bool) {
+        self.cancel();
+        if !self.tool.selects() {
+            self.set_tool(Tool::Select);
+        }
+        let picked = id.map_or_else(Vec::new, |id| self.drawing.with_groups(vec![id]));
+        if adds && id.is_some_and(|id| self.selection.contains(&id)) {
+            self.selection.retain(|s| !picked.contains(s));
+        } else {
+            self.pick(picked, adds);
+        }
     }
 
     /// Selects only this.
@@ -2853,8 +2947,8 @@ impl Board {
 /// which they turn together; `None` for one alone, which turns where it stands.
 fn common_axis(drawing: &Drawing, held: &[ObjectId]) -> Option<Pt> {
     let models = held.iter().filter_map(|id| drawing.get(*id)?.shape.model());
-    let on_wall = models.filter(|m| m.view() == View::Front);
-    let feet: Vec<_> = on_wall.map(|m| pt(m.foot().x, m.from_wall())).collect();
+    let level = models.filter(|m| m.view().is_level());
+    let feet: Vec<_> = level.map(|m| pt(m.foot().x, m.nearness())).collect();
     let sum = feet.iter().fold(Pt::default(), |sum, foot| sum + *foot);
     (feet.len() > 1).then(|| sum * (1.0 / feet.len() as f64))
 }
@@ -2865,10 +2959,9 @@ fn turned_in_room(model: &Model, turn: f64, axis: Option<Pt>) -> Model {
     let Some(axis) = axis else {
         return spun;
     };
-    let was = pt(model.foot().x, model.from_wall());
+    let was = pt(model.foot().x, model.nearness());
     let foot = was.turned(turn, axis);
-    spun.map(|p| p + pt(foot.x - was.x, 0.0))
-        .put_from_wall(foot.y)
+    spun.map(|p| p + pt(foot.x - was.x, 0.0)).put_near(foot.y)
 }
 
 fn picture_in(picture: PictureId, at: Bounds, inverted: bool) -> Shape {
@@ -3225,7 +3318,7 @@ mod tests {
     fn a_slanting_stroke_becomes_a_stair_and_a_level_one_a_line() {
         let drawn = |to: Pointer, plan: bool| {
             let mut b = board();
-            (b.mode, b.plan) = (PenMode::Shapes, plan);
+            (b.mode, b.view) = (PenMode::Shapes, View::of(plan));
             drag(&mut b, at(0.0, 0.0), to);
             b.drawing().objects()[0].shape.clone()
         };
@@ -3502,6 +3595,38 @@ mod tests {
         assert_eq!(b.tool(), Tool::Pen);
         b.swap_tool();
         assert_eq!(b.tool(), Tool::Rect);
+    }
+
+    #[test]
+    fn a_color_is_picked_with_any_tool_and_changes_nothing_else() {
+        let red = Rgb([255, 0, 0]);
+        let mut b = Board::default();
+        for (y, color) in [(-100.0, red), (-300.0, Rgb::WHITE)] {
+            let line = Shape::Line {
+                a: pt(0.0, y),
+                b: pt(100.0, y),
+            };
+            b.drawing.add(Style { color, ..b.style }, line);
+        }
+        b.set_tool(Tool::Select);
+        drag_along(&mut b, &[(50.0, -300.0)], false);
+        let (was, selected) = (b.drawing().objects().len(), b.selection().to_vec());
+        b.pick_color();
+        // There's nothing here, so it goes on.
+        drag_along(&mut b, &[(50.0, -900.0)], false);
+        assert!(b.is_picking() && b.take_ask().is_none());
+        drag_along(&mut b, &[(50.0, -100.0)], false);
+        assert!(matches!(b.take_ask(), Some(Ask::Color(c)) if c == red));
+        assert!(!b.is_picking());
+        assert_eq!(b.selection(), selected);
+        assert_eq!((b.tool(), b.drawing().objects().len()), (Tool::Select, was));
+        // Pressed again, or with another tool, it's over.
+        b.pick_color();
+        b.pick_color();
+        assert!(!b.is_picking());
+        b.pick_color();
+        b.set_tool(Tool::Pen);
+        assert!(!b.is_picking());
     }
 
     #[test]
@@ -3790,7 +3915,7 @@ mod tests {
         b.add_plan(b"p".as_slice().into(), around, true, false);
         let plan = Arc::clone(&b.drawing().objects()[0]);
         assert!(is_picture(b.drawing(), plan.id));
-        assert!(plan.traits.locked && plan.traits.faded && b.plan);
+        assert!(plan.traits.locked && plan.traits.faded && b.is_plan());
         assert_eq!(b.tool(), Tool::Known(plan.id));
         drag(&mut b, at(1000.0, -500.0), at(1400.0, -500.0));
         let Some(Ask::Known { picture, drawn }) = b.take_ask() else {
@@ -3944,7 +4069,7 @@ mod tests {
             let thing = crate::catalog::THINGS
                 .iter()
                 .find(|t| t.words.contains(word));
-            let stamp = Stamp::of_thing(thing.unwrap(), None, None, 0, is_plan);
+            let stamp = Stamp::of_thing(thing.unwrap(), None, None, 0, View::of(is_plan));
             b.insert(stamp, &[pt(*x, *y)]);
             b.drawing
                 .objects()
@@ -3990,7 +4115,7 @@ mod tests {
         let chair = crate::catalog::THINGS
             .iter()
             .find(|t| t.words.contains(&"chair"));
-        let stamp = Stamp::of_thing(chair.unwrap(), None, None, 0, true);
+        let stamp = Stamp::of_thing(chair.unwrap(), None, None, 0, View::Above);
         b.insert(stamp, &[pt(9000.0, 0.0)]);
         b.set_plan(false);
         b.set_plan(true);

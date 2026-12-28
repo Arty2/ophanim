@@ -13,11 +13,12 @@ use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
 use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
-use ophanim_core::eye::{Eye, Perspective};
+use ophanim_core::eye::{Depth, Eye, Held, Perspective};
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
 use ophanim_core::hand;
+use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
@@ -37,6 +38,9 @@ use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, th
 
 /// The smallest ring that shows the pen's size, points.
 const PEN_RING: f32 = 3.0;
+/// The ring around the pointer that shows the color it would pick, and its line, points.
+const PICK_RING: f32 = 14.0;
+const PICK_LINE: f32 = 4.0;
 /// Lines thinner than this look broken on a projector, points.
 pub const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
@@ -89,6 +93,15 @@ impl Map {
 
     /// The same place with another view, as for the card.
     pub fn with_view(self, view: View) -> Self {
+        Self { view, ..self }
+    }
+
+    /// As it is for what's so `near`, where `eye` sees what's farther smaller.
+    fn at_depth(self, eye: Option<Eye>, near: f64) -> Self {
+        let mut view = self.view;
+        if let Some(eye) = eye {
+            view.zoom_at(view.to_screen(eye.at), eye.shrinks(near));
+        }
         Self { view, ..self }
     }
 
@@ -151,11 +164,16 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let mut map = Map::new(app, rect, ui.pixels_per_point());
+    if !app.board.is_dragging() && app.board.handling().is_none() {
+        app.front = Depth::of(app.board.drawing()).near;
+    }
+    app.eye = eye(app, &map);
     let is_covered = taken;
     let is_aiming = burning::is_on(app);
     let taken = taken || app.playing.is_some() || sizes::input(app, ui, &map);
     if !taken {
         navigate(app, ui, &resp, &mut map);
+        app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
 
@@ -163,7 +181,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     painter.rect_filled(rect, 0.0, theme::CANVAS);
     let still = map;
     let map = map.shaken(happening::shake(app, rect));
-    background(app, &painter, still.view_of(rect), &map);
+    let side = app.board.view();
+    if side.is_drawn_on() {
+        background(app, &painter, still.view_of(rect), &map);
+    }
     if app.board.grid {
         let step = app.board.grid_step(map.view.px_per_mm());
         grid(&painter, rect, &map, step);
@@ -171,7 +192,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if app.board.squares {
         squares(&painter, rect, &map);
     }
-    if !app.board.is_plan() {
+    let eye = eye(app, &still);
+    let wall = wall(side, eye);
+    if side.is_level() {
         floor(&painter, rect, &map);
         if app.settings.ceiling > 0.0 && app.tipping.is_none() {
             ceiling(app, &painter, rect, &map);
@@ -182,7 +205,6 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     } else {
         Shader::Line
     };
-    let eye = eye(app, &still);
     if let Some(playing) = &mut app.playing {
         playing.look_from(eye);
     }
@@ -211,6 +233,20 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         seen = tipping.tipped(&seen);
     }
     let drawing = playing.as_ref().unwrap_or(&seen);
+    let depth = shows_depth(app).then(|| Depth::of(app.board.drawing()));
+    // What's farther is darker, but for what's selected.
+    let light = |o: &Object| {
+        let (Some(depth), before) = (depth, app.board.drawing()) else {
+            return 1.0;
+        };
+        if app.playing.is_none() && app.board.selection().contains(&o.id) {
+            return 1.0;
+        }
+        before
+            .get(o.id)
+            .map_or(1.0, |o| depth.light(Depth::near_of(o, side)) as f32)
+    };
+    let shade = |o: &Object| dimmed(o, o.style.color, light(o));
     let time = ui.input(|i| i.time);
     let sleepy = app.yawn.sleepy(
         drawing,
@@ -314,8 +350,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let partly = drawing.objects().iter().filter(is_partly);
         app.lit.make(&lit::Now {
             shader,
-            is_plan: app.board.is_plan(),
+            side,
             eye,
+            light: &light,
             drawing,
             before: app.board.drawing(),
             swaying: &swaying,
@@ -329,45 +366,42 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let bodies = app.lit.drawn();
     let covered = app.scene.take(
         (app.lit.bodies().number, eye),
-        (drawing, app.board.is_plan()),
+        (drawing, side),
         app.board.selection(),
         &held,
         is_still,
     );
     let covered = covered.unwrap_or_else(|| {
         let selected = app.board.selection();
-        let mut seen: Vec<_> = drawing
-            .objects()
-            .iter()
-            .map(|o| {
-                if let Some(body) = bodies.get(&o.id) {
-                    let is_selected = selected.contains(&o.id) && playing.is_none();
-                    return body.seen(o, is_selected);
+        let objects = drawing.objects().iter().map(|o| {
+            if let Some(body) = bodies.get(&o.id) {
+                let is_selected = selected.contains(&o.id) && playing.is_none();
+                return body.seen(o, is_selected);
+            }
+            let mut seen = Seen::of(o);
+            seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
+            if let Some(to) = swaying.get(&o.id) {
+                seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
+            }
+            if let Some(play) = &app.playing {
+                if let Some(pieces) = play.pieces(o.id) {
+                    seen.pieces = pieces;
                 }
-                let mut seen = Seen::of(o);
-                seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
-                if let Some(to) = swaying.get(&o.id) {
-                    seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
-                }
-                if let Some(play) = &app.playing {
-                    if let Some(pieces) = play.pieces(o.id) {
-                        seen.pieces = pieces;
-                    }
-                    seen.is_ghost |= play.is_someone(o.id);
-                    if play.presence(o.id) < HIDES {
-                        seen.pieces.clear();
-                    }
-                } else {
-                    seen.is_ghost |= selected.contains(&o.id);
-                }
-                let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
-                    || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
-                if is_going {
+                seen.is_ghost |= play.is_someone(o.id);
+                if play.presence(o.id) < HIDES {
                     seen.pieces.clear();
                 }
-                seen
-            })
-            .collect();
+            } else {
+                seen.is_ghost |= selected.contains(&o.id);
+            }
+            let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
+                || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
+            if is_going {
+                seen.pieces.clear();
+            }
+            seen
+        });
+        let mut seen: Vec<_> = objects.collect();
         solid::add_beside(&mut seen, &bodies);
         // What's about to be placed hides what's there already.
         seen.extend(held.iter().map(|(shape, _)| Seen {
@@ -377,9 +411,25 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             is_ghost: true,
             is_painted: false,
         }));
+        // It's behind everything.
+        let wall = wall.iter().map(|shape| Seen {
+            id: WALL,
+            shape,
+            pieces: Vec::new(),
+            is_ghost: false,
+            is_painted: false,
+        });
+        seen.splice(0..0, wall);
         Rc::new(scene::cover(&seen))
     });
     app.scene.covered = Rc::clone(&covered);
+    if let Some(wall) = &wall {
+        let shown = covered.get(&WALL).map_or(wall, |c| &c.shown);
+        for line in shown.lines() {
+            let line = line.iter().map(|p| map.pos(*p)).collect();
+            painter.line(line, Stroke::new(1.0, theme::LINE));
+        }
+    }
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
@@ -408,14 +458,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     .map_or(shape, |c| &c.shown);
                 object(&painter, &map, shown, o.style, own, pen::seed(o, frame));
             }
-            app.sprays.show(&painter, &map, o, hidden, 1.0);
+            app.sprays.show(&painter, &map, o, hidden, (1.0, light(o)));
             continue;
         }
         if let drawing::Shape::Picture { .. } = o.shape {
             let swept = sweeping::seen(app.sweeping.as_ref(), o.id) as f32;
             let seen = burning::seen(app.burning.as_ref(), o.id) * swept;
             picture(&mut app.pictures, &app.board, &painter, &map, o, seen);
-            app.sprays.show(&painter, &map, o, hidden, seen);
+            app.sprays.show(&painter, &map, o, hidden, (seen, light(o)));
         } else {
             let mut color = shade(o);
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
@@ -467,7 +517,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     burning::object(&painter, place, (shape, o.style), color, seed, burned);
                 }
                 app.sprays
-                    .show(&painter, &map, o, hidden, seen as f32 * part);
+                    .show(&painter, &map, o, hidden, (seen as f32 * part, light(o)));
                 continue;
             }
             let shown = hidden.map_or(shape, |c| &c.shown);
@@ -475,7 +525,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(&painter, &map, behind, scene::ghost(o.style), color, 0);
             }
-            app.sprays.show(&painter, &map, o, hidden, seen as f32);
+            app.sprays
+                .show(&painter, &map, o, hidden, (seen as f32, light(o)));
         }
     }
     if app.forces {
@@ -495,6 +546,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     app.pictures.tidy();
     app.links.tidy();
     let color = theme::color(app.board.style.color);
+    // What's being drawn or placed is as large as it is where it goes.
+    let there = still.at_depth(eye.filter(|_| !is_tipping(app)), app.near);
+    let map = if playing.is_none() { there } else { map };
     if let Some(shape) = app.board.preview() {
         object(&painter, &map, &shape, app.board.style, color, 0);
     }
@@ -502,17 +556,18 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         object(&painter, &map, &shape, style, theme::color(style.color), 0);
     }
     let is_at_rest = playing.is_none() && app.sweeping.is_none() && app.tipping.is_none();
+    let held = held_map(app, &still);
     if is_at_rest {
-        selection(app, &painter, &map);
+        selection(app, &painter, &map, &held);
     }
     let thin = Stroke::new(1.0, theme::ACCENT);
     for g in app.board.guides() {
         painter.line_segment([map.pos(g.from), map.pos(g.to)], thin);
     }
-    let map = still;
+    let map = if playing.is_none() { there } else { still };
     let free = resp.hover_pos().filter(|_| !taken);
     if is_at_rest {
-        sizes::show(app, &painter, &map, free);
+        sizes::show(app, &painter, &still, free);
     }
     if is_aiming && !is_covered {
         if let Some(at) = resp.hover_pos() {
@@ -535,6 +590,15 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     size_label(app, &painter, pointer);
     let cursor = match app.board.tool() {
         _ if app.panning => CursorIcon::Grabbing,
+        // In a ring of the color it would take.
+        _ if app.board.is_picking() => {
+            let there = self::pointer(app, ui.ctx()).and_then(|p| app.board.color_at(p));
+            let line = there.map_or(Stroke::new(1.0, theme::TEXT2), |color| {
+                Stroke::new(PICK_LINE, theme::color(color))
+            });
+            painter.circle_stroke(pointer, PICK_RING, line);
+            CursorIcon::Crosshair
+        }
         _ if app.board.handling().is_some() => CursorIcon::Grab,
         tool if matches!(tool, Tool::Eraser | Tool::EraseAll) || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
@@ -561,18 +625,111 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     map
 }
 
-/// Whose eye it's seen from now: someone's before the middle of the wall. From above there's
-/// no perspective, as things on a floor stay where they are.
+fn is_tipping(app: &App) -> bool {
+    app.tipping.is_some()
+}
+
+/// Whether what's farther is darker now: where there's a depth that isn't seen otherwise.
+fn shows_depth(app: &App) -> bool {
+    let is_flat = match app.board.view() {
+        Side::Above => return false,
+        Side::Isometric => true,
+        _ => app.settings.perspective == Perspective::Off,
+    };
+    app.settings.depth && is_flat
+}
+
+/// The eye it's seen from now, before or over the middle of the window. In Play the whole room
+/// doesn't recede: people are flat, and each thing has its own perspective.
 fn eye(app: &App, map: &Map) -> Option<Eye> {
+    let middle = map.world(app.window.center());
+    let off = if app.settings.remote_eye {
+        app.remote.eye
+    } else {
+        Held::default()
+    };
+    let eye = match (app.board.view(), app.settings.perspective) {
+        (Side::Isometric, _) => return None,
+        (Side::Above, _) => app.settings.plan_perspective.then(|| Eye::over(middle))?,
+        (_, Perspective::Off) => return None,
+        (_, Perspective::Receding) if app.playing.is_none() => {
+            Eye::receding(middle.x, off, app.front)
+        }
+        _ => Eye::flat(middle.x, off),
+    };
+    // On the way to another side it goes far away and comes back.
+    Some(match &app.tipping {
+        Some(tipping) => eye.farther(tipping.between()),
+        None => eye,
+    })
+}
+
+/// Follows what's pointed at: how near it is, for a press or a drag there to be where it's
+/// seen. What's held stays as near as it was.
+fn follow_depth(app: &mut App, map: &Map, pos: Pos2) {
+    if app.board.is_dragging() || app.board.handling().is_some() {
+        return;
+    }
+    let Some(eye) = eye(app, map) else {
+        app.near = 0.0;
+        return;
+    };
+    app.eye = Some(eye);
+    app.near = eye.plane.map_or(0.0, |plane| {
+        let side = app.board.view();
+        let on_wall = match side {
+            Side::Front | Side::Back => 0.0,
+            _ => plane,
+        };
+        if app.board.tool().is_drawing() {
+            return on_wall;
+        }
+        // The corners of what's selected are beside it.
+        let held = held_map(app, map);
+        let slack = held.view.to_mm(f64::from(HANDLE) * map.ppp);
+        let at = held.world(pos);
+        let is_held = app.board.selection_bounds();
+        if is_held.is_some_and(|b| b.meets(&Bounds::of(at, at), slack)) {
+            return held_near(app).unwrap_or(on_wall);
+        }
+        let at = map.world(pos);
+        let slack = map.view.to_mm(f64::from(HANDLE) * map.ppp);
+        if side == Side::Above && app.board.drawing().hit(at, slack).is_some() {
+            return plane;
+        }
+        let seen = app.eyed.see(app.board.drawing(), Some(eye));
+        let hit = seen
+            .hit(at, slack)
+            .and_then(|id| app.board.drawing().get(id));
+        hit.map_or(on_wall, |o| match o.shape.model() {
+            Some(m) if side == Side::Above => m.nearest(),
+            _ => Depth::near_of(o, side),
+        })
+    });
+}
+
+/// How near what's selected is: its nearest thing. From above that's where it stands.
+fn held_near(app: &App) -> Option<f64> {
     if app.board.is_plan() {
-        return None;
+        return Some(0.0);
     }
-    let middle = map.world(app.window.center()).x;
-    match app.settings.perspective {
-        Perspective::Off => None,
-        Perspective::Standing => Some(Eye::standing(middle)),
-        Perspective::Remote => Some(Eye::held(middle, app.remote.eye)),
+    let held = app.board.selection().iter();
+    let held = held.filter_map(|id| app.board.drawing().get(*id));
+    held.map(|o| Depth::near_of(o, app.board.view()))
+        .reduce(f64::max)
+}
+
+/// As it is for what's selected.
+fn held_map(app: &App, map: &Map) -> Map {
+    held_near(app).map_or(*map, |near| map.at_depth(app.eye, near))
+}
+
+/// As it is for an object.
+pub fn map_of(app: &App, map: &Map, o: &Object) -> Map {
+    if app.board.is_plan() {
+        return *map;
     }
+    map.at_depth(app.eye, Depth::near_of(o, app.board.view()))
 }
 
 /// The drawing as it's seen on the canvas now, for an export.
@@ -636,7 +793,7 @@ fn pointer_at(map: &Map, at: Pos2, modifiers: egui::Modifiers) -> Pointer {
 
 /// Where the pointer is on the canvas, with no keys held.
 pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
-    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    let map = Map::new(app, app.window, ctx.pixels_per_point()).at_depth(app.eye, app.near);
     Some(pointer_at(&map, app.pointer?, egui::Modifiers::NONE))
 }
 
@@ -653,6 +810,14 @@ pub fn map(app: &App, ctx: &egui::Context) -> Map {
 /// Where a part of the drawing is in the window.
 pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
     Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
+}
+
+/// Where an object is in the window.
+pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    // What's flat isn't where it's drawn, from the sides.
+    let on_wall = o.shape.on_wall(app.board.view());
+    map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
 }
 
 /// All of the drawing that shows in the window.
@@ -680,17 +845,21 @@ fn turn(app: &mut App, ui: &Ui, map: &Map) {
 
 /// Puts a picture that was read in the drawing, in the middle of `at`: at the size it says
 /// it has, or half the window's.
-pub fn place(app: &mut App, read: Read, at: Option<Pos2>, ppp: f32) {
+pub fn place(app: &mut App, ctx: &egui::Context, read: Read, at: Option<Pos2>) {
+    if read.form.is_none() {
+        app.look_at_wall(ctx);
+    }
+    let ppp = ctx.pixels_per_point();
     let map = Map::new(app, app.window, ppp);
     let at = at.unwrap_or(app.window.center());
     let window = map.sight(app.window);
     if let Some(form) = read.form {
         // At its own size, on the floor.
         let at = map.world(at);
-        let foot = if app.board.is_plan() {
-            at
-        } else {
+        let foot = if app.board.view().is_level() {
             pt(at.x, 0.0)
+        } else {
+            at
         };
         app.board.add_form(read.data, form, foot);
         return;
@@ -773,12 +942,13 @@ impl Yawn {
 
 /// An object's color, dimmed if it's faded: on black that looks the same as seeing through
 /// it, and lines that cross themselves stay even.
-fn shade(o: &Object) -> egui::Color32 {
-    dimmed(o, o.style.color)
-}
-
-fn dimmed(o: &Object, color: Rgb) -> egui::Color32 {
+fn dimmed(o: &Object, color: Rgb, light: f32) -> egui::Color32 {
     let color = theme::color(color);
+    let color = if light < 1.0 {
+        egui::Color32::BLACK.lerp_to_gamma(color, light)
+    } else {
+        color
+    };
     if o.traits.faded {
         egui::Color32::BLACK.lerp_to_gamma(color, FADED as f32)
     } else {
@@ -805,12 +975,14 @@ const CELL_MOST: f64 = 9e6;
 const CLAY_MOST: f64 = 5e6;
 /// What's about to be placed isn't in the drawing yet. No object has this number.
 const HELD: ObjectId = ObjectId(u64::MAX - 1);
+/// Nor is where the wall meets the floor.
+const WALL: ObjectId = ObjectId(u64::MAX - 2);
 
 /// What's hidden by what, kept while nothing changes.
 #[derive(Debug, Default)]
 pub struct Scene {
-    /// Of this drawing, seen from above or not, with these selected and this held.
-    of: Option<(Drawing, bool, Vec<ObjectId>, Vec<drawing::Shape>)>,
+    /// Of this drawing, seen from there, with these selected and this held.
+    of: Option<(Drawing, Side, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
     /// With these bodies, seen from there.
     from: (u64, Option<Eye>),
@@ -821,7 +993,7 @@ impl Scene {
     fn take(
         &mut self,
         from: (u64, Option<Eye>),
-        (drawing, is_plan): (&Drawing, bool),
+        (drawing, side): (&Drawing, Side),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],
         is_still: bool,
@@ -833,8 +1005,8 @@ impl Scene {
         if !is_still {
             return None;
         }
-        let is_same = self.of.as_ref().is_some_and(|(of, was_plan, was, shapes)| {
-            *was_plan == is_plan
+        let is_same = self.of.as_ref().is_some_and(|(of, was_side, was, shapes)| {
+            *was_side == side
                 && was == selected
                 && shapes.iter().eq(held.iter().map(|(shape, _)| shape))
                 && of == drawing
@@ -843,7 +1015,7 @@ impl Scene {
             return Some(Rc::clone(&self.covered));
         }
         let shapes = held.iter().map(|(shape, _)| shape.clone()).collect();
-        self.of = Some((drawing.clone(), is_plan, selected.to_vec(), shapes));
+        self.of = Some((drawing.clone(), side, selected.to_vec(), shapes));
         None
     }
 }
@@ -870,7 +1042,7 @@ impl Sprays {
         map: &Map,
         o: &Arc<Object>,
         covered: Option<&Covered>,
-        seen: f32,
+        (seen, light): (f32, f32),
     ) {
         let Some(paint) = &o.paint else {
             return;
@@ -899,7 +1071,7 @@ impl Sprays {
             }
             let color = match last {
                 Some((of, color)) if of == dot.color => color,
-                _ => dimmed(o, dot.color).gamma_multiply(seen),
+                _ => dimmed(o, dot.color, light).gamma_multiply(seen),
             };
             last = Some((dot.color, color));
             add_dot(&mut mesh, at, map.length(dot.radius).max(FINEST), color);
@@ -1326,7 +1498,8 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
             .collect::<Vec<_>>()
     });
     let modifiers = ui.input(|i| i.modifiers);
-    let at = |map: &Map, p: Pos2| pointer_at(map, p, modifiers);
+    let at =
+        |app: &App, map: &Map, p: Pos2| pointer_at(&map.at_depth(app.eye, app.near), p, modifiers);
     let mut last = app.pointer;
     for e in events {
         match e {
@@ -1337,13 +1510,14 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                 ..
             } => {
                 last = Some(pos);
+                follow_depth(app, map, pos);
                 // Letting go counts anywhere, pressing only on the canvas.
                 let is_on = resp.contains_pointer() && !elsewhere;
                 let button = match button {
                     PointerButton::Primary => Button::Draw,
                     // B on the remote and on a gamepad rubs out; the mouse selects.
                     PointerButton::Secondary if !pressed => {
-                        app.board.button(Button::Erase, false, at(map, pos));
+                        app.board.button(Button::Erase, false, at(app, map, pos));
                         Button::Select
                     }
                     PointerButton::Secondary if app.remote.is_b_held() || app.pads.is_b_held() => {
@@ -1356,7 +1530,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                         } else if pressed || !std::mem::take(&mut app.panning) {
                             app.middle_button(pos, pressed, is_on);
                             if !pressed || is_on {
-                                app.board.button(Button::Drag, pressed, at(map, pos));
+                                app.board.button(Button::Drag, pressed, at(app, map, pos));
                             }
                         }
                         continue;
@@ -1364,7 +1538,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     _ => continue,
                 };
                 if !pressed || is_on {
-                    app.board.button(button, pressed, at(map, pos));
+                    app.board.button(button, pressed, at(app, map, pos));
                 }
             }
             Event::PointerMoved(pos) => {
@@ -1374,7 +1548,8 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     app.view.pan(map.screen(pos) - map.screen(last));
                     map.view = app.view;
                 }
-                app.board.moved(at(map, pos));
+                follow_depth(app, map, pos);
+                app.board.moved(at(app, map, pos));
                 last = Some(pos);
             }
             _ => {}
@@ -1391,7 +1566,7 @@ fn ceiling_px(app: &App, rect: Rect, map: &Map) -> f64 {
 
 /// The ceiling's height in the drawing, if it's lowered.
 pub fn ceiling_at(app: &App, ctx: &egui::Context) -> Option<f64> {
-    let is_low = app.settings.ceiling > 0.0 && !app.board.is_plan();
+    let is_low = app.settings.ceiling > 0.0 && app.board.view().is_level();
     is_low.then(|| {
         let map = Map::new(app, app.window, ctx.pixels_per_point());
         let y = ceiling_px(app, app.window, &map);
@@ -1413,6 +1588,23 @@ fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
     if ends.iter().any(|p| p.y < rect.max.y - 1.0) {
         painter.line_segment(ends, Stroke::new(1.0, theme::LINE));
     }
+}
+
+/// Where wall and floor meet, where it's seen: at a slant, and where the room recedes. From above
+/// it says how high things are only with perspective.
+fn wall(side: Side, eye: Option<Eye>) -> Option<drawing::Shape> {
+    /// To both sides, millimetres: farther than any window sees.
+    const FAR: f64 = 1e5;
+    let is_seen = match side {
+        Side::Isometric => true,
+        Side::Above | Side::Front => eye.is_some_and(|eye| eye.plane.is_some()),
+        _ => false,
+    };
+    let [a, b] = [-FAR, FAR].map(|x| {
+        let at = side.see([x, 0.0, 0.0]).0;
+        eye.map_or(at, |eye| eye.at + (at - eye.at) * eye.shrinks(0.0))
+    });
+    is_seen.then_some(drawing::Shape::Line { a, b })
 }
 
 fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
@@ -1503,7 +1695,7 @@ fn object(
         let points: Vec<Pos2> = line.points.iter().map(|p| map.pos(*p)).collect();
         let stroke = Stroke::new((width * line.weight as f32).max(THINNEST), color);
         if line.is_closed {
-            painter.add(Shape::closed_line(points, stroke));
+            closed_line(painter, points, stroke);
         } else {
             open_line(painter, points, stroke);
         }
@@ -1515,6 +1707,33 @@ fn object(
             thin,
         ));
     }
+}
+
+/// A line that goes round. Around a very sharp corner egui would draw it far beyond the point,
+/// but not on a line with ends: such a one begins and ends in the middle of a side.
+fn closed_line(painter: &egui::Painter, mut points: Vec<Pos2>, stroke: Stroke) {
+    if let [first, second, .., last] = points[..]
+        && has_sharp_corner(&points)
+    {
+        let middle = first.lerp(second, 0.5);
+        if last == first {
+            points.pop();
+        }
+        points[0] = middle;
+        points.extend([first, middle]);
+        painter.add(Shape::line(points, stroke));
+    } else {
+        painter.add(Shape::closed_line(points, stroke));
+    }
+}
+
+/// Whether it nearly turns back somewhere, sharper than some 40°.
+fn has_sharp_corner(points: &[Pos2]) -> bool {
+    let count = points.len();
+    (0..count).any(|i| {
+        let [a, b, c] = [0, 1, 2].map(|by| points[(i + by) % count]);
+        (b - a).normalized().dot((c - b).normalized()) < -0.77
+    })
 }
 
 /// A word that's heard, as large as it is now.
@@ -1603,13 +1822,13 @@ pub fn open_line(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke) {
     painter.add(Shape::line(points, stroke));
 }
 
-fn selection(app: &App, painter: &egui::Painter, map: &Map) {
+fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
     let thin = Stroke::new(1.0, theme::ACCENT);
-    let outline = |b: Bounds| {
+    let outline = |map: &Map, b: Bounds| {
         painter.rect_stroke(map.rect(b), 0.0, thin, egui::StrokeKind::Middle);
     };
     if let Some(b) = app.board.marquee() {
-        outline(b);
+        outline(map, b);
     }
     let lasso = app.board.lasso();
     if lasso.len() > 1 {
@@ -1622,15 +1841,15 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
     if let Some(o) = app.board.only_selected()
         && let Motion::Hinge(at) | Motion::Motor(at) = o.traits.motion
     {
-        painter.circle_stroke(map.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
+        painter.circle_stroke(held.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
     }
-    outline(b);
+    outline(held, b);
     if !app.board.can_scale() || app.board.tool() == Tool::SelectRect {
         // That tool only draws rectangles.
         return;
     }
     for c in b.corners() {
-        let handle = Rect::from_center_size(map.pos(c), egui::Vec2::splat(HANDLE));
+        let handle = Rect::from_center_size(held.pos(c), egui::Vec2::splat(HANDLE));
         painter.rect(handle, 0.0, theme::CANVAS, thin, egui::StrokeKind::Middle);
     }
 }

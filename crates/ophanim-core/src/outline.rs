@@ -169,35 +169,63 @@ fn inside(a: Pt, b: Pt, piece: &[Pt], along: impl Fn(bool) -> bool) -> Option<(f
 /// The outline of `layers` of convex pieces, the nearest last. The pieces of one layer are
 /// one body; a layer hides what's behind it. A closed line ends where it starts.
 pub fn outline(layers: &[Vec<Vec<Pt>>]) -> Vec<Vec<Pt>> {
-    let mut lines = Vec::new();
-    for (i, layer) in layers.iter().enumerate() {
-        let mut segments = Vec::new();
-        for (k, piece) in layer.iter().enumerate() {
-            let beside = layer.iter().enumerate().filter(|(n, _)| *n != k);
-            // Of two with the same side the first has it, and where two only meet there's no
-            // line at all.
-            let own: Vec<_> = beside.map(|(n, p)| (p, n < k)).collect();
-            let nearer: Vec<_> = layers[i + 1..].iter().flatten().collect();
-            for (n, a) in piece.iter().enumerate() {
-                let b = piece[(n + 1) % piece.len()];
-                let own = own.iter().filter_map(|(p, is_first)| {
-                    inside(*a, b, p, |is_same_way| *is_first || !is_same_way)
-                });
-                let nearer = nearer.iter().filter_map(|p| inside(*a, b, p, |_| false));
-                let mut hidden: Vec<_> = own.chain(nearer).collect();
-                hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let mut from = 0.0;
-                for (start, end) in hidden.into_iter().chain([(1.0, 1.0)]) {
-                    if start - from > 1e-6 {
-                        segments.push([a.lerp(b, from), a.lerp(b, start)]);
-                    }
-                    from = f64::max(from, end);
-                }
-            }
+    let of = |(i, layer): (usize, &Vec<Vec<Pt>>)| {
+        let nearer: Vec<_> = layers[i + 1..].iter().flatten().collect();
+        outline_behind(layer, &nearer)
+    };
+    layers.iter().enumerate().flat_map(of).collect()
+}
+
+/// The outline of one body made of convex pieces, where none of those that are nearer hides
+/// it.
+pub(crate) fn outline_behind(layer: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let mut segments = Vec::new();
+    for (k, piece) in layer.iter().enumerate() {
+        let beside = layer.iter().enumerate().filter(|(n, _)| *n != k);
+        // Of two with the same side the first has it, and where two only meet there's no
+        // line at all.
+        let own: Vec<_> = beside.map(|(n, p)| (p, n < k)).collect();
+        for (n, a) in piece.iter().enumerate() {
+            let b = piece[(n + 1) % piece.len()];
+            let own = own.iter().filter_map(|(p, is_first)| {
+                inside(*a, b, p, |is_same_way| *is_first || !is_same_way)
+            });
+            segments.extend(left(*a, b, own.chain(behind(*a, b, nearer))));
         }
-        lines.extend(joined(segments));
     }
-    lines
+    joined(segments)
+}
+
+/// Lines without what's hidden by the convex pieces that are nearer.
+pub(crate) fn uncovered(lines: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let sides = lines.iter().flat_map(|line| line.windows(2));
+    joined(
+        sides
+            .flat_map(|w| left(w[0], w[1], behind(w[0], w[1], nearer)))
+            .collect(),
+    )
+}
+
+/// The parts of the line from `a` to `b` that are inside any of these.
+fn behind(a: Pt, b: Pt, nearer: &[&Vec<Pt>]) -> impl Iterator<Item = (f64, f64)> {
+    nearer
+        .iter()
+        .filter_map(move |p| inside(a, b, p, |_| false))
+}
+
+/// What's left of the line from `a` to `b` without its hidden parts.
+fn left(a: Pt, b: Pt, hidden: impl Iterator<Item = (f64, f64)>) -> Vec<[Pt; 2]> {
+    let mut hidden: Vec<_> = hidden.collect();
+    hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut parts = Vec::new();
+    let mut from = 0.0;
+    for (start, end) in hidden.into_iter().chain([(1.0, 1.0)]) {
+        if start - from > 1e-6 {
+            parts.push([a.lerp(b, from), a.lerp(b, start)]);
+        }
+        from = f64::max(from, end);
+    }
+    parts
 }
 
 /// Pieces of lines that meet, as whole lines.

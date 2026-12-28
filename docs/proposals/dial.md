@@ -3,13 +3,13 @@
 Asked for on 2026-12-26 and 27. All of it is built. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
 [mockup](../../design/mockups/dial.html) is what was agreed, and shows how each part looks and moves; this says what the
 mockup can't. The dial was drawn again afterwards, as the round map is: [its mockup](../../design/mockups/dial-like-map.html)
-takes the first one's place for part 1. Where they differ, the mockup is right about looks, and this about what things do.
+takes the first one's place for part 1, but for Size, which went onto the ring since, and Color picker in its place. Where they differ, the mockup is right about looks, and this about what things do.
 
 Built in this order, each step a commit that works by itself.
 
 ## 1. The dial
 
-One dial of twelve icons takes the place of the three pages. `core/dial.rs` keeps the geometry (which icon, fan, word or
+One dial of twelve icons takes the place of the three pages. `core/dial.rs` keeps the geometry (which icon, fan or
 color is at a point), with tests; `app/puck.rs` draws it and acts.
 
 - No button shapes and no ground, but for black behind the middle. A line goes through the ring of icons, and one through a
@@ -26,9 +26,9 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Text | 3D text, **Text**, Annotate |
   | Dictionary (was Command Palette) | Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
-  | Measure | Card, Areas, Dimensions |
+  | Measure | Paper, L-shape, Areas, Dimensions |
   | Play | |
-  | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects, Forces, Maximize, Full screen |
+  | Canvas (was Show) | Depth, Grid, Squares, Snap grid, Snap objects, Forces, Maximize, Full screen |
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Import, Export, Save, Save as… |
   | Eraser | Undo, Redo, Erase connected |
@@ -40,14 +40,16 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   takes everything in the color of what's clicked, but for what's locked. Select all has its key (Ctrl+A) and its words.
 - The way to a fan leads over other icons. While each stretch of 6 units heads into a triangle from where it began to both
   sides of a choice, the fan stays open. It gives way at once to any other move or a press, and after a quarter of a second's rest.
-- Render (was Style) opens the words Line, Cell and Clay; Lines (was Hand-drawn) opens Clean, Wobbly and Jittery.
-  Perspective is on or off by itself. With the [round map](cameras.md) all three go from the dial to the map, and Depth comes to Canvas, as
-  its mockup shows already.
-- The middle is turned 30°, on the line from Pen to Measure: the color in use toward Pen, the other toward Measure.
-  Pressing the other swaps them. Around them, the line in its color, dashes and weight (a click changes the dashes, a drag
-  or the wheel the weight), and the colors in 13 steps, white first, with round ends.
+- Perspective, Render (was Style) and Lines (was Hand-drawn) are on the [round map](cameras.md), and Depth is in Canvas, as
+  the first mockup showed already.
+- The middle is turned 30°: the color in use toward Pen, the other across from it. Pressing the other swaps them.
+  Around them, the line in its color, dashes and weight (a click changes the dashes, a drag or the wheel the weight), and
+  the colors in 13 steps, white first, with round ends.
 - Beside the two colors, toward Text, is the last tool: its own icon, and a pen's mode counts as a tool. At first there's none yet.
-  Across from it is Size: dragged outward it makes the dial and menus larger, and a double click goes back to 100 %.
+- Across from it is Color picker: the next press takes the color of what's there, and the tool and what's selected stay. A ring
+  around the pointer shows the color. Where there's nothing it goes on, until Escape or another tool.
+- Size is on the ring at the lower left, as on the map, in a place of its own: the ring has 13, 27.7° apart. Dragged outward it
+  makes the dial and menus larger, and a double click goes back to 100 %.
 - It works by mouse, touch, pen, the remote and a gamepad. With a finger, the first tap opens a fan.
 - The names change everywhere: the Command Palette, Controls, Settings, the README. Saved settings still open.
 - Line, Reset view and All displays aren't in the dial. They keep their keys, and All displays its word.
@@ -82,7 +84,9 @@ Narrower, and no row wraps. Arrange, Transform, Picture and Motion open their ro
 
 ## 5. The card, and an L-shaped square
 
-- Card no longer covers the drawing. It shows a sheet of A4, upright, with a folded corner and "A4" in its middle, and an
+- *Paper* and *L-shape* are apart: each is switched on its own (K, Shift+K). With feet and inches the paper is Letter and the
+  square 36 by 18 inches, with a mark every 3.
+- The card no longer covers the drawing. It shows a sheet of A4, upright, with a folded corner and "A4" in its middle, and an
   L-shaped square of 1 by 0.5 m with a mark every 100 mm. Both can be dragged. They aren't part of the drawing: not saved,
   exported or undone.
 - In Calibrate the same square takes the place of the two bars, standing on its short arm. Dragging the end of an arm
