@@ -134,8 +134,8 @@ const draw=()=>{
  line(`M0 ${-R}A${R} ${R} 0 1 1 0 ${R}A${R} ${R} 0 1 1 0 ${-R}`,dims?DIM:INK);
  if(f.length)line(arc(f[0].a,f[f.length-1].a,FAN),INK);
  o+=drawn.splice(0).join('');
- const at=(t,[x,y],hot,dim,on)=>{const big=round(t.icon),c=on?ACCENT:hot?'#fff':dim?DIM:INK,use=`<use href="#i-${t.icon}" x="${x-SIZE/2}" y="${y-SIZE/2}" width="${SIZE}" height="${SIZE}"`;
-  black.push(hot?`<circle cx="${x}" cy="${y}" r="${big+EDGE/2+CLEAR*.6}" fill="#000"/>`:`<circle cx="${x}" cy="${y}" r="${SIZE*.3}" fill="#000"/>${use} fill="none" stroke="#000" stroke-width="11" stroke-linejoin="round"/>`);
+ const at=(t,[x,y],hot,dim,on)=>{const big=round(t.icon),c=on?ACCENT:hot?'#fff':dim?DIM:INK,z=t.quiet?SIZE/2:SIZE,use=`<use href="#i-${t.icon}" x="${x-z/2}" y="${y-z/2}" width="${z}" height="${z}"`;
+  black.push(hot?`<circle cx="${x}" cy="${y}" r="${big+EDGE/2+CLEAR*.6}" fill="#000"/>`:`<circle cx="${x}" cy="${y}" r="${z*.3}" fill="#000"/>${use} fill="none" stroke="#000" stroke-width="${11*SIZE/z}" stroke-linejoin="round"/>`);
   drawn.push(`${use} fill="${c}"/>${hot?`<circle cx="${x}" cy="${y}" r="${big}" fill="none" stroke="${c}" stroke-width="${EDGE}"/>`:''}`)};
  const put=(t,a,r,...how)=>at(t,xy(a,r),...how);
  spots().forEach(({t,x},i)=>at(t,[x,0],h&&h.k==='mid'&&h.i===i,dims));
