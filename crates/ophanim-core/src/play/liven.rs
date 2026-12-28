@@ -1,6 +1,7 @@
 //! One person or animal does something once, without Play: what they do there by themselves.
 
 use super::*;
+use crate::eye::Depth;
 use crate::front;
 use crate::mesh::View;
 use crate::outline::uncovered;
@@ -82,9 +83,10 @@ pub struct Liven {
 }
 
 impl Liven {
-    /// Whether it's someone, or an animal, who can.
-    pub fn can(o: &Object) -> bool {
-        !Does::of(o).is_empty()
+    /// Whether it's someone, or an animal, who can, as they're seen from this side. Who's flat
+    /// on the wall is only moved where they're drawn.
+    pub fn can(o: &Object, side: View) -> bool {
+        (o.shape.model().is_some() || side.is_drawn_on()) && !Does::of(o).is_empty()
     }
 
     /// Has them do one of the things they may, by any number.
@@ -137,11 +139,11 @@ impl Liven {
     /// Where a point of them is seen that's `down` from where they are: they're flat, so all
     /// of them is as much smaller as they're farther away.
     fn seen(&self, down: f64) -> impl Fn(Pt) -> Pt + use<> {
-        let near = self.was.shape.model().map(Model::nearness);
-        let eye = self.eye.zip(near);
+        let near = Depth::near_of(&self.was, View::Front);
+        let eye = self.eye;
         move |p| {
             let p = p - pt(0.0, down);
-            eye.map_or(p, |(eye, near)| eye.at + (p - eye.at) * eye.shrinks(near))
+            eye.map_or(p, |eye| eye.at + (p - eye.at) * eye.shrinks(near))
         }
     }
 
@@ -298,6 +300,38 @@ mod tests {
     }
 
     #[test]
+    fn who_is_flat_moves_where_they_are_drawn() {
+        let b = Symbol::Person.standing_at(500.0);
+        let shape = Shape::Symbol {
+            symbol: Symbol::Person,
+            a: b.min,
+            b: b.max,
+            turn: 0.0,
+            mirrored: false,
+        };
+        let mut drawing = Drawing::default();
+        let id = drawing.add(one("cat").style, shape);
+        let o = drawing.get(id).unwrap().clone();
+        assert!(Liven::can(&o, View::Front));
+        assert!(!Liven::can(&o, View::Isometric) && !Liven::can(&o, View::Back));
+        // On the wall, behind the front of the room.
+        let eye = Some(Eye::receding(2500.0, Default::default(), 3000.0));
+        let seen = crate::eye::Eyed::default().see(&drawing, eye);
+        let mut now = Liven::new(&o, 1).unwrap();
+        now.look_from(eye);
+        let (now, seen) = (
+            now.shape().unwrap().bounds(),
+            seen.objects()[0].shape.bounds(),
+        );
+        assert!(seen.height() < b.height() * 0.8);
+        assert!(
+            (now.height() - seen.height()).abs() < 40.0,
+            "{now:?} {seen:?}"
+        );
+        assert!((now.max.y - seen.max.y).abs() < 1.0);
+    }
+
+    #[test]
     fn they_are_seen_in_perspective_and_have_a_body() {
         for word in ["person", "sitting", "cat"] {
             let (play, ids) = scene(&[(word, 900.0)], None);
@@ -330,11 +364,11 @@ mod tests {
     #[test]
     fn things_and_who_is_seen_from_above_do_nothing() {
         for word in ["chair", "ball", "tree", "box"] {
-            assert!(!Liven::can(&one(word)), "{word}");
+            assert!(!Liven::can(&one(word), View::Front), "{word}");
         }
         let mut cat = one("cat");
         let model = Model::new(Kind::Cat, View::Above, Pt::default(), 0);
         cat.shape = Shape::Model(model);
-        assert!(!Liven::can(&cat));
+        assert!(!Liven::can(&cat, View::Front));
     }
 }

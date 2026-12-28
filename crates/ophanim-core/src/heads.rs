@@ -190,6 +190,12 @@ mod tests {
     }
 
     #[test]
+    fn they_are_seen_isometrically_too() {
+        let seen = line().on_wall(crate::mesh::View::Isometric).unwrap();
+        assert_eq!(heads(&seen, with(Heads::Both)).len(), 2);
+    }
+
+    #[test]
     fn a_dot_and_a_circle_have_none_and_a_short_line_small_ones() {
         let dot = Shape::Stroke {
             points: vec![pt(3.0, 3.0)],

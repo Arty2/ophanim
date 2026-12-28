@@ -1334,10 +1334,10 @@ impl App {
         let replaced = self.replacing.take_if(is_it).map(|(id, _)| id);
         match read {
             Ok(read) if replaced.is_some() && read.form.is_none() => {
-                self.playing = None;
                 let [w, h] = read.about.size;
                 // None if another drawing was opened since.
                 let new = replaced.flatten().and_then(|id| {
+                    self.playing = None;
                     self.board
                         .replace_picture(id, read.data, w / h, read.about.inverted)
                 });

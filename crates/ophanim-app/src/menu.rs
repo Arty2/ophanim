@@ -27,8 +27,6 @@ use crate::{canvas, theme};
 /// How far outside the icons a name begins, in the dial's units: they may have circles.
 const PAST_RING: f64 = 27.0;
 const PAST_FAN: f64 = 25.0;
-/// The room it needs around its middle to be seen whole in a small window.
-const ROOM: f32 = 186.0;
 /// The press that opens it chooses only once it moved so far, in those units: hands shake.
 const PURPOSE: f32 = 30.0;
 /// How far a step of pivoting turns, degrees.
@@ -331,7 +329,7 @@ fn actions(app: &App) -> Vec<Item> {
 /// What can only be done with one at a time.
 fn deed(app: &App, o: &Object) -> Option<Item> {
     match &o.shape {
-        _ if Liven::can(o) => {
+        _ if Liven::can(o, app.board.view()) => {
             let lives = app.lives(o.id);
             let icon = if lives {
                 Icon::FaceWink
@@ -409,8 +407,7 @@ impl Whole {
     fn of(app: &App, open: &Open, window: Rect) -> Self {
         let places = places(app, open.ring.is_spread);
         let actions = actions(app);
-        let fits = window.size().min_elem() / 2.0 / ROOM;
-        let scale = app.puck.unit(window).min(fits).max(f32::EPSILON);
+        let scale = app.puck.open_unit(window).max(f32::EPSILON);
         let units = |v: Vec2| pt(f64::from(v.x / scale), f64::from(v.y / scale));
         let middle = ring::center(units(open.at - window.min), units(window.size()));
         let center = window.min + vec2(middle.x as f32, middle.y as f32) * scale;
@@ -761,7 +758,7 @@ fn link_input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     let Some((_, at)) = link_place(app, ctx) else {
         return false;
     };
-    let reach = LINK_REACH * app.puck.unit(window);
+    let reach = LINK_REACH * app.puck.open_unit(window);
     let is_pressed = ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(e, Event::PointerButton {
@@ -789,7 +786,7 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
     } else {
         (Icon::Link, "link")
     };
-    let scale = app.puck.unit(window);
+    let scale = app.puck.open_unit(window);
     let around = |side: f32| Rect::from_center_size(at, Vec2::splat(side * scale));
     let id = Id::unique("link icon");
     let resp = ui.interact(around(2.0 * LINK_REACH), id, Sense::hover());

@@ -281,7 +281,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         liven.look_from(eye);
         liven.advance(dt);
         let o = app.board.drawing().get(liven.id());
-        if playing.is_some() || liven.is_over() || !o.is_some_and(|o| liven.is_of(o)) {
+        if playing.is_some()
+            || liven.is_over()
+            || !o.is_some_and(|o| liven.is_of(o) && Liven::can(o, side))
+        {
             app.liven = None;
         }
         // Also once more, to be as before.

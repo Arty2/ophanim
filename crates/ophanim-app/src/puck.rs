@@ -203,12 +203,18 @@ impl Puck {
 
     /// How large its units are now, points. The open dial is smaller where it wouldn't fit.
     fn scale(&self, window: Rect) -> f32 {
-        let fits = window.size() / 2.0 / ROOM;
         if self.is_open() {
-            self.unit(window).min(fits.min_elem())
+            self.open_unit(window)
         } else {
             self.unit(window)
         }
+    }
+
+    /// How large the units of the open dial are, points, and those of an object's menu: their
+    /// icons are of one size. Smaller where the dial wouldn't fit.
+    pub fn open_unit(&self, window: Rect) -> f32 {
+        let fits = window.size() / 2.0 / ROOM;
+        self.unit(window).min(fits.min_elem())
     }
 
     /// How large its units and the menu's are in this window, as set, points.
@@ -456,7 +462,8 @@ fn let_go(app: &mut App, ctx: &Context) {
 }
 
 /// Brings the puck to the pointer and opens it, once the drag button was held still; on an
-/// object, opens its menu instead, as the right button does. Call it after the canvas, which starts the drag.
+/// object, opens its menu instead, as the right button does. Call it after the canvas, which
+/// starts the drag.
 pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
     let is_held = app.board.is_drag_held() || app.board.is_select_held();
     let (true, Some(at)) = (is_held, app.pointer) else {

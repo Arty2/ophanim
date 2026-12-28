@@ -2491,10 +2491,17 @@ impl Board {
         }
     }
 
+    /// The one whose style tells that of what's selected: the first that can be changed, or
+    /// else the first.
+    fn leading(&self) -> Option<&Object> {
+        let selected = || self.selection.iter().filter_map(|id| self.drawing.get(*id));
+        let free = selected().find(|o| !o.traits.locked);
+        free.or_else(|| selected().next())
+    }
+
     /// How the first selected object's line is broken up, or else new objects'.
     pub fn dash(&self) -> Dash {
-        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
-        selected.map_or(self.style, |o| o.style).dash
+        self.leading().map_or(self.style, |o| o.style).dash
     }
 
     /// Gives new objects, and the selection, the next way to break up a line.
@@ -2514,10 +2521,7 @@ impl Board {
     /// The arrowheads of the selected lines, or of the first; `None` if anything else is
     /// selected.
     pub fn heads(&self) -> Option<Heads> {
-        let first = self
-            .selection
-            .first()
-            .and_then(|id| self.drawing.get(*id))?;
+        let first = self.leading()?;
         self.all_selected(|o| heads::can_have(&o.shape))
             .then_some(first.style.heads)
     }
@@ -2531,8 +2535,7 @@ impl Board {
 
     /// The color of the first selected object, or else new objects'.
     pub fn color(&self) -> Rgb {
-        let selected = self.selection.first().and_then(|id| self.drawing.get(*id));
-        selected.map_or(self.style, |o| o.style).color
+        self.leading().map_or(self.style, |o| o.style).color
     }
 
     /// Ends a run of restyles: the next one is an undo step of its own.
@@ -5107,6 +5110,27 @@ mod tests {
         b.undo();
         assert_eq!(now(&b), pen);
         assert!(!b.can_undo());
+    }
+
+    #[test]
+    fn a_locked_line_does_not_hold_up_the_others() {
+        let mut b = board();
+        let locked = Traits {
+            locked: true,
+            ..Traits::default()
+        };
+        let still = b.drawing.add_with(b.style, long_line(), locked);
+        let free = b.drawing.add(b.style, long_line());
+        b.selection = vec![still, free];
+        for heads in [Heads::End, Heads::Start, Heads::Both, Heads::None] {
+            b.next_heads();
+            assert_eq!(b.drawing.get(free).unwrap().style.heads, heads);
+        }
+        b.next_dash_of_selection();
+        b.next_dash_of_selection();
+        let style = b.drawing.get(free).unwrap().style;
+        assert_eq!(style.dash, Dash::Solid.next().next());
+        assert_eq!(b.drawing.get(still).unwrap().style, b.style);
     }
 
     #[test]

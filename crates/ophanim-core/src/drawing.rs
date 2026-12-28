@@ -845,7 +845,16 @@ impl Shape {
                 for p in lines.iter_mut().flatten() {
                     *p = view.see([p.x, 0.0, -p.y]).0;
                 }
-                Self::Figure { lines }
+                match (self, lines.pop()) {
+                    // Still a line, which can have arrowheads.
+                    (Self::Line { .. } | Self::Stroke { .. }, Some(points)) => {
+                        Self::Stroke { points }
+                    }
+                    (_, last) => {
+                        lines.extend(last);
+                        Self::Figure { lines }
+                    }
+                }
             }
         })
     }
