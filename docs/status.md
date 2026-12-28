@@ -113,3 +113,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
+3. Agree on [five cameras and a round map](proposals/cameras.md) and its mockup, then build it step by step.

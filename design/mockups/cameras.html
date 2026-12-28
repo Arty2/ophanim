@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Ophanim cameras mockup</title>
+<style>
+:root{color-scheme:dark;--ink:#e4e4e4;--dim:#a8a8a8;--accent:#3ddbd9}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+#stage{position:relative;height:min(680px,100vh);overflow:hidden;border-bottom:1px solid #444}
+#main{display:block;width:100%;height:100%}
+button{background:none;border:0;color:var(--ink);padding:0;cursor:pointer;display:grid;place-items:center}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:6px}
+#map{position:absolute;top:36px;right:36px;width:240px;height:240px;touch-action:manipulation}
+#map canvas,#map>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#map>svg{fill:none;stroke:#fff;stroke-width:1.25;pointer-events:none}
+#map button{position:absolute;width:44px;height:44px;margin:-22px;opacity:0;transition:opacity .15s}
+#map:hover button,#map:focus-within button,#map.open button{opacity:1}
+#map button svg{width:32px;height:32px;fill:currentColor}
+#map button:hover{color:#fff}
+#map button[aria-pressed=true]{color:var(--accent)}
+.side{position:absolute;top:50%;width:44px;height:44px;margin-top:-22px;font-size:0}
+.side svg{width:32px;height:32px;fill:currentColor}.side[hidden]{display:none}
+#less{left:8px}#more{right:8px}
+#name{position:absolute;left:16px;top:12px;color:var(--dim)}
+main{max-width:70ch;margin:auto;padding:16px}p{color:var(--dim)}
+@media(max-width:600px){#map{width:168px;height:168px}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="main"></canvas>
+  <div id="name" aria-live="polite"></div>
+  <button class="side" id="less" aria-label="More to the left"><svg viewBox="0 0 32 32"><path d="M10 16 20 6 21.4 7.4 12.8 16 21.4 24.6 20 26z"/></svg></button>
+  <button class="side" id="more" aria-label="More to the right"><svg viewBox="0 0 32 32"><path d="M22 16 12 26 10.6 24.6 19.2 16 10.6 7.4 12 6z"/></svg></button>
+  <div id="map" role="group" aria-label="Map of the room"><canvas></canvas>
+    <svg viewBox="-120 -120 240 240"><circle r="120"/><path d="M78 78 92 92M-78 78-92 92M78-78 92-92M-78-78-92-92"/></svg>
+  </div>
+</div>
+<main><p>Point at the map, tab into it, or tap it: the eye looks from above, the angles from the front (bottom), left, back and right. Every view but the front has arrows at its sides, and each keeps where they moved it. Click the floor lamp or the table in the big view to select it: the map follows what is selected, or else whoever walks, and stops at the room's edge.</p></main>
+<script>
+// One room, millimetres: x right, y from the wall to the viewer, z up. Every view draws it.
+const ROOM=[8400,4600],HALF=Math.PI/2,$=s=>document.querySelector(s);
+const CAMS={front:[0,0],left:[1,0],back:[2,0],right:[3,0],above:[0,1]};
+const NAMES={front:'Front',left:'Left',back:'Back',right:'Right',above:'Above'};
+const box=(x,y,z,w,d,h,lean=0)=>({x,y,z,w,d,h,lean});
+const things=[
+ {id:'table',at:[2100,1300],parts:[box(0,0,700,1600,800,40),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(([a,b])=>box(a*740,b*340,0,50,50,700))]},
+ {id:'chair',at:[2100,2250],parts:[box(0,0,430,450,450,40),box(0,205,470,450,40,400),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(([a,b])=>box(a*200,b*200,0,40,40,430))]},
+ {id:'sofa',at:[5400,800],parts:[box(0,60,120,2000,780,300),box(0,-380,120,2000,160,650),box(-1080,0,120,160,920,480),box(1080,0,120,160,920,480)]},
+ {id:'lamp',at:[7300,900],parts:[box(0,0,0,320,320,40),box(0,0,40,40,40,1400),box(0,0,1440,380,380,300)]},
+ {id:'shelf',at:[600,250],parts:[box(0,0,0,900,350,1900)]},
+ {id:'box',at:[6600,3700],parts:[box(0,0,0,600,600,600)]},
+ {id:'walker',at:[1000,3100],parts:[]}];
+const walker=things.at(-1);let picked=null,cam='front';
+function walk(t){
+  const span=6200,at=(t*900)%(2*span),right=at<span;walker.at[0]=1000+(right?at:2*span-at);
+  const s=Math.sin(t*6)*.45,f=right?1:-1;
+  walker.parts=[box(0,0,820,260,420,640),box(0,0,1510,210,170,250),box(f*110,0,1590,40,40,50),
+   box(0,-110,0,130,130,820,s),box(0,110,0,130,130,820,-s),box(0,-265,800,90,90,620,-s),box(0,265,800,90,90,620,s)];
+}
+const FACES=[[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]];
+function see([x,y,z],[turn,tip]){
+  const [s,c,p,q]=[Math.sin(turn),Math.cos(turn),Math.sin(tip),Math.cos(tip)],d=y*c-x*s;
+  return [x*c+y*s,d*p-z*q,d*q+z*p];
+}
+function draw(g,way,scale,to,width){
+  const all=[];
+  for(const o of things)for(const b of o.parts){
+    const spots=[];
+    for(const h of[0,1])for(const d of[-.5,.5])for(const w of[-.5,.5]){
+      const up=(h-1)*b.h,x=w*b.w+Math.sin(b.lean)*up;
+      spots.push(see([o.at[0]+b.x+x,o.at[1]+b.y+d*b.d,b.z+b.h+Math.cos(b.lean)*up],way));
+    }
+    all.push({o,spots,near:spots.reduce((n,p)=>n+p[2],0)/8});
+  }
+  all.sort((a,b)=>a.near-b.near);
+  g.lineWidth=width;g.lineJoin='round';g.fillStyle='#000';
+  for(const {o,spots} of all){
+    g.strokeStyle=o.id===picked?'#3ddbd9':'#e4e4e4';
+    for(const f of FACES){
+      
+      const area=f.reduce((n,i,k)=>{const p=spots[i],q=spots[f[(k+1)%4]];return n+p[0]*q[1]-q[0]*p[1]},0);
+      const mid=spots.reduce((n,p)=>n+p[2],0)/8,near=f.reduce((n,i)=>n+spots[i][2],0)/4;
+      if(Math.abs(area)<50||near<=mid)continue;
+      g.beginPath();f.forEach(i=>{const p=to(spots[i]);g.lineTo(p[0],p[1])});g.closePath();g.fill();g.stroke();
+    }
+  }
+}
+// Where each camera looks: the middle of the window, in its own directions. The front never moves.
+const kept={};
+const SCALE=.19;
+function fit(name,w,h){
+  const floor=h-56;
+  if(name==='front')return[w/2/SCALE,0,floor];
+  const [q]=CAMS[name],mid=name==='above'?ROOM[0]/2:see([ROOM[0]/2,ROOM[1]/2,0],[q*HALF,0])[0];
+  return[mid+(kept[name]||0),name==='above'?ROOM[1]/2:0,name==='above'?h/2:floor];
+}
+let from=null,since=0;const calm=matchMedia('(prefers-reduced-motion:reduce)');
+function look(name){
+  if(name===cam)return;
+  from=calm.matches?null:now();since=performance.now();cam=name;show();
+}
+function now(){
+  const c=$('#main'),w=c.clientWidth,h=c.clientHeight,[q,p]=CAMS[cam];
+  const to=[q*HALF,p*HALF,...fit(cam,w,h)];
+  if(!from)return to;
+  const t=Math.min(1,(performance.now()-since)/800),k=t*t*(3-2*t);
+  let turn=to[0]-from[0];turn=Math.atan2(Math.sin(turn),Math.cos(turn));
+  if(t===1){from=null;return to}
+  return to.map((v,i)=>i?from[i]+(v-from[i])*k:from[0]+turn*k);
+}
+function show(){
+  $('#name').textContent=NAMES[cam];
+  for(const b of document.querySelectorAll('#map button'))b.setAttribute('aria-pressed',b.dataset.cam===cam);
+  for(const b of document.querySelectorAll('.side'))b.hidden=cam==='front';
+}
+function sized(c){
+  const r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+  if(c.width!==Math.round(w*r)||c.height!==Math.round(h*r)){c.width=Math.round(w*r);c.height=Math.round(h*r)}
+  const g=c.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);return[g,w,h];
+}
+let middle=null,last=0;
+function frame(ms){
+  walk(ms/1000);
+  const [g,w,h]=sized($('#main')),[turn,tip,x,y,floor]=now();
+  const to=p=>[(p[0]-x)*SCALE+w/2,(p[1]-y)*SCALE+floor];
+  g.strokeStyle='#666';g.lineWidth=1.25;g.beginPath();
+  if(tip<.01){g.moveTo(0,floor);g.lineTo(w,floor)}
+  else [[0,0],[ROOM[0],0],[ROOM[0],ROOM[1]],[0,ROOM[1]],[0,0]].forEach(p=>g.lineTo(...to(see([...p,0],[turn,tip]))));
+  g.stroke();draw(g,[turn,tip],SCALE,to,1.5);
+  const [m,size]=sized($('#map canvas')),across=6000,k=size/across;
+  const one=things.find(o=>o.id===picked)||walker;
+  const goal=one.at.map((v,i)=>ROOM[i]<across?ROOM[i]/2:Math.min(Math.max(v,across/2),ROOM[i]-across/2));
+  const part=1-Math.exp(-Math.min(.1,(ms-last)/1000)*8);last=ms;
+  middle=middle?middle.map((v,i)=>v+(goal[i]-v)*part):goal;
+  m.save();m.beginPath();m.arc(size/2,size/2,size/2,0,7);m.fillStyle='#000';m.fill();m.clip();
+  const on=p=>[(p[0]-middle[0])*k+size/2,(p[1]-middle[1])*k+size/2];
+  m.strokeStyle='#666';m.beginPath();m.moveTo(...on([0,0]));m.lineTo(...on([ROOM[0],0]));m.stroke();
+  draw(m,[0,HALF],k,on,1.25);m.restore();
+  requestAnimationFrame(frame);
+}
+// Carbon's angle, without its little circle, turned so that its tip points to the middle.
+const ANGLE='<path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/>';
+const EYE='<path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/>';
+for(const [name,x,y,turn] of[['front',50,100,120],['left',0,50,210],['back',50,0,300],['right',100,50,30],['above',50,50,0]]){
+  const b=document.createElement('button');b.dataset.cam=name;b.title='Look from '+(name==='above'?name:'the '+name);b.setAttribute('aria-label',b.title);
+  b.style.cssText=`left:${x}%;top:${y}%`;
+  b.innerHTML=`<svg viewBox="0 0 32 32">${name==='above'?EYE:`<g transform="rotate(${turn} 16 16) translate(.3 -3)">${ANGLE}</g>`}</svg>`;
+  b.onclick=()=>look(name);$('#map').append(b);
+}
+// By touch the first tap only shows the icons.
+let wakes=false;const map=$('#map');
+map.addEventListener('pointerdown',e=>{wakes=e.pointerType==='touch'&&!map.classList.contains('open');if(wakes)map.classList.add('open')},true);
+map.addEventListener('click',e=>{if(wakes){e.stopPropagation();wakes=false}},true);
+addEventListener('pointerdown',e=>{if(!map.contains(e.target))map.classList.remove('open')});
+for(const [id,way] of[['#less',-1],['#more',1]])$(id).onclick=()=>{
+  const most=ROOM[cam==='left'||cam==='right'?1:0]/2,by=$('#main').clientWidth/SCALE/5;
+  kept[cam]=Math.max(-most,Math.min(most,(kept[cam]||0)+way*by));
+};
+$('#main').onclick=e=>{
+  const c=$('#main'),[turn,tip,x,y,floor]=now(),w=c.clientWidth;
+  const p=[(e.offsetX-w/2)/SCALE+x,(e.offsetY-floor)/SCALE+y];let best=null;
+  for(const o of things)for(const b of o.parts){
+    const q=see([o.at[0]+b.x,o.at[1]+b.y,b.z+b.h/2],[turn,tip]),z=see([o.at[0],o.at[1],b.z],[turn,tip])[2];
+    const side=cam==='left'||cam==='right';
+    if(Math.abs(p[0]-q[0])<=(side?b.d:b.w)/2+60&&Math.abs(p[1]-q[1])<=(cam==='above'?b.d:b.h)/2+60&&(!best||z>best[1]))best=[o.id,z];
+  }
+  picked=best&&best[0];
+};
+show();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
