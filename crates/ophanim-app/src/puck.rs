@@ -619,6 +619,7 @@ fn stays(command: &Command) -> bool {
             | Command::SnapObjects
             | Command::Depth
             | Command::Topology
+            | Command::HiddenLines
             | Command::NextVersion
             | Command::PreviousVersion
     )
@@ -787,6 +788,7 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
         open(Icon::SettingsView, "show").with(vec![
             run(Icon::Replicate, "depth", Command::Depth),
             run(Icon::ChoroplethMap, "topology", Command::Topology),
+            run(Icon::CubeView, "hidden-lines", Command::HiddenLines),
             run(Icon::HintonPlot, "grid", Command::Grid),
             run(Icon::Grid, "sectors", Command::Sectors),
             run(Icon::Target, "snap-grid", Command::SnapGrid),
@@ -907,6 +909,7 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Sizes
             | Command::Depth
             | Command::Topology
+            | Command::HiddenLines
             | Command::Grid
             | Command::Sectors
             | Command::Forces

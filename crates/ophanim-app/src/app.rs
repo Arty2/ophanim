@@ -200,8 +200,10 @@ pub enum Command {
     Isometric,
     /// What's farther is darker.
     Depth,
-    /// Show or hide the hidden lines of things in the room.
+    /// Show or hide the edges and corners things in the room are made of, and their hidden
+    /// lines.
     Topology,
+    HiddenLines,
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
@@ -914,6 +916,7 @@ impl App {
             Command::Isometric => (self.settings.isometric, true),
             Command::Depth => (self.settings.depth, true),
             Command::Topology => (self.settings.topology, true),
+            Command::HiddenLines => (self.settings.hidden_lines, true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
             Command::Perspective => match self.side() {
@@ -1097,6 +1100,10 @@ impl App {
             }
             Command::Topology => {
                 self.settings.topology = !self.settings.topology;
+                self.save_settings();
+            }
+            Command::HiddenLines => {
+                self.settings.hidden_lines = !self.settings.hidden_lines;
                 self.save_settings();
             }
             Command::Shader(shader) => self.board.shader = shader,
@@ -1643,6 +1650,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::Map
             | Command::Depth
             | Command::Topology
+            | Command::HiddenLines
             | Command::Isometric
             | Command::Forces
             | Command::Sounds

@@ -935,15 +935,25 @@ impl Model {
         if self.kind == Kind::Door && self.view == View::Above {
             return Vec::new();
         }
-        let Some(mesh) = self.mesh() else {
-            return Vec::new();
-        };
-        let mut lines = mesh.hidden(self.view);
+        let mesh = self.mesh();
+        self.to_size(mesh.map_or(Vec::new(), |mesh| mesh.hidden(self.view)))
+    }
+
+    /// The edges of its sides that are seen, and their corners, from its foot. `None` for
+    /// what's drawn by hand.
+    pub(crate) fn net(&self) -> Option<(Vec<Vec<Pt>>, Vec<Pt>)> {
+        let is_sign = self.kind == Kind::Door && self.view == View::Above;
+        let (lines, corners) = self.mesh().filter(|_| !is_sign)?.net(self.view);
+        let corners = self.to_size(vec![corners]).concat();
+        Some((self.to_size(lines), corners))
+    }
+
+    /// Lines of its mesh in millimetres, and as large as it looks.
+    fn to_size(&self, mut lines: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
+        let shrunk = self.shrunk();
         for p in lines.iter_mut().flatten() {
             *p = *p * CM;
-        }
-        if let Some((eye, k)) = self.shrunk() {
-            for p in lines.iter_mut().flatten() {
+            if let Some((eye, k)) = shrunk {
                 *p = eye + (*p - eye) * k;
             }
         }

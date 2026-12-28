@@ -110,6 +110,7 @@ perspective-eye = Seen by
 perspective-standing = Standing
 depth = Depth
 topology = Topology
+hidden-lines = Hidden lines
 shader = Render
 shader-line = Line
 shader-cell = Cell

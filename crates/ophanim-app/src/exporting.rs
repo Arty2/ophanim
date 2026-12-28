@@ -131,6 +131,7 @@ pub fn start(app: &mut App, ctx: &Context) {
         area,
         has_floor: app.board.view().is_level(),
         has_topology: app.settings.topology,
+        has_hidden: app.settings.hidden_lines,
         hand: app.board.hand,
     };
     let choice = app.exporting.choice;

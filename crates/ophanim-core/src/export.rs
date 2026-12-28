@@ -18,7 +18,7 @@ use crate::picture::Pictures;
 use crate::scene::{self, Covered, Seen};
 use crate::size;
 use crate::solid::{self, Drawn};
-use crate::topology::{STRONG, Topology};
+use crate::topology::{self, Net, STRONG, Topology};
 use crate::units::Unit;
 
 /// Room left around the drawing, of its longer side.
@@ -80,8 +80,10 @@ pub struct Part {
     pub area: Bounds,
     /// With the floor's line, where that's in it: seen from above there's none.
     pub has_floor: bool,
-    /// With the hidden lines of the things in the room.
+    /// With the edges and corners that things in the room are made of.
     pub has_topology: bool,
+    /// With their hidden lines.
+    pub has_hidden: bool,
     /// Who draws its lines.
     pub hand: Hand,
 }
@@ -92,6 +94,7 @@ impl From<Bounds> for Part {
             area,
             has_floor: false,
             has_topology: false,
+            has_hidden: false,
             hand: Hand::Clean,
         }
     }
@@ -128,6 +131,7 @@ pub fn svg_with(
         area,
         has_floor,
         has_topology,
+        has_hidden,
         hand,
     } = part.into();
     let none = HashMap::new();
@@ -174,7 +178,7 @@ pub fn svg_with(
     }
     let objects = drawing.objects().iter();
     let seen = objects.map(|o| {
-        let is_ghost = has_topology && o.shape.model().is_some();
+        let is_ghost = has_hidden && o.shape.model().is_some();
         match drawn.get(&o.id) {
             Some(body) => body.seen(o, is_ghost),
             None => {
@@ -186,6 +190,14 @@ pub fn svg_with(
     });
     let mut seen: Vec<_> = seen.collect();
     solid::add_beside(&mut seen, drawn);
+    let mut made = Topology::default();
+    let nets: HashMap<_, _> = drawing
+        .objects()
+        .iter()
+        .filter(|_| has_topology)
+        .filter_map(|o| Some((o.id, made.net(o)?)))
+        .collect();
+    topology::add_nets(&mut seen, &nets);
     let covered = scene::cover(&seen);
     for i in solid::in_order(drawing.objects(), drawn) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
@@ -228,11 +240,19 @@ pub fn svg_with(
         } else {
             object(&mut out, o, covered.get(&o.id), pictures, (unit, hand));
         }
-        let own = has_topology.then(|| Topology::default().of(o)).flatten();
-        if let Some(own) = own {
-            let is_dark = drawn.contains_key(&o.id) && !o.traits.faded;
-            let color = if is_dark { OUTLINE } else { o.style.color };
-            hidden(&mut out, &own, o, color);
+        let is_dark = drawn.contains_key(&o.id) && !o.traits.faded;
+        let color = if is_dark { OUTLINE } else { o.style.color };
+        if let Some(behind) = made.hidden(o).filter(|_| has_hidden) {
+            hidden(&mut out, &behind, o, color);
+        }
+        if let Some(net) = nets.get(&o.id) {
+            edges(
+                &mut out,
+                net,
+                covered.get(&topology::net_of(o.id)),
+                o,
+                color,
+            );
         }
         paint(&mut out, o, covered.get(&o.id));
         if o.traits.faded {
@@ -296,6 +316,25 @@ fn hidden(out: &mut String, shape: &Shape, o: &Object, color: Rgb) {
     let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
     lines(out, shape, scene::ghost(o.style), color, Look::default());
     out.push_str("</g>\n");
+}
+
+/// The edges and corners a thing is made of, in some color.
+fn edges(out: &mut String, net: &Net, covered: Option<&Covered>, o: &Object, color: Rgb) {
+    let shown = covered.map_or(&net.edges, |c| &c.shown);
+    // Writing to a String can't fail.
+    let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
+    lines(out, shown, topology::edge(o.style), color, Look::default());
+    out.push_str("</g>\n<path d=\"");
+    let corners = net.corners.iter();
+    for p in corners.filter(|p| covered.is_none_or(|c| !c.hides(**p))) {
+        let _ = write!(out, "M{:.2} {:.2}h0", p.x, p.y);
+    }
+    let _ = writeln!(
+        out,
+        "\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>",
+        hex(color),
+        net.dot(o.style.width, 0.0) * 2.0,
+    );
 }
 
 /// Only the lines of a shape, in some color.
@@ -625,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_lines_are_exported_if_they_are_shown() {
+    fn edges_and_hidden_lines_are_exported_if_they_are_shown() {
         let mut d = Drawing::default();
         let kind = crate::model::Kind::Table;
         let view = crate::mesh::View::Isometric;
@@ -637,15 +676,17 @@ mod tests {
             heads: crate::heads::Heads::None,
         };
         d.add(style, Shape::Model(model));
-        let dashes = |has_topology| {
+        let paths = |has_topology, has_hidden| {
             let part = Part {
                 has_topology,
+                has_hidden,
                 ..area(&d, Unit::Mm).unwrap().into()
             };
             let text = svg(&d, &Pictures::default(), part, Behind::Nothing, Unit::Mm);
             text.matches("<path").count()
         };
-        assert!(dashes(true) > dashes(false));
+        assert!(paths(false, true) > paths(false, false));
+        assert!(paths(true, false) > paths(false, false));
     }
 
     #[test]
