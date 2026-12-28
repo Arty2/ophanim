@@ -31,27 +31,52 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
 ## 1. The map
 
-- A circle, seen from above with the wall at the top, or isometrically. Also while the big view is from there: it's the compass for all.
+- A circle that never shows what the big view does:
+
+  | The big view | The map |
+  |---|---|
+  | Front, left, back or right, in perspective or not | From above, or isometric, whichever was chosen |
+  | Isometric | From above |
+  | From above | From the front |
+
+- The map itself is never in perspective.
 - It has a width in the room, 6 m at first, and keeps whoever is played in its middle, else what's selected, else the
   middle of the room. It stops at the room's edge, and a room that's smaller than the circle stays in the middle.
   With two players it follows the first. It glides there; with *Reduce motion* it's there at once.
-- Four short ticks on the diagonals are always there. The two on the right at the bottom and on the left at the top
-  do nothing for now.
-- Icons show only while the map is pointed at or has the focus. The angles at the bottom, left, top and right look from the
-  front, left, back and right. The view that's on is in the accent color.
-- **The eye** in the middle goes to what the map shows, from above or isometric. Pressed again, it goes back to the front.
-- **Isometric:** in place of the tick at the top right there's Carbon's `chart--3D` then, which makes the map isometric. While it
-  is, `floorplan` is there and makes it flat again. If the big view is the one the map shows, it changes along.
+- A click on something on the map selects it in the drawing, as a click on it in the big view does, with the same keys to add
+  more. A click beside everything selects nothing. In Play nothing is selected.
+- Four short ticks are on the diagonals. While the map is pointed at or has the focus, there are icons instead, and those below.
+- **The angles** at the bottom, left, top and right look from the front, left, back and right. The view that's on is in the
+  accent color.
+- **The eye** in the middle goes to the view from above, or the isometric one if that was chosen. Pressed again, it goes back to
+  the front.
+- **The corners:**
+
+  | | Icon | Does |
+  |---|---|---|
+  | Top right | `chart--3D`, or `floorplan` while isometric is chosen | Chooses isometric or from above. If the big view is one of the two, it becomes the other |
+  | Bottom right | `z-axis`, as in the dial | Perspective, on or off. It can't be pressed in the views from above and isometric, which have none |
+  | Top left | `ibm--data-product-exchange`, as in the dial | The next of Line, Cell and Clay |
+  | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |
+
 - The icons keep their size when the map is made larger or smaller. The edge and the ticks are as wide as the icons' lines,
   at every size; what's in the room is drawn finer. The map is never so small that the icons touch,
   so the least that can be set, 25 % now (`MAP_LEAST`), goes up.
-- **Resizing:** the tick at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
+- No icon on the map has a ground of its own. Each has an outline around its lines in the map's own black, which clears the
+  edge and what's in the room behind it. It's wide enough that no crumbs of the edge stay between an icon's lines: about a
+  sixth of the icon's size to each side. It fades in and out with the icon.
+- **Resizing:** the icon at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
   is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
   same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
-- **With the map off** the icon in its place, `floorplan` or `chart--3D` if the map was isometric, does what the eye does. So it no
-  longer brings the map back: that's Shift+Q, *map* in the Dictionary, or Settings. It fades as it does now.
+- **Folding up:** dragged smaller than the least, the map holds at that size while the pointer goes on. At a little over half of it
+  the map folds up into the icon that stands in for it. Dragged back, still held, it opens again, a little later than it folded,
+  so that it doesn't flicker. Once it's folded and let go, it's off as with Shift+Q, and keeps the size it had before the drag.
+- **Opening:** the icon is dragged down and to the left. The map opens at its least size, and grows once the pointer has reached
+  its corner. A press that hardly moves is still a click, which changes the view.
+- **With the map off** the icon in its place, `floorplan` or `chart--3D` if isometric was chosen, does what the eye does. So a click no
+  longer brings the map back: that's dragging it, Shift+Q, *map* in the Dictionary, or Settings. It fades as it does now.
 - By touch, the first tap shows the icons and the second chooses. They're pressed by the remote and a gamepad as by the mouse.
-- A click on the map beside the icons does nothing. Its size can still be set in Settings too.
+- Its size can still be set in Settings too.
 - The eye is Carbon's `view`. The angle is Carbon's `angle` (its `watson-health` folder), and `build.rs` takes the little circle
   away and turns it, as it does with other icons. It points to the middle, as in the sketch.
 
@@ -77,8 +102,10 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   distance doesn't change any size. With it, things keep their real size at their front, as now. So a scene that's wider than
   the window at this scale isn't made smaller: the arrows are for that.
 - The floor is at the same height in the front, left, back and right.
+- **The isometric view follows** what the map does: whoever is played, else what's selected, up to the room's edge. It waits
+  while something is dragged, so that nothing slips away under the pointer. The arrows move it aside from there.
 - Going from one to the next, the room turns by quarters in the time it tips over now, the short way round.
-- Shift+G goes between above and the side that was last on, or isometric and that side while the map is isometric.
+- Shift+G goes between above and the side that was last on, or isometric and that side while isometric is chosen.
 
 ## 3. The arrows
 
