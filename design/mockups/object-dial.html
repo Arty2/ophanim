@@ -94,12 +94,13 @@ const kinds={
  '3D file':()=>[turns,[stand]],
  Several:()=>[turns,[reroll,stand]]};
 const actions=()=>kinds[S.what]()[1];
+// Motion has the icon of the one that's chosen, but for Falls, which is usual.
 // Clockwise from straight up, 45 degrees apart. Empty places stay empty.
-const ring=()=>{const[own]=kinds[S.what]();return[
+const ring=()=>{const[own]=kinds[S.what](),shown=S.motion==='Falls'?'ibm-cloud--event-notification':moves.find(m=>m.motion===S.motion).icon;return[
  C('bring-to-front','Arrange',{kids:S.what==='Several'?[...order,C('group-objects','Group')]:order}),C('area--custom','Transform',{kids:turn}),
  own||C('dot-mark','',{quiet:1}),C('select--window','Select similar'),C('trash-can','Delete'),C('copy','Duplicate'),
  C(S.locked?'unlocked':'locked',S.locked?'Unlock':'Lock',{lock:1}),
- C('ibm-cloud--event-notification','Motion',{kids:moves.slice(0,S.what==='Line'?8:6),value:S.motion})]};
+ C(shown,'Motion',{kids:moves.slice(0,S.what==='Line'?8:6),value:S.motion})]};
 const R=74,FAN=126,SIZE=33,STEP=24,EDGE=2,CLEAR=6,INK='#e4e4e4',DIM='#7a7a7a',ACCENT='#3ddbd9';
 const win=document.getElementById('win'),el=document.getElementById('dial'),did=document.getElementById('did');
 const places={Middle:[.5,.5],'Right edge':[.99,.4],'Bottom edge':[.5,.98]};
@@ -192,7 +193,7 @@ win.addEventListener('pointermove',e=>{
  S.hot=follow(where(e));draw()});
 win.addEventListener('pointerup',()=>{const p=press;press=null;if(!p||!S.open)return;if(!p.opened||p.meant&&S.hot?.k!=='mid')act();draw()});
 win.addEventListener('pointercancel',()=>{press=null});
-function bars(){for(const k in sets){const e=document.getElementById(k);e.querySelectorAll('button').forEach(b=>b.remove());for(const v of sets[k]){const b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',S[k]===v);b.onclick=()=>{S[k]=v;if(k==='where')S.at=places[v];S.open=true;S.fan=S.hot=null;if(k==='what')S.motion='Fixed';say('');bars();draw()};e.append(b)}}}
+function bars(){for(const k in sets){const e=document.getElementById(k);e.querySelectorAll('button').forEach(b=>b.remove());for(const v of sets[k]){const b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',S[k]===v);b.onclick=()=>{S[k]=v;if(k==='where')S.at=places[v];S.open=true;S.fan=S.hot=null;if(k==='what')S.motion='Falls';say('');bars();draw()};e.append(b)}}}
 bars();new ResizeObserver(draw).observe(win);
 }
 </script>
