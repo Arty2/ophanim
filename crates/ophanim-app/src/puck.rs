@@ -573,10 +573,10 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
     } else {
         Icon::Maximize
     };
-    let mut render = words(Icon::Cube, "shader", Words::Render);
+    let mut render = words(Icon::IbmDataProductExchange, "shader", Words::Render);
     if !app.lit.is_able() {
         // There's only one way then: it's there, but can't be used.
-        render = run(Icon::Cube, "shader", Command::NextShader);
+        render = run(Icon::IbmDataProductExchange, "shader", Command::NextShader);
     }
     [
         tool(Icon::Cursor1, "tool-select", Tool::Select).with(vec![
