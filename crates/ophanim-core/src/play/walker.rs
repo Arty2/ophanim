@@ -2590,7 +2590,10 @@ mod tests {
             d.add_with(style, shape, traits);
         }
         let mut play = Play::new(&d, false, None);
-        play.look_from(Some(crate::eye::Eye::standing(0.0)));
+        play.look_from(Some(crate::eye::Eye::flat(
+            0.0,
+            crate::eye::Held::default(),
+        )));
         run(&mut play, 0.5, NONE);
         for (kept, was) in play.kept().objects().iter().zip(d.objects()) {
             let (kept, was) = (kept.shape.model().unwrap(), was.shape.model().unwrap());

@@ -124,7 +124,21 @@ impl Solid {
         }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
-        if let (Some(parts), View::Front) = (crate::beast::parts(model.kind()), view) {
+        if let Some(layers) = model.layers() {
+            let mut solid = Self::of_layers(&layers, Shape::Model(model.clone()).lines());
+            if view == View::Isometric {
+                // It stands there upright: its head is nearer than its feet.
+                for c in &mut solid.corners {
+                    c.at[2] -= c.at[1] * std::f32::consts::FRAC_1_SQRT_2;
+                }
+            }
+            if let Some(chair) = model.emptied() {
+                let chair = Self::of(&chair).placed(&chair);
+                solid.corners.extend(chair.corners);
+            }
+            return solid;
+        }
+        if let Some(parts) = crate::beast::parts(model.kind()).filter(|_| view != View::Above) {
             // Each leg on its own, before the others or behind them.
             let mut pieces = model.pieces().into_iter();
             let layers: Vec<_> = parts
@@ -140,23 +154,22 @@ impl Solid {
         let (mut lines, mut pieces) = (Shape::Model(model.clone()).lines(), model.pieces());
         // On the wall it's as deep as it is; on the floor it lies there as high as it is.
         let (mut near, half) = match view {
-            View::Front => (0.0, deep / 2.0),
             View::Above => (high * 0.5, high * 0.4),
+            _ => (0.0, deep / 2.0),
         };
         if let Some(chair) = model.emptied() {
             solid = Self::of(&chair).placed(&chair);
-            match view {
-                // Their own two lines come first.
-                View::Front => {
-                    lines.truncate(2);
-                    pieces = lines.first().map(|l| triangles(l)).unwrap_or_default();
-                }
+            if view == View::Above {
                 // Without the seat, which is a square.
-                View::Above => pieces.retain(|p| p.len() != 4),
+                pieces.retain(|p| p.len() != 4);
+            } else {
+                // Their own two lines come first.
+                lines.truncate(2);
+                pieces = lines.first().map(|l| triangles(l)).unwrap_or_default();
             }
             near = near.max(1.0);
         }
-        if view == View::Front && lines.len() == 2 && model.kind().is_someone() {
+        if view != View::Above && lines.len() == 2 && model.kind().is_someone() {
             solid.arm(&lines[1], &pieces, near + half * 0.45, half);
         }
         solid.cutout(&lines, pieces, near, half, model.kind() == Kind::Tree);
@@ -166,7 +179,8 @@ impl Solid {
     fn of_mesh(mesh: &Mesh, view: View) -> Self {
         let place = |(at, faces): (Spot, Spot)| {
             let (p, near) = view.see(faces);
-            corner(seen(view, at), [p.x, p.y, near])
+            // Isometrically all is a little larger than it's seen.
+            corner(seen(view, at), unit([p.x, p.y, near]))
         };
         let (mut lines, _) = mesh.seen(view);
         for p in lines.iter_mut().flatten() {
@@ -786,7 +800,7 @@ mod tests {
 
     #[test]
     fn everything_has_a_body_as_large_as_it_is() {
-        for view in [View::Front, View::Above] {
+        for view in View::ALL {
             for (kind, solid) in all(view) {
                 assert!(!solid.corners.is_empty(), "{kind:?}");
                 assert_eq!(solid.corners.len() % 3, 0);

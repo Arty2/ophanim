@@ -9,13 +9,14 @@ use ophanim_core::drawing::{Drawing, Object, ObjectId, Rgb, Style};
 use ophanim_core::eye::Eye;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::grown::Leaves;
+use ophanim_core::mesh::View;
 use ophanim_core::pad::{Button, Pad};
 use ophanim_core::play::{Controls, PLAYERS, Play, Pull, can_walk};
 use ophanim_core::seats::Seats;
 use ophanim_core::solid::Solid;
 use ophanim_core::sound;
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::{canvas, happening, menu, puck, theme};
 
 pub struct Playing {
@@ -233,8 +234,13 @@ pub fn toggle(app: &mut App, ctx: &Context) {
 pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
     app.end_tipping();
+    if app.board.view() == View::Isometric {
+        // There's no gravity on a slope: it's played from the side it was seen from before.
+        app.run(ctx, Command::Plan);
+        app.end_tipping();
+    }
     app.board.cancel();
-    let drawing = app.board.drawing().clone();
+    let drawing = app.board.drawing().on_wall();
     let selected = app
         .board
         .only_selected()
@@ -286,7 +292,11 @@ fn guest(style: Style) -> Style {
 /// Ends it, and keeps everything where it is now, as one step.
 pub fn keep(app: &mut App) {
     if let Some(playing) = app.playing.take() {
-        app.board.take_on(playing.play.kept());
+        let mut kept = playing.play.kept();
+        if !app.board.view().is_drawn_on() {
+            kept = kept.with_flat_of(app.board.drawing());
+        }
+        app.board.take_on(kept);
     }
 }
 

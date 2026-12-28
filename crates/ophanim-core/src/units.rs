@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = 25.4;
 const INCHES_PER_FOOT: f64 = 12.0;
 /// Inches are written to the nearest of these parts, as on a tape measure.
 const INCH_PARTS: u64 = 8;

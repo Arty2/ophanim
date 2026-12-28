@@ -23,8 +23,8 @@ const SCHEMA_VERSION: u32 = 2;
 const MOST_DISPLAYS: usize = 32;
 
 /// The smallest map that anything's to be seen on, and the largest, percent.
-pub const MAP_LEAST: f64 = 25.0;
-pub const MAP_MOST: f64 = 250.0;
+pub const MAP_LEAST: f64 = 60.0;
+pub const MAP_MOST: f64 = 200.0;
 /// How small and how large the dial and the menu can be made, percent: still read, and still
 /// inside a window.
 pub const UI_LEAST: f64 = 50.0;
@@ -46,8 +46,16 @@ pub struct Settings {
     pub map_size: f64,
     /// How large the dial and the menu of an object are, percent.
     pub ui_scale: f64,
-    /// Whose eye things in the room are seen from.
+    /// How depth is seen from the front, left, back and right.
     pub perspective: Perspective,
+    /// Whether things are seen to rise from the floor, from above.
+    pub plan_perspective: bool,
+    /// Whether the eye is where the Wii Remote is, while it sees the sensor bar.
+    pub remote_eye: bool,
+    /// Without perspective, what's farther is darker.
+    pub depth: bool,
+    /// Whether the room is looked down on at a slant, and not from above.
+    pub isometric: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
     /// The settings were shown once, at the first start.
@@ -81,6 +89,10 @@ impl Default for Settings {
             map_size: 100.0,
             ui_scale: 100.0,
             perspective: Perspective::Off,
+            plan_perspective: false,
+            remote_eye: false,
+            depth: true,
+            isometric: false,
             greek_keys: false,
             guide_seen: false,
             unit: Unit::default(),
@@ -114,6 +126,8 @@ impl Settings {
             return Err(io::Error::other("made by a newer version"));
         }
         settings.schema_version = SCHEMA_VERSION;
+        // Up to 0.3 the one setting said both.
+        settings.remote_eye |= text.contains(r#""perspective": "remote""#);
         // Whatever makes no sense is as if it was never set.
         settings.style = settings.style.filter(Style::is_valid);
         for edge in [
@@ -199,7 +213,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective greek_keys guide_seen unit floor ceiling grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys guide_seen unit floor ceiling grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -298,6 +312,10 @@ mod tests {
         let both = Settings::load(&path).unwrap();
         assert_eq!(both.calibrations, [calibration(3000.0)]);
         assert_eq!(both, two);
+        // The one setting that was two.
+        fs::write(&path, r#"{"schema_version": 2, "perspective": "remote"}"#).unwrap();
+        let old = Settings::load(&path).unwrap();
+        assert!(old.remote_eye && old.perspective == Perspective::Flat);
         for bad in ["{", r#"{"schema_version": 99}"#] {
             fs::write(&path, bad).unwrap();
             Settings::load(&path).unwrap_err();

@@ -6,10 +6,11 @@
 
 use crate::build::{Build, DRAWN};
 use crate::fear::Fear;
-use crate::front::{self, Gesture};
+use crate::front::{self, Gesture, Numbered};
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
 use crate::outline::{between, hull, limb, outline};
+use crate::sight::Sight;
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -73,9 +74,35 @@ const LONG_HAIR: [[f64; 4]; 4] = [
 ];
 const BUN: f64 = 0.036;
 
+/// How much of their side one sees before their arms and legs are told apart, of 1.
+pub(crate) const APART: f64 = 0.35;
+/// To which side their right and their left are, from the front.
+const WAYS: [f64; 2] = [-1.0, 1.0];
+
+/// Someone's limbs as they're seen, in pieces without hollows. The right one of two is the
+/// first.
+#[derive(Debug, Clone)]
+pub(crate) struct Limbs {
+    /// The pelvis, the chest and the throat.
+    pub(crate) trunk: Vec<Vec<Pt>>,
+    /// With the hair.
+    pub(crate) head: Vec<Vec<Pt>>,
+    pub(crate) legs: [Vec<Vec<Pt>>; 2],
+    pub(crate) arms: [Vec<Vec<Pt>>; 2],
+    pub(crate) shoulders: [Pt; 2],
+}
+
+/// A length of 1 that goes so many degrees forward of straight down, and so many out to the
+/// side.
+fn toward(sight: Sight, ahead: f64, aside: f64, way: f64) -> Pt {
+    let (sin, cos) = ahead.to_radians().sin_cos();
+    let (out, down) = aside.to_radians().sin_cos();
+    sight.at(cos * out * way, -cos * down, sin)
+}
+
 /// How someone holds themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Pose {
+pub(crate) struct Pose {
     /// Forward, of the back.
     lean: f64,
     /// Forward, of the head.
@@ -314,6 +341,29 @@ impl Pose {
         }
     }
 
+    /// The person as it's drawn, with the depth it has from the sides.
+    pub(crate) fn looking() -> Self {
+        Self {
+            arms: [[-4.0, 14.0], [12.0, -16.0]],
+            legs: STANDING.legs,
+            lean: STANDING.lean,
+            ..Self::front(Gesture::default())
+        }
+    }
+
+    /// The child as it's drawn, with a hand up.
+    pub(crate) fn looking_up() -> Self {
+        Self {
+            aside: [[[-3.0, 3.0], [5.0, 9.0]], [[12.0, 2.0], [52.0, 172.0]]],
+            nod: -5.0,
+            ..Self::looking()
+        }
+    }
+
+    pub(crate) fn sitting(rest: Rest) -> Self {
+        Self::resting(rest, 0.0)
+    }
+
     /// Crouching at a part of a stride, going by a part from 0 to 1. The feet are put under
     /// the weight of the body, and the knees follow.
     fn crouching(at: f64, moves: f64) -> Self {
@@ -487,14 +537,85 @@ impl Pose {
         rest: Option<(Rest, f64)>,
         build: &Build,
     ) -> (Vec<Vec<Vec<Pt>>>, Option<Pt>) {
-        let (side, front) = angle.to_radians().sin_cos();
-        // What's so far forward, up and to their left, as it's seen.
-        let seen = |ahead: f64, up: f64, left: f64| pt(ahead * side + left * front, up);
-        let toward = |ahead: f64, aside: f64, way: f64| {
-            let (sin, cos) = ahead.to_radians().sin_cos();
-            let (out, down) = aside.to_radians().sin_cos();
-            seen(sin, -cos * down, cos * out * way)
+        let limbs = self.limbs(Sight::level(-angle), in_air, rest, build);
+        let Limbs {
+            trunk,
+            head,
+            legs: [right_leg, left_leg],
+            arms: [right_arm, left_arm],
+            shoulders,
+        } = limbs;
+        let side = angle.to_radians().sin();
+        // Looking to the right, their right side is the nearer one.
+        let (near, far) = if side >= 0.0 {
+            ((right_leg, right_arm), (left_leg, left_arm))
+        } else {
+            ((left_leg, left_arm), (right_leg, right_arm))
         };
+        let mut body = trunk;
+        body.extend(head);
+        body.extend(near.0);
+        if side.abs() < APART {
+            body.extend(far.0);
+            body.extend(far.1);
+            body.extend(near.1);
+            return (vec![body], None);
+        }
+        let nearest = shoulders[usize::from(side < 0.0)];
+        (vec![far.1, far.0, body, near.1], Some(nearest))
+    }
+
+    /// The pieces of a leg from the hip down: the thigh, the calf and the foot. Their right one
+    /// is the first. Who sits lifts their toes with the heel on the floor, by a part.
+    fn leg(&self, i: usize, sight: Sight, sits: f64, build: &Build) -> Vec<Vec<Pt>> {
+        let way = WAYS[i];
+        let seen = |ahead: f64, up: f64, left: f64| sight.at(left, up, ahead);
+        let toward = |ahead: f64, aside: f64| toward(sight, ahead, aside, way);
+        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
+        let ([forward, bent, toes], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
+        let hip = seen(0.0, 0.0, HIPS * build.hips * way);
+        let knee = hip + toward(forward, thigh) * THIGH;
+        let ankle = knee + toward(forward - bent, calf) * CALF;
+        let (sin, cos) = toes.to_radians().sin_cos();
+        let foot = [
+            (-0.033, -0.038),
+            (0.098, -0.038),
+            (0.098, -0.022),
+            (0.02, 0.012),
+            (-0.026, 0.012),
+        ];
+        let (x, y) = foot[0];
+        let heel = (x * sits, y * sits);
+        let foot = foot.map(|(x, y)| {
+            let (x, y) = (x - heel.0, y - heel.1);
+            (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
+        });
+        // The feet point outwards.
+        let foot: Vec<Pt> = foot
+            .iter()
+            .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + seen(*x, *y, x * way * 0.8 + w)))
+            .collect();
+        vec![
+            limb(hip, knee, thick([0.1 * build.thighs, 0.062])),
+            limb(knee, ankle, thick([0.062, 0.036])),
+            hull(&foot),
+        ]
+    }
+
+    /// Its limbs as they're seen from anywhere, with its feet on the floor as [`Self::layers`]
+    /// has it. Looked at from its front it's turned by nothing.
+    pub(crate) fn limbs(
+        &self,
+        sight: Sight,
+        in_air: f64,
+        rest: Option<(Rest, f64)>,
+        build: &Build,
+    ) -> Limbs {
+        // What's so far forward, up and to their left, as it's seen.
+        let seen = |ahead: f64, up: f64, left: f64| sight.at(left, up, ahead);
+        let toward = |ahead: f64, aside: f64, way: f64| toward(sight, ahead, aside, way);
+        let turn = sight.turn().to_radians();
+        let (side, front) = (-turn.sin(), turn.cos());
         let around = |at: Pt, tilt: f64, [up, back, ahead, wide]: [f64; 4]| {
             let (sin, cos) = tilt.to_radians().sin_cos();
             (0..12).map(move |i| {
@@ -526,41 +647,10 @@ impl Pose {
         };
         let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
         let hip = pt(0.0, 0.0);
-        let ways = [-1.0, 1.0];
-        let legs = [0, 1].map(|i| {
-            let ([forward, bent, toes], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
-            let hip = seen(0.0, 0.0, HIPS * build.hips * ways[i]);
-            let knee = hip + toward(forward, thigh, ways[i]) * THIGH;
-            let ankle = knee + toward(forward - bent, calf, ways[i]) * CALF;
-            let (sin, cos) = toes.to_radians().sin_cos();
-            // The feet point outwards.
-            let along = side + front * ways[i] * 0.8;
-            let foot = [
-                (-0.033, -0.038),
-                (0.098, -0.038),
-                (0.098, -0.022),
-                (0.02, 0.012),
-                (-0.026, 0.012),
-            ];
-            // Who sits lifts their toes with the heel on the floor.
-            let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
-            let (x, y) = foot[0];
-            let part = sits.map_or(0.0, |(_, part)| part);
-            let heel = (x * part, y * part);
-            let foot = foot.map(|(x, y)| {
-                let (x, y) = (x - heel.0, y - heel.1);
-                (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
-            });
-            let foot: Vec<Pt> = foot
-                .iter()
-                .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + pt(x * along + w * front, *y)))
-                .collect();
-            vec![
-                limb(hip, knee, thick([0.1 * build.thighs, 0.062])),
-                limb(knee, ankle, thick([0.062, 0.036])),
-                hull(&foot),
-            ]
-        });
+        // Who sits lifts their toes with the heel on the floor.
+        let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
+        let sits = sits.map_or(0.0, |(_, part)| part);
+        let legs = [0, 1].map(|i| self.leg(i, sight, sits, build));
         let grown = |slices: [[f64; 4]; 4]| {
             slices.map(|[up, back, ahead, wide]| {
                 let by = if up > 0.2 { self.breath } else { 0.0 };
@@ -575,14 +665,14 @@ impl Pose {
         let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
         let shoulder = |i: usize| {
             hip + spine * (SHOULDER + self.breath)
-                + seen(0.0, 0.0, SHOULDERS * build.shoulders * ways[i])
+                + seen(0.0, 0.0, SHOULDERS * build.shoulders * WAYS[i])
         };
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * ALONG;
             let shoulder = shoulder(i);
-            let elbow = shoulder + toward(forward, upper, ways[i]) * UPPER_ARM;
-            let along = toward(forward + bent, lower, ways[i]);
+            let elbow = shoulder + toward(forward, upper, WAYS[i]) * UPPER_ARM;
+            let along = toward(forward + bent, lower, WAYS[i]);
             let wrist = elbow + along * FOREARM;
             let hand = mix(0.04, 0.075, front.abs());
             vec![
@@ -595,7 +685,9 @@ impl Pose {
                 ),
             ]
         });
-        let lowest = legs.iter().flatten().flatten();
+        // Looked down on, what's lowest in the drawing is only the nearest.
+        let level = [0, 1].map(|i| self.leg(i, Sight::level(sight.turn()), sits, build));
+        let lowest = level.iter().flatten().flatten();
         let lowest = lowest.map(|p| p.y).fold(0.0, f64::min);
         let mut lift = mix(-lowest, HIP, in_air);
         let mut lies = 0.0;
@@ -609,14 +701,21 @@ impl Pose {
                 lies = 90.0 * part * side.signum();
             }
         }
-        let [right_leg, left_leg] = legs;
-        let [right_arm, left_arm] = arms;
-        let mut body = vec![
-            piece(hip, self.lean, &PELVIS.map(round)),
-            piece(hip, self.lean, &grown(CHEST)),
-            throat,
-            piece(base, tilt, &HEAD.map(|s| s.map(|v| v * build.head()))),
-        ];
+        let mut limbs = Limbs {
+            trunk: vec![
+                piece(hip, self.lean, &PELVIS.map(round)),
+                piece(hip, self.lean, &grown(CHEST)),
+                throat,
+            ],
+            head: vec![piece(
+                base,
+                tilt,
+                &HEAD.map(|s| s.map(|v| v * build.head())),
+            )],
+            legs,
+            arms,
+            shoulders: [0, 1].map(shoulder),
+        };
         if build.long_hair > 0.02 {
             // Out of the head, as far as it's grown.
             let hair: [[f64; 4]; 4] = std::array::from_fn(|i| {
@@ -624,7 +723,7 @@ impl Pose {
                     mix(HEAD[i][k], LONG_HAIR[i][k], build.long_hair) * build.head()
                 })
             });
-            body.push(piece(base, tilt, &hair));
+            limbs.head.push(piece(base, tilt, &hair));
         }
         if build.bun > 0.02 {
             let r = BUN * build.bun;
@@ -633,30 +732,22 @@ impl Pose {
                 let wide = r * (1.0 - at * at * 0.8).sqrt();
                 [up + r * at, -0.034 - wide, -0.034 + wide, wide]
             });
-            body.push(piece(base, tilt, &slices));
+            limbs.head.push(piece(base, tilt, &slices));
         }
-        // Looking to the right, their right side is the nearer one.
-        let (near, far) = if side >= 0.0 {
-            ((right_leg, right_arm), (left_leg, left_arm))
-        } else {
-            ((left_leg, left_arm), (right_leg, right_arm))
-        };
-        body.extend(near.0);
-        let is_apart = side.abs() >= 0.35;
-        let mut layers = if !is_apart {
-            body.extend(far.0);
-            body.extend(far.1);
-            body.extend(near.1);
-            vec![body]
-        } else {
-            vec![far.1, far.0, body, near.1]
-        };
-        let placed = |p: Pt| p.turned(lies, hip) + pt(0.0, lift);
-        for p in layers.iter_mut().flatten().flatten() {
+        let lift = seen(0.0, lift, 0.0);
+        let placed = |p: Pt| p.turned(lies, hip) + lift;
+        let Limbs {
+            trunk,
+            head,
+            legs,
+            arms,
+            shoulders,
+        } = &mut limbs;
+        let parts = [trunk, head].into_iter().chain(legs).chain(arms);
+        for p in parts.flatten().flatten().chain(shoulders) {
             *p = placed(*p);
         }
-        let nearest = usize::from(side < 0.0);
-        (layers, is_apart.then(|| placed(shoulder(nearest))))
+        limbs
     }
 
     /// The brush in the hand of who paints. `side` is 1 if they look to the right.
@@ -774,6 +865,51 @@ pub struct Rest {
     pub bar: Pt,
     /// Of who climbs: how far they've sat down up there, from 0 to 1.
     pub sits: f64,
+}
+
+/// The pieces of someone this tall, in parts of that.
+fn scaled(
+    (mut drawn, mut bun): (Vec<Numbered>, Option<Vec<Pt>>),
+    tall: f64,
+) -> (Vec<Numbered>, Option<Vec<Pt>>) {
+    let pieces = drawn.iter_mut().map(|(_, piece)| piece);
+    for p in pieces.chain(&mut bun).flatten() {
+        *p = *p * (1.0 / tall);
+    }
+    (drawn, bun)
+}
+
+/// The pieces of the person as it's drawn, as [`toward_drawn`] takes them.
+pub(crate) fn person_drawn() -> Vec<Numbered> {
+    front::pieces(Gesture::default(), &DRAWN).0
+}
+
+/// The pieces of someone this tall who stands as they're drawn by hand, a part of the way to
+/// that. From behind it's the same the other way round.
+pub(crate) fn toward_drawn(
+    body: &[Vec<Pt>],
+    drawn: Vec<Numbered>,
+    tall: f64,
+    part: f64,
+    is_behind: bool,
+) -> Vec<Vec<Pt>> {
+    let turned = |pieces: Vec<Vec<Pt>>| -> Vec<Vec<Pt>> {
+        if !is_behind {
+            return pieces;
+        }
+        let other = |p: &Pt| pt(-p.x, p.y);
+        let pieces = pieces.iter();
+        pieces
+            .map(|piece| hull(&piece.iter().map(other).collect::<Vec<_>>()))
+            .collect()
+    };
+    let body = turned(body.to_vec());
+    turned(nearly_drawn(&body, scaled((drawn, None), tall), part))
+}
+
+/// The lines of someone this tall without those around the shoulder that's nearer.
+pub(crate) fn opened_at(lines: Vec<Vec<Pt>>, shoulder: Pt, tall: f64) -> Vec<Vec<Pt>> {
+    opened(lines, shoulder, OPENING * tall)
 }
 
 /// `lines` without what's nearer than `r` to `middle`.
@@ -1030,21 +1166,20 @@ pub struct Doing {
 const LIMBS: usize = 12;
 const TRUNK: usize = 4;
 
-/// The pieces of someone who looks at us, a part of the way to the person as it's drawn.
-fn nearly_drawn(body: &[Vec<Pt>], gesture: Gesture, build: &Build, part: f64) -> Vec<Vec<Pt>> {
+/// The pieces of someone who looks at us, a part of the way to the person as it's drawn: those
+/// of the drawing, each with the number of the one it's made of, and a bun.
+fn nearly_drawn(
+    body: &[Vec<Pt>],
+    (drawn, bun): (Vec<Numbered>, Option<Vec<Pt>>),
+    part: f64,
+) -> Vec<Vec<Pt>> {
     /// All but there, what's lost in rounding would open the seams between the pieces.
     const MOST: f64 = 0.995;
     let part = part.min(MOST);
-    let scaled = |piece: Vec<Pt>| -> Vec<Pt> {
-        let piece = piece.into_iter();
-        piece.map(|p| p * (1.0 / front::TALL)).collect()
-    };
-    let (drawn, bun) = front::pieces(gesture, build);
     // Hair and a bun come between the head and the legs.
     let more = body.len().saturating_sub(TRUNK + LIMBS);
     let mut pieces = Vec::with_capacity(drawn.len() + more);
     for (own, to) in drawn {
-        let to = scaled(to);
         let from = body.get(if own < TRUNK { own } else { own + more });
         pieces.extend(from.map(|from| between(from, &to, part)));
         if own == TRUNK - 1 {
@@ -1057,7 +1192,7 @@ fn nearly_drawn(body: &[Vec<Pt>], gesture: Gesture, build: &Build, part: f64) ->
         }
     }
     if let (Some(from), Some(to)) = (body.get(TRUNK + more.saturating_sub(1)), bun) {
-        pieces.push(between(from, &scaled(to), part));
+        pieces.push(between(from, &to, part));
     }
     pieces
 }
@@ -1894,7 +2029,8 @@ impl Body {
         let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
         if let ([body], true) = (&mut *parts, self.drawn() > 0.0) {
             let gesture = gesture.risen(eased(self.front));
-            *body = nearly_drawn(body, gesture, &self.build, self.drawn());
+            let to = front::pieces(gesture, &self.build);
+            *body = nearly_drawn(body, scaled(to, front::TALL), self.drawn());
         }
         if self.reads > 0.3 && since > TAKEN && part >= 1.0 {
             // Behind the arm that's nearer to us.

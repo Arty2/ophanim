@@ -2,6 +2,7 @@
 
 use crate::drawing::{Drawing, ObjectId, Shape};
 use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::View;
 use crate::model::Model;
 use crate::view::nearest_grid;
 
@@ -85,7 +86,8 @@ const ALIKE: f64 = 0.5;
 /// sides and middles, also when both are turned. `None` if nothing is within `reach`.
 pub fn beside(moving: &[Model], others: &[&Model], reach: f64) -> Option<Beside> {
     let mut best: Option<(f64, Beside)> = None;
-    for other in others {
+    // Aslant, along the floor isn't along the page.
+    for other in others.iter().filter(|o| o.view() != View::Isometric) {
         let corners = other.corners();
         let [p, q, ..] = corners;
         let turn = (q - p).y.atan2((q - p).x).to_degrees();
@@ -176,7 +178,7 @@ pub fn targets(drawing: &Drawing, skip: &[ObjectId]) -> Vec<Pt> {
     drawing
         .objects()
         .iter()
-        .filter(|o| !skip.contains(&o.id))
+        .filter(|o| !skip.contains(&o.id) && drawing.reaches(o))
         .flat_map(|o| key_points(&o.shape))
         .collect()
 }

@@ -241,7 +241,7 @@ impl Before {
             unit: app.board.unit,
             shader: app.board.shader,
             has_grid: app.board.grid,
-            view: app.tipping.map_or(app.view, |t| t.to()),
+            view: app.tipping.map_or(app.view, |t| t.to().1),
         }
     }
 }
@@ -274,6 +274,7 @@ pub fn revert(app: &mut App) {
     // Only what's in the box: the rest may have changed meanwhile.
     let (now, was) = (&mut app.settings, before.settings);
     now.perspective = was.perspective;
+    now.remote_eye = was.remote_eye;
     now.sounds = was.sounds;
     now.calm = was.calm;
     now.check_updates = was.check_updates;
@@ -416,10 +417,16 @@ fn looks(app: &mut App, ui: &mut Ui) {
     dialog::cells(ui, app.i18n.t("perspective"), |ui, wide| {
         for (this, id) in [
             (Perspective::Off, "off"),
-            (Perspective::Standing, "perspective-standing"),
-            (Perspective::Remote, "remote"),
+            (Perspective::Flat, "perspective-flat"),
+            (Perspective::Receding, "perspective-receding"),
         ] {
-            let from = &mut app.settings.perspective;
+            let way = &mut app.settings.perspective;
+            dialog::pick_in(ui, wide(WORD), way, this, app.i18n.t(id));
+        }
+    });
+    dialog::cells(ui, app.i18n.t("perspective-eye"), |ui, wide| {
+        for (this, id) in [(false, "perspective-standing"), (true, "remote")] {
+            let from = &mut app.settings.remote_eye;
             dialog::pick_in(ui, wide(WORD), from, this, app.i18n.t(id));
         }
     });

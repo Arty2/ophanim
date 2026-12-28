@@ -292,7 +292,7 @@ impl Thing {
 
     /// The thing that shows this one from there: itself, or another flat drawing.
     pub fn seen_from(&'static self, view: View) -> &'static Self {
-        if view == View::Front || self.kind().is_some() {
+        if view != View::Above || self.kind().is_some() {
             return self;
         }
         let is_it = |t: &&Self| t.id.strip_suffix("-plan") == Some(self.id);
@@ -318,8 +318,11 @@ impl Thing {
             let model = Model::new(kind, view, at, number);
             let natural = model.size();
             let (across, up) = match view {
-                View::Front => (natural[0], natural[2]),
                 View::Above => (natural[0], natural[1]),
+                View::Left | View::Right => (natural[1], natural[2]),
+                // At a slant all of it is scaled alike, by its width.
+                View::Isometric => (natural[0], natural[0]),
+                View::Front | View::Back => (natural[0], natural[2]),
             };
             let k = match size {
                 None => pt(1.0, 1.0),

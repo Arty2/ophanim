@@ -32,8 +32,8 @@ const FOLDER: &str = "objects";
 const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
-/// The kinds of files that are objects.
-const KINDS: [&str; 10] = [
+/// The kinds of files that are objects, a drawing first.
+pub const KINDS: [&str; 10] = [
     "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
 ];
 /// The height of a picture that doesn't say, millimetres.
@@ -276,7 +276,7 @@ pub fn appear(app: &mut App, ctx: &Context, i: usize, wanted: Wanted) {
     let own = app.tray.words().nth(i).map(|(_, own)| own.clone());
     if let Some(own) = own {
         let mut wanted = wanted;
-        if own.about.floor && !app.board.is_plan() {
+        if own.about.floor && app.board.view().is_level() {
             wanted.at.y = 0.0;
         }
         fetch(app, ctx, own, Some(wanted));
@@ -333,8 +333,7 @@ fn hold(app: &mut App, ctx: &Context, stamp: Stamp, fetch: &Fetch) {
         if fetch.is_late || fetch.tool != app.board.tool() {
             return;
         }
-        app.board.stamp = stamp;
-        app.board.set_tool(Tool::Stamp);
+        app.take_stamp(ctx, stamp);
         return;
     };
     let stamp = match wanted.size {
@@ -419,8 +418,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     });
     if let Some(thing) = thing {
         app.tray.choose_another();
-        app.board.stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.is_plan());
-        app.board.set_tool(Tool::Stamp);
+        let stamp = Stamp::of_thing(thing, None, None, any_number(), app.board.view());
+        app.take_stamp(&ctx, stamp);
         app.panel = None;
     }
     if let Some(own) = own {

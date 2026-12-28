@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Ophanim dial like the map</title>
+<style>
+:root{color-scheme:dark;--ink:#e4e4e4;--dim:#a8a8a8;--accent:#3ddbd9}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1160px;margin:auto;padding:16px}
+p{margin:12px 0 0;color:var(--dim);max-width:68ch}
+#pick{display:flex;flex-wrap:wrap;gap:8px}
+#stage{position:relative;margin-top:16px;background:radial-gradient(circle,#505050 1px,transparent 1.2px) 0 0/24px 24px;overflow:hidden}
+#dial{position:relative;display:block;width:100%;max-height:820px;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;pointer-events:none}
+#dial *{pointer-events:auto}#dial text{pointer-events:none}
+#stool{position:absolute;left:24%;top:38%;width:26%;cursor:grab;touch-action:none}
+#map{position:absolute;top:8px;right:8px;width:240px;fill:var(--ink)}
+.b{cursor:pointer;outline:0;color:var(--ink);fill:currentColor}.b.on{color:var(--accent)}.b:not(.on):is(:hover,:focus-visible){color:#fff}
+.hit{fill:transparent}.clear{fill:none;stroke:#000;stroke-width:11;stroke-linejoin:round}
+.disc,.ring{visibility:hidden}.disc{fill:#000}.ring{fill:none;stroke:currentColor;stroke-width:2}.b:is(:hover,:focus-visible) :is(.disc,.ring){visibility:visible}
+@media(max-width:899px){#stage{padding-top:190px}#map{width:180px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-draw" viewBox="0 0 32 32"><path d="M19.14,28a3.42,3.42,0,0,1-2.42-5.85L21.86,17a1.42,1.42,0,1,0-2-2L13,21.85a3.5,3.5,0,0,1-4.85,0,3.43,3.43,0,0,1,0-4.84l8.58-8.58a1.42,1.42,0,1,0-2-2L6.41,14.7,5,13.3,13.29,5a3.43,3.43,0,0,1,4.84,4.85L9.56,18.42a1.42,1.42,0,0,0,0,2,1.45,1.45,0,0,0,2,0l6.86-6.86a3.43,3.43,0,1,1,4.85,4.84l-5.15,5.15a1.42,1.42,0,0,0,2,2l4.44-4.43L26,22.56,21.56,27A3.38,3.38,0,0,1,19.14,28Z"/></symbol>
+<symbol id="i-shapes" viewBox="0 0 32 32"><path d="m5,16h-2v11c0,1.1045.8954,2,2,2h8v-2H5v-11Z"/><path d="m28,29h-11c-.3535,0-.6809-.1866-.8608-.4911-.0927-.1568-.1392-.3328-.1392-.5089,0-.1658.0412-.3317.1238-.4819l5.5-10c.1898-.3451.5333-.5178.8762-.5181.3434-.0003.6861.1724.8762.5181l5.5,10c.0826.1502.1238.3162.1238.4819,0,.1762-.0465.3521-.1392.5089-.1799.3044-.5073.4911-.8608.4911Zm-9.3088-2h7.6177l-3.8088-6.9249-3.8088,6.9249Z"/><path d="m27,3h-11v2h11v13.9922h2V5c0-1.1045-.8954-2-2-2Z"/><path d="m11,3h-6c-1.1046,0-2,.8955-2,2v6c0,1.1045.8954,2,2,2h6c1.1046,0,2-.8955,2-2v-6c0-1.1045-.8954-2-2-2Zm0,8h-6v-6h6v6Z"/></symbol>
+<symbol id="i-spray-paint" viewBox="0 0 32 32"><path d="M22.5,23A4.5,4.5,0,1,1,27,18.5,4.505,4.505,0,0,1,22.5,23Zm0-7A2.5,2.5,0,1,0,25,18.5,2.5026,2.5026,0,0,0,22.5,16Z"/><path d="M28,8H26V3H19V8H17a2.002,2.002,0,0,0-2,2V28a2.0023,2.0023,0,0,0,2,2H28a2.0027,2.0027,0,0,0,2-2V10A2.0023,2.0023,0,0,0,28,8ZM21,5h3V8H21ZM17,28V10H28l.002,18Z"/><path d="M2 14H5V17H2z"/><path d="M7 9H10V12H7z"/><path d="M2 9H5V12H2z"/><path d="M12 4H15V7H12z"/><path d="M7 4H10V7H7z"/><path d="M2 4H5V7H2z"/></symbol>
+<symbol id="i-square--outline" viewBox="0 0 32 32"><path d="m26,4H6c-1.1046,0-2,.8954-2,2v20c0,1.1046.8954,2,2,2h20c1.1046,0,2-.8954,2-2V6c0-1.1046-.8954-2-2-2ZM6,26V6h20v20H6Z"/></symbol>
+<symbol id="i-circle--outline" viewBox="0 0 32 32"><path d="m16,2c-7.732,0-14,6.268-14,14s6.268,14,14,14,14-6.268,14-14S23.732,2,16,2Zm0,26c-6.6274,0-12-5.3726-12-12s5.3726-12,12-12,12,5.3726,12,12-5.3726,12-12,12Z"/></symbol>
+<symbol id="i-hexagon--outline" viewBox="0 0 32 32"><path d="m23,29h-14c-.3555,0-.6846-.189-.8638-.4961L1.1362,16.5039c-.1816-.3113-.1816-.6965,0-1.0078L8.1362,3.4961c.1792-.3071.5083-.4961.8638-.4961h14c.3555,0,.6846.189.8638.4961l7,12c.1816.3113.1816.6965,0,1.0078l-7,12c-.1792.3071-.5083.4961-.8638.4961Zm-13.4258-2h12.8516l6.4165-11-6.4165-11h-12.8516l-6.4165,11,6.4165,11Z"/></symbol>
+<symbol id="i-triangle--outline" viewBox="0 0 32 32"><path d="m29.8755,27.5117L16.856,3.5249c-.1865-.3438-.5212-.5249-.856-.5249-.3345,0-.6689.1812-.8555.5249L2.125,27.5117c-.0862.1582-.1255.3257-.125.4883.0017.5229.4114,1,.9805,1h26.0393c.5691,0,.9788-.4771.9802-1,.0005-.1626-.0386-.3301-.1245-.4883Zm-25.1985-.5117L16,6.1323l11.323,20.8677H4.677Z"/></symbol>
+<symbol id="i-cursor--1" viewBox="0 0 32 32"><path d="M23,28a1,1,0,0,1-.71-.29l-6.13-6.14-3.33,5a1,1,0,0,1-1,.44,1,1,0,0,1-.81-.7l-6-20A1,1,0,0,1,6.29,5l20,6a1,1,0,0,1,.7.81,1,1,0,0,1-.44,1l-5,3.33,6.14,6.13a1,1,0,0,1,0,1.42l-4,4A1,1,0,0,1,23,28Zm0-2.41L25.59,23l-7.16-7.15,5.25-3.5L7.49,7.49l4.86,16.19,3.5-5.25Z"/></symbol>
+<symbol id="i-lasso" viewBox="0 0 32 32"><path d="M20,2H12A9.9842,9.9842,0,0,0,7.0349,20.6553C7.0249,20.7705,7,20.8818,7,21a3.9929,3.9929,0,0,0,2.9106,3.83A4.0049,4.0049,0,0,1,6,28H4v2H6a6.0044,6.0044,0,0,0,5.928-5.12,3.9966,3.9966,0,0,0,2.93-2.88H20A10,10,0,0,0,20,2ZM11,23a2,2,0,1,1,2-2A2.0025,2.0025,0,0,1,11,23Zm9-3H14.8579a3.9841,3.9841,0,0,0-7.15-1.2637A7.99,7.99,0,0,1,12,4h8a8,8,0,0,1,0,16Z"/></symbol>
+<symbol id="i-text--creation" viewBox="0 0 32 32"><path d="M27,22.14V9.86A4,4,0,1,0,22.14,5H9.86A4,4,0,1,0,5,9.86V22.14A4,4,0,1,0,9.86,27H22.14A4,4,0,1,0,27,22.14ZM26,4a2,2,0,1,1-2,2A2,2,0,0,1,26,4ZM4,6A2,2,0,1,1,6,8,2,2,0,0,1,4,6ZM6,28a2,2,0,1,1,2-2A2,2,0,0,1,6,28Zm16.14-3H9.86A4,4,0,0,0,7,22.14V9.86A4,4,0,0,0,9.86,7H22.14A4,4,0,0,0,25,9.86V22.14A4,4,0,0,0,22.14,25ZM26,28a2,2,0,1,1,2-2A2,2,0,0,1,26,28Z"/><path d="M21 11 11 11 11 13 15 13 15 22 17 22 17 13 21 13 21 11z"/></symbol>
+<symbol id="i-3D-software" viewBox="0 0 32 32"><path d="M21.49,13.1151l-9-5a1,1,0,0,0-1,0l-9,5A1.0078,1.0078,0,0,0,2,14v9.9951a1,1,0,0,0,.52.87l9,5A1.0045,1.0045,0,0,0,12,30a1.0559,1.0559,0,0,0,.49-.1349l9-5A.9923.9923,0,0,0,22,24V14A1.0079,1.0079,0,0,0,21.49,13.1151ZM11,27.2951l-7-3.89v-7.72l7,3.89Zm1-9.45L5.06,14,12,10.1351l6.94,3.86Zm8,5.56-7,3.89v-7.72l7-3.89Z"/><path d="M30 6 26 6 26 2 24 2 24 6 20 6 20 8 24 8 24 12 26 12 26 8 30 8 30 6z"/></symbol>
+<symbol id="i-stickies" viewBox="0 0 32 32"><path d="M30,22v-12c0-1.1-.9-2-2-2H12c-1.1,0-2,.9-2,2v18c0,1.1.9,2,2,2h10c.3,0,.5-.1.7-.3l7-7c.2-.2.3-.4.3-.7ZM22,22h5.6s-5.6,5.6-5.6,5.6v-5.6ZM28,20h-6c-1.1,0-2,.9-2,2v6h-8V10h16v10Z"/><path d="M4,22V4h16v2h2v-2c0-1.1001-.8999-2-2-2H4c-1.1001,0-2,.8999-2,2v18c0,1.1001.8999,2,2,2h4v-2H4Z"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 32 32"><path d="M26,4H6A2,2,0,0,0,4,6V26a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V6A2,2,0,0,0,26,4Zm0,2v4H6V6ZM6,26V12H26V26Z" transform="translate(0 .01)"/><path d="M10.76 16.18 13.58 19.01 10.76 21.84 12.17 23.25 16.41 19.01 12.17 14.77 10.76 16.18z"/></symbol>
+<symbol id="i-maximize" viewBox="0 0 32 32"><path d="M20 2 20 4 26.586 4 18 12.582 19.414 14 28 5.414 28 12 30 12 30 2 20 2z"/><path d="M14 19.416 12.592 18 4 26.586 4 20 2 20 2 30 12 30 12 28 5.414 28 14 19.416z"/></symbol>
+<symbol id="i-debug" viewBox="0 0 32 32"><path d="M29.83,20l.34-2L25,17.15V13c0-.08,0-.15,0-.23l5.06-1.36-.51-1.93-4.83,1.29A9,9,0,0,0,20,5V2H18V4.23a8.81,8.81,0,0,0-4,0V2H12V5a9,9,0,0,0-4.71,5.82L2.46,9.48,2,11.41,7,12.77c0,.08,0,.15,0,.23v4.15L1.84,18l.32,2L7,19.18a8.9,8.9,0,0,0,.82,3.57L3.29,27.29l1.42,1.42,4.19-4.2a9,9,0,0,0,14.2,0l4.19,4.2,1.42-1.42-4.54-4.54A8.9,8.9,0,0,0,25,19.18ZM15,25.92A7,7,0,0,1,9,19V13h6ZM9.29,11a7,7,0,0,1,13.42,0ZM23,19a7,7,0,0,1-6,6.92V13h6Z"/></symbol>
+<symbol id="i-help" viewBox="0 0 32 32"><path d="M16,2A14,14,0,1,0,30,16,14,14,0,0,0,16,2Zm0,26A12,12,0,1,1,28,16,12,12,0,0,1,16,28Z"/><circle cx="16" cy="23.5" r="1.5"/><path d="M17,8H15.5A4.49,4.49,0,0,0,11,12.5V13h2v-.5A2.5,2.5,0,0,1,15.5,10H17a2.5,2.5,0,0,1,0,5H15v4.5h2V17a4.5,4.5,0,0,0,0-9Z"/></symbol>
+<symbol id="i-calibrate" viewBox="0 0 32 32"><path d="M28.83,21.17,25,17.37l.67-.67a1,1,0,0,0,0-1.41l-6-6a1,1,0,0,0-1.41,0h0l-.79.79L10.71,3.29a1,1,0,0,0-1.41,0h0l-4,4-.12.15-4,6a1,1,0,0,0,.12,1.26l3,3a1,1,0,0,0,1.42,0L10,13.41l2.09,2.09-4.8,4.79a1,1,0,0,0,0,1.41l2,2A1,1,0,0,0,10,24a1,1,0,0,0,.52-.15l4.33-2.6,2.44,2.45a1,1,0,0,0,1.41,0h0l.67-.7,3.79,3.83a4,4,0,0,0,5.66-5.66ZM10,10.58l-5,5L3.29,13.87,6.78,8.63,10,5.41l6.09,6.09L13.5,14.08Zm8,11-2.84-2.84-5,3L9.42,21,19,11.41,23.59,16Zm9.42,3.83a2,2,0,0,1-2.83,0h0l-3.8-3.79,2.83-2.83,3.8,3.79a2,2,0,0,1,0,2.83Z"/></symbol>
+<symbol id="i-settings" viewBox="0 0 32 32"><path d="M27,16.76c0-.25,0-.5,0-.76s0-.51,0-.77l1.92-1.68A2,2,0,0,0,29.3,11L26.94,7a2,2,0,0,0-1.73-1,2,2,0,0,0-.64.1l-2.43.82a11.35,11.35,0,0,0-1.31-.75l-.51-2.52a2,2,0,0,0-2-1.61H13.64a2,2,0,0,0-2,1.61l-.51,2.52a11.48,11.48,0,0,0-1.32.75L7.43,6.06A2,2,0,0,0,6.79,6,2,2,0,0,0,5.06,7L2.7,11a2,2,0,0,0,.41,2.51L5,15.24c0,.25,0,.5,0,.76s0,.51,0,.77L3.11,18.45A2,2,0,0,0,2.7,21L5.06,25a2,2,0,0,0,1.73,1,2,2,0,0,0,.64-.1l2.43-.82a11.35,11.35,0,0,0,1.31.75l.51,2.52a2,2,0,0,0,2,1.61h4.72a2,2,0,0,0,2-1.61l.51-2.52a11.48,11.48,0,0,0,1.32-.75l2.42.82a2,2,0,0,0,.64.1,2,2,0,0,0,1.73-1L29.3,21a2,2,0,0,0-.41-2.51ZM25.21,24l-3.43-1.16a8.86,8.86,0,0,1-2.71,1.57L18.36,28H13.64l-.71-3.55a9.36,9.36,0,0,1-2.7-1.57L6.79,24,4.43,20l2.72-2.4a8.9,8.9,0,0,1,0-3.13L4.43,12,6.79,8l3.43,1.16a8.86,8.86,0,0,1,2.71-1.57L13.64,4h4.72l.71,3.55a9.36,9.36,0,0,1,2.7,1.57L25.21,8,27.57,12l-2.72,2.4a8.9,8.9,0,0,1,0,3.13L27.57,20Z"/><path d="M16,22a6,6,0,1,1,6-6A5.94,5.94,0,0,1,16,22Zm0-10a3.91,3.91,0,0,0-4,4,3.91,3.91,0,0,0,4,4,3.91,3.91,0,0,0,4-4A3.91,3.91,0,0,0,16,12Z"/></symbol>
+<symbol id="i-person" viewBox="0 0 32 32"><path d="M18,30H14a2,2,0,0,1-2-2V21a2,2,0,0,1-2-2V13a3,3,0,0,1,3-3h6a3,3,0,0,1,3,3v6a2,2,0,0,1-2,2v7A2,2,0,0,1,18,30ZM13,12a.94.94,0,0,0-1,1v6h2v9h4V19h2V13a.94.94,0,0,0-1-1Z"/><path d="M16,9a4,4,0,1,1,4-4h0A4,4,0,0,1,16,9Zm0-6a2,2,0,1,0,2,2h0a2,2,0,0,0-2-2Z"/></symbol>
+<symbol id="i-ruler--alt" viewBox="0 0 32 32"><path d="M29.41,21.67,10.34,2.58a2,2,0,0,0-2.83,0L2.59,7.51a2,2,0,0,0,0,2.82L21.66,29.42a2,2,0,0,0,1.42.58,2,2,0,0,0,1.41-.58l4.92-4.93A2,2,0,0,0,29.41,21.67ZM23.08,28,4,8.92,8.92,4l3.79,3.79L10.46,10l1.41,1.41L14.12,9.2l4.13,4.13L16,15.58,17.42,17l2.25-2.25,4.13,4.13-2.25,2.25L23,22.54l2.25-2.25L28,23.08Z"/></symbol>
+<symbol id="i-document--blank" viewBox="0 0 32 32"><path d="M25.7,9.3l-7-7A.9078.9078,0,0,0,18,2H8A2.0059,2.0059,0,0,0,6,4V28a2.0059,2.0059,0,0,0,2,2H24a2.0059,2.0059,0,0,0,2-2V10A.9078.9078,0,0,0,25.7,9.3ZM18,4.4,23.6,10H18ZM24,28H8V4h8v6a2.0059,2.0059,0,0,0,2,2h6Z"/></symbol>
+<symbol id="i-area" viewBox="0 0 32 32"><path d="M27,22.142V9.858A3.9916,3.9916,0,1,0,22.142,5H9.858A3.9916,3.9916,0,1,0,5,9.858V22.142A3.9916,3.9916,0,1,0,9.858,27H22.142A3.9916,3.9916,0,1,0,27,22.142ZM26,4a2,2,0,1,1-2,2A2.0023,2.0023,0,0,1,26,4ZM4,6A2,2,0,1,1,6,8,2.002,2.002,0,0,1,4,6ZM6,28a2,2,0,1,1,2-2A2.0023,2.0023,0,0,1,6,28Zm16.142-3H9.858A3.9937,3.9937,0,0,0,7,22.142V9.858A3.9947,3.9947,0,0,0,9.858,7H22.142A3.9937,3.9937,0,0,0,25,9.858V22.142A3.9931,3.9931,0,0,0,22.142,25ZM26,28a2,2,0,1,1,2-2A2.0027,2.0027,0,0,1,26,28Z"/></symbol>
+<symbol id="i-ruler" viewBox="0 0 32 32"><path d="M29,10H3a1,1,0,0,0-1,1V21a1,1,0,0,0,1,1H29a1,1,0,0,0,1-1V11A1,1,0,0,0,29,10ZM28,20H4V12H8v4h2V12h5v4h2V12h5v4h2V12h4Z"/></symbol>
+<symbol id="i-view" viewBox="0 0 32 32"><path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/></symbol>
+<symbol id="i-replicate" viewBox="0 0 32 32"><path d="M28,8h2V4a2.0021,2.0021,0,0,0-2-2H24V4h4Z"/><path d="M17 2H21V4H17z"/><path d="M28 11H30V15H28z"/><path d="M28,18v4H24V10a2.0023,2.0023,0,0,0-2-2H10V4h4V2H10A2.0023,2.0023,0,0,0,8,4V8H4a2.0023,2.0023,0,0,0-2,2V28a2.0023,2.0023,0,0,0,2,2H22a2.0023,2.0023,0,0,0,2-2V24h4a2.0023,2.0023,0,0,0,2-2V18ZM22,28H4V10H22Z"/></symbol>
+<symbol id="i-hinton-plot" viewBox="0 0 32 32"><path d="M2 2H6V6H2z"/><path d="M10 2H14V6H10z"/><path d="M18 2H22V6H18z"/><path d="M26 2H30V6H26z"/><path d="M2 10H6V14H2z"/><path d="M10 10H14V14H10z"/><path d="M18 10H22V14H18z"/><path d="M26 10H30V14H26z"/><path d="M2 18H6V22H2z"/><path d="M10 18H14V22H10z"/><path d="M18 18H22V22H18z"/><path d="M26 18H30V22H26z"/><path d="M2 26H6V30H2z"/><path d="M10 26H14V30H10z"/><path d="M18 26H22V30H18z"/><path d="M26 26H30V30H26z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 32 32"><path d="M12,4H6A2,2,0,0,0,4,6v6a2,2,0,0,0,2,2h6a2,2,0,0,0,2-2V6A2,2,0,0,0,12,4Zm0,8H6V6h6Z"/><path d="M26,4H20a2,2,0,0,0-2,2v6a2,2,0,0,0,2,2h6a2,2,0,0,0,2-2V6A2,2,0,0,0,26,4Zm0,8H20V6h6Z"/><path d="M12,18H6a2,2,0,0,0-2,2v6a2,2,0,0,0,2,2h6a2,2,0,0,0,2-2V20A2,2,0,0,0,12,18Zm0,8H6V20h6Z"/><path d="M26,18H20a2,2,0,0,0-2,2v6a2,2,0,0,0,2,2h6a2,2,0,0,0,2-2V20A2,2,0,0,0,26,18Zm0,8H20V20h6Z"/></symbol>
+<symbol id="i-target" viewBox="0 0 32 32"><path d="M17,30h-2v-2.041c-5.8208-.4824-10.4761-5.1387-10.9585-10.959h-2.0415v-2h2.0415c.4824-5.8208,5.1377-10.4761,10.9585-10.9585v-2.0415h2v2.0415c5.8203.4824,10.4766,5.1377,10.959,10.9585h2.041v2h-2.041c-.4824,5.8203-5.1387,10.4766-10.959,10.959v2.041ZM15,22h2v3.9502c4.7168-.4707,8.4795-4.2334,8.9502-8.9502h-3.9502v-2h3.9502c-.4707-4.7173-4.2334-8.48-8.9502-8.9502v3.9502h-2v-3.9502c-4.7173.4702-8.48,4.2329-8.9502,8.9502h3.9502v2h-3.9502c.4702,4.7168,4.2329,8.4795,8.9502,8.9502v-3.9502ZM18.8281,20.2422l-2.8286-2.8281-2.8281,2.8281-1.4141-1.4141,2.8281-2.8286-2.8281-2.8281,1.4141-1.4141,2.8281,2.8281,2.8286-2.8281,1.4141,1.4141-2.8281,2.8281,2.8281,2.8286-1.4141,1.4141Z"/></symbol>
+<symbol id="i-center--circle" viewBox="0 0 32 32"><path d="M30,15H27.9492A12.0071,12.0071,0,0,0,17,4.0508V2H15V4.0508A12.0071,12.0071,0,0,0,4.0508,15H2v2H4.0508A12.0071,12.0071,0,0,0,15,27.9492V30h2V27.9492A12.0071,12.0071,0,0,0,27.9492,17H30ZM17,25.9492V22H15v3.9492A10.0166,10.0166,0,0,1,6.0508,17H10V15H6.0508A10.0166,10.0166,0,0,1,15,6.0508V10h2V6.0508A10.0166,10.0166,0,0,1,25.9492,15H22v2h3.9492A10.0166,10.0166,0,0,1,17,25.9492Z"/></symbol>
+<symbol id="i-layers" viewBox="0 0 32 32"><path d="M16,24a.9967.9967,0,0,1-.4741-.12l-13-7L3.4741,15.12,16,21.8643,28.5259,15.12l.9482,1.7607-13,7A.9967.9967,0,0,1,16,24Z"/><path d="M16,30a.9967.9967,0,0,1-.4741-.12l-13-7L3.4741,21.12,16,27.8643,28.5259,21.12l.9482,1.7607-13,7A.9967.9967,0,0,1,16,30Z"/><path d="M16,18a.9967.9967,0,0,1-.4741-.12l-13-7a1,1,0,0,1,0-1.7607l13-7a.9982.9982,0,0,1,.9482,0l13,7a1,1,0,0,1,0,1.7607l-13,7A.9967.9967,0,0,1,16,18ZM5.1094,10,16,15.8643,26.8906,10,16,4.1358Z"/></symbol>
+<symbol id="i-clean" viewBox="0 0 32 32"><path d="M20 18H26V20H20z" transform="matrix(-1 0 0 -1 46 38)"/><path d="M24 26H30V28H24z" transform="matrix(-1 0 0 -1 54 54)"/><path d="M22 22H28V24H22z" transform="matrix(-1 0 0 -1 50 46)"/><path d="M17.0029,20a4.8952,4.8952,0,0,0-2.4044-4.1729L22,3,20.2691,2,12.6933,15.126A5.6988,5.6988,0,0,0,7.45,16.6289C3.7064,20.24,3.9963,28.6821,4.01,29.04a1,1,0,0,0,1,.96H20.0012a1,1,0,0,0,.6-1.8C17.0615,25.5439,17.0029,20.0537,17.0029,20ZM11.93,16.9971A3.11,3.11,0,0,1,15.0041,20c0,.0381.0019.208.0168.4688L9.1215,17.8452A3.8,3.8,0,0,1,11.93,16.9971ZM15.4494,28A5.2,5.2,0,0,1,14,25H12a6.4993,6.4993,0,0,0,.9684,3H10.7451A16.6166,16.6166,0,0,1,10,24H8a17.3424,17.3424,0,0,0,.6652,4H6c.031-1.8364.29-5.8921,1.8027-8.5527l7.533,3.35A13.0253,13.0253,0,0,0,17.5968,28Z"/></symbol>
+<symbol id="i-add" viewBox="0 0 32 32"><path d="M17 15 17 8 15 8 15 15 8 15 8 17 15 17 15 24 17 24 17 17 24 17 24 15z"/></symbol>
+<symbol id="i-next--outline" viewBox="0 0 32 32"><path d="M16 8 14.57 9.393 20.15 15 8 15 8 17 20.15 17 14.57 22.573 16 24 24 16 16 8z"/><path d="M16,30A14,14,0,1,1,30,16,14.0158,14.0158,0,0,1,16,30ZM16,4A12,12,0,1,0,28,16,12.0137,12.0137,0,0,0,16,4Z"/></symbol>
+<symbol id="i-previous--outline" viewBox="0 0 32 32"><path d="M16 8 17.43 9.393 11.85 15 24 15 24 17 11.85 17 17.43 22.573 16 24 8 16 16 8z"/><path d="M16,30A14,14,0,1,1,30,16,14.0158,14.0158,0,0,1,16,30ZM16,4A12,12,0,1,0,28,16,12.0137,12.0137,0,0,0,16,4Z"/></symbol>
+<symbol id="i-catalog" viewBox="0 0 32 32"><path d="M26,2H8A2,2,0,0,0,6,4V8H4v2H6v5H4v2H6v5H4v2H6v4a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V4A2,2,0,0,0,26,2Zm0,26H8V24h2V22H8V17h2V15H8V10h2V8H8V4H26Z"/><path d="M14 8H22V10H14z"/><path d="M14 15H22V17H14z"/><path d="M14 22H22V24H14z"/></symbol>
+<symbol id="i-document" viewBox="0 0 32 32"><path d="M25.7,9.3l-7-7C18.5,2.1,18.3,2,18,2H8C6.9,2,6,2.9,6,4v24c0,1.1,0.9,2,2,2h16c1.1,0,2-0.9,2-2V10C26,9.7,25.9,9.5,25.7,9.3	z M18,4.4l5.6,5.6H18V4.4z M24,28H8V4h8v6c0,1.1,0.9,2,2,2h6V28z"/><path d="M10 22H22V24H10z"/><path d="M10 16H22V18H10z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 32 32"><path d="M11.17,6l3.42,3.41.58.59H28V26H4V6h7.17m0-2H4A2,2,0,0,0,2,6V26a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V10a2,2,0,0,0-2-2H16L12.59,4.59A2,2,0,0,0,11.17,4Z"/></symbol>
+<symbol id="i-export" viewBox="0 0 32 32"><path d="M26,24v4H6V24H4v4l.0076-.0049A1.9977,1.9977,0,0,0,6,30H26a2,2,0,0,0,2-2h0V24Z"/><path d="M6 12 7.411 13.405 15 5.825 15 24 17 24 17 5.825 24.591 13.405 26 12 16 2 6 12z"/></symbol>
+<symbol id="i-save" viewBox="0 0 32 32"><path d="M27.71,9.29l-5-5A1,1,0,0,0,22,4H6A2,2,0,0,0,4,6V26a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V10A1,1,0,0,0,27.71,9.29ZM12,6h8v4H12Zm8,20H12V18h8Zm2,0V18a2,2,0,0,0-2-2H12a2,2,0,0,0-2,2v8H6V6h4v4a2,2,0,0,0,2,2h8a2,2,0,0,0,2-2V6.41l4,4V26Z"/></symbol>
+<symbol id="i-erase" viewBox="0 0 32 32"><path d="M7 27H30V29H7z"/><path d="M27.38,10.51,19.45,2.59a2,2,0,0,0-2.83,0l-14,14a2,2,0,0,0,0,2.83L7.13,24h9.59L27.38,13.34A2,2,0,0,0,27.38,10.51ZM15.89,22H8L4,18l6.31-6.31,7.93,7.92Zm3.76-3.76-7.92-7.93L18,4,26,11.93Z"/></symbol>
+<symbol id="i-undo" viewBox="0 0 32 32"><path d="M20,10H7.8149l3.5874-3.5859L10,5,4,11,10,17l1.4023-1.4146L7.8179,12H20a6,6,0,0,1,0,12H12v2h8a8,8,0,0,0,0-16Z"/></symbol>
+<symbol id="i-redo" viewBox="0 0 32 32"><path d="M12,10H24.1851L20.5977,6.4141,22,5,28,11,22,17l-1.4023-1.4146L24.1821,12H12a6,6,0,0,0,0,12h8v2H12a8,8,0,0,1,0-16Z"/></symbol>
+<symbol id="i-renew" viewBox="0 0 32 32"><path d="M12,10H6.78A11,11,0,0,1,27,16h2A13,13,0,0,0,6,7.68V4H4v8h8Z"/><path d="M20,22h5.22A11,11,0,0,1,5,16H3a13,13,0,0,0,23,8.32V28h2V20H20Z"/></symbol>
+<symbol id="i-floorplan" viewBox="0 0 32 32"><path d="M28,2H4C2.9,2,2,2.9,2,4v24c0,1.1,0.9,2,2,2h15v-2c0-2.8,2.2-5,5-5v-2c-3.9,0-7,3.1-7,7h-3v-4h-2v4H4V4h8v14h2v-5h4v-2h-4V4	h14v7h-4v2h4v15h-4v2h4c1.1,0,2-0.9,2-2V4C30,2.9,29.1,2,28,2z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 32 32"><path d="M28,10V28H10V10H28m0-2H10a2,2,0,0,0-2,2V28a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V10a2,2,0,0,0-2-2Z"/><path d="M4,18H2V4A2,2,0,0,1,4,2H18V4H4Z"/></symbol>
+<symbol id="i-minimize" viewBox="0 0 32 32"><path d="M4 18 4 20 10.586 20 2 28.582 3.414 30 12 21.414 12 28 14 28 14 18 4 18z"/><path d="M30 3.416 28.592 2 20 10.586 20 4 18 4 18 14 28 14 28 12 21.414 12 30 3.416z"/></symbol>
+<symbol id="i-select--window" viewBox="0 0 32 32"><path d="M8,26H4a2.0021,2.0021,0,0,1-2-2V20H4v4H8Z"/><path d="M2 12H4V16H2z"/><path d="M26,8H24V4H20V2h4a2.0021,2.0021,0,0,1,2,2Z"/><path d="M12 2H16V4H12z"/><path d="M4,8H2V4A2.0021,2.0021,0,0,1,4,2H8V4H4Z"/><path d="M27,32a.9967.9967,0,0,1-.707-.293l-6.1377-6.1377L16.832,30.5547a1,1,0,0,1-1.79-.2676l-6-20A1,1,0,0,1,10.2871,9.042l20,6a1,1,0,0,1,.2676,1.79l-4.9854,3.3233L31.707,26.293a.9994.9994,0,0,1,0,1.414l-4,4A.9967.9967,0,0,1,27,32Zm0-2.4141L29.5859,27,22.431,19.845l5.2458-3.4978L11.4917,11.4917l4.8555,16.1851L19.845,22.431Z"/></symbol>
+<symbol id="i-color-palette" viewBox="0 0 32 32"><circle cx="10" cy="12" r="2"/><circle cx="16" cy="9" r="2"/><circle cx="22" cy="12" r="2"/><circle cx="23" cy="18" r="2"/><circle cx="19" cy="23" r="2"/><path d="M16.54,2A14,14,0,0,0,2,16a4.82,4.82,0,0,0,6.09,4.65l1.12-.31A3,3,0,0,1,13,23.24V27a3,3,0,0,0,3,3A14,14,0,0,0,30,15.46,14.05,14.05,0,0,0,16.54,2Zm8.11,22.31A11.93,11.93,0,0,1,16,28a1,1,0,0,1-1-1V23.24a5,5,0,0,0-5-5,5.07,5.07,0,0,0-1.33.18l-1.12.31A2.82,2.82,0,0,1,4,16,12,12,0,0,1,16.47,4,12.18,12.18,0,0,1,28,15.53,11.89,11.89,0,0,1,24.65,24.32Z"/></symbol>
+<symbol id="i-document--import" viewBox="0 0 32 32"><path d="M28 19 14.83 19 17.41 16.41 16 15 11 20 16 25 17.41 23.59 14.83 21 28 21 28 19z"/><path d="M24,14V10a1,1,0,0,0-.29-.71l-7-7A1,1,0,0,0,16,2H6A2,2,0,0,0,4,4V28a2,2,0,0,0,2,2H22a2,2,0,0,0,2-2V26H22v2H6V4h8v6a2,2,0,0,0,2,2h6v2Zm-8-4V4.41L21.59,10Z"/></symbol>
+<symbol id="i-material-request" viewBox="0 0 32 32"><path d="M30,19.1024c0,.8322-.3242,1.6136-.9141,2.2006l-7.2773,7.2504c-.9365.9328-2.1807,1.4466-3.5029,1.4466h-7.3057v-2l7.3057-.0004c.7891,0,1.5322-.3067,2.0908-.8644l7.2783-7.2504c.21-.2081.3252-.4865.3252-.7824.001-.296-.1152-.5743-.3252-.7833-.4277-.4279-1.127-.4279-1.5547,0l-5.8818,5.8595c-.5176.5138-1.3535.8205-2.2383.8205h-.9923c-.0033,0-.0063.001-.0096.001h-3.9981s-.0019-2-.0019-2h.002,0s4.0048-.0013,4.0048-.0013c.5484-.0038.9933-.4493.9933-.9987,0-.5518-.4482-1.0001-1-1.0001h-7c-1.6543,0-3,1.3457-3,3v1.3341l-3.3984,4.5254-1.5997-1.2012,2.9981-3.9922v-.6661c0-2.7568,2.2432-4.9999,5-4.9999h7c1.528,0,2.7784,1.1522,2.9627,2.631l4.7473-4.7292c1.207-1.2023,3.1719-1.2023,4.3789,0,.5889.587.9141,1.3685.9131,2.2006h0ZM29.8673,10.4804c-.1787.3105-.5088.502-.8672.502h-7c-.3584,0-.6885-.1914-.8672-.502s-.1768-.6924.0029-1.002l3.5-6c.3594-.6143,1.3691-.6143,1.7285,0l3.5,6c.1797.3096.1816.6914.0029,1.002h.0001ZM27.2589,8.9824l-1.7588-3.0151-1.7588,3.0151h3.5176ZM9,2v7H2V2h7ZM7,4h-3v3h3v-3ZM19,13c0,2.2061-1.7939,4-4,4s-4-1.7939-4-4,1.7939-4,4-4,4,1.7939,4,4ZM17,13c0-1.1025-.8975-2-2-2s-2,.8975-2,2,.8975,2,2,2,2-.8975,2-2Z"/></symbol>
+<symbol id="i-settings--view" viewBox="0 0 32 32"><circle cx="23" cy="24" r="2"/><path d="M30.7769,23.4785A8.64,8.64,0,0,0,23,18a8.64,8.64,0,0,0-7.7769,5.4785L15,24l.2231.5215A8.64,8.64,0,0,0,23,30a8.64,8.64,0,0,0,7.7769-5.4785L31,24ZM23,28a4,4,0,1,1,4-4A4.0045,4.0045,0,0,1,23,28Z"/><path d="M12.3989,20.8A6,6,0,1,1,22,16H20a4,4,0,1,0-6.4,3.2Z"/><path d="M29.3047,11.0439,26.9441,6.9561a1.9977,1.9977,0,0,0-2.3728-.8946l-2.4341.8233a11.0419,11.0419,0,0,0-1.312-.7583l-.5037-2.5186A2,2,0,0,0,18.36,2H13.64a2,2,0,0,0-1.9611,1.6079l-.5037,2.5186A10.9666,10.9666,0,0,0,9.8481,6.88L7.4287,6.0615a1.9977,1.9977,0,0,0-2.3728.8946L2.6953,11.0439a2.0006,2.0006,0,0,0,.4119,2.5025l1.9309,1.6968C5.021,15.4946,5,15.7446,5,16c0,.2578.01.5127.0278.7656l-1.9206,1.688a2.0006,2.0006,0,0,0-.4119,2.5025l2.3606,4.0878a1.9977,1.9977,0,0,0,2.3728.8946l2.4341-.8233a10.9736,10.9736,0,0,0,1.312.7583l.5037,2.5186A2,2,0,0,0,13.64,30H15V28H13.64l-.71-3.5508a9.0953,9.0953,0,0,1-2.6948-1.5713l-3.4468,1.166-2.36-4.0878L7.1528,17.561a8.9263,8.9263,0,0,1-.007-3.1279L4.4275,12.0439,6.7886,7.9561l3.4267,1.1591a9.0305,9.0305,0,0,1,2.7141-1.5644L13.64,4H18.36l.71,3.5508a9.0978,9.0978,0,0,1,2.6948,1.5713l3.4468-1.166,2.36,4.0878-2.7978,2.4522L26.0923,16l2.8-2.4536A2.0006,2.0006,0,0,0,29.3047,11.0439Z"/></symbol>
+<symbol id="i-auto-scroll" viewBox="0 0 32 32"><path d="M12,16a4,4,0,1,0,4-4A4,4,0,0,0,12,16Zm6,0a2,2,0,1,1-2-2A2,2,0,0,1,18,16Z"/><path d="M16 27.17 10.4 21.58 9 23 16 30 23 23 21.59 21.59 16 27.17z"/><path d="M16 4.83 21.58 10.4 23 9 16 2 9 9 10.41 10.41 16 4.83z"/></symbol>
+</defs></svg>
+<main>
+<div id="pick"><button id="paths" aria-pressed="false">Show paths to fans</button></div>
+<div id="stage">
+<svg id="stool" viewBox="0 0 300 450" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round" role="img" aria-label="Stool, to drag"><path pointer-events="all" d="M4 4H296V34H4zM30 34L10 446H34L60 34M270 34L290 446H266L240 34M46 250H254V272H46"/></svg>
+<svg id="map" viewBox="0 0 240 240" role="group" aria-label="The map's edge and icons"><circle cx="120" cy="120" r="100" fill="#000" stroke="#e4e4e4" stroke-width="2"/><g fill="none" stroke="#e4e4e4" stroke-width="1.25" stroke-linejoin="round" pointer-events="none"><path d="M52 62h50v24H52zM52 62v-0M146 66h40v20h-40zM70 142h34v34H70zM140 136l26 10-10 26-26-10z"/></g><g class="b" tabindex="0" role="button" aria-label="Front" data-cam transform="translate(104.00 204.00)"><title>Front</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><g transform="rotate(120 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="disc" cx="16" cy="16"/><g class="face"><g transform="rotate(120 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Left" data-cam transform="translate(4.00 104.00)"><title>Left</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><g transform="rotate(210 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="disc" cx="16" cy="16"/><g class="face"><g transform="rotate(210 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Back" data-cam transform="translate(104.00 4.00)"><title>Back</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><g transform="rotate(300 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="disc" cx="16" cy="16"/><g class="face"><g transform="rotate(300 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Right" data-cam transform="translate(204.00 104.00)"><title>Right</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><g transform="rotate(30 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="disc" cx="16" cy="16"/><g class="face"><g transform="rotate(30 16 16) translate(.3 -3)"><path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/></g></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Above" data-cam transform="translate(104.00 104.00)"><title>Above</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/></g><circle class="disc" cx="16" cy="16"/><g class="face"><path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Plan or isometric"  transform="translate(174.71 33.29)"><title>Plan or isometric</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><path d="M28,2H4C2.9,2,2,2.9,2,4v24c0,1.1,0.9,2,2,2h15v-2c0-2.8,2.2-5,5-5v-2c-3.9,0-7,3.1-7,7h-3v-4h-2v4H4V4h8v14h2v-5h4v-2h-4V4 h14v7h-4v2h4v15h-4v2h4c1.1,0,2-0.9,2-2V4C30,2.9,29.1,2,28,2z"/></g><circle class="disc" cx="16" cy="16"/><g class="face"><path d="M28,2H4C2.9,2,2,2.9,2,4v24c0,1.1,0.9,2,2,2h15v-2c0-2.8,2.2-5,5-5v-2c-3.9,0-7,3.1-7,7h-3v-4h-2v4H4V4h8v14h2v-5h4v-2h-4V4 h14v7h-4v2h4v15h-4v2h4c1.1,0,2-0.9,2-2V4C30,2.9,29.1,2,28,2z"/></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Perspective"  transform="translate(174.71 174.71)"><title>Perspective</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><g transform="rotate(90 16 16)"><path d="M29,5a2,2,0,0,0-2-2H5A2,2,0,0,0,3,5V27a2,2,0,0,0,2,2H27a2,2,0,0,0,2-2ZM27,5V9H5V5Zm0,22H5V23H27Zm0-6H5V17H27Zm0-6H5V11H27Z"/></g></g><circle class="disc" cx="16" cy="16"/><g class="face"><g transform="rotate(90 16 16)"><path d="M29,5a2,2,0,0,0-2-2H5A2,2,0,0,0,3,5V27a2,2,0,0,0,2,2H27a2,2,0,0,0,2-2ZM27,5V9H5V5Zm0,22H5V23H27Zm0-6H5V17H27Zm0-6H5V11H27Z"/></g></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Render"  transform="translate(51.01 19.20)"><title>Render</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><path d="m24,21v2h1.7483c-2.2363,3.1196-5.8357,5-9.7483,5-6.6169,0-12-5.3833-12-12h-2c0,7.7197,6.2803,14,14,14,4.355,0,8.3743-2.001,11-5.3452v1.3452h2v-5h-5Z"/><path d="m22.5046,11.6367l-5.9883-3.5c-.1594-.0933-.3381-.1387-.5164-.1367-.1699.002-.3394.0474-.4915.1357l-6.0117,3.5c-.3076.1792-.4968.5083-.4968.8643v7c0,.356.1892.6851.4968.8643l6.0117,3.5c.1555.0903.3176.1357.4915.1357.1743,0,.3604-.0454.5164-.1367l5.9883-3.5c.3069-.1792.4954-.5078.4954-.8633v-7c0-.3555-.1885-.6841-.4954-.8633Zm-6.4939-1.479l4.0076,2.3423-4.0076,2.3423-4.0232-2.3423,4.0232-2.3423Zm-5.0107,4.0815l4,2.3291v4.6855l-4-2.3291v-4.6855Zm6,7.0249v-4.6836l4-2.3379v4.6836l-4,2.3379Z"/><path d="m16,2c-4.355,0-8.3743,2.001-11,5.3452v-1.3452h-2v5h5v-2h-1.7483c2.2363-3.1196,5.8357-5,9.7483-5,6.6169,0,12,5.3833,12,12h2c0-7.7197-6.2803-14-14-14Z"/></g><circle class="disc" cx="16" cy="16"/><g class="face"><path d="m24,21v2h1.7483c-2.2363,3.1196-5.8357,5-9.7483,5-6.6169,0-12-5.3833-12-12h-2c0,7.7197,6.2803,14,14,14,4.355,0,8.3743-2.001,11-5.3452v1.3452h2v-5h-5Z"/><path d="m22.5046,11.6367l-5.9883-3.5c-.1594-.0933-.3381-.1387-.5164-.1367-.1699.002-.3394.0474-.4915.1357l-6.0117,3.5c-.3076.1792-.4968.5083-.4968.8643v7c0,.356.1892.6851.4968.8643l6.0117,3.5c.1555.0903.3176.1357.4915.1357.1743,0,.3604-.0454.5164-.1367l5.9883-3.5c.3069-.1792.4954-.5078.4954-.8633v-7c0-.3555-.1885-.6841-.4954-.8633Zm-6.4939-1.479l4.0076,2.3423-4.0076,2.3423-4.0232-2.3423,4.0232-2.3423Zm-5.0107,4.0815l4,2.3291v4.6855l-4-2.3291v-4.6855Zm6,7.0249v-4.6836l4-2.3379v4.6836l-4,2.3379Z"/><path d="m16,2c-4.355,0-8.3743,2.001-11,5.3452v-1.3452h-2v5h5v-2h-1.7483c2.2363-3.1196,5.8357-5,9.7483-5,6.6169,0,12,5.3833,12,12h2c0-7.7197-6.2803-14-14-14Z"/></g><circle class="ring" cx="16" cy="16"/></g><g class="b" tabindex="0" role="button" aria-label="Lines"  transform="translate(19.20 51.01)"><title>Lines</title><circle class="hit" cx="16" cy="16" r="22"/><g class="clear"><path d="M16,25c-2,0-4-0.7-5.6-2l1.3-1.6c1.3,1,2.8,1.5,4.4,1.5c3.9,0,7-3.1,7-7c0-0.3,0-0.7-0.1-1l2-0.3C25,15.1,25,15.6,25,16 C25,21,21,25,16,25z"/><path d="M7.1,17.3C7,16.9,7,16.4,7,16c0-5,4-9,9-9c2,0,4,0.7,5.6,2l-1.3,1.6C19.1,9.5,17.6,9,16,9c-3.9,0-7,3.1-7,7 c0,0.3,0,0.7,0.1,1L7.1,17.3z"/><circle cx="23" cy="27" r="1"/><circle cx="9" cy="20" r="1"/><circle cx="23" cy="12" r="1"/><circle cx="16" cy="16" r="2"/><circle cx="9" cy="5" r="1"/><path d="M16,30C8.3,30,2,23.7,2,16c0-3.7,1.5-7.3,4.1-9.9l1.4,1.4C5.2,9.8,4,12.8,4,16c0,6.6,5.4,12,12,12c1.4,0,2.8-0.2,4.1-0.7 l0.7,1.9C19.3,29.7,17.6,30,16,30z"/><path d="M25.9,25.9l-1.4-1.4c2.3-2.3,3.5-5.3,3.5-8.5c0-6.6-5.4-12-12-12c-1.4,0-2.8,0.2-4.1,0.7l-0.7-1.9C12.7,2.3,14.4,2,16,2 c7.7,0,14,6.3,14,14C30,19.7,28.5,23.3,25.9,25.9z"/></g><circle class="disc" cx="16" cy="16"/><g class="face"><path d="M16,25c-2,0-4-0.7-5.6-2l1.3-1.6c1.3,1,2.8,1.5,4.4,1.5c3.9,0,7-3.1,7-7c0-0.3,0-0.7-0.1-1l2-0.3C25,15.1,25,15.6,25,16 C25,21,21,25,16,25z"/><path d="M7.1,17.3C7,16.9,7,16.4,7,16c0-5,4-9,9-9c2,0,4,0.7,5.6,2l-1.3,1.6C19.1,9.5,17.6,9,16,9c-3.9,0-7,3.1-7,7 c0,0.3,0,0.7,0.1,1L7.1,17.3z"/><circle cx="23" cy="27" r="1"/><circle cx="9" cy="20" r="1"/><circle cx="23" cy="12" r="1"/><circle cx="16" cy="16" r="2"/><circle cx="9" cy="5" r="1"/><path d="M16,30C8.3,30,2,23.7,2,16c0-3.7,1.5-7.3,4.1-9.9l1.4,1.4C5.2,9.8,4,12.8,4,16c0,6.6,5.4,12,12,12c1.4,0,2.8-0.2,4.1-0.7 l0.7,1.9C19.3,29.7,17.6,30,16,30z"/><path d="M25.9,25.9l-1.4-1.4c2.3-2.3,3.5-5.3,3.5-8.5c0-6.6-5.4-12-12-12c-1.4,0-2.8,0.2-4.1,0.7l-0.7-1.9C12.7,2.3,14.4,2,16,2 c7.7,0,14,6.3,14,14C30,19.7,28.5,23.3,25.9,25.9z"/></g><circle class="ring" cx="16" cy="16"/></g></svg>
+<svg id="dial" viewBox="-380 -258 760 516" role="img" aria-label="The dial"></svg>
+</div>
+<p>Point at an icon, or tap it, on the dial or on the map. Those of the dial with more to choose fan out. In the middle, drag the icon with two arrows to resize the dial; a double click puts it back. The stool can be dragged behind the dial.</p>
+</main>
+<script>
+{
+const T=(icon,name,o={})=>({icon,name,...o});
+let full=false,large=false;const flip=(i,n,o)=>T(i,n,{flip:n,...o}),tool=(i,n,o)=>T(i,n,{tool:n,...o});
+const pen=[['shapes','Auto shapes'],['draw','Freehand'],['spray-paint','Spray']];
+const dashes=[['Solid',''],['Dashed','3 1.6'],['Dotted','.01 2'],['Dot dash','3 1.8 .01 1.8']];
+// Clockwise. The first is straight up; fans are clockwise too.
+const main=[
+ T('cursor--1','Select',{usual:1,kids:[tool('select--window','Select rectangle'),tool('cursor--1','Select'),tool('lasso','Lasso'),tool('color-palette','Select by color')]}),
+ T('square--outline','Shape',{usual:1,kids:[tool('circle--outline','Circle'),tool('square--outline','Rectangle'),tool('triangle--outline','Triangle'),tool('hexagon--outline','Hexagon')]}),
+ T('text--creation','Text',{usual:1,kids:[tool('3D-software','3D text'),tool('text--creation','Text'),tool('stickies','Annotate')]}),
+ T('terminal','Dictionary',{kids:[T('debug','Debug'),T('help','Controls'),T('calibrate','Calibrate'),T('settings','Settings')]}),
+ T('person','Stencil'),
+ tool('ruler--alt','Measure',{kids:[flip('document--blank','Card'),flip('area','Areas'),flip('ruler','Dimensions')]}),
+ T('material-request','Play'),
+ T('settings--view','Canvas',{kids:[flip('replicate','Depth'),flip('hinton-plot','Grid'),flip('grid','Squares'),flip('target','Snap grid'),flip('center--circle','Snap objects'),T('square--outline','Maximize',{turns:'large'}),T('maximize','Full screen',{turns:'full'})]}),
+ T('layers','Versions',{kids:[T('clean','Clear'),T('add','New'),T('next--outline','Next'),T('previous--outline','Previous')]}),
+ T('catalog','File',{kids:[T('document','New'),T('folder','Open…'),T('document--import','Import'),T('export','Export'),T('save','Save'),T('save','Save as…')]}),
+ tool('erase','Eraser',{kids:[T('undo','Undo'),T('redo','Redo')]}),
+ tool('draw','Pen',{usual:1,kids:[...pen.map(([i,n],k)=>T(i,n,{mode:k}))]})];
+const R=105,SIZE=35,FAN=153,step=n=>21,DISC=SIZE*.68+SIZE/32,PICK=69,LOW=19,ASIDE=43.5,SMALL=30;const TILT=30;let size=1;
+const el=document.getElementById('dial'),stool=document.getElementById('stool');
+const s={tool:'Pen',was:null,mode:1,last:{Select:1,Shape:1,Text:1},dash:1,flips:new Set(['Depth','Dimensions','Grid','Snap objects','Card']),now:'#fa4d56',alt:'#ffffff',w:5,hot:{k:'out',i:2},fan:7};
+const hue=d=>{const c=o=>{const k=(o+d/30)%12;return Math.round((.65-.35*Math.max(-1,Math.min(1,Math.min(k-3,9-k))))*255)};return `rgb(${c(0)},${c(8)},${c(4)})`};
+const rgb=c=>'RGB '+(c[0]==='#'?[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)):c.match(/\d+/g)).join(' ');
+const xy=(deg,r)=>{const a=deg*Math.PI/180;return[+(Math.sin(a)*r).toFixed(2),+(-Math.cos(a)*r).toFixed(2)]};
+const arc=(a,b,r)=>`M${xy(a,r)}A${r} ${r} 0 ${Math.abs(b-a)>180?1:0} ${b>a?1:0} ${xy(b,r)}`;
+const at=i=>i*30;
+const fan=()=>s.fan==null?[]:main[s.fan].kids.map((t,i,l)=>({t,a:at(s.fan)+(i-(main[s.fan].usual??(l.length-1)/2))*step(l.length)}));
+const HUES=12,WIDE=164/(HUES+1),part=a=>Math.max(0,Math.min(HUES,Math.floor((262-a)/WIDE))),shade=i=>i?hue((i-1)*360/HUES):'#ffffff',colorAt=a=>shade(part(a));
+const isOn=t=>t.mode!=null?s.tool==='Pen'&&s.mode===t.mode:t.turns?t.turns==='full'&&full:t.flip?s.flips.has(t.flip):t.tool===s.tool||!!t.kids&&t.name in s.last&&t.kids.some(k=>k.tool===s.tool);
+const chosen=t=>t.kids&&!t.tool&&t.name in s.last?t.kids[s.last[t.name]]:null;
+const value=t=>t.name==='Pen'?pen[s.mode][1]:chosen(t)?(chosen(t).name===t.name?'':chosen(t).name):t.turns==='full'?(full?'On':'Off'):t.flip?(s.flips.has(t.flip)?'On':'Off'):'';
+// Nothing but the middle has a ground. The edge, the arcs and the icons each have an outline in black, which clears what's behind
+// them. What's on is in the accent color; dimmed by color, or what's behind would show through.
+const EDGE=SIZE/16,CLEAR=6,INK='#e4e4e4',ACCENT='#3ddbd9',DIM='#7a7a7a';
+// How far an icon goes from its middle, of its 32 units, so that its circle fits closely.
+const far={},reach=n=>far[n]??=Math.max(...[...document.querySelectorAll(`#i-${n} path,#i-${n} circle`)].flatMap(p=>{
+ const l=p.getTotalLength(),m=(p.transform.baseVal.consolidate()||{matrix:new DOMMatrix()}).matrix;
+ return Array.from({length:200},(_,i)=>{const q=p.getPointAtLength(l*i/199),x=q.x*m.a+q.y*m.c+m.e,y=q.x*m.b+q.y*m.d+m.f;return Math.hypot(x-16,y-16)})}));
+// Between an icon and its circle is as much as the circle is wide, and all circles are at least so large.
+const LEAST=17,round=(n,z)=>Math.max(LEAST,reach(n)+3)/32*z;
+const faced=(t,hot)=>{
+ if(t.turns==='full'&&full)return'minimize';if(t.turns==='large'&&large)return'copy';
+ return t.name==='Pen'?pen[s.mode][0]:(chosen(t)||t).icon;
+};
+// What clears the ground, and what's drawn, apart: no icon's outline then cuts into the next icon.
+// The tool before this one, a pen's mode with it. There's none yet when the app has just started.
+const before=()=>{const w=s.was;if(!w)return{icon:'renew',name:'None yet'};if(w.tool==='Pen')return{icon:pen[w.mode][0],name:pen[w.mode][1]};
+ const t=main.flatMap(m=>[m,...(m.kids||[])]).find(t=>t.tool===w.tool);return{icon:t.icon,name:w.tool}};
+const own=(face,x,hot,on,dim,turn)=>{
+ const f=Math.min(SMALL,SMALL*19/round(face,SMALL)),color=on?ACCENT:hot?'#fff':dim?DIM:INK;
+ return `<g transform="rotate(${-TILT}) translate(${x} 0) rotate(${turn})"><use href="#i-${face}" x="${-f/2}" y="${-f/2}" width="${f}" height="${f}" fill="${color}"/></g>${hot||on?`<circle cx="${x}" r="${round(face,f)}" transform="rotate(${-TILT})" fill="none" stroke="${color}" stroke-width="${f/16}"/>`:''}`;
+};
+const mark=(t,a,r,hot,dim)=>{
+ const[x,y]=xy(a,r),face=faced(t,hot),f=face==='hinton-plot'?SIZE*.8:SIZE,on=isOn(t),big=round(face,f);
+ const use=`<use href="#i-${face}" x="${x-f/2}" y="${y-f/2}" width="${f}" height="${f}"`,color=on?(dim&&!hot?'#23807f':ACCENT):hot?'#fff':dim?DIM:INK;
+ return[hot?`<circle cx="${x}" cy="${y}" r="${big+EDGE/2+CLEAR*.6}" fill="#000"/>`:`<circle cx="${x}" cy="${y}" r="${SIZE*.3}" fill="#000"/>${use} fill="none" stroke="#000" stroke-width="11" stroke-linejoin="round"/>`,
+  `${use} fill="${color}"/>${hot?`<circle cx="${x}" cy="${y}" r="${big}" fill="none" stroke="${color}" stroke-width="${EDGE}"/>`:''}`];
+};
+const halo='font-size="18" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke" stroke-linejoin="round"';
+// Always one line, along the circle and upright: the name, then in grey what it is now.
+const label=(name,val,a,edge)=>{
+ const low=Math.cos(a*Math.PI/180)<-1e-6,r=edge+(low?20:8);
+ return `<path id="name" fill="none" d="${low?arc(a+85,a-85,r):arc(a-85,a+85,r)}"/><text ${halo} text-anchor="middle"><textPath href="#name" startOffset="50%">${name}${val?`<tspan fill="#a8a8a8" dx="7">${val}</tspan>`:''}</textPath></text>`;
+};
+let grab=null;
+// The way from the pointer to an open fan leads over other icons. As long as each step heads for one of the fan's, within the
+// triangle from where the step began to both sides of it, the fan stays. It gives way at once to any other step, to a press,
+// and once the pointer rests. A step is long enough that a shaking hand isn't taken for one.
+const STEP=6,RESTS=250;let from=null,resting=0,shown=false;
+const triangles=c=>{const f=fan(),k=step(f.length)/2;return f.map(({a})=>[[c.x,c.y],xy(a-k,FAN),xy(a+k,FAN)])};
+const within=([a,b,c],p)=>{const side=(u,v)=>(v[0]-u[0])*(p.y-u[1])-(v[1]-u[1])*(p.x-u[0]),l=[side(a,b),side(b,c),side(c,a)];return l.every(v=>v>=0)||l.every(v=>v<=0)};
+const let_go=()=>{clearTimeout(resting);resting=0};
+const direct=p=>{let_go();from=p;return point(p)};
+const follow=p=>{
+ if(s.fan==null||!from)return direct(p);
+ const far=Math.hypot(p.x-from.x,p.y-from.y)>=STEP,home=p.r>(R+FAN)/2?p.r<186:p.r>=82&&Math.round(p.a/30)%12===s.fan;
+ if(home){let_go();if(far)from=p;return point(p)}
+ if(far&&!triangles(from).some(t=>within(t,p)))return direct(p);
+ if(far||!resting){let_go();resting=setTimeout(()=>{s.hot=direct(p);if(!s.hot)s.fan=null;draw()},RESTS)}
+ if(far)from=p;
+ return s.hot;
+};
+const draw=()=>{
+ const h=s.hot,f=fan(),edge=f.length?FAN+26:134,ring=h&&h.k==='in';
+ let o=`<circle r="${f.length?186:130}" fill="transparent"/>`;
+ const black=[],drawn=[],dims=ring||f.length>0;
+ const line=(d,c)=>{o+=`<path d="${d}" fill="none" stroke="#000" stroke-width="${EDGE+2*CLEAR}"/>`;drawn.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${EDGE}"/>`)};
+ line(`M0 ${-R}A${R} ${R} 0 1 1 0 ${R}A${R} ${R} 0 1 1 0 ${-R}`,dims?DIM:INK);
+ // From the middle of the first to that of the last.
+ if(f.length)line(arc(f[0].a,f[f.length-1].a,FAN),INK);
+ o+=drawn.splice(0).join('');
+ const put=([a,b])=>{black.push(a);drawn.push(b)};
+ main.forEach((t,i)=>put(mark(t,at(i),R,ring&&h.i===i,dims&&s.fan!==i)));
+ f.forEach(({t,a},i)=>{const hot=h&&h.k==='out'&&h.i===i;put(mark(t,a,FAN,hot,h&&h.k!=='in'))});
+ o+=black.join('');
+ if(shown&&f.length){const[x,y]=xy(at(s.fan),R),c=from||{x,y};triangles(c).forEach((t,i)=>{o+=`<path d="M${t.join('L')}Z" fill="${ACCENT}" fill-opacity="${(i%2?.13:.22)*(resting?1.5:1)}"/>`});drawn.push(`<circle cx="${c.x}" cy="${c.y}" r="2.5" fill="${ACCENT}"/>`)}
+ o+=drawn.join('');
+ el.style.cursor=h&&h.k==='size'?(TILT?'nesw-resize':'ew-resize'):'';
+ // The middle: the line itself, the picker, and the two colors, one over the other.
+ const pick=h&&h.k==='pick'?colorAt(h.a):null,now=pick||s.now;
+ const w=Math.min(12,1.5+s.w*.4),d=dashes[s.dash];
+ o+=`<circle r="${PICK+11}" fill="#000"/><g class="hub" transform="rotate(${-TILT})">`;
+ o+=`<path d="${arc(-81,81,PICK)}" fill="none" stroke="${now}" stroke-width="${w}" ${/\.01/.test(d[1])?'stroke-linecap="round"':''} stroke-dasharray="${d[1].split(' ').filter(Boolean).map(v=>+v<.1?v:v*Math.max(w,2.4)).join(' ')}"/>`;
+ // The round ends first, or they'd lie over the next color.
+ for(const[a,i]of[[262,0],[98,HUES]]){const[x,y]=xy(a,PICK);o+=`<circle cx="${x}" cy="${y}" r="5" fill="${shade(i)}"/>`}
+ for(let i=0;i<=HUES;i++){const a=262-WIDE*i;o+=`<path d="${arc(a,a-WIDE-(i<HUES?.3:0),PICK)}" fill="none" stroke="${shade(i)}" stroke-width="10"/>`}
+ o+=`<circle cy="${LOW}" r="${DISC}" fill="${s.alt}"/><circle cy="${-LOW}" r="${DISC+3}" fill="#000"/><circle cy="${-LOW}" r="${DISC}" fill="${now}"/>`;
+ if(pick){const[x,y]=xy(262-WIDE*(part(h.a)+.5),PICK);o+=`<circle cx="${x}" cy="${y}" r="9" fill="${pick}" stroke="#000" stroke-width="2.5"/>`}
+ o+='</g>'+own(before().icon,ASIDE,h&&h.k==='last',false,dims,TILT)+own('auto-scroll',-ASIDE,h&&h.k==='size',grab&&grab.size,dims,90);
+ if(ring)o+=label(main[h.i].name,value(main[h.i]),at(h.i),edge);
+ else if(h&&h.k==='out'&&f[h.i])o+=label(f[h.i].t.turns==='large'&&large?'Restore':f[h.i].t.name,value(f[h.i].t),f[h.i].a,edge);
+ else if(h&&h.k!=='out'){const l={line:[d[0],s.w+' mm',0],pick:['Any color',rgb(pick||s.now),180],alt:['Other color','',180],now:['Color in use','',0],last:['Last tool',before().name,90-TILT],size:['Size',Math.round(size*100)+'%',270-TILT]}[h.k];o+=label(l[0],l[1],l[2],edge)}
+ el.innerHTML=o;
+};
+const where=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(el.getScreenCTM().inverse());return{x:p.x,y:p.y,r:Math.hypot(p.x,p.y),a:(Math.atan2(p.x,-p.y)*180/Math.PI+360)%360}};
+const near=(l,a,w)=>{let b=-1;l.forEach((q,i)=>{const z=Math.abs((q.a-a+540)%360-180);if(z<w){w=z;b=i}});return b};
+// The middle is turned, so the color in use is toward Pen and the other toward Measure.
+const turned=(x,y)=>{const t=TILT*Math.PI/180,c=Math.cos(t),n=Math.sin(t);return[x*c-y*n,x*n+y*c]};
+const point=({x,y,r,a})=>{
+ if(r<82){s.fan=null;[x,y]=turned(x,y);a=(a+TILT)%360}
+ for(const[k,m]of[['last',ASIDE],['size',-ASIDE]])if(Math.hypot(x-m,y)<20)return{k};
+ if(r<56)return Math.hypot(x,y+LOW)<DISC+2?{k:'now'}:{k:'alt'};
+ if(r<82)return a<90||a>270?{k:'line'}:{k:'pick',a};
+ const f=fan();
+ if(f.length&&r>(R+FAN)/2){const i=near(f,a,step(f.length)*.62);if(i>=0&&r<186){return{k:'out',i}}return r<186?s.hot:null}
+ if(r>150)return null;
+ const i=Math.round(a/30)%12;s.fan=main[i].kids?i:null;return{k:'in',i};
+};
+const take=(t,mode=s.mode)=>{for(const m of main)if(m.name in s.last){const i=m.kids.findIndex(k=>k.tool===t);if(i>=0)s.last[m.name]=i}if(t!==s.tool||t==='Pen'&&mode!==s.mode)s.was={tool:s.tool,mode:s.mode};s.tool=t;if(t==='Pen')s.mode=mode};
+const act=()=>{
+ const h=s.hot;if(!h)return;
+ if(h.k==='line')s.dash=(s.dash+1)%4;
+ if(h.k==='last'&&s.was)take(s.was.tool,s.was.mode);
+ if(h.k==='alt')[s.now,s.alt]=[s.alt,s.now];
+ if(h.k==='pick'){const c=colorAt(h.a);if(c!==s.now){s.alt=s.now;s.now=c}}
+ const t=h.k==='in'?chosen(main[h.i])||main[h.i]:h.k==='out'?fan()[h.i].t:null;if(!t)return;
+ if(t.turns)t.turns==='full'?full=!full:large=!large;
+ else if(t.flip)s.flips.has(t.flip)?s.flips.delete(t.flip):s.flips.add(t.flip);
+ else if(t.mode!=null)take('Pen',t.mode);
+ else if(t.tool){take(t.tool);}
+};
+// The dial grows and shrinks about its middle, and the icon stays under the pointer. A double click goes back to 100 %.
+const resize=n=>{size=Math.max(.5,Math.min(1.25,n));const w=760/size,t=516/size;el.setAttribute('viewBox',`${-w/2} ${-t/2} ${w} ${t}`)};
+const out=e=>{const b=el.getBoundingClientRect();return Math.hypot(e.clientX-b.x-b.width/2,e.clientY-b.y-b.height/2)};let pressed=0;
+const widths=[.5,1,2,3,5,7,10,15,20,30];
+const wider=n=>{s.w=widths[Math.max(0,Math.min(widths.length-1,widths.indexOf(s.w)+n))]};
+el.addEventListener('pointerdown',e=>{const p=where(e);s.hot=direct(p);if(s.hot&&s.hot.k==='size'){grab={size,from:out(e),moved:false};el.setPointerCapture(e.pointerId)}if(s.hot&&s.hot.k==='line'){grab={a:p.a,moved:false};el.setPointerCapture(e.pointerId)}draw()});
+el.addEventListener('pointermove',e=>{
+ const p=where(e);
+ if(grab&&grab.size){if(Math.abs(out(e)-grab.from)>3)grab.moved=true;if(grab.moved)resize(grab.size*out(e)/grab.from);s.hot={k:'size'};draw();return}
+ if(grab){const d=(p.a-grab.a+540)%360-180,n=Math.trunc(d/12);if(n){wider(n);grab.a+=n*12;grab.moved=true}s.hot={k:'line'};draw();return}
+ if(e.pointerType!=='touch'){s.hot=follow(p);if(!s.hot){s.fan=null}draw()}
+});
+el.addEventListener('pointercancel',()=>{grab=null});
+el.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'&&!grab){let_go();s.hot=null;s.fan=null;draw()}});
+// Not a click: the browser drops it when what was pressed is redrawn before the release.
+el.addEventListener('pointerup',e=>{const moved=grab&&grab.moved;if(grab&&grab.size&&!moved){if(e.timeStamp-pressed<400)resize(1);pressed=e.timeStamp}grab=null;if(!moved){s.hot=direct(where(e));if(!s.hot){s.fan=null}act()}draw()});
+el.addEventListener('wheel',e=>{if(s.hot&&s.hot.k==='line'){e.preventDefault();wider(e.deltaY<0?1:-1);draw()}},{passive:false});
+draw();
+
+
+// The map's circles, by the same rule: 2 wide, with 2 to the icon. Measured from the icon as it's turned.
+const FILLED=`<circle cx="16" cy="16" r="4"/><path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,22.5A6.5,6.5,0,1,1,22.5,16,6.51,6.51,0,0,1,16,22.5Z"/>`,cams=[...document.querySelectorAll('[data-cam]')];
+const fits=b=>{
+ const m0=b.getScreenCTM().inverse();
+ const r=Math.max(...[...b.querySelectorAll('.face path,.face circle')].flatMap(p=>{const l=p.getTotalLength(),m=m0.multiply(p.getScreenCTM());return Array.from({length:200},(_,i)=>{const q=p.getPointAtLength(l*i/199).matrixTransform(m);return Math.hypot(q.x-16,q.y-16)})}));
+ const n=Math.max(LEAST,r+3);b.querySelector('.ring').setAttribute('r',n);b.querySelector('.disc').setAttribute('r',n+4.5);
+};
+const looks=on=>{for(const b of cams){b.own??=b.querySelector('.face').innerHTML;b.classList.toggle('on',b===on);for(const g of b.querySelectorAll('.clear,.face'))g.innerHTML=b===on?FILLED:b.own;fits(b)}};
+for(const b of document.querySelectorAll('.b')){fits(b);b.onclick=()=>{if(cams.includes(b))looks(b)};b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();b.onclick()}}}
+looks(cams[0]);
+const paths=document.getElementById('paths');paths.onclick=()=>{shown=!shown;paths.setAttribute('aria-pressed',shown);if(shown&&s.fan==null){s.fan=7;from=null;s.hot={k:'in',i:7}}draw()};
+let held=null;
+stool.onpointerdown=e=>{const a=stool.getBoundingClientRect();held=[e.clientX-a.x,e.clientY-a.y];stool.setPointerCapture(e.pointerId)};
+stool.onpointermove=e=>{if(!held)return;const b=stool.parentNode.getBoundingClientRect();stool.style.left=e.clientX-held[0]-b.x+'px';stool.style.top=e.clientY-held[1]-b.y+'px'};
+stool.onpointerup=stool.onpointercancel=()=>{held=null};
+}
+</script>
+</body>
+</html>

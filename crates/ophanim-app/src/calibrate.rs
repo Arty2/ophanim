@@ -5,7 +5,7 @@ use egui::{Button, Context, Event, Key, Modifiers, Order, PointerButton, Pos2};
 use egui::{Rect, RichText, Stroke, Ui, vec2};
 use ophanim_core::calibrate::{Calibration, Measured, Warp, square_corners, squaring};
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::square;
+use ophanim_core::square::Measure;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
@@ -44,6 +44,7 @@ pub struct Calibrating {
     down: f64,
     /// The upright arm is the one that's made longer or shorter.
     is_upright: bool,
+    measure: Measure,
     /// The window filled the display before.
     was_full: bool,
 }
@@ -59,7 +60,7 @@ enum Held {
 pub fn start(app: &mut App, ctx: &Context) {
     app.board.cancel();
     app.panel = None;
-    app.card = false;
+    app.real.show_all(false);
     // A projector is calibrated as it's used: all of it.
     let was_full = fill(ctx);
     let known = app.settings.calibration(
@@ -78,6 +79,7 @@ pub fn start(app: &mut App, ctx: &Context) {
         mm: mm.x,
         down: mm.y / mm.x,
         is_upright: false,
+        measure: Measure::from(app.board.unit),
         was_full,
     });
     app.screen.set_plain(true);
@@ -174,7 +176,7 @@ impl Calibrating {
         let room = pt(all.x * (PART - CORNER.x), high * (PART - CORNER.y));
         let long = match self.held {
             Some((Held::Arm(_, long), _)) => long,
-            _ => square::longest(room * (1.0 / scale)),
+            _ => self.measure.longest(room * (1.0 / scale)),
         };
         Some(Arms {
             long,
@@ -312,7 +314,7 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
             app.screen.follow(&ctx, window, &app.settings);
             app.view = app.fresh_view();
             // Straight to the proof.
-            app.card = true;
+            app.real.show_all(true);
             app.calibrating = None;
         }
         Some(Done::Forget) => {
@@ -394,11 +396,6 @@ fn grid(painter: &egui::Painter, window: Rect, c: &Calibrating) {
     }
 }
 
-/// A length with its unit.
-fn length(app: &App, mm: f64) -> String {
-    app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n)
-}
-
 enum Done {
     Save(Calibration),
     /// Back to what's shown without any calibration.
@@ -415,8 +412,8 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
     let answer = dialog::show(ctx, "calibrate", &t("calibrate"), dialog::MEDIUM, |ui| {
         let long = c
             .arms(window, ppp)
-            .map_or(square::ARMS[0], |arms| arms.length(c.is_upright));
-        let long = length(app, long);
+            .map_or(c.measure.arms()[0], |arms| arms.length(c.is_upright));
+        let long = real::length(app, long);
         dialog::tip(ui, 4, |ui| {
             ui.label(t("calibrate-corners"));
             ui.label(app.i18n.t_args("calibrate-bar", &[("long", long.into())]));
@@ -451,9 +448,13 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
         ui.add_space(4.0);
         let [w, h] = app.screen.canvas().map(f64::from);
         let all = pt(w * c.mm, h * c.mm * c.down);
+        let unit = app.board.unit;
         let args = [
-            ("width", app.board.unit.text(all.x).into()),
-            ("height", length(app, all.y).into()),
+            ("width", unit.text(all.x).into()),
+            (
+                "height",
+                (unit.text(all.y) + &unit_name(unit, &app.i18n)).into(),
+            ),
         ];
         ui.vertical_centered(|ui| {
             ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-all", &args));

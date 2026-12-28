@@ -48,8 +48,8 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 - **Motion** is off for people and animals. "Flies" becomes "Levitates": it floats as in zero gravity and the mouse can push it.
 - **Swings**: today the pivot is where the menu was opened, if that's on the object, else its middle, and nothing shows it.
   Show it as a dot on the selected object, to be dragged. The same for Turns.
-- **Puck**: moving to an outer fan doesn't close the first (`core/dial.rs`, with a test along the path); thrown, it glides
-  and slows down.
+- **Puck**: thrown, it glides and slows down. (That moving to an outer fan doesn't close the first is built: `Dial::follow` in
+  `core/dial.rs`.)
 - **Post-its** keep their place on the thing or spot they're on while the room tips between front and top view
   (`core/tipping.rs`).
 - **Annotations panel**: title level with the export button; an import button left of it (the CSV it exports); a post-it
