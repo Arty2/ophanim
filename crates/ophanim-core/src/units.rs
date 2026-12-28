@@ -45,6 +45,26 @@ impl Unit {
         }
     }
 
+    /// A place, which may be before where it's measured from: `-240`.
+    pub fn signed(self, mm: f64) -> String {
+        let text = self.text(mm.abs());
+        let is_none = !text.contains(|c: char| ('1'..='9').contains(&c));
+        if mm < 0.0 && !is_none {
+            format!("-{text}")
+        } else {
+            text
+        }
+    }
+
+    /// A place typed: [`Self::parse_from_none`], or that before where it's measured from.
+    pub fn parse_signed(self, text: &str) -> Option<f64> {
+        let text = text.trim().trim_start_matches('\'');
+        match text.strip_prefix(['-', '−']) {
+            Some(text) => self.parse_from_none(text).map(|mm| -mm),
+            None => self.parse_from_none(text),
+        }
+    }
+
     /// An area, with its unit: `1.89 m²`.
     pub fn area(self, mm2: f64) -> String {
         if self == Self::Feet {

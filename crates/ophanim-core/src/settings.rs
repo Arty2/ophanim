@@ -61,6 +61,8 @@ pub struct Settings {
     pub isometric: bool,
     /// The keys on the screen are Greek.
     pub greek_keys: bool,
+    /// How strong gravity is in Play, of the Earth's.
+    pub gravity: f64,
     /// The settings were shown once, at the first start.
     pub guide_seen: bool,
     pub unit: Unit,
@@ -82,6 +84,16 @@ pub struct Settings {
     aims: Vec<Aim>,
 }
 
+/// Where gravity is known from, and how strong it is there, of the Earth's: the slider holds
+/// at each.
+pub const GRAVITIES: [(&str, f64); 4] = [
+    ("gravity-station", 0.0),
+    ("gravity-moon", 0.17),
+    ("gravity-earth", 1.0),
+    ("gravity-jupiter", 2.53),
+];
+pub const GRAVITY_MOST: f64 = 3.0;
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -98,6 +110,7 @@ impl Default for Settings {
             depth: true,
             isometric: false,
             greek_keys: false,
+            gravity: 1.0,
             guide_seen: false,
             unit: Unit::default(),
             floor: 0.0,
@@ -150,6 +163,9 @@ impl Settings {
         }
         if !(MAP_LEAST..=MAP_MOST).contains(&settings.map_size) {
             settings.map_size = 100.0;
+        }
+        if !(0.0..=GRAVITY_MOST).contains(&settings.gravity) {
+            settings.gravity = 1.0;
         }
         if !(UI_LEAST..=UI_MOST).contains(&settings.ui_scale) {
             settings.ui_scale = 100.0;
@@ -222,7 +238,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys guide_seen unit floor ceiling grid fine_grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

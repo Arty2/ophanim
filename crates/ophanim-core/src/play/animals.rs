@@ -157,6 +157,13 @@ pub(super) struct Perch {
     at: Vector,
 }
 
+impl Animal {
+    /// What it sits or lies on.
+    pub(super) fn perched(&self) -> Option<RigidBodyHandle> {
+        self.perch.map(|p| p.body)
+    }
+}
+
 impl Jump {
     /// One in the middle of a run, which needs little getting ready.
     pub(super) fn running(from: Vector, to: Vector, onto: Option<Perch>) -> Self {
@@ -624,7 +631,7 @@ impl Play {
     }
 
     /// Lets the animals live, for one step.
-    pub(super) fn roam(&mut self) {
+    pub(super) fn roam(&mut self, gravity: f64) {
         let mut animals = std::mem::take(&mut self.animals);
         let places: Vec<Option<Vector>> = animals.iter().map(|a| self.stands(a)).collect();
         // Where others are up on something, or jump to.
@@ -708,8 +715,14 @@ impl Play {
                 gone = 0.0;
                 animal.stays();
             }
+            let mut by = Vector::new(real(gone), 0.0);
+            if let Some((board, up)) = self.board_at(at + by) {
+                // It goes up and down with what it's on, and presses on it.
+                by.y = up - at.y;
+                let mass = 4.0 * animal.half.x * animal.half.y * real(DENSITY);
+                self.press(board, at + by, mass, gravity);
+            }
             if let Some(body) = self.world.bodies.get_mut(animal.body) {
-                let by = Vector::new(real(gone), 0.0);
                 body.set_next_kinematic_translation(body.translation() + by);
             }
         }
@@ -736,7 +749,8 @@ impl Play {
         let holds = |f: &&Figure| f.carries.is_some_and(|c| c.body() == animal.body);
         let holder = self.figures.iter().flatten().find(holds);
         let is_taken = |f: &Figure| f.carries.is_some_and(|c| c.is_taken());
-        animal.is_held = holder.is_some_and(is_taken);
+        let is_dragged = self.is_dragged(animal.body);
+        animal.is_held = is_dragged || holder.is_some_and(is_taken);
         if let Some(figure) = holder {
             animal.looks_right = !figure.looks_left;
             animal.rests = 0.0;
@@ -754,7 +768,7 @@ impl Play {
         if !body.is_dynamic() {
             return;
         }
-        let is_still = body.linvel().length() < 0.1;
+        let is_still = body.linvel().length() < 0.1 && !is_dragged;
         animal.rests = if is_still {
             animal.rests + 1.0 / STEPS
         } else {

@@ -31,9 +31,10 @@ use ophanim_core::solid::{self, Shader};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
+use crate::screen::is_full_screen;
 use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
 /// The smallest ring that shows the pen's size, points.
@@ -176,6 +177,20 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
+    if app.playing.is_some() && !is_covered && !is_aiming {
+        let from = ui.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.press_origin())
+        });
+        if let Some(from) = from.flatten().filter(|_| resp.contains_pointer()) {
+            let map = map.at_depth(app.eye, app.near);
+            app.pressed = Some(pointer_at(&map, from, egui::Modifiers::NONE));
+        }
+    }
+    if resp.double_clicked() && !is_covered && !is_aiming {
+        fill_screen(app, ui.ctx());
+    }
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -1530,6 +1545,28 @@ fn background(app: &mut App, painter: &egui::Painter, all: Bounds, map: &Map) {
         }
     }
     painter.add(mesh);
+}
+
+/// So near it a double click is on something, pixels.
+const BESIDE: f64 = 6.0;
+
+/// A double click where there's nothing, and which draws nothing, fills the screen.
+fn fill_screen(app: &mut App, ctx: &egui::Context) {
+    let selects = matches!(
+        app.board.tool(),
+        Tool::Select | Tool::SelectRect | Tool::Lasso | Tool::SelectColor
+    );
+    if is_full_screen(ctx) || app.playing.is_none() && !selects {
+        return;
+    }
+    let Some(p) = pointer(app, ctx) else {
+        return;
+    };
+    let (drawing, slack) = (app.shown_drawing(), p.mm(BESIDE));
+    let is_empty = drawing.hit(p.at, slack).is_none() && drawing.hit_locked(p.at, slack).is_none();
+    if is_empty {
+        app.run(ctx, Command::FullScreen);
+    }
 }
 
 /// Every pointer event, in order: a frame can hold several, and a quick curve drawn from

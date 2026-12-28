@@ -2,9 +2,12 @@
 //! button does. While drawing is in white, while playing in the accent's color.
 
 use egui::{
-    Align2, Color32, FontId, Frame, Margin, Painter, Pos2, RichText, Sense, Shape, Stroke, Ui,
-    Vec2, pos2, vec2,
+    Align2, Color32, FontId, Frame, Key, Margin, Painter, Pos2, Rect, RichText, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use ophanim_core::geom::Pt;
+use ophanim_core::pad::{Button as On, Pad};
+use ophanim_core::remote::{Button as Of, Input};
 
 use crate::i18n::I18n;
 use crate::icons::Icon;
@@ -14,12 +17,12 @@ use crate::theme;
 /// The most of the window's height that they take.
 const PART: f32 = 0.8;
 /// The columns of keys, and room in them for the keys before what they do.
-const COLUMNS: [f32; 2] = [190.0, 226.0];
+const COLUMNS: [f32; 2] = [184.0, 216.0];
 const KEYS: [f32; 2] = [78.0, 112.0];
 const BETWEEN: f32 = 12.0;
 /// The pictures' size.
-const REMOTE: Vec2 = vec2(328.0, 500.0);
-const GAMEPAD: Vec2 = vec2(424.0, 320.0);
+const REMOTE: Vec2 = vec2(344.0, 590.0);
+const GAMEPAD: Vec2 = vec2(424.0, 590.0);
 const TEXT: f32 = 13.0;
 const SMALL: f32 = 11.0;
 /// Between what a button does and what it does while playing.
@@ -106,28 +109,42 @@ const RIGHT: Groups = &[
             ("F5", "play"),
         ],
     ),
-    (
-        PLAY,
-        &[
-            ("A D", "does-walk"),
-            ("Shift", "does-run"),
-            ("Space", "does-jump"),
-            ("Ctrl", "does-crouch"),
-            ("Z", "does-use"),
-            ("1 2", "does-players"),
-            ("Enter", "does-first"),
-        ],
-    ),
 ];
 
-/// The group that's about playing.
+/// What's written in the color of playing.
 const PLAY: &str = "controls-play";
 
-pub fn panel(i18n: &I18n, ui: &mut Ui) {
+/// The remote and the gamepads as they're held now: what's pressed lights up.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held {
+    pub remote: Input,
+    pub pad: Pad,
+}
+
+/// Whether a key is down, by the name that's on it here.
+fn is_down(ui: &Ui, name: &str) -> bool {
+    let keys: &[Key] = match name {
+        "Ctrl" => &[Key::ControlLeft, Key::ControlRight],
+        "Shift" => &[Key::ShiftLeft, Key::ShiftRight],
+        "Del" => &[Key::Delete],
+        "←" => &[Key::ArrowLeft],
+        "→" => &[Key::ArrowRight],
+        "↑" => &[Key::ArrowUp],
+        "↓" => &[Key::ArrowDown],
+        "Wheel" => return ui.input(|i| i.smooth_scroll_delta() != Vec2::ZERO),
+        "Middle" => return ui.input(|i| i.pointer.middle_down()),
+        _ => return Key::from_name(name).is_some_and(|k| ui.input(|i| i.key_down(k))),
+    };
+    ui.input(|i| keys.iter().any(|k| i.key_down(*k)))
+}
+
+pub fn panel(i18n: &I18n, held: &Held, ui: &mut Ui) {
     let high = ui.ctx().content_rect().height() * PART;
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
         .max_height(high)
+        // Else it grows a little with every frame.
+        .min_scrolled_height(high)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = BETWEEN;
             let columns = |ui: &mut Ui| {
@@ -139,8 +156,11 @@ pub fn panel(i18n: &I18n, ui: &mut Ui) {
                 }
             };
             let pictures = |ui: &mut Ui| {
-                picture(i18n, ui, REMOTE, remote);
-                picture(i18n, ui, GAMEPAD, gamepad);
+                picture(i18n, held, ui, REMOTE, remote);
+                picture(i18n, held, ui, GAMEPAD, |page| {
+                    gamepad(page);
+                    players(page);
+                });
             };
             let all = COLUMNS[0] + COLUMNS[1] + REMOTE.x + GAMEPAD.x + 3.0 * BETWEEN;
             if ui.available_width() >= all {
@@ -169,21 +189,20 @@ pub fn panel(i18n: &I18n, ui: &mut Ui) {
 fn keys(i18n: &I18n, ui: &mut Ui, groups: Groups, wide: f32) {
     ui.spacing_mut().item_spacing.y = 1.0;
     for (title, rows) in groups {
-        let is_play = *title == PLAY;
-        let (color, line) = if is_play {
-            (theme::ACCENT, theme::ACCENT.gamma_multiply(0.5))
-        } else {
-            (theme::TEXT, theme::LINE)
-        };
-        let of_title = if is_play { color } else { theme::TEXT2 };
-        ui.colored_label(of_title, i18n.t(title));
+        ui.colored_label(theme::TEXT2, i18n.t(title));
         ui.add_space(2.0);
         for (keys, id) in *rows {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let start = ui.cursor().min.x;
                 for key in keys.split(' ') {
+                    let (fill, line, color) = if is_down(ui, key) {
+                        (theme::ACCENT, theme::ACCENT, theme::PANEL)
+                    } else {
+                        (Color32::TRANSPARENT, theme::LINE, theme::TEXT)
+                    };
                     Frame::new()
+                        .fill(fill)
                         .stroke(Stroke::new(1.0, line))
                         .corner_radius(3)
                         .inner_margin(Margin::symmetric(5, 0))
@@ -192,7 +211,7 @@ fn keys(i18n: &I18n, ui: &mut Ui, groups: Groups, wide: f32) {
                         });
                 }
                 ui.add_space((start + wide - ui.cursor().min.x).max(0.0));
-                let text = RichText::new(i18n.t(id)).size(TEXT).color(color);
+                let text = RichText::new(i18n.t(id)).size(TEXT).color(theme::TEXT);
                 ui.add(egui::Label::new(text).truncate());
             });
         }
@@ -200,10 +219,12 @@ fn keys(i18n: &I18n, ui: &mut Ui, groups: Groups, wide: f32) {
     }
 }
 
-fn picture(i18n: &I18n, ui: &mut Ui, size: Vec2, draw: fn(&Page<'_>)) {
+fn picture(i18n: &I18n, held: &Held, ui: &mut Ui, size: Vec2, draw: impl Fn(&Page<'_>)) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     draw(&Page {
         i18n,
+        held,
+        ui,
         painter: ui.painter_at(rect.expand(BETWEEN)),
         from: rect.min,
     });
@@ -213,12 +234,15 @@ fn picture(i18n: &I18n, ui: &mut Ui, size: Vec2, draw: fn(&Page<'_>)) {
 #[derive(Clone, Copy, Default)]
 struct Does {
     draw: Option<&'static str>,
+    /// What else, of the cross.
+    also: Option<&'static str>,
     play: Option<&'static str>,
 }
 
 const fn draws(draw: &'static str) -> Does {
     Does {
         draw: Some(draw),
+        also: None,
         play: None,
     }
 }
@@ -226,6 +250,7 @@ const fn draws(draw: &'static str) -> Does {
 const fn plays(play: &'static str) -> Does {
     Does {
         draw: None,
+        also: None,
         play: Some(play),
     }
 }
@@ -233,6 +258,16 @@ const fn plays(play: &'static str) -> Does {
 const fn does(draw: &'static str, play: &'static str) -> Does {
     Does {
         draw: Some(draw),
+        also: None,
+        play: Some(play),
+    }
+}
+
+/// What the cross does.
+const fn crosses(play: &'static str) -> Does {
+    Does {
+        draw: Some("does-swap"),
+        also: Some("does-thicker"),
         play: Some(play),
     }
 }
@@ -253,6 +288,8 @@ enum To {
 /// What a picture is drawn on, with places from its left top corner.
 struct Page<'a> {
     i18n: &'a I18n,
+    held: &'a Held,
+    ui: &'a Ui,
     painter: Painter,
     from: Pos2,
 }
@@ -362,7 +399,11 @@ impl Page<'_> {
         points.push(self.at(end));
         self.painter.add(Shape::line(points, line));
 
-        let texts = [(does.draw, theme::TEXT), (does.play, theme::ACCENT)];
+        let texts = [
+            (does.draw, theme::TEXT),
+            (does.also, theme::TEXT),
+            (does.play, theme::ACCENT),
+        ];
         let texts = texts
             .into_iter()
             .filter_map(|(id, color)| Some((id?, color)));
@@ -400,12 +441,21 @@ struct Button {
 }
 
 /// A button's middle and half its size on an outline, millimetres, and what's written of it.
-type OnOutline = ([f32; 2], [f32; 2], &'static str, To, Does);
+type OnOutline = ([f32; 2], [f32; 2], &'static str, To, Does, IsHeld);
+type IsHeld = fn(&Held) -> bool;
 
 /// Draws an outline and points at its buttons.
 fn drawn(page: &Page<'_>, of: &Outline, middle: Pos2, scale: f32, buttons: &[OnOutline]) {
+    for (at, reach, _, _, _, is_held) in buttons {
+        if is_held(page.held) {
+            let at = page.at(middle + Vec2::from(*at) * scale);
+            let reach = Vec2::from(*reach) * scale;
+            let lit = Shape::ellipse_filled(at, reach, theme::ACCENT);
+            page.painter.add(lit);
+        }
+    }
     page.outline(of, middle, scale);
-    for (at, reach, name, to, does) in buttons {
+    for (at, reach, name, to, does, _) in buttons {
         page.point(&Button {
             at: middle + Vec2::from(*at) * scale,
             reach: Vec2::from(*reach) * scale,
@@ -418,22 +468,27 @@ fn drawn(page: &Page<'_>, of: &Outline, middle: Pos2, scale: f32, buttons: &[OnO
 
 fn remote(page: &Page<'_>) {
     page.title(pos2(0.0, 8.0), Align2::LEFT_CENTER, "remote");
-    let (left, right) = (126.0, 232.0);
+    let (left, right) = (142.0, 248.0);
     let small = [1.7, 2.8];
-    let buttons = [
+    let buttons: [OnOutline; 8] = [
         (
             [12.6, -46.8],
             [5.1, 8.6],
             "",
-            To::Left(left, 86.0),
-            does("does-swap-width", "does-walk-sideways"),
+            To::Left(left, 80.0),
+            crosses("does-walk-sideways"),
+            |h| {
+                [Of::Left, Of::Right, Of::Up, Of::Down].map(|b| h.remote.buttons.has(b))
+                    != [false; 4]
+            },
         ),
         (
             [-14.9, -35.1],
             [2.2, 2.9],
             "B",
-            To::Left(left, 124.0),
+            To::Left(left, 126.0),
             does("does-erase", "does-use"),
+            |h| h.remote.buttons.has(Of::B),
         ),
         (
             [12.2, -25.2],
@@ -441,14 +496,23 @@ fn remote(page: &Page<'_>) {
             "A",
             To::Right(right, 116.0),
             does("does-draw", "does-jump"),
+            |h| h.remote.buttons.has(Of::A),
         ),
-        ([7.2, 0.0], small, "−", To::Left(left, 172.0), draws("undo")),
+        (
+            [7.2, 0.0],
+            small,
+            "−",
+            To::Left(left, 172.0),
+            draws("undo"),
+            |h| h.remote.buttons.has(Of::Minus),
+        ),
         (
             [11.9, -2.2],
             small,
             HOME,
             To::Right(right, 196.0),
             draws("does-dial"),
+            |h| h.remote.buttons.has(Of::Home),
         ),
         (
             [16.8, -4.3],
@@ -456,6 +520,7 @@ fn remote(page: &Page<'_>) {
             "+",
             To::Right(right, 158.0),
             draws("redo"),
+            |h| h.remote.buttons.has(Of::Plus),
         ),
         (
             [12.2, 34.8],
@@ -463,6 +528,7 @@ fn remote(page: &Page<'_>) {
             "1",
             To::Left(left, 235.0),
             does("play", "does-first"),
+            |h| h.remote.buttons.has(Of::One),
         ),
         (
             [12.2, 46.9],
@@ -470,55 +536,82 @@ fn remote(page: &Page<'_>) {
             "2",
             To::Right(right, 256.0),
             does("does-laser", "does-second"),
+            |h| h.remote.buttons.has(Of::Two),
         ),
     ];
-    drawn(page, &outlines::REMOTE, pos2(174.0, 172.0), 1.8, &buttons);
-    page.write(
-        pos2(178.0, 328.0),
-        Align2::CENTER_CENTER,
-        page.i18n.t("does-both"),
-        TEXT,
-        theme::TEXT,
-    );
+    drawn(page, &outlines::REMOTE, pos2(190.0, 172.0), 1.8, &buttons);
+    for (i, (names, id)) in [
+        ("A + B", "does-drag"),
+        ("B + ← →", "does-versions"),
+        ("B + ↑ ↓", "does-larger"),
+        ("2 × Home", "words"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = 330.0 + i as f32 * 18.0;
+        let names = names.to_owned();
+        let middle = 184.0;
+        page.write(
+            pos2(middle, y),
+            Align2::RIGHT_CENTER,
+            names,
+            TEXT,
+            theme::TEXT2,
+        );
+        let text = page.i18n.t(id);
+        let at = pos2(middle + 2.0 * AFTER_NAME, y);
+        page.write(at, Align2::LEFT_CENTER, text, TEXT, theme::TEXT);
+    }
 
-    page.title(pos2(0.0, 356.0), Align2::LEFT_CENTER, "controls-nunchuk");
-    let buttons = [
+    let down = 80.0;
+    page.title(
+        pos2(0.0, 366.0 + down),
+        Align2::LEFT_CENTER,
+        "controls-nunchuk",
+    );
+    let buttons: [OnOutline; 3] = [
         (
             [16.8, -21.5],
             [5.1, 7.2],
             "",
-            To::Right(right, 405.0),
+            To::Right(right, 405.0 + down),
             plays("does-walk"),
+            |h| h.remote.nunchuk.is_some_and(|n| n.stick != Pt::default()),
         ),
         (
             [-1.5, -49.1],
             [4.7, 3.0],
             "C",
-            To::Right(right, 358.0),
+            To::Right(right, 358.0 + down),
             plays("does-crouch"),
+            |h| h.remote.nunchuk.is_some_and(|n| n.c),
         ),
         (
             [-12.2, -47.2],
             [8.0, 4.8],
             "Z",
-            To::Left(left, 380.0),
+            To::Left(left, 380.0 + down),
             plays("does-run"),
+            |h| h.remote.nunchuk.is_some_and(|n| n.z),
         ),
     ];
-    drawn(page, &outlines::NUNCHUK, pos2(174.0, 432.0), 1.25, &buttons);
+    let middle = pos2(190.0, 432.0 + down);
+    drawn(page, &outlines::NUNCHUK, middle, 1.25, &buttons);
 }
 
 fn gamepad(page: &Page<'_>) {
     page.title(pos2(0.0, 8.0), Align2::LEFT_CENTER, "controls-gamepad");
     let (left, right) = (100.0, 326.0);
     let (button, stick) = ([5.1, 5.1], [9.2, 6.3]);
-    let buttons = [
+    let buttons: [OnOutline; 13] = [
         (
             [-46.1, -44.0],
             [3.0, 3.0],
             "LT",
             To::Left(left, 94.0),
             does("does-slow", "does-crouch"),
+            |h| h.pad.buttons.has(On::LeftTrigger),
         ),
         (
             [-40.0, -37.0],
@@ -526,6 +619,7 @@ fn gamepad(page: &Page<'_>) {
             "LB",
             To::Left(left, 132.0),
             draws("undo"),
+            |h| h.pad.buttons.has(On::LeftShoulder),
         ),
         (
             [46.1, -44.0],
@@ -533,6 +627,7 @@ fn gamepad(page: &Page<'_>) {
             "RT",
             To::Right(right, 82.0),
             draws("does-laser"),
+            |h| h.pad.buttons.has(On::RightTrigger),
         ),
         (
             [40.0, -37.0],
@@ -540,6 +635,7 @@ fn gamepad(page: &Page<'_>) {
             "RB",
             To::Right(right, 116.0),
             draws("redo"),
+            |h| h.pad.buttons.has(On::RightShoulder),
         ),
         (
             [-39.0, -12.9],
@@ -547,55 +643,71 @@ fn gamepad(page: &Page<'_>) {
             "",
             To::Left(left, 170.0),
             does("does-pointer", "does-walk"),
+            |h| h.pad.steer() != Pt::default(),
         ),
         (
             [-20.0, 13.3],
             [11.8, 11.3],
             "",
-            To::Along(112.0, 280.0),
-            does("does-swap-width", "does-walk"),
+            To::Along(122.0, 270.0),
+            crosses("does-walk"),
+            |h| [On::Left, On::Right, On::Up, On::Down].map(|b| h.pad.buttons.has(b)) != [false; 4],
         ),
         (
             [20.0, 9.5],
             stick,
             "",
-            To::Right(right, 244.0),
+            To::Right(right, 246.0),
             draws("does-turn"),
+            |h| h.pad.turn() != 0,
         ),
         (
             [39.2, -20.4],
             button,
-            "",
-            To::Right(right, 150.0),
+            "Y",
+            To::Right(right, 148.0),
             draws("does-dial"),
+            |h| h.pad.buttons.has(On::Y),
         ),
         (
             [49.5, -11.1],
             button,
-            "",
+            "B",
             To::Right(right, 180.0),
             does("does-erase", "does-use"),
+            |h| h.pad.buttons.has(On::B),
         ),
         (
             [39.2, -0.7],
             button,
-            "",
-            To::Right(right, 214.0),
+            "A",
+            To::Right(right, 215.0),
             does("does-draw", "does-jump"),
+            |h| h.pad.buttons.has(On::A),
         ),
         (
             [28.9, -10.2],
             button,
-            "",
-            To::Along(222.0, 280.0),
+            "X",
+            To::Along(232.0, 270.0),
             does("does-drag", "does-run"),
+            |h| h.pad.buttons.has(On::X),
+        ),
+        (
+            [-11.1, -9.9],
+            [3.3, 3.3],
+            "View",
+            To::Along(158.0, 74.0),
+            does("play", "does-join"),
+            |h| h.pad.buttons.has(On::View),
         ),
         (
             [11.1, -9.9],
             [3.3, 3.3],
-            "",
-            To::Along(226.0, 96.0),
-            does("play", "does-second"),
+            "Menu",
+            To::Along(252.0, 74.0),
+            does("does-menu", "does-leave"),
+            |h| h.pad.buttons.has(On::Menu),
         ),
     ];
     let (middle, scale) = (pos2(213.0, 180.0), 1.25);
@@ -608,5 +720,126 @@ fn gamepad(page: &Page<'_>) {
         ([28.9, -10.2], "X"),
     ] {
         page.name(middle + Vec2::from(at) * scale, name);
+    }
+}
+
+/// How wide a letter's key is, with the room beside it.
+const CAP: f32 = 23.0;
+/// The rows of a keyboard: how wide each key is, of a letter's, and what's on it if one of the
+/// players has it.
+#[rustfmt::skip]
+const KEYBOARD: [&[(f32, &str)]; 5] = [
+    &[
+        (1.0, ""), (1.0, "1"), (1.0, "2"), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""),
+        (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (2.0, ""),
+    ],
+    &[
+        (1.5, ""), (1.0, ""), (1.0, "W"), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""),
+        (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.5, ""),
+    ],
+    &[
+        (1.75, ""), (1.0, "A"), (1.0, "S"), (1.0, "D"), (1.0, ""), (1.0, ""), (1.0, ""),
+        (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (2.25, "Enter"),
+    ],
+    &[
+        (2.25, "Shift"), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""),
+        (1.0, ""), (1.0, ""), (1.0, ""), (1.0, ""), (2.75, "Shift "),
+    ],
+    &[
+        (1.5, "Ctrl"), (1.25, ""), (1.5, "Alt"), (6.25, ""), (1.5, "Alt "), (1.5, ""),
+        (1.5, "Ctrl "),
+    ],
+];
+
+/// The keyboard with the keys that two players share it by, and what they do.
+fn players(page: &Page<'_>) {
+    let top = 350.0;
+    page.title(pos2(0.0, top), Align2::LEFT_CENTER, "controls-players");
+    let from = pos2(0.0, top + 16.0);
+    let cap = |x: f32, y: f32, wide: f32, name: &str| {
+        let size = vec2(wide * CAP - 3.0, CAP - 3.0);
+        let place = Rect::from_min_size(page.at(from + vec2(x, y) * CAP), size);
+        // Those at the right have a blank after their name here.
+        let key = match name {
+            "Shift" => Key::ShiftLeft,
+            "Shift " => Key::ShiftRight,
+            "Ctrl" => Key::ControlLeft,
+            "Ctrl " => Key::ControlRight,
+            "Alt" => Key::AltLeft,
+            "Alt " => Key::AltRight,
+            "←" => Key::ArrowLeft,
+            "→" => Key::ArrowRight,
+            "↑" => Key::ArrowUp,
+            "↓" => Key::ArrowDown,
+            _ => Key::from_name(name).unwrap_or(Key::F35),
+        };
+        let is_theirs = !name.is_empty();
+        let is_down = is_theirs && page.ui.input(|i| i.key_down(key));
+        let color = if is_theirs {
+            theme::ACCENT
+        } else {
+            theme::LINE
+        };
+        if is_down {
+            page.painter.rect_filled(place, 3.0, theme::ACCENT);
+        }
+        let line = Stroke::new(1.0, color);
+        page.painter
+            .rect_stroke(place, 3.0, line, StrokeKind::Inside);
+        let color = if is_down { theme::PANEL } else { color };
+        let font = FontId::proportional(SMALL);
+        page.painter.text(
+            place.center(),
+            Align2::CENTER_CENTER,
+            name.trim(),
+            font,
+            color,
+        );
+    };
+    for (y, row) in KEYBOARD.iter().enumerate() {
+        let mut x = 0.0;
+        for (wide, name) in *row {
+            cap(x, y as f32, *wide, name);
+            x += wide;
+        }
+    }
+    let arrows = 15.25;
+    for (x, y, name) in [
+        (1.0, 3.0, "↑"),
+        (0.0, 4.0, "←"),
+        (1.0, 4.0, "↓"),
+        (2.0, 4.0, "→"),
+    ] {
+        cap(arrows + x, y, 1.0, name);
+    }
+    let rows = from.y + 5.0 * CAP + 12.0;
+    for (x, who, keys) in [
+        (
+            0.0,
+            "does-first",
+            ["Ctrl 1, Enter", "W A S D", "Shift", "Ctrl", "Alt"],
+        ),
+        (
+            216.0,
+            "does-second",
+            ["Ctrl 2", "← ↑ ↓ →", "Shift", "Ctrl", "Alt"],
+        ),
+    ] {
+        page.title(pos2(x, rows), Align2::LEFT_CENTER, who);
+        let does = [
+            "does-start",
+            "does-walk",
+            "does-use-run",
+            "does-crouch",
+            "does-jump",
+        ];
+        for (i, (keys, id)) in keys.into_iter().zip(does).enumerate() {
+            let y = rows + (i + 1) as f32 * LINE;
+            let keys = keys.to_owned();
+            page.write(pos2(x, y), Align2::LEFT_CENTER, keys, TEXT, theme::TEXT2);
+            let text = page.i18n.t(id);
+            let at = pos2(x + 84.0, y);
+            page.write(at, Align2::LEFT_CENTER, text, TEXT, theme::ACCENT);
+        }
     }
 }

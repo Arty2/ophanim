@@ -34,6 +34,8 @@ const JUMP: f64 = 0.5;
 pub(super) const TALL: f64 = 1.83;
 /// A grown person, kilograms.
 const WEIGHT: f64 = 75.0;
+/// How far ahead of someone's middle their hand is on a door, of their height.
+const HAND_OUT: f64 = 0.33;
 /// The part of their height left when crouching.
 const CROUCHED: f64 = 0.6;
 /// The part of a standing person's drawing that's below the raised hand.
@@ -411,6 +413,12 @@ impl Using {
 }
 
 impl Figure {
+    /// Whether they push this about, or drive it.
+    pub(super) fn has(&self, body: RigidBodyHandle) -> bool {
+        self.hauls.is_some_and(|h| h.body == body)
+            || self.using.is_some_and(|u| u.is_driven() && u.body == body)
+    }
+
     pub(super) fn is_gone(&self) -> bool {
         self.leaving.is_some_and(|t| t >= LEAVES)
     }
@@ -523,6 +531,24 @@ impl Play {
         let others = self.figures.iter().skip(PLAYERS).flatten();
         let sitting = others.filter(|f| f.sat_there());
         sitting.filter_map(Figure::on).collect()
+    }
+
+    /// Who's on or at something, people and animals, and what.
+    pub fn on_things(&self) -> Vec<(ObjectId, ObjectId)> {
+        let people = self.figures.iter().flatten();
+        let people = people.filter_map(|f| Some((f.id.unwrap_or(f.seen_as), f.on()?)));
+        let animals = self.animals.iter().filter_map(|a| {
+            let on = a.perched()?;
+            let used = self.uses.iter().find(|(_, body, ..)| *body == on);
+            let moved = || self.movers.iter().find(|m| m.body == on).map(|m| m.id);
+            Some((a.id, used.map(|(id, ..)| *id).or_else(moved)?))
+        });
+        people.chain(animals).collect()
+    }
+
+    /// What a player goes by in what's shown.
+    pub fn player(&self, player: usize) -> Option<ObjectId> {
+        Some(self.figures.get(player)?.as_ref()?.seen_as)
     }
 
     pub fn figure_at(&self, player: usize) -> Option<Pt> {
@@ -1278,16 +1304,19 @@ impl Play {
         };
         match using.role.what {
             Use::Open => {
+                self.stand_at(figure, &using);
                 self.open(using.id);
                 figure.looks.open();
                 return false;
             }
             Use::Lift => {
+                self.stand_at(figure, &using);
                 self.send(using.id);
                 figure.looks.open();
                 return false;
             }
             Use::Blow => {
+                self.stand_at(figure, &using);
                 self.turn_on(using.id);
                 figure.looks.open();
                 return false;
@@ -1339,6 +1368,27 @@ impl Play {
             figure.apart = foot - there;
         }
         true
+    }
+
+    /// Has someone turn to what they put a hand to, and stand as far from it as their arm
+    /// reaches: a door's handle, or the edge of anything else.
+    fn stand_at(&self, figure: &mut Figure, using: &Using) {
+        let Some(x) = self.x_of(figure) else { return };
+        let there = |p: Pt| f64::from(self.now(using.id, using.body, using.bounds, p).x);
+        let (a, b) = (there(using.bounds.min), there(using.bounds.max));
+        let (middle, half) = if using.role.what == Use::Open {
+            (there(using.role.to), 0.0)
+        } else {
+            (f64::midpoint(a, b), (a - b).abs() / 2.0)
+        };
+        let off = half + HAND_OUT * figure.height;
+        let is_right = self.free_side(figure, middle, off, x > middle);
+        let is_right = is_right.unwrap_or(x > middle);
+        figure.spot = Some(Spot {
+            x: middle + if is_right { off } else { -off },
+            looks_left: is_right,
+        });
+        figure.looks_left = is_right;
     }
 
     /// The nearest thing beside someone that can be pushed about.
@@ -1893,6 +1943,26 @@ impl Play {
         }
         // What they dropped through.
         passed.extend(figure.through);
+        // What's loose is only in the way of who's in a hurry, or drives. Who comes from above
+        // stands on it.
+        if !figure.is_running && on.is_none() && !self.is_plan {
+            let loose = self.movers.iter().filter(|m| {
+                matches!(m.motion, Motion::Loose | Motion::Propeller) && !self.is_animal(m.body)
+            });
+            for c in loose
+                .filter_map(|m| bodies.get(m.body))
+                .flat_map(|b| b.colliders())
+            {
+                let top = self
+                    .world
+                    .colliders
+                    .get(*c)
+                    .map(|c| c.compute_aabb().maxs.y);
+                if figure.rising > 0.0 || top.is_some_and(|top| foot.y < top - real(ON_TOP)) {
+                    passed.push(*c);
+                }
+            }
+        }
         // Nor is what anyone holds in the way.
         let others = self.figures.iter().flatten();
         for held in others.chain([figure]).filter_map(|f| f.carries) {
@@ -2048,10 +2118,15 @@ impl Play {
         let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation()) else {
             return;
         };
-        if figure.is_airy && !self.is_among(figure, at) {
+        let dt = 1.0 / STEPS;
+        let ahead = Vector::new(real(controls.across * 0.1), 0.0);
+        let is_among = self.is_among(figure, at) || self.is_among(figure, at + ahead);
+        let goes_through = !controls.run && !self.is_plan && controls.across != 0.0;
+        if is_among && goes_through && !figure.is_airy {
+            self.be_airy(figure, true);
+        } else if figure.is_airy && !is_among {
             self.be_airy(figure, false);
         }
-        let dt = 1.0 / STEPS;
         if !self.is_plan {
             self.drop_through(figure, controls.crouch);
         }

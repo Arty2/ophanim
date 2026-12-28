@@ -14,14 +14,14 @@ use ophanim_core::drawing::Rgb;
 use ophanim_core::events::Kind;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::speech;
-use ophanim_core::words::{self, Deed, What, Wish};
+use ophanim_core::words::{self, About, Deed, What, Wish};
 use ophanim_win::speech::{Failed, listen};
 
 use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
 use crate::icons::Icon;
 use crate::keyboard::{self, Keyboard, Pressed};
-use crate::{burning, canvas, happening, playing, theme, tray};
+use crate::{burning, canvas, happening, playing, puck, theme, tray};
 
 const TEXT: f32 = 32.0;
 const MATCH: f32 = 18.0;
@@ -42,7 +42,7 @@ pub struct WordBox {
     shaken: Option<Instant>,
     /// The nearest one there is.
     offer: Option<String>,
-    /// All words are listed.
+    /// All words are listed, in place of the keys.
     lists: bool,
     keys: Keyboard,
     /// The text as the line of text left it.
@@ -129,12 +129,15 @@ impl WordBox {
     }
 }
 
-pub fn toggle(app: &mut App, ctx: &Context) {
-    if app.words.take().is_none() {
+/// Opens it, with all words or with the keys to write one, or closes it.
+pub fn toggle(app: &mut App, ctx: &Context, lists: bool) {
+    let was = app.words.take();
+    if was.is_none_or(|b| b.lists != lists) {
         app.board.cancel();
         app.panel = None;
         app.tray.look(ctx, app.folder());
         app.words = Some(WordBox {
+            lists,
             opened: ctx.cumulative_pass_nr(),
             ..WordBox::default()
         });
@@ -167,7 +170,11 @@ pub fn show(app: &mut App, ctx: &Context) {
     });
     let mut said = None;
     let mut is_closed = false;
-    // As wide as the microphone, which is under it.
+    let wide = if b.lists {
+        dialog::WIDEST
+    } else {
+        dialog::LARGE
+    };
     let id = Id::unique("words");
     let area = Area::new(id)
         .order(Order::Foreground)
@@ -177,16 +184,15 @@ pub fn show(app: &mut App, ctx: &Context) {
         )
         .show(ctx, |ui| {
             dialog::frame(ui.style()).show(ui, |ui| {
-                let answer = dialog::inside(ui, &app.i18n.t("words"), dialog::LARGE, |ui| {
+                let answer = dialog::inside(ui, &app.i18n.t("words"), wide, |ui| {
                     write(app, ui, &mut b, &own);
                     // Only now: what was typed just before Enter is in it too.
                     said = enter.then(|| b.text.clone());
                     said = said.take().or(offered(app, ui, &b, &found));
-                    if letters(app, ui, &mut b) {
-                        said = said.take().or_else(|| Some(b.text.clone()));
-                    }
                     if b.lists {
-                        lists(ui, &own, app.settings.greek_keys, &mut said);
+                        said = said.take().or(lists(app, ui, &b.text, &own));
+                    } else if letters(app, ui, &mut b) {
+                        said = said.take().or_else(|| Some(b.text.clone()));
                     }
                     // Enter does it; there's no need for buttons.
                     Buttons::new(app.i18n.t("close"), ())
@@ -282,8 +288,7 @@ fn write(app: &App, ui: &mut Ui, b: &mut WordBox, own: &[String]) {
 fn offered(app: &App, ui: &mut Ui, b: &WordBox, found: &[String]) -> Option<String> {
     let mut said = None;
     let mut word = |ui: &mut Ui, text: &str| {
-        let label = RichText::new(text).size(MATCH).color(theme::TEXT2);
-        if ui.add(Button::new(label).frame(false)).clicked() {
+        if press(ui, text, MATCH) {
             said = Some(text.to_owned());
         }
     };
@@ -334,19 +339,88 @@ fn letters(app: &mut App, ui: &mut Ui, b: &mut WordBox) -> bool {
     false
 }
 
-fn lists(ui: &mut Ui, own: &[String], in_greek: bool, said: &mut Option<String>) {
-    ui.separator();
-    for list in words::list(own, in_greek) {
-        ui.horizontal_wrapped(|ui| {
-            for text in list {
-                let label = RichText::new(&text).size(14.0).color(theme::TEXT2);
-                if ui.add(Button::new(label).frame(false)).clicked() {
-                    *said = Some(text);
-                }
+/// A word to press, underlined while it's pointed at.
+fn press(ui: &mut Ui, text: &str, size: f32) -> bool {
+    let id = ui.next_auto_id();
+    let was_hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+    let color = if was_hovered {
+        theme::TEXT
+    } else {
+        theme::TEXT2
+    };
+    let mut label = RichText::new(text).size(size).color(color);
+    if was_hovered {
+        label = label.underline();
+    }
+    let resp = ui.add(Button::new(label).frame(false));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// The part of the window's height that the lists take at most.
+const LISTS: f32 = 0.6;
+const LISTED: f32 = 15.0;
+const HEADING: f32 = 13.0;
+/// Between two words.
+const BETWEEN: f32 = 6.0;
+
+/// All words, or those with `text` in them, by what they're about, with their shortcuts.
+fn lists(app: &App, ui: &mut Ui, text: &str, own: &[String]) -> Option<String> {
+    let mut said = None;
+    let shortcuts = crate::app::shortcuts();
+    let shortcut = |word: &str| match words::wish(word, own)? {
+        Wish::Do(deed) => {
+            let command = command(deed);
+            let found = shortcuts.iter().find(|(_, c)| *c == command);
+            found.map(|(keys, _)| ui.ctx().format_shortcut(keys).replace("Comma", ","))
+        }
+        _ => None,
+    };
+    let text = text.trim().to_lowercase();
+    let high = ui.ctx().content_rect().height() * LISTS;
+    let groups = words::list(own, app.settings.greek_keys);
+    let groups = groups.map(|(about, words)| {
+        let words = words.into_iter().filter(|w| w.contains(&text));
+        let words = words.map(|w| {
+            let keys = shortcut(&w);
+            (w, keys)
+        });
+        (about, words.collect::<Vec<_>>())
+    });
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .min_scrolled_height(high)
+        .max_height(high)
+        .show(ui, |ui| {
+            for (about, words) in groups.into_iter().filter(|(_, words)| !words.is_empty()) {
+                let heading = app.i18n.t(match about {
+                    About::Objects => "words-objects",
+                    About::Actions => "words-actions",
+                    About::Events => "words-events",
+                    About::Colors => "words-colors",
+                    About::Settings => "words-settings",
+                });
+                let heading = RichText::new(heading).size(HEADING);
+                ui.label(heading.color(theme::TEXT));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (word, keys) in words {
+                        if press(ui, &word, LISTED) {
+                            said = Some(word);
+                        }
+                        if let Some(keys) = keys {
+                            let keys = RichText::new(keys).size(HEADING);
+                            ui.label(keys.color(theme::OFF));
+                        }
+                        ui.add_space(BETWEEN);
+                    }
+                });
+                ui.add_space(10.0);
             }
         });
-        ui.add_space(6.0);
-    }
+    said
 }
 
 /// Does what `text` asks for, or shakes the box.
@@ -400,6 +474,7 @@ fn say(app: &mut App, ctx: &Context, mut b: WordBox, text: &str, own: &[String])
             }
         }
         Wish::Scale(scale) => app.set_scale(ctx, scale),
+        Wish::Color(color) => puck::paint_with(app, color),
         Wish::Do(deed) => app.run(ctx, command(deed)),
     }
 }
@@ -440,7 +515,7 @@ fn command(deed: Deed) -> Command {
         Deed::HandDrawn => Command::NextHand,
         Deed::SelectAll => Command::SelectAll,
         Deed::Settings => Command::Panel(crate::panels::Panel::Settings),
-        Deed::Help => Command::Panel(crate::panels::Panel::Keys),
+        Deed::Help => Command::AllWords,
     }
 }
 

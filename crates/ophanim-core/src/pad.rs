@@ -19,6 +19,7 @@ pub enum Button {
     Left = 0x0004,
     Right = 0x0008,
     Menu = 0x0010,
+    View = 0x0020,
     LeftShoulder = 0x0100,
     RightShoulder = 0x0200,
     LeftTrigger = 0x0400,
@@ -168,7 +169,7 @@ impl Gestures {
             (Button::Right, Act::Aside { left: false }),
             (Button::Up, Act::Thicker),
             (Button::Down, Act::Thinner),
-            (Button::Menu, Act::Play),
+            (Button::Menu, Act::Menu),
         ] {
             if self.is_new(now, button) {
                 acts.push(act);
@@ -266,7 +267,7 @@ mod tests {
         assert!(!g.is_new(menu, Button::Menu));
         assert_eq!(g.next(menu, t), [Act::Laser(false)]);
         assert_eq!(g.next(Buttons::default(), t), []);
-        assert_eq!(g.next(menu, t), [Act::Play]);
+        assert_eq!(g.next(menu, t), [Act::Menu]);
         assert_eq!(g.next(menu, t), []);
     }
 
