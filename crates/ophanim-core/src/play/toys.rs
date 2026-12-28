@@ -374,11 +374,15 @@ impl Play {
             return;
         };
         let k = model.size()[2] / model.kind().size()[2];
+        let travel = match model.kind() {
+            Kind::Stand => crate::furniture::STAND_LIFTS,
+            _ => crate::furniture::LIFTS,
+        };
         self.lifts.push(Lift {
             id,
             is_up: now < 0.5,
             now,
-            speed: LIFTS / (crate::furniture::LIFTS * 10.0 * k),
+            speed: LIFTS / (travel * 10.0 * k),
         });
     }
 

@@ -90,6 +90,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
   big-endian files aren't read. 6,000 damaged files were read without a crash.
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
+- Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
@@ -112,6 +113,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, and what the plan has under *After the MVP*.
 
 ## Next action
+
+The [plan for the next session](proposals/next-session.md) comes first. Then:
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
