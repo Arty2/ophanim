@@ -28,14 +28,18 @@ mod antics;
 mod bodies;
 
 mod bystanders;
+mod cameras;
 mod deeds;
 mod fans;
 mod idling;
+mod liven;
 mod manners;
 mod paintings;
 mod petting;
 mod pulls;
 mod settling;
+mod tilting;
+mod touching;
 mod toys;
 mod walker;
 
@@ -43,11 +47,14 @@ use animals::Animal;
 use antics::Antic;
 
 use bystanders::Talk;
+pub use cameras::Elsewhere;
 use deeds::Door;
 use fans::Fan;
+pub use liven::Liven;
 use paintings::Painting;
 use petting::Petted;
 pub use pulls::{Pull, Pulls};
+use touching::Grab;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
 pub use walker::can_walk;
@@ -200,6 +207,14 @@ struct Top {
     line: Vec<Vector>,
 }
 
+/// A line that only cats go on.
+#[derive(Debug)]
+struct Ledge {
+    body: RigidBodyHandle,
+    /// As its body sees it.
+    line: [Vector; 2],
+}
+
 /// A spring or rope, with what each end is on and where.
 #[derive(Debug)]
 struct Link {
@@ -219,6 +234,7 @@ pub struct Play {
     movers: Vec<Mover>,
     links: Vec<Link>,
     tops: Vec<Top>,
+    ledges: Vec<Ledge>,
     /// The players, then everyone else who's there.
     figures: Vec<Option<Figure>>,
     /// Whom the first player walks about.
@@ -258,6 +274,12 @@ pub struct Play {
     /// What an animal is up to with another or with someone, and when the next one is.
     antic: Option<Antic>,
     antics_at: f64,
+    /// What the mouse has hold of.
+    grab: Option<Grab>,
+    /// What has leaves that the mouse touched, and for how long they still move, seconds.
+    stirred: Vec<(ObjectId, f64)>,
+    /// What only stands there, but is loose while it plays, as it's on a seesaw.
+    boarded: Vec<ObjectId>,
 }
 
 impl std::fmt::Debug for Play {
@@ -327,7 +349,17 @@ impl Play {
             world.insert_collider(floor.friction(0.7), None);
         }
         // What's drawn in the air comes down.
-        let settled = (!is_plan).then(|| settling::settled(drawing));
+        let mut settled = (!is_plan).then(|| settling::settled(drawing));
+        let mut boarded = Vec::new();
+        if let Some(settled) = &mut settled {
+            boarded = tilting::on_boards(settled);
+            for id in &boarded {
+                if let Some(traits) = settled.get(*id).map(|o| o.traits) {
+                    let motion = Motion::Loose;
+                    settled.set_traits(*id, Traits { motion, ..traits });
+                }
+            }
+        }
         let drawing = settled.as_ref().unwrap_or(drawing);
         let mut play = Self {
             world,
@@ -337,6 +369,7 @@ impl Play {
             movers: Vec::new(),
             links: Vec::new(),
             tops: Vec::new(),
+            ledges: Vec::new(),
             figures: (0..PLAYERS).map(|_| None).collect(),
             uses: Vec::new(),
             walker: None,
@@ -361,6 +394,9 @@ impl Play {
             calls: (0, Call::Bark),
             antic: None,
             antics_at: antics::FIRST,
+            grab: None,
+            stirred: Vec::new(),
+            boarded,
         };
         let mut bodies = Vec::with_capacity(drawing.objects().len());
         let mut room = MOST_PIECES;
@@ -397,9 +433,10 @@ impl Play {
         }
         for o in drawing.objects().iter().filter(|o| !o.traits.locked) {
             play.link(o, &bodies);
-            // Fans run when it starts.
+            // Fans run when it starts, but for those that are turned off.
             let is_fan = o.traits.role.is_some_and(|r| r.what == Use::Blow);
-            if is_fan && !is_plan && o.traits.motion == Motion::Fixed {
+            let is_off = o.traits.paused;
+            if is_fan && !is_off && !is_plan && o.traits.motion == Motion::Fixed {
                 play.turn_on(o.id);
             }
         }
@@ -555,6 +592,10 @@ impl Play {
 
     /// What's there to stand on of a thing.
     fn add_top(&mut self, o: &Object, body: RigidBodyHandle, role: Role, home: Pt) {
+        if let Some(ledge) = o.shape.model().and_then(Model::ledge) {
+            let line = ledge.map(|p| to_metres(p - home));
+            self.ledges.push(Ledge { body, line });
+        }
         let mut line = match role.what {
             Use::Ride => return,
             // Over the whole of it.
@@ -735,7 +776,9 @@ impl Play {
         self.blow_on();
         self.pass_time();
         self.lift();
-        self.roam();
+        self.roam(gravity);
+        self.drag_on(gravity);
+        self.calm();
         self.world.step();
     }
 
@@ -1064,6 +1107,17 @@ impl Play {
     /// there as they were drawn.
     pub fn kept(&self) -> Drawing {
         let mut drawing = self.moved();
+        drawing.repose(|o| {
+            let motion = Motion::Fixed;
+            let was_still = self.boarded.contains(&o.id);
+            was_still.then(|| {
+                (
+                    o.shape.clone(),
+                    Traits { motion, ..o.traits },
+                    o.paint.clone(),
+                )
+            })
+        });
         for figure in self.figures.iter().flatten() {
             let Some((id, foot)) = figure.id.zip(self.foot(figure)) else {
                 continue;
@@ -1249,7 +1303,7 @@ fn solid(o: &Object, home: Pt, half: f32, moves: bool, room: &mut usize) -> Opti
             hull(&points)
         }
         // A block, or it would be made of thousands of lines.
-        Shape::Model(model) if matches!(model.kind(), Kind::Form | Kind::Text) => {
+        Shape::Model(model) if is_lump(model.kind()) => {
             let points: Vec<Pt> = lines.iter().flatten().copied().collect();
             hull(&points)
         }
@@ -1290,6 +1344,14 @@ fn is_convex(points: &[Pt]) -> bool {
         .sum();
     let first = turns.clone().find(|t| *t != 0.0).unwrap_or(0.0);
     turns.all(|t| t * first >= 0.0) && around.abs() < std::f64::consts::TAU * 1.5
+}
+
+/// Whether it's one lump, also while it stands still.
+fn is_lump(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Form | Kind::Text | Kind::Block | Kind::Cylinder | Kind::Roll
+    )
 }
 
 /// Whether what levitates goes up by itself: only a balloon and a rocket.
@@ -1338,10 +1400,11 @@ mod tests {
     use crate::drawing::{Rgb, Style};
     use crate::mesh::View;
 
-    const STYLE: Style = Style {
+    pub(super) const STYLE: Style = Style {
         color: Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     /// Things of the catalog with their places, and something else. A person walks.

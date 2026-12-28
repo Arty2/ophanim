@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
+use crate::heads::{self, Heads};
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::notes::{self, Side};
@@ -32,6 +33,9 @@ pub struct Style {
     pub width: f64,
     #[serde(default, skip_serializing_if = "Dash::is_solid")]
     pub dash: Dash,
+    /// The ends of a line that have an arrowhead. New lines have none.
+    #[serde(default, skip_serializing_if = "Heads::is_none")]
+    pub heads: Heads,
 }
 
 impl Style {
@@ -120,7 +124,7 @@ pub struct Traits {
     /// It's shown faintly.
     #[serde(skip_serializing_if = "is_false")]
     pub faded: bool,
-    /// A moving picture that stands still.
+    /// A moving picture that stands still, or a fan that's turned off.
     #[serde(skip_serializing_if = "is_false")]
     pub paused: bool,
     #[serde(skip_serializing_if = "is_fixed")]
@@ -316,12 +320,22 @@ impl Shape {
     /// A standing person yawning, so many seconds after they began to. `None` for others, and
     /// once it's over.
     pub fn yawning(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.yawning(seconds, into))
+    }
+
+    /// The same one waving.
+    pub(crate) fn waving(&self, seconds: f64) -> Option<Self> {
+        self.moving(|symbol, into| symbol.waving(seconds, into))
+    }
+
+    /// Someone with these lines, where they fill their frame, in place of their own.
+    fn moving(&self, lines: impl Fn(Symbol, Bounds) -> Option<Vec<Vec<Pt>>>) -> Option<Self> {
         if self.view() == Some(View::Above) {
             return None;
         }
         let (symbol, mirrored) = self.person()?;
         let (frame, turn) = (self.frame(), self.turn());
-        let mut lines = symbol.yawning(seconds, frame)?;
+        let mut lines = lines(symbol, frame)?;
         for p in lines.iter_mut().flatten() {
             if mirrored {
                 p.x = frame.min.x + frame.max.x - p.x;
@@ -818,10 +832,13 @@ impl Shape {
         let b = self.bounds();
         Some(match view {
             View::Back => self.flipped(false, Pt::default()),
-            View::Left | View::Right => Self::Line {
-                a: pt(0.0, b.min.y),
-                b: pt(0.0, b.max.y),
-            },
+            View::Left | View::Right => {
+                let (top, bottom) = (pt(0.0, b.min.y), pt(0.0, b.max.y));
+                // It goes the way it was drawn, for its arrowheads.
+                let is_up = heads::ends(self).is_some_and(|[from, to]| from.y > to.y);
+                let (a, b) = if is_up { (bottom, top) } else { (top, bottom) };
+                Self::Line { a, b }
+            }
             _ => {
                 let mut lines = self.lines();
                 if lines.iter().all(|l| l.len() < 2) || matches!(self, Self::Picture { .. }) {
@@ -831,7 +848,16 @@ impl Shape {
                 for p in lines.iter_mut().flatten() {
                     *p = view.see([p.x, 0.0, -p.y]).0;
                 }
-                Self::Figure { lines }
+                match (self, lines.pop()) {
+                    // Still a line, which can have arrowheads.
+                    (Self::Line { .. } | Self::Stroke { .. }, Some(points)) => {
+                        Self::Stroke { points }
+                    }
+                    (_, last) => {
+                        lines.extend(last);
+                        Self::Figure { lines }
+                    }
+                }
             }
         })
     }
@@ -1418,8 +1444,13 @@ impl Drawing {
     /// Puts what's nearer in front of what's farther, among the places things in the room
     /// have: what's flat stays where it is.
     pub fn sort_by_nearness(&mut self) {
-        let is_model = |o: &Arc<Object>| o.shape.model().is_some();
-        let near = |o: &Arc<Object>| o.shape.model().map_or(0.0, Model::nearness);
+        self.sort_by_near(|o| o.shape.model().map(Model::nearness));
+    }
+
+    /// Puts those that `f` has a nearness for in the order of that, among the places they have.
+    pub(crate) fn sort_by_near(&mut self, f: impl Fn(&Object) -> Option<f64>) {
+        let is_model = |o: &Arc<Object>| f(o).is_some();
+        let near = |o: &Arc<Object>| f(o).unwrap_or_default();
         let mut models: Vec<_> = self
             .objects
             .iter()
@@ -1615,7 +1646,9 @@ impl Drawing {
                         let is_largest = size(&shape) >= largest;
                         let role = o.traits.role.filter(|_| is_largest);
                         let traits = Traits { role, ..o.traits };
-                        let id = self.add_with(o.style, shape, traits);
+                        let heads = o.style.heads.left_on(&o.shape, &shape);
+                        let style = Style { heads, ..o.style };
+                        let id = self.add_with(style, shape, traits);
                         if is_largest {
                             became.insert(o.id, Some(id));
                         }
@@ -1663,6 +1696,11 @@ impl Drawing {
     /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
         self.frontmost(|o| !o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
+    }
+
+    /// As [`Self::hit`], but whatever can be seen there, from any side and locked too.
+    pub fn seen_at(&self, p: Pt, slack: f64) -> Option<ObjectId> {
+        self.frontmost(|o| o.hit(p, slack) || o.covers(p))
     }
 
     /// This one and all in its color, but for those that are locked. Pictures and notes have
@@ -1796,6 +1834,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 1.0,
             dash: Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         for x in [0.0, 50.0, 1000.0, 20.0] {
             let (a, b) = (pt(x, 0.0), pt(x + 100.0, 100.0));
@@ -1842,6 +1881,7 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
         };
         d.add_with(style, line(100.0), traits);
         d.replace_with(|_| Some(vec![line(20.0), line(70.0)]));

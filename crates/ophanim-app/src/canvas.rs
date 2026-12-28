@@ -11,6 +11,7 @@ use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, U
 use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool, Way};
 use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
+use ophanim_core::dash::Dash;
 use ophanim_core::drawing::{self, Drawing, FADED, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
 use ophanim_core::eye::{Depth, Eye, Held, Perspective};
@@ -18,12 +19,14 @@ use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
 use ophanim_core::hand;
+use ophanim_core::heads;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
 use ophanim_core::pen::{self, Look};
+use ophanim_core::play::Liven;
 use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
@@ -31,9 +34,10 @@ use ophanim_core::solid::{self, Shader};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
+use crate::screen::is_full_screen;
 use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
 /// The smallest ring that shows the pen's size, points.
@@ -176,6 +180,20 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
+    if app.playing.is_some() && !is_covered && !is_aiming {
+        let from = ui.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.press_origin())
+        });
+        if let Some(from) = from.flatten().filter(|_| resp.contains_pointer()) {
+            let map = map.at_depth(app.eye, app.near);
+            app.pressed = Some(pointer_at(&map, from, egui::Modifiers::NONE));
+        }
+    }
+    if resp.double_clicked() && !is_covered && !is_aiming {
+        fill_screen(app, ui.ctx());
+    }
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -209,7 +227,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         Shader::Line
     };
     if let Some(playing) = &mut app.playing {
-        playing.look_from(eye);
+        playing.look_from(side, eye, app.board.drawing());
     }
     let mut pose = 0;
     let playing = app
@@ -258,6 +276,20 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Only who was there when it opened.
         playing.is_some() || app.board.can_undo(),
     );
+    let dt = ui.input(|i| i.stable_dt).into();
+    if let Some(liven) = &mut app.liven {
+        liven.look_from(eye);
+        liven.advance(dt);
+        let o = app.board.drawing().get(liven.id());
+        if playing.is_some()
+            || liven.is_over()
+            || !o.is_some_and(|o| liven.is_of(o) && Liven::can(o, side))
+        {
+            app.liven = None;
+        }
+        // Also once more, to be as before.
+        ui.ctx().request_repaint();
+    }
     let returns = app.returning.filter(|(_, since)| time - since < RETURNS);
     if !sleepy.is_empty() || returns.is_some() {
         ui.ctx().request_repaint();
@@ -276,7 +308,6 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         dt: ui.input(|i| i.stable_dt).into(),
     };
     burning::advance(&mut app.burning, &mut app.events, &now);
-    let dt = ui.input(|i| i.stable_dt).into();
     let place = (&map, rect);
     sweeping::advance(&mut app.sweeping, &mut app.events, drawing, place, dt);
     if app.burning.is_some() || app.sweeping.is_some() {
@@ -294,7 +325,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let is_breezy = !app.board.is_dragging();
     let mut has_leaves = false;
     for o in drawing.objects() {
-        if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
+        let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+        if let Some(shape) = liven.and_then(Liven::shape) {
+            moved.insert(o.id, shape);
+        } else if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
             moved.extend(o.shape.yawning(*since).map(|shape| (o.id, shape)));
         } else if let Some(leaves) = Leaves::of(o) {
             has_leaves = true;
@@ -363,7 +397,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             moved: &moved,
             pose,
             partly: partly.map(|o| o.id).collect(),
-            pieces: &|id| app.playing.as_ref().and_then(|p| p.pieces(id)),
+            pieces: &|id| match &app.playing {
+                Some(playing) => playing.pieces(id),
+                None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
+            },
+            body: &|id| app.liven.as_ref().filter(|l| l.id() == id)?.solid(),
         });
     }
     let bodies = app.lit.drawn();
@@ -396,6 +434,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
             } else {
                 seen.is_ghost |= selected.contains(&o.id);
+                let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+                if let Some(pieces) = liven.and_then(Liven::pieces) {
+                    seen.pieces = pieces;
+                }
             }
             let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
                 || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
@@ -539,6 +581,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let shown = hidden.map_or(shape, |c| &c.shown);
             object(&painter, &map, shown, o.style, color, look);
+            // Of a line that's cut off where something is before it.
+            if let Some(heads) = hidden.and_then(|c| heads::seen(shape, &c.shown, o.style)) {
+                let style = Style {
+                    dash: Dash::Solid,
+                    ..o.style
+                };
+                object(&painter, &map, &heads, style, color, look);
+            }
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
@@ -1532,6 +1582,28 @@ fn background(app: &mut App, painter: &egui::Painter, all: Bounds, map: &Map) {
     painter.add(mesh);
 }
 
+/// So near it a double click is on something, pixels.
+const BESIDE: f64 = 6.0;
+
+/// A double click where there's nothing, and which draws nothing, fills the screen.
+fn fill_screen(app: &mut App, ctx: &egui::Context) {
+    let selects = matches!(
+        app.board.tool(),
+        Tool::Select | Tool::SelectRect | Tool::Lasso | Tool::SelectColor
+    );
+    if is_full_screen(ctx) || app.playing.is_none() && !selects {
+        return;
+    }
+    let Some(p) = pointer(app, ctx) else {
+        return;
+    };
+    let (drawing, slack) = (app.shown_drawing(), p.mm(BESIDE));
+    let is_empty = drawing.hit(p.at, slack).is_none() && drawing.hit_locked(p.at, slack).is_none();
+    if is_empty {
+        app.run(ctx, Command::FullScreen);
+    }
+}
+
 /// Every pointer event, in order: a frame can hold several, and a quick curve drawn from
 /// only the last of each would have corners.
 fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere: bool) {
@@ -1729,10 +1801,10 @@ fn object(
     look: Look,
 ) {
     let width = map.length(style.width).max(THINNEST);
-    if !painter
-        .clip_rect()
-        .intersects(map.rect(shape.bounds()).expand(width))
-    {
+    if !painter.clip_rect().intersects(
+        map.rect(shape.bounds())
+            .expand(width + map.length(heads::reach(style))),
+    ) {
         return;
     }
     if let drawing::Shape::Text { text: words, .. } = shape {

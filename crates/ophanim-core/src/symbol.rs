@@ -151,6 +151,14 @@ const ARM: &[(f64, f64)] = &[
     (11.0, 97.0),
 ];
 
+/// Where the near leg ends before the far one: up the back of its calf from where the calves
+/// part, and along under its thigh until that's over the seat.
+const LEG: &[(f64, f64)] = &[(55.5, 37.0), (54.8, 48.7), (39.6, 47.3)];
+
+/// The sitting person without the chair: these lines come first.
+const SITTER: [&[(f64, f64)]; SITTER_LINES] = [SITTING, ARM, LEG];
+pub(crate) const SITTER_LINES: usize = 3;
+
 /// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia,
 /// 1123 xP (1973), of planks 20 and strips 5 wide, all 2.5 thick. The seat falls to the
 /// back, which leans on the sides and hides what's behind it.
@@ -218,7 +226,7 @@ static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
         line.collect::<Vec<_>>()
     });
     let chair: Vec<_> = chair.collect();
-    let mut lines = vec![SITTING, ARM];
+    let mut lines = SITTER.to_vec();
     lines.extend(chair.iter().map(Vec::as_slice));
     Figure::new(&lines)
 });
@@ -251,21 +259,29 @@ impl Symbol {
     /// The chair under the one who sits, who fills `into` with it.
     pub(crate) fn chair(self, into: Bounds) -> Vec<Vec<Pt>> {
         let all = &self.natural().lines;
-        // Their own two lines come first.
-        self.fitted(all.get(2..).unwrap_or_default(), into)
+        self.fitted(all.get(SITTER_LINES..).unwrap_or_default(), into)
     }
 
     /// The person yawning, so many seconds after they began: as they're drawn before and
     /// after. `None` once it's over, or for one who doesn't.
     pub fn yawning(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
-        if self != Self::Person || !(0.0..front::YAWN).contains(&seconds) {
-            return None;
-        }
-        let mut lines = front::lines(Gesture::yawning(seconds), &DRAWN);
+        let is_on = self == Self::Person && (0.0..front::YAWN).contains(&seconds);
+        is_on.then(|| self.moved_by(Gesture::yawning(seconds), into))
+    }
+
+    /// The same one waving with the raised arm.
+    pub(crate) fn waving(self, seconds: f64, into: Bounds) -> Option<Vec<Vec<Pt>>> {
+        let is_on = self == Self::Person && (0.0..front::WAVE).contains(&seconds);
+        is_on.then(|| self.moved_by(Gesture::waving(seconds), into))
+    }
+
+    /// The standing person's lines in the middle of a gesture.
+    fn moved_by(self, gesture: Gesture, into: Bounds) -> Vec<Vec<Pt>> {
+        let mut lines = front::lines(gesture, &DRAWN);
         for p in lines.iter_mut().flatten() {
             *p = pt(p.x * 10.0, p.y * -10.0);
         }
-        Some(self.fitted(&lines, into))
+        self.fitted(&lines, into)
     }
 
     /// Lines in its millimetres, where it fills `into`.

@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::drawing::{REACH, Role, Use};
+use crate::drawing::{REACH, Role, Shape, Use};
 use crate::eye::Eye;
 use crate::form::{Form, Placed, WAYS};
 use crate::furniture::{self, Cutout};
@@ -36,12 +36,19 @@ pub enum Kind {
     StackingChair,
     Stool,
     Table,
+    /// Of two seats.
     Sofa,
+    /// Cushions on steel tubes, on castors, as the sofa.
+    InoxChair,
+    /// A low one of glass, on castors.
+    CoffeeTable,
     Bed,
     Shelf,
     Door,
     /// One that can be pushed about.
     Wall,
+    /// One to pin things on, between two posts on castors.
+    MovableBoard,
     Car,
     Bicycle,
     Strelitzia,
@@ -62,11 +69,18 @@ pub enum Kind {
     Form,
     /// Letters.
     Text,
+    /// A plain box, made of a rectangle that was drawn.
+    Block,
+    /// A cylinder, made of a circle that was drawn on the floor.
+    Cylinder,
+    /// A cylinder on its side, made of a circle on the wall.
+    Roll,
 }
 
 impl Kind {
-    /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything.
-    pub const ALL: [Self; 29] = [
+    /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything, and what's
+    /// made of flat shapes.
+    pub const ALL: [Self; 32] = [
         Self::Person,
         Self::Sitting,
         Self::Child,
@@ -78,10 +92,13 @@ impl Kind {
         Self::Stool,
         Self::Table,
         Self::Sofa,
+        Self::InoxChair,
+        Self::CoffeeTable,
         Self::Bed,
         Self::Shelf,
         Self::Door,
         Self::Wall,
+        Self::MovableBoard,
         Self::Car,
         Self::Bicycle,
         Self::Strelitzia,
@@ -161,6 +178,9 @@ pub struct Model {
     /// How far up its lift is, from 0 to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     lift: f64,
+    /// How many of a movable wall's ends have no board.
+    #[serde(default, skip_serializing_if = "is_none_open")]
+    open_ends: u8,
     /// How much higher than it is it counts as, seen from above, once it was brought forward or
     /// sent back there, millimetres.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -207,6 +227,14 @@ fn is_false(value: &bool) -> bool {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde passes a reference"
 )]
+fn is_none_open(ends: &u8) -> bool {
+    *ends == 0
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
 fn is_first(number: &u64) -> bool {
     *number == 0
 }
@@ -221,6 +249,7 @@ impl PartialEq for Model {
             && self.mirrored == other.mirrored
             && self.tilt == other.tilt
             && self.lift == other.lift
+            && self.open_ends == other.open_ends
             && self.raised == other.raised
             && self.number == other.number
             && self.form == other.form
@@ -315,6 +344,7 @@ impl Model {
             mirrored: false,
             tilt: 0.0,
             lift: 0.0,
+            open_ends: 0,
             raised: 0.0,
             number,
             form: None,
@@ -354,6 +384,29 @@ impl Model {
     /// What it says, if it's a text.
     pub fn text(&self) -> Option<&str> {
         self.text.as_ref().map(|t| &*t.text)
+    }
+
+    /// What a flat shape is with depth, as deep as its shorter side: a box of a rectangle, and a
+    /// cylinder of a circle, or a ball. `None` for other shapes, and where nothing flat is seen
+    /// from.
+    pub(crate) fn of_flat(shape: &Shape, view: View, is_ball: bool) -> Option<Self> {
+        let (kind, turn) = match shape {
+            Shape::Rect { turn, .. } if !is_ball => (Kind::Block, *turn),
+            Shape::Ellipse { turn, .. } if is_ball => (Kind::Ball, *turn),
+            Shape::Ellipse { turn, .. } if view == View::Above => (Kind::Cylinder, *turn),
+            Shape::Ellipse { turn, .. } => (Kind::Roll, *turn),
+            _ => return None,
+        };
+        let b = shape.frame();
+        let (wide, high) = (b.width(), b.height());
+        let short = wide.min(high);
+        let (foot, size) = match view {
+            View::Front => (pt(b.center().x, b.max.y), [wide, short, high]),
+            View::Above => (b.center(), [wide, high, short]),
+            _ => return None,
+        };
+        let model = Self::new(kind, view, foot, 0).sized(size);
+        Some(model.turned(turn, b.center()))
     }
 
     /// The same one saying something else, in letters as large; `None` if there's nothing to
@@ -466,6 +519,22 @@ impl Model {
     /// Whether it has a lift, and how far up that is, of 1.
     pub fn lift(&self) -> Option<f64> {
         matches!(self.kind, Kind::Monitor | Kind::Stand).then_some(self.lift)
+    }
+
+    /// How many of its ends are open, if it's a movable wall: from none to both.
+    pub fn open_ends(&self) -> Option<u8> {
+        (self.kind == Kind::Wall).then_some(self.open_ends)
+    }
+
+    /// The same one with so many of its ends open, if it's a movable wall.
+    #[must_use]
+    pub fn with_open_ends(mut self, open: u8) -> Self {
+        let open = open.min(furniture::WALL_ENDS);
+        if self.open_ends().is_some_and(|was| was != open) {
+            self.open_ends = open;
+            self.look = OnceLock::new();
+        }
+        self
     }
 
     /// Wide, deep and high, before it's turned.
@@ -617,6 +686,12 @@ impl Model {
     #[must_use]
     pub fn put_from_wall(mut self, y: f64) -> Self {
         self.at[1] = y;
+        self
+    }
+
+    /// The same one, so near who looks at it from there, where it's seen now.
+    pub(crate) fn brought(mut self, view: View, near: f64) -> Self {
+        self.at = view.unsee(view.see(self.at).0, near);
         self
     }
 
@@ -787,6 +862,7 @@ impl Model {
             && self.yaw.is_finite()
             && self.tilt.is_finite()
             && (0.0..=1.0).contains(&self.lift)
+            && self.open_ends <= furniture::WALL_ENDS
             && self.raised.abs() <= REACH
             && (self.kind == Kind::Form) == self.form.is_some()
             && match &self.text {
@@ -881,6 +957,7 @@ impl Model {
         let mut mesh = Mesh::new(turn);
         let state = match self.kind {
             Kind::Fan => self.blades,
+            Kind::Wall => f64::from(self.open_ends),
             _ => self.lift,
         };
         match self.solid() {
@@ -960,6 +1037,18 @@ impl Model {
         self.eye == other.eye && self.view == other.view
     }
 
+    /// The same one with how `was` looks, if that's how it looks too: then it isn't worked out
+    /// again.
+    pub(crate) fn looks_as(self, was: &Self) -> Self {
+        let mut same = was.clone();
+        (same.at, same.raised) = (self.at, self.raised);
+        if same == self && same.is_eyed_as(&self) {
+            same
+        } else {
+            self
+        }
+    }
+
     /// It as it is before it's put anywhere or tumbled over.
     pub fn bare(&self) -> Self {
         let mut bare = self.clone();
@@ -1011,12 +1100,18 @@ impl Model {
     /// Whether it's furniture one can push about, and whether it rolls on castors.
     pub fn is_pushed(&self) -> Option<bool> {
         match self.kind {
-            Kind::Wall | Kind::Steps | Kind::Monitor | Kind::Easel => Some(true),
+            Kind::Wall
+            | Kind::MovableBoard
+            | Kind::Steps
+            | Kind::Monitor
+            | Kind::Easel
+            | Kind::InoxChair
+            | Kind::Sofa
+            | Kind::CoffeeTable => Some(true),
             Kind::Chair
             | Kind::StackingChair
             | Kind::Stool
             | Kind::Table
-            | Kind::Sofa
             | Kind::Bed
             | Kind::Shelf
             | Kind::Lounge
@@ -1025,6 +1120,8 @@ impl Model {
             | Kind::Fan
             | Kind::Form
             | Kind::Text
+            | Kind::Block
+            | Kind::Cylinder
             | Kind::Sitting => Some(false),
             _ => None,
         }
@@ -1266,7 +1363,7 @@ impl Model {
         };
         match self.kind {
             Kind::Tree => whole(Use::Tree),
-            Kind::Wall => whole(Use::Push),
+            Kind::Wall | Kind::MovableBoard => whole(Use::Push),
             Kind::Fan => whole(Use::Blow),
             // Only from before it is there anything to see on it.
             Kind::Easel if cos >= FROM_SIDE => {
@@ -1284,7 +1381,13 @@ impl Model {
                 let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
                 along(Use::Open, [hinge, 0.0, 0.0], [lock, 0.0, 0.0])
             }
-            Kind::Table | Kind::Riser | Kind::Form | Kind::Text => {
+            Kind::Table
+            | Kind::CoffeeTable
+            | Kind::Riser
+            | Kind::Form
+            | Kind::Text
+            | Kind::Block
+            | Kind::Cylinder => {
                 let [w, d, h] = self.size;
                 let half = ((w * cos).abs() + (d * sin).abs()) / 2.0;
                 let top = foot - pt(0.0, h);
@@ -1329,11 +1432,13 @@ impl Model {
             Kind::Chair => self.seat(&see, [5.0, 0.0, 44.3], [52.0, 0.0, 47.0], 20.0),
             Kind::StackingChair => self.seat(&see, [11.0, 0.0, 44.0], [51.0, 0.0, 44.5], 20.0),
             Kind::Lounge => self.seat(&see, [0.0, -13.0, 38.5], [0.0, 31.0, 40.5], 20.0),
-            Kind::Sofa => {
-                let z = 49.0;
-                self.seat(&see, [105.0, -19.0, z], [105.0, 35.0, z], 80.0)
+            Kind::InoxChair | Kind::Sofa => {
+                let z = furniture::INOX_SEAT;
+                // The middle of each of the sofa's seats is a quarter from an end.
+                let half = if self.kind == Kind::Sofa { 95.0 } else { 20.0 };
+                self.seat(&see, [0.0, -29.0, z], [0.0, 38.0, z], half)
             }
-            Kind::Person | Kind::Ball | Kind::Balloon | Kind::Rocket => None,
+            Kind::Person | Kind::Ball | Kind::Roll | Kind::Balloon | Kind::Rocket => None,
         }
     }
 
@@ -1361,6 +1466,20 @@ impl Model {
             }
         }
         Some(line)
+    }
+
+    /// Something narrow and high up on it that only a cat goes on, from one end to the other: the
+    /// top of a sofa's back.
+    pub fn ledge(&self) -> Option<[Pt; 2]> {
+        if self.kind != Kind::Sofa || self.view == View::Above {
+            return None;
+        }
+        let place = self.place(&self.natural());
+        let middle = self.frame().center();
+        let (x, y, z) = furniture::SOFA_BACK;
+        let see =
+            |x: f64| (self.foot() + self.view.see(place([x, y, z])).0).turned(self.tilt(), middle);
+        Some(x.map(see))
     }
 
     /// How it can be sat on: from the side, or else from the front or behind along its width.
@@ -1423,6 +1542,50 @@ mod tests {
             assert!(left.abs() < 15.0, "{kind:?} {left}");
             assert!(right.abs() < 15.0, "{kind:?} {right}");
         }
+    }
+
+    #[test]
+    fn what_stands_on_castors_rolls_and_is_as_large_as_it_was_modelled() {
+        for (kind, size) in [
+            (Kind::Wall, [1600.0, 824.0, 3000.0]),
+            (Kind::MovableBoard, [1215.0, 800.0, 2060.0]),
+            (Kind::InoxChair, [725.0, 855.0, 836.0]),
+            (Kind::Sofa, [1955.0, 855.0, 836.0]),
+            (Kind::CoffeeTable, [827.0, 827.0, 480.0]),
+        ] {
+            let m = model(kind, View::Front);
+            assert_eq!(m.is_pushed(), Some(true), "{kind:?}");
+            for (is, should) in m.size().iter().zip(size) {
+                assert!((is - should).abs() < 2.0, "{kind:?} is {:?}", m.size());
+            }
+        }
+    }
+
+    #[test]
+    fn the_steel_chair_and_the_sofa_are_of_one_set() {
+        let [chair, sofa] = [Kind::InoxChair, Kind::Sofa].map(|k| model(k, View::Front).size());
+        assert_eq!(chair[1..], sofa[1..]);
+    }
+
+    #[test]
+    fn a_walls_ends_open_and_it_stays_as_large() {
+        let closed = model(Kind::Wall, View::Front).spun(90.0);
+        let lines = |open| {
+            let wall = closed.clone().with_open_ends(open);
+            assert_eq!(wall.open_ends(), Some(open));
+            assert_eq!((wall.size(), wall.frame()), (closed.size(), closed.frame()));
+            // Its right end is seen, and from behind its left one.
+            [wall.clone(), wall.spun(180.0)].map(|w| w.upright_lines().len())
+        };
+        let [none, one, two] = [0, 1, 2].map(lines);
+        assert!(none[0] < one[0].min(two[0]), "{none:?} {one:?} {two:?}");
+        assert!(
+            none[1] == one[1] && one[1] < two[1],
+            "{none:?} {one:?} {two:?}"
+        );
+        assert_eq!(closed.clone().with_open_ends(9).open_ends(), Some(2));
+        let chair = model(Kind::Chair, View::Front).with_open_ends(1);
+        assert_eq!(chair.open_ends(), None);
     }
 
     #[test]

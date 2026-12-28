@@ -17,8 +17,9 @@ use crate::solid::Shader;
 /// 1 had one drawing's `objects`; 2 has several `versions`; 3 adds ellipses
 /// and polygons; 4 adds dashed and dotted lines; 5 adds turned shapes
 /// and pictures; 6 adds figures, texts, screens, measurements, what objects do, lines by
-/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room; 8 adds notes.
-const SCHEMA_VERSION: u32 = 8;
+/// hand, plans, backgrounds and paint; 7 adds models, which stand in the room; 8 adds notes;
+/// 9 adds boxes and cylinders made of flat shapes, and arrowheads.
+const SCHEMA_VERSION: u32 = 9;
 
 /// The file name extension, without the dot.
 pub const EXTENSION: &str = "ophanim";
@@ -335,6 +336,7 @@ mod tests {
             color: Rgb([1, 2, 3]),
             width: 0.1,
             dash: Dash::DashDot,
+            heads: crate::heads::Heads::None,
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));
         d.add(

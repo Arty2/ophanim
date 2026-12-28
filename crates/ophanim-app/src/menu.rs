@@ -1,266 +1,402 @@
-//! The menu of an object: its place in front of or behind the others, scaling and turning it,
-//! what it does in Play, and copying and deleting it. Holding the drag button still on the
-//! object opens it. Some rows open others beside the menu, so that its own never move.
+//! What can be done with an object, in a ring around where it was asked for: its place in front
+//! of or behind the others, scaling and turning it, how it's drawn, what it does in Play, and
+//! copying and deleting it. What only some objects have is at the right and in the middle.
+//! Holding the drag button or the right one still on the object opens it, and goes on to a
+//! choice in one go.
 //!
 //! A selected screen has an icon in its middle that connects it to Seraphim.
 
-use egui::{Align2, Context, Event, FontId, Id, LayerId, Order as Layer, PointerButton, Pos2};
-use egui::{Color32, CursorIcon, Painter, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use ophanim_core::board::{Tool, Way};
-use ophanim_core::dial::is_within;
-use ophanim_core::drawing::{Motion, Object, Order, Shape};
-use ophanim_core::geom::pt;
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Color32, CursorIcon, Rect, Sense, Stroke, Ui, Vec2, vec2};
+use egui::{Context, Event, FontId, Id, LayerId, Order as Layer, PointerButton, Pos2};
+use ophanim_core::board::{Lifting, Tool, Way};
+use ophanim_core::dial::{self, COLORS};
+use ophanim_core::drawing::{Motion, Object, Order, Rgb, Shape};
+use ophanim_core::geom::{Bounds, Pt, pt};
+use ophanim_core::heads::Heads;
 use ophanim_core::model::Kind;
+use ophanim_core::play::Liven;
+use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
 use ophanim_core::size;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
+use crate::puck::{Drawn, Look, NAME, NAME_GAP, NAME_OFF, Placed, dash_name, rgb};
 use crate::{canvas, theme};
 
-// Sizes in the puck's units, which grow with the window. Rows are tall enough to point at
-// from afar.
-const HIGH: f32 = 40.0;
-/// Between the edge and the rows, and around what a row shows.
-const PAD: f32 = 6.0;
-const CORNER: f32 = 8.0;
-const ICON: f32 = 24.0;
-const TEXT: f32 = 15.0;
-/// What a row is now, at its end, and at least so far from its name.
-const VALUE: f32 = 13.0;
-const APART: f32 = 16.0;
-/// The arrow of a row that opens others.
-const ARROW: f32 = 16.0;
-/// The dot beside what's chosen.
-const DOT: f32 = 3.0;
-/// The space that sets copying and deleting apart, and the line in it.
-const GAP: f32 = 11.0;
-/// From the pointer, so that nothing is pointed at yet.
-const BESIDE: f32 = 14.0;
-/// Between the menu and what a row opened.
-const BETWEEN: f32 = 4.0;
-/// How far the pointer goes before it's told where it's heading, and how long it rests on
-/// another row before that takes over, seconds.
-const HEADING: f32 = 6.0;
-const RESTS: f64 = 0.25;
+/// How far outside the icons a name begins, in the dial's units: they may have circles.
+const PAST_RING: f64 = 27.0;
+const PAST_FAN: f64 = 25.0;
+/// The press that opens it chooses only once it moved so far, in those units: hands shake.
+const PURPOSE: f32 = 30.0;
+/// How far a step of pivoting turns, degrees.
+const PIVOTS: f64 = 15.0;
+/// A color that fans out: its radius, the one that's in use, the one pointed at, and the gap
+/// to the line around the one in use.
+const SWATCH: f64 = 10.0;
+const SWATCH_ON: f64 = 11.5;
+const SWATCH_HOT: f64 = 13.0;
+const SWATCH_GAP: f64 = 4.0;
 /// The icon on a selected screen, and how far around it a press still counts.
 const LINK: f32 = 28.0;
 const LINK_REACH: f32 = 22.0;
 
-/// Where it's open, and which of its sections is.
+/// Where it's open, and what's pointed at.
 #[derive(Debug, Clone, Copy)]
 pub struct Open {
     pub at: Pos2,
-    section: Option<Section>,
-    /// Where the pointer's way began that's looked at, and when it has rested on another row.
-    from: Option<Pos2>,
-    rests: Option<f64>,
+    ring: Ring,
+    press: Option<Press>,
 }
 
-/// The rows that are kept apart, to keep the menu short.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
-    Arrange,
-    Transform,
-    Picture,
-    Motion,
+/// A button that's down.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    /// Where it opened the menu, until it moved from there on purpose.
+    opened_at: Option<Pos2>,
+    /// It opened the menu, so it chooses nothing in the middle, where it began.
+    is_first: bool,
+    /// It only opened what fans out of a place. A finger can't point first.
+    only_opens: bool,
 }
 
+#[derive(Clone)]
 enum Does {
     Run(Command),
-    Open(Section),
+    /// Only has choices.
+    Open,
+    /// Shows the colors in place of the choices.
+    Spread,
 }
 
-struct Row {
-    icon: Option<Icon>,
+/// What an item looks like.
+#[derive(Clone, Copy)]
+enum Face {
+    Icon(Icon),
+    Color(Rgb),
+}
+
+struct Item {
+    face: Face,
     text: &'static str,
     /// What it is now.
     value: Option<String>,
     does: Does,
-    /// A gap goes before it.
-    apart: bool,
+    fan: Vec<Self>,
+    /// It's on, for what isn't told by its command.
+    is_on: bool,
 }
 
-fn row(icon: Icon, text: &'static str, command: Command) -> Row {
-    Row {
-        icon: Some(icon),
+fn item(icon: Icon, text: &'static str, command: Command) -> Item {
+    Item {
+        face: Face::Icon(icon),
         text,
         value: None,
         does: Does::Run(command),
-        apart: false,
+        fan: Vec::new(),
+        is_on: false,
     }
 }
 
-fn opens(icon: Icon, text: &'static str, section: Section) -> Row {
-    Row {
-        does: Does::Open(section),
-        ..row(icon, text, Command::Escape)
+fn opens(icon: Icon, text: &'static str, fan: Vec<Item>) -> Item {
+    Item {
+        does: Does::Open,
+        fan,
+        ..item(icon, text, Command::Escape)
     }
 }
 
-fn first(row: Row) -> Row {
-    Row { apart: true, ..row }
-}
-
-/// Where it is and how it goes; then what else can be done with it; then copying it, and
-/// deleting last.
-fn rows(app: &App) -> Vec<Row> {
-    let mut rows = vec![opens(Icon::BringToFront, "arrange", Section::Arrange)];
-    if app.board.can_scale() {
-        rows.push(opens(Icon::AreaCustom, "transform", Section::Transform));
-    }
-    if let Some((now, _)) = app.board.motions() {
-        rows.push(Row {
-            value: Some(app.i18n.t(motion(now))),
-            ..opens(Icon::Activity, "motion", Section::Motion)
-        });
-    }
+/// The places on the ring clockwise from the top, empty where there's nothing to do. Those
+/// every object has are always at the same place; what only some have is at the right.
+fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
     let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
         (Icon::Unlocked, "unlock")
     } else {
         (Icon::Locked, "lock")
     };
-    rows.push(row(icon, text, Command::Lock));
-    let mut deeds = deeds(app).into_iter();
-    rows.extend(deeds.next().map(first));
-    rows.extend(deeds);
-    rows.push(first(row(Icon::Copy, "duplicate", Command::Duplicate)));
-    rows.push(row(Icon::TrashCan, "delete", Command::Delete));
-    rows
+    let similar = item(Icon::SelectWindow, "select-similar", Command::SelectSimilar);
+    [
+        Some(opens(Icon::BringToFront, "arrange", arrange(app))),
+        app.board
+            .can_scale()
+            .then(|| opens(Icon::AreaCustom, "transform", transform())),
+        own(app),
+        draw(app, is_spread),
+        Some(item(Icon::TrashCan, "delete", Command::Delete)),
+        Some(Item {
+            fan: vec![similar],
+            ..item(Icon::Copy, "duplicate", Command::Duplicate)
+        }),
+        Some(item(icon, text, Command::Lock)),
+        motions(app),
+    ]
 }
 
-/// What can be done with only some objects.
-fn deeds(app: &App) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if app.board.can_reroll() {
-        rows.push(row(Icon::Renew, "reroll", Command::Reroll));
-    }
-    if let Some(lift) = app.board.selected_lift() {
-        rows.push(if lift < 0.5 {
-            row(Icon::ArrowUp, "raise", Command::Lift)
-        } else {
-            row(Icon::ArrowDown, "lower", Command::Lift)
-        });
-    }
-    if app.board.can_stand_up() {
-        rows.push(row(Icon::RotateClockwise, "stand-up", Command::StandUp));
-    }
-    if app.board.has_picture_selected() {
-        rows.push(opens(Icon::Image, "picture", Section::Picture));
-    }
-    if let Some(o) = app.board.only_selected() {
-        match &o.shape {
-            Shape::Text { .. } => {
-                rows.push(row(Icon::Txt, "edit-text", Command::Reword(o.id)));
-            }
-            Shape::Model(model) if model.text().is_some() => {
-                rows.push(row(Icon::Txt, "edit-text", Command::Reword(o.id)));
-            }
-            Shape::Note { .. } => {
-                rows.push(row(
-                    Icon::TextCreation,
-                    "edit-text",
-                    Command::WriteNote(o.id),
-                ));
-            }
-            Shape::Rect { .. } => {
-                rows.push(row(Icon::Screen, "make-screen", Command::Screen));
-            }
-            Shape::Screen { .. } => {
-                let b = o.shape.frame();
-                rows.push(Row {
-                    value: size::proportions(pt(b.width(), b.height())),
-                    ..row(Icon::Screen, "next-proportions", Command::Screen)
-                });
-            }
-            _ => {}
-        }
-    }
+fn arrange(app: &App) -> Vec<Item> {
+    let order = |icon, text, order| item(icon, text, Command::Order(order));
+    let mut all = vec![
+        order(Icon::BringToFront, "bring-to-front", Order::Front),
+        order(Icon::BringForward, "bring-forward", Order::Forward),
+        order(Icon::SendBackward, "send-backward", Order::Backward),
+        order(Icon::SendToBack, "send-to-back", Order::Back),
+    ];
     if app.board.selection().len() > 1 {
         let text = if app.board.is_group_selected() {
             "ungroup"
         } else {
             "group"
         };
-        rows.push(row(Icon::GroupObjects, text, Command::Group));
+        all.push(item(Icon::GroupObjects, text, Command::Group));
     }
-    rows
+    all
 }
 
-fn inner_rows(app: &App, section: Section) -> Vec<Row> {
-    match section {
-        Section::Arrange => {
-            let order = |icon, text, order| row(icon, text, Command::Order(order));
-            vec![
-                order(Icon::BringToFront, "bring-to-front", Order::Front),
-                order(Icon::BringForward, "bring-forward", Order::Forward),
-                order(Icon::SendBackward, "send-backward", Order::Backward),
-                order(Icon::SendToBack, "send-to-back", Order::Back),
-            ]
+fn transform() -> Vec<Item> {
+    let flip = |icon, text, vertical| item(icon, text, Command::Flip { vertical });
+    let handle = |icon, text, way| item(icon, text, Command::Handle(way));
+    vec![
+        flip(Icon::ReflectHorizontal, "flip-horizontal", false),
+        flip(Icon::ReflectVertical, "flip-vertical", true),
+        handle(Icon::Scale, "way-scale", Way::Scale),
+        handle(Icon::RotateClockwise, "way-rotate", Way::Rotate),
+    ]
+}
+
+/// What only this kind of object has on the ring.
+fn own(app: &App) -> Option<Item> {
+    if app.board.has_picture_selected() {
+        let remove = Command::RemoveBackground;
+        let mut all = vec![item(Icon::CutOut, "remove-background", remove)];
+        if let Some(o) = app.board.only_selected() {
+            let known = Command::Tool(Tool::Known(o.id));
+            all.extend([
+                item(Icon::AssetMovement, "replace", Command::Replace(o.id)),
+                item(Icon::RulerAlt, "known-length", known),
+                item(Icon::Image, "as-background", Command::AsBackground),
+            ]);
         }
-        Section::Transform => {
-            let flip = |icon, text, vertical| row(icon, text, Command::Flip { vertical });
-            let handle = |icon, text, way| row(icon, text, Command::Handle(way));
-            let mut rows = vec![
-                flip(Icon::ReflectHorizontal, "flip-horizontal", false),
-                flip(Icon::ReflectVertical, "flip-vertical", true),
-                handle(Icon::Scale, "way-scale", Way::Scale),
-                handle(Icon::RotateClockwise, "way-rotate", Way::Rotate),
-            ];
-            if app.board.can_handle(Way::Pivot) {
-                rows.push(handle(Icon::Rotate, "way-pivot", Way::Pivot));
-            }
-            rows
-        }
-        Section::Picture => {
-            let (icon, text) = if app.board.all_selected(|o| o.traits.paused) {
-                (Icon::Play, "let-move")
-            } else {
-                (Icon::PauseFilled, "pause")
-            };
-            let mut rows = vec![
-                row(Icon::CutOut, "remove-background", Command::RemoveBackground),
-                row(icon, text, Command::Pause),
-            ];
-            if let Some(o) = app.board.only_selected() {
-                let known = Command::Tool(Tool::Known(o.id));
-                rows.push(row(Icon::RulerAlt, "known-length", known));
-                rows.push(row(Icon::Image, "as-background", Command::AsBackground));
-            }
-            rows
-        }
-        Section::Motion => {
-            let (_, all) = app.board.motions().unwrap_or_default();
-            let rows = all.into_iter().map(|m| Row {
-                icon: None,
-                ..row(Icon::Activity, motion(m), Command::Motion(m))
-            });
-            rows.collect()
-        }
+        return Some(opens(Icon::Image, "picture", all));
     }
+    if app.board.can_handle(Way::Pivot) {
+        let step = |icon, text, by| item(icon, text, Command::Pivot(by));
+        return Some(Item {
+            fan: vec![
+                step(Icon::RotateCounterclockwise, "pivot-ccw", -PIVOTS),
+                item(Icon::Rotate360, "pivot-reset", Command::FaceFront),
+                step(Icon::RotateClockwise, "pivot-cw", PIVOTS),
+            ],
+            ..item(Icon::Rotate, "way-pivot", Command::Handle(Way::Pivot))
+        });
+    }
+    if app.board.can_be_solid() {
+        let command = Command::Solid { is_ball: false };
+        return Some(item(Icon::Software3D, "make-solid", command));
+    }
+    let shape = &app.board.only_selected()?.shape;
+    let b = shape.frame();
+    matches!(shape, Shape::Screen { .. }).then(|| Item {
+        value: size::proportions(pt(b.width(), b.height())),
+        ..item(Icon::Screen, "next-proportions", Command::Screen)
+    })
+}
+
+/// How it's drawn. A picture and a note have no lines, and a text only a color.
+fn draw(app: &App, is_spread: bool) -> Option<Item> {
+    let has_color = |o: &Object| !matches!(o.shape, Shape::Picture { .. } | Shape::Note { .. });
+    if !app.board.any_selected(has_color) {
+        return None;
+    }
+    let now = app.board.color();
+    if is_spread {
+        let color = |i: usize| {
+            let color = dial::color(i);
+            Item {
+                face: Face::Color(color),
+                value: Some(rgb(color)),
+                is_on: color == now,
+                ..item(Icon::ColorPalette, "line-color", Command::Color(color))
+            }
+        };
+        // The first is at the left, and what fans out begins at the right.
+        return Some(opens(
+            Icon::Draw,
+            "draw",
+            (0..COLORS).rev().map(color).collect(),
+        ));
+    }
+    let mut all = Vec::new();
+    if app
+        .board
+        .any_selected(|o| has_color(o) && !matches!(o.shape, Shape::Text { .. }))
+    {
+        all.push(Item {
+            value: Some(app.i18n.t(dash_name(app.board.dash()))),
+            ..item(Icon::CircleDash, "line-style", Command::LineStyle)
+        });
+    }
+    all.push(Item {
+        value: Some(rgb(now)),
+        does: Does::Spread,
+        ..item(Icon::ColorPalette, "line-color", Command::Escape)
+    });
+    Some(opens(Icon::Draw, "draw", all))
+}
+
+/// What it does in Play, with the icon of that, unless it's what such a thing usually does.
+fn motions(app: &App) -> Option<Item> {
+    let (now, all) = app.board.motions()?;
+    let choice = |m: Motion| {
+        let (icon, text) = motion(m);
+        item(icon, text, Command::Motion(m))
+    };
+    let (icon, text) = motion(now);
+    let icon = if app.board.has_usual_motion() {
+        Icon::IbmCloudEventNotification
+    } else {
+        icon
+    };
+    Some(Item {
+        value: Some(app.i18n.t(text)),
+        ..opens(icon, "motion", all.into_iter().map(choice).collect())
+    })
 }
 
 /// What it does while the drawing plays.
-fn motion(motion: Motion) -> &'static str {
+fn motion(motion: Motion) -> (Icon, &'static str) {
     match motion {
-        Motion::Fixed => "motion-fixed",
-        Motion::Loose => "motion-loose",
-        Motion::Hinge(_) => "motion-hinge",
-        Motion::Motor(_) => "motion-motor",
-        Motion::Slider => "motion-slider",
-        Motion::Propeller => "motion-propeller",
-        Motion::Spring => "motion-spring",
-        Motion::Rope => "motion-rope",
+        Motion::Fixed => (Icon::Router, "motion-fixed"),
+        Motion::Loose => (Icon::Wikis, "motion-loose"),
+        Motion::Hinge(_) => (Icon::Connect, "motion-hinge"),
+        Motion::Motor(_) => (Icon::Gears, "motion-motor"),
+        Motion::Slider => (Icon::ArrowsHorizontal, "motion-slider"),
+        Motion::Propeller => (Icon::Cloud, "motion-propeller"),
+        Motion::Spring => (Icon::Waveform, "motion-spring"),
+        Motion::Rope => (Icon::CurvedLineSolid, "motion-rope"),
     }
 }
 
-/// Opens it beside the pointer, for the selection.
+/// What's done with one press, often several times over: two at most.
+fn actions(app: &App) -> Vec<Item> {
+    let mut all = Vec::new();
+    if app.board.can_reroll() {
+        all.push(item(Icon::Renew, "reroll", Command::Reroll));
+    }
+    if let Some(next) = app.board.next_lift() {
+        let (icon, text) = match next {
+            Lifting::Raise => (Icon::ArrowUp, "raise"),
+            Lifting::Halfway => (Icon::DragVertical, "halfway"),
+            Lifting::Lower => (Icon::ArrowDown, "lower"),
+        };
+        all.push(item(icon, text, Command::Lift));
+    }
+    if let Some(open) = app.board.open_ends() {
+        let value = match open {
+            0 => "open-ends-none",
+            1 => "open-ends-one",
+            _ => "open-ends-two",
+        };
+        all.push(Item {
+            value: Some(app.i18n.t(value)),
+            ..item(Icon::Compare, "open-ends", Command::OpenEnd)
+        });
+    }
+    if app.board.can_stand_up() {
+        all.push(item(Icon::RotateClockwise, "stand-up", Command::StandUp));
+    }
+    if let Some(runs) = app.board.fans() {
+        let text = if runs { "turn-off" } else { "turn-on" };
+        all.push(Item {
+            is_on: runs,
+            ..item(Icon::Activity, text, Command::Pause)
+        });
+    }
+    if let Some(heads) = app.board.heads() {
+        // It shows what comes next.
+        let (icon, text) = match heads.next() {
+            Heads::End => (Icon::ArrowUpRight, "heads-end"),
+            Heads::Start => (Icon::ArrowDownLeft, "heads-start"),
+            Heads::Both => (Icon::ArrowsDiagonal, "heads-both"),
+            Heads::None => (Icon::DiagonalLineSolid, "heads-none"),
+        };
+        all.push(item(icon, text, Command::NextHeads));
+    }
+    if app.has_moving_picture() {
+        let (icon, text) = if app.board.all_selected(|o| o.traits.paused) {
+            (Icon::Play, "let-move")
+        } else {
+            (Icon::PauseFilled, "pause")
+        };
+        all.push(item(icon, text, Command::Pause));
+    }
+    if app.board.can_be_ball() {
+        let command = Command::Solid { is_ball: true };
+        all.push(item(Icon::ProgressBarRound, "make-ball", command));
+    }
+    all.extend(app.board.only_selected().and_then(|o| deed(app, o)));
+    all.truncate(2);
+    all
+}
+
+/// What can only be done with one at a time.
+fn deed(app: &App, o: &Object) -> Option<Item> {
+    match &o.shape {
+        _ if Liven::can(o, app.board.view()) => {
+            let lives = app.lives(o.id);
+            let icon = if lives {
+                Icon::FaceWink
+            } else {
+                Icon::FaceActivated
+            };
+            Some(Item {
+                is_on: lives,
+                ..item(icon, "animate", Command::Liven(o.id))
+            })
+        }
+        _ if is_screen(o) => {
+            let is_linked = app.links.has(o);
+            let (icon, text) = if is_linked {
+                (Icon::Unlink, "unlink")
+            } else {
+                (Icon::Link, "link")
+            };
+            Some(Item {
+                is_on: is_linked,
+                ..item(icon, text, Command::Link)
+            })
+        }
+        Shape::Note { .. } => Some(item(
+            Icon::TextCreation,
+            "edit-text",
+            Command::WriteNote(o.id),
+        )),
+        Shape::Rect { .. } => Some(item(Icon::Screen, "make-screen", Command::Screen)),
+        shape => {
+            let is_text = matches!(shape, Shape::Text { .. })
+                || shape.model().is_some_and(|m| m.text().is_some());
+            is_text.then(|| item(Icon::TextCreation, "edit-text", Command::Reword(o.id)))
+        }
+    }
+}
+
+/// Opens it around the pointer, for the selection.
 pub fn open(app: &mut App) {
     app.menu = app.pointer.map(|at| Open {
         at,
-        section: None,
-        from: None,
-        rests: None,
+        ring: Ring::default(),
+        press: None,
     });
+}
+
+/// The same while a button is held down: it can go on to a choice and let go there.
+pub fn open_held(app: &mut App) {
+    open(app);
+    if let Some(open) = &mut app.menu {
+        open.press = Some(Press {
+            opened_at: Some(open.at),
+            is_first: true,
+            only_opens: false,
+        });
+    }
 }
 
 pub fn close(app: &mut App) {
@@ -269,139 +405,50 @@ pub fn close(app: &mut App) {
     }
 }
 
-/// Rows with their places in the window.
-struct Placed {
-    rows: Vec<Row>,
-    all: Rect,
-    places: Vec<Rect>,
+/// All there is to do, and where it is.
+struct Whole {
+    places: [Option<Item>; PLACES],
+    actions: Vec<Item>,
+    layout: Layout,
+    center: Pos2,
+    scale: f32,
 }
 
-impl Placed {
-    /// The row at `at`, and its place.
-    fn row(&self, at: Pos2) -> Option<(&Row, Rect)> {
-        let mut rows = self.rows.iter().zip(self.places.iter().copied());
-        rows.find(|(_, place)| place.contains(at))
-    }
-}
-
-/// How large the menu is for all its texts to be on one line, in the puck's units.
-fn size(app: &App, ctx: &Context, rows: &[Row]) -> Vec2 {
-    let long = |text: String, size: f32| {
-        let font = FontId::proportional(size);
-        ctx.fonts_mut(|f| f.layout_no_wrap(text, font, theme::DIAL).size().x)
-    };
-    let wide = |row: &Row| {
-        let value = row.value.clone().map_or(0.0, |v| APART + long(v, VALUE));
-        let arrow = match row.does {
-            Does::Open(_) => PAD + ARROW,
-            Does::Run(_) => 0.0,
-        };
-        PAD + ICON + 2.0 * PAD + long(app.i18n.t(row.text), TEXT) + value + arrow + PAD
-    };
-    let gaps = rows.iter().filter(|r| r.apart).count() as f32 * GAP;
-    let wide = rows.iter().map(wide).fold(0.0, f32::max).ceil();
-    vec2(wide, HIGH * rows.len() as f32 + gaps) + Vec2::splat(2.0 * PAD)
-}
-
-/// Rows from `min` down, `size` large with everything around them.
-fn put(rows: Vec<Row>, min: Pos2, size: Vec2, scale: f32) -> Placed {
-    let mut top = min + Vec2::splat(PAD * scale);
-    let row = vec2(size.x - 2.0 * PAD * scale, HIGH * scale);
-    let places = rows
-        .iter()
-        .map(|r| {
-            if r.apart {
-                top.y += GAP * scale;
-            }
-            let place = Rect::from_min_size(top, row);
-            top.y += row.y;
-            place
-        })
-        .collect();
-    Placed {
-        rows,
-        all: Rect::from_min_size(min, size),
-        places,
-    }
-}
-
-/// The menu, and what one of its rows opened, with the scale: as large as the puck, or as
-/// fits the window.
-fn placed(app: &App, ctx: &Context, open: Open, window: Rect) -> (Placed, Option<Placed>, f32) {
-    let rows = rows(app);
-    let of = |r: &Row| matches!(r.does, Does::Open(s) if open.section == Some(s));
-    let opened = rows.iter().position(of);
-    let inner = opened.and(open.section).map(|s| inner_rows(app, s));
-    let own = size(app, ctx, &rows);
-    // As large whatever is open.
-    let high = [
-        Section::Arrange,
-        Section::Transform,
-        Section::Picture,
-        Section::Motion,
-    ]
-    .map(|s| HIGH * inner_rows(app, s).len() as f32 + 2.0 * PAD);
-    let high = high.into_iter().fold(own.y, f32::max);
-    let scale = app.puck.unit(window).min(window.height() / high);
-    let fit = |min: Pos2, size: Vec2| min.clamp(window.min, (window.max - size).max(window.min));
-    let own = own * scale;
-    let menu = put(
-        rows,
-        fit(pos2(open.at.x + BESIDE * scale, open.at.y), own),
-        own,
-        scale,
-    );
-    let fan = opened.zip(inner).map(|(i, inner)| {
-        let size = size(app, ctx, &inner) * scale;
-        let right = menu.all.right() + BETWEEN * scale;
-        let left = menu.all.left() - BETWEEN * scale - size.x;
-        let x = if right + size.x <= window.right() {
-            right
-        } else {
-            left
-        };
-        let y = menu.places[i].top() - PAD * scale;
-        put(inner, fit(pos2(x, y), size), size, scale)
-    });
-    (menu, fan, scale)
-}
-
-/// Opens what the pointer is on. While it heads for what's open, that stays, though the way
-/// leads over other rows; it gives way when the pointer turns elsewhere or rests.
-fn follow(open: &mut Open, menu: &Placed, fan: Option<&Placed>, at: Pos2, time: f64) {
-    let on = menu.row(at).map(|(row, _)| match row.does {
-        Does::Open(section) => Some(section),
-        Does::Run(_) => None,
-    });
-    let is_there = fan.is_some_and(|f| f.all.contains(at));
-    let Some(section) = on.filter(|s| !is_there && *s != open.section) else {
-        if on.is_some() || is_there {
-            (open.from, open.rests) = (Some(at), None);
+impl Whole {
+    fn of(app: &App, open: &Open, window: Rect) -> Self {
+        let places = places(app, open.ring.is_spread);
+        let actions = actions(app);
+        let scale = app.puck.open_unit(window).max(f32::EPSILON);
+        let units = |v: Vec2| pt(f64::from(v.x / scale), f64::from(v.y / scale));
+        let middle = ring::center(units(open.at - window.min), units(window.size()));
+        let center = window.min + vec2(middle.x as f32, middle.y as f32) * scale;
+        let fan = |p: &Option<Item>| p.as_ref().map_or(0, |p| p.fan.len());
+        Self {
+            layout: Layout {
+                fans: std::array::from_fn(|i| fan(&places[i])),
+                has: std::array::from_fn(|i| places[i].is_some()),
+                middle: actions.len(),
+                window: Bounds::of(units(window.min - center), units(window.max - center)),
+            },
+            places,
+            actions,
+            center,
+            scale,
         }
-        return;
-    };
-    let from = open.from.unwrap_or(at);
-    let is_far = from.distance(at) >= HEADING;
-    let is_toward = fan.is_some_and(|f| {
-        let side = if f.all.left() > menu.all.left() {
-            f.all.left()
-        } else {
-            f.all.right()
-        };
-        let p = |p: Pos2| pt(f64::from(p.x), f64::from(p.y));
-        let ends = [f.all.top(), f.all.bottom()].map(|y| p(pos2(side, y)));
-        is_within([p(from), ends[0], ends[1]], p(at))
-    });
-    let has_rested = open.rests.is_some_and(|until| time >= until);
-    if fan.is_none() || has_rested || is_far && !is_toward {
-        (open.section, open.from, open.rests) = (section, Some(at), None);
-        return;
     }
-    if is_far {
-        open.from = Some(at);
+
+    /// Where that is from its middle, in its own units.
+    fn units_at(&self, at: Pos2) -> Pt {
+        let v = (at - self.center) / self.scale;
+        pt(v.x.into(), v.y.into())
     }
-    if is_far || open.rests.is_none() {
-        open.rests = Some(time + RESTS);
+
+    fn item(&self, ring: &Ring) -> Option<&Item> {
+        match ring.hot? {
+            Spot::Middle(i) => self.actions.get(i),
+            Spot::Place(i) => self.places.get(i)?.as_ref(),
+            Spot::Choice(i) => self.places.get(ring.fan?)?.as_ref()?.fan.get(i),
+        }
     }
 }
 
@@ -411,76 +458,147 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     if link_input(app, ui, window) {
         return true;
     }
-    let Some(mut open) = app.menu else {
+    if app.menu.is_none() {
         return false;
-    };
-    if app.board.selection().is_empty() {
-        close(app);
-        return true;
     }
-    let ctx = ui.ctx();
-    let (menu, fan, _) = placed(app, ctx, open, window);
-    let time = ui.input(|i| i.time);
-    if let Some(at) = ctx.pointer_latest_pos() {
-        follow(&mut open, &menu, fan.as_ref(), at, time);
-        app.menu = Some(open);
-        if let Some(until) = open.rests {
-            ctx.request_repaint_after_secs((until - time).max(0.0) as f32);
-        }
-    }
-    for e in ui.input(|i| i.events.clone()) {
-        let Event::PointerButton {
-            pos,
-            button,
-            pressed: true,
-            ..
-        } = e
-        else {
-            continue;
-        };
-        // What was in sight when it was pressed.
-        let on = [fan.as_ref(), Some(&menu)]
-            .into_iter()
-            .flatten()
-            .find(|m| m.all.contains(pos));
-        let Some(on) = on else {
-            close(app);
+    let (events, time) = ui.input(|i| (i.events.clone(), i.time));
+    let is_touch = events.iter().any(|e| matches!(e, Event::Touch { .. }));
+    for e in events {
+        let Some(mut open) = app.menu else {
             break;
         };
-        let row = on.row(pos).filter(|_| button == PointerButton::Primary);
-        let Some((row, _)) = row else {
-            continue;
-        };
-        match &row.does {
-            Does::Open(section) => {
-                app.menu = Some(Open {
-                    section: Some(*section),
-                    from: Some(pos),
-                    rests: None,
-                    ..open
-                });
-                // The rows are others now.
-                break;
-            }
-            Does::Run(command) if app.state(command).1 => {
-                app.run(ui.ctx(), command.clone());
-                // A step is often wanted several times over.
-                if !matches!(
-                    command,
-                    Command::Order(Order::Forward | Order::Backward)
-                        | Command::Motion(_)
-                        | Command::Reroll
-                        | Command::StandUp
-                        | Command::Screen
-                ) {
-                    close(app);
+        if app.board.selection().is_empty() {
+            close(app);
+            break;
+        }
+        match e {
+            Event::PointerMoved(pos) => {
+                let whole = Whole::of(app, &open, window);
+                if let Some(press) = &mut open.press
+                    && let Some(at) = press.opened_at
+                {
+                    if at.distance(pos) < PURPOSE * whole.scale {
+                        continue;
+                    }
+                    press.opened_at = None;
                 }
-                break;
+                open.ring.follow(&whole.layout, whole.units_at(pos), time);
+                app.menu = Some(open);
             }
-            Does::Run(_) => {}
+            Event::PointerButton {
+                pos,
+                button,
+                pressed: true,
+                ..
+            } => {
+                let whole = Whole::of(app, &open, window);
+                let p = whole.units_at(pos);
+                if button != PointerButton::Primary || open.ring.is_outside(p) {
+                    close(app);
+                    break;
+                }
+                let was = open.ring.fan;
+                open.ring.point(&whole.layout, p);
+                open.press = Some(Press {
+                    opened_at: None,
+                    is_first: false,
+                    only_opens: is_touch && open.ring.fan.is_some() && open.ring.fan != was,
+                });
+                app.menu = Some(open);
+            }
+            Event::PointerButton { pressed: false, .. } => {
+                let Some(press) = open.press.take() else {
+                    continue;
+                };
+                app.menu = Some(open);
+                let is_meant = match open.ring.hot {
+                    Some(Spot::Place(_)) => !press.only_opens,
+                    Some(Spot::Middle(_)) => !press.is_first,
+                    Some(Spot::Choice(_)) => true,
+                    None => false,
+                };
+                if press.opened_at.is_none() && is_meant {
+                    choose(app, ui.ctx(), &open, window);
+                }
+            }
+            _ => {}
         }
     }
+    rest(app, ui.ctx(), window, time);
     true
+}
+
+/// Opens what the pointer rests on, or comes back when it will have.
+fn rest(app: &mut App, ctx: &Context, window: Rect, time: f64) {
+    let (Some(mut open), Some(at)) = (app.menu, ctx.pointer_latest_pos()) else {
+        return;
+    };
+    let Some(until) = open.ring.rests else {
+        return;
+    };
+    if time >= until {
+        let whole = Whole::of(app, &open, window);
+        open.ring.follow(&whole.layout, whole.units_at(at), time);
+        app.menu = Some(open);
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after_secs((until - time) as f32);
+    }
+}
+
+/// Does what's pointed at.
+fn choose(app: &mut App, ctx: &Context, open: &Open, window: Rect) {
+    let whole = Whole::of(app, open, window);
+    let Some(item) = whole.item(&open.ring) else {
+        return;
+    };
+    match &item.does {
+        Does::Open => {}
+        Does::Spread => {
+            if let Some(open) = &mut app.menu {
+                (open.ring.is_spread, open.ring.hot) = (true, None);
+            }
+        }
+        Does::Run(command) if app.state(command).1 => {
+            let was_screen = app
+                .board
+                .any_selected(|o| matches!(o.shape, Shape::Screen { .. }));
+            app.run(ctx, command.clone());
+            if !stays(command) || app.links.is_asking() {
+                close(app);
+            } else if let Some(open) = &mut app.menu
+                && !was_screen
+                && matches!(command, Command::Screen | Command::Solid { .. })
+            {
+                // It's something else now, with others to choose from.
+                open.ring = Ring::default();
+            }
+        }
+        Does::Run(_) => {}
+    }
+}
+
+/// Whether it's often wanted several times over, or with something else after it.
+fn stays(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Order(Order::Forward | Order::Backward)
+            | Command::Motion(_)
+            | Command::Reroll
+            | Command::OpenEnd
+            | Command::Lift
+            | Command::StandUp
+            | Command::Screen
+            | Command::Solid { .. }
+            | Command::Pivot(_)
+            | Command::FaceFront
+            | Command::LineStyle
+            | Command::NextHeads
+            | Command::Color(_)
+            | Command::Pause
+            | Command::Liven(_)
+            | Command::Link
+    )
 }
 
 pub fn show(app: &App, ui: &Ui, window: Rect) {
@@ -492,75 +610,135 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     if app.board.selection().is_empty() {
         return;
     }
-    let (menu, fan, scale) = placed(app, ui.ctx(), open, window);
-    let painter = ui
-        .ctx()
-        .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu")));
-    paint(app, &painter, &menu, open.section, scale);
-    if let Some(fan) = fan {
-        paint(app, &painter, &fan, None, scale);
+    let whole = Whole::of(app, &open, window);
+    let on = Drawn {
+        painter: ui
+            .ctx()
+            .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu"))),
+        center: whole.center,
+        scale: whole.scale,
+        turned: 0.0,
+    };
+    icons(app, &on, &whole, &open.ring);
+    name(app, &on, &whole, &open.ring);
+}
+
+fn icons(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
+    let is_dim = matches!(ring.hot, Some(Spot::Place(_))) || ring.fan.is_some();
+    let mut placed = Vec::new();
+    let mut colors = Vec::new();
+    let mut put = |item: &Item, spot: Spot, at: (f64, f64), is_dim: bool| {
+        let (is_on, is_enabled) = match &item.does {
+            Does::Run(command) => app.state(command),
+            Does::Open | Does::Spread => (false, true),
+        };
+        let look = Look {
+            is_hot: is_enabled && ring.hot == Some(spot),
+            is_on: is_on || item.is_on,
+            is_enabled,
+            is_dim,
+        };
+        match item.face {
+            Face::Icon(icon) => placed.push(Placed {
+                icon,
+                at,
+                turn: 0.0,
+                look,
+            }),
+            Face::Color(color) => colors.push((theme::color(color), at, look)),
+        }
+    };
+    for (i, action) in whole.actions.iter().enumerate() {
+        let at = ring::middle_at(i, whole.actions.len());
+        put(action, Spot::Middle(i), at, is_dim);
+    }
+    let edge = if is_dim { theme::DIM } else { theme::TEXT };
+    let mut lines = vec![([0.0, 360.0], RING, edge)];
+    for (i, place) in whole.places.iter().enumerate() {
+        let is_dim = is_dim && ring.fan != Some(i);
+        if let Some(item) = place {
+            put(item, Spot::Place(i), (ring::place_turn(i), RING), is_dim);
+        }
+    }
+    let fan = ring.fan.and_then(|i| whole.places[i].as_ref());
+    if let (Some(turns), Some(item)) = (whole.layout.turns(ring), fan) {
+        lines.push(([turns.first, turns.last()], FAN, theme::TEXT));
+        let is_dim = matches!(ring.hot, Some(Spot::Choice(_)));
+        for (i, item) in item.fan.iter().enumerate() {
+            put(item, Spot::Choice(i), (turns.at(i), FAN), is_dim);
+        }
+    }
+    let empty = (0..PLACES).filter(|i| whole.places[*i].is_none());
+    placed.extend(empty.map(|i| Placed {
+        icon: Icon::DotMark,
+        at: (ring::place_turn(i), RING),
+        turn: 0.0,
+        look: Look {
+            is_hot: false,
+            is_on: false,
+            is_enabled: true,
+            is_dim,
+        },
+    }));
+    on.lines(&lines);
+    // All of the black first: no icon's then cuts into the next one.
+    placed.iter().for_each(|p| on.clear(p));
+    for (color, at, look) in colors {
+        swatch(on, color, on.at(at.0, at.1), look);
+    }
+    placed.iter().for_each(|p| on.icon(p));
+}
+
+/// One of the colors, with a line around the one that's in use.
+fn swatch(on: &Drawn, color: Color32, at: Pos2, look: Look) {
+    let radius = match look {
+        Look { is_hot: true, .. } => SWATCH_HOT,
+        Look { is_on: true, .. } => SWATCH_ON,
+        _ => SWATCH,
+    };
+    let black = on.len(radius + SWATCH_GAP);
+    on.painter.circle_filled(at, black, theme::CANVAS);
+    if look.is_on {
+        let line = Stroke::new(on.len(crate::puck::LINE), color);
+        on.painter.circle_stroke(at, on.len(radius), line);
+        on.painter
+            .circle_filled(at, on.len(radius - SWATCH_GAP), color);
+    } else {
+        on.painter.circle_filled(at, on.len(radius), color);
     }
 }
 
-/// One of its two parts; `opened` is the row that opened the other.
-fn paint(app: &App, painter: &Painter, menu: &Placed, opened: Option<Section>, scale: f32) {
-    let pointer = painter.ctx().pointer_latest_pos();
-    let corner = CORNER * scale;
-    painter.rect(
-        menu.all,
-        corner + PAD * scale,
-        theme::PANEL,
-        Stroke::new(1.0, theme::EDGE),
-        StrokeKind::Inside,
-    );
-    for (row, place) in menu.rows.iter().zip(&menu.places) {
-        if row.apart {
-            let y = place.top() - GAP * scale / 2.0;
-            let ends = place.shrink(PAD * scale).x_range();
-            painter.hline(ends, y, Stroke::new(1.0, theme::LINE));
-        }
-        let (is_on, is_able) = match &row.does {
-            Does::Run(command) => app.state(command),
-            Does::Open(_) => (false, true),
-        };
-        let is_open = matches!(row.does, Does::Open(s) if opened == Some(s));
-        let is_hot = is_open || is_able && pointer.is_some_and(|p| place.contains(p));
-        if is_hot {
-            painter.rect_filled(*place, corner, theme::DIAL);
-        }
-        let color = match (is_hot, is_able) {
-            (true, _) => theme::CANVAS,
-            (_, false) => theme::OFF,
-            _ => theme::DIAL,
-        };
-        let side = ICON * scale;
-        let icon = place.left_center() + vec2(PAD * scale + side / 2.0, 0.0);
-        let square = |at, side| Rect::from_center_size(at, Vec2::splat(side));
-        if let Some(face) = row.icon {
-            face.paint(painter, square(icon, side), color);
-        } else if is_on {
-            painter.circle_filled(icon, DOT * scale, color);
-        }
-        painter.text(
-            icon + vec2(side / 2.0 + 2.0 * PAD * scale, 0.0),
-            Align2::LEFT_CENTER,
-            app.i18n.t(row.text),
-            FontId::proportional(TEXT * scale),
-            color,
-        );
-        let mut end = place.right_center() - vec2(PAD * scale, 0.0);
-        if let Does::Open(_) = row.does {
-            let side = ARROW * scale;
-            let at = end - vec2(side / 2.0, 0.0);
-            Icon::ChevronRight.paint(painter, square(at, side), color);
-            end.x -= side + PAD * scale;
-        }
-        if let Some(value) = &row.value {
-            let color = if is_hot { color } else { theme::TEXT2 };
-            let font = FontId::proportional(VALUE * scale);
-            painter.text(end, Align2::RIGHT_CENTER, value, font, color);
-        }
+/// Names what's pointed at, along the outside, with what it is now in gray.
+fn name(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
+    let (Some(hot), Some(item)) = (ring.hot, whole.item(ring)) else {
+        return;
+    };
+    let turns = whole.layout.turns(ring);
+    let turn = match (hot, turns) {
+        (Spot::Middle(_), _) => 0.0,
+        (Spot::Choice(i), Some(turns)) => turns.at(i),
+        (Spot::Place(_), Some(turns)) => turns.middle(),
+        (Spot::Place(i) | Spot::Choice(i), None) => ring::place_turn(i),
+    };
+    let edge = if turns.is_some() {
+        FAN + PAST_FAN
+    } else {
+        RING + PAST_RING
+    };
+    let font = FontId::proportional(NAME * on.scale);
+    let format = |color| TextFormat::simple(font.clone(), color);
+    let mut job = LayoutJob::default();
+    job.append(&app.i18n.t(item.text), 0.0, format(theme::DIAL));
+    if let Some(value) = &item.value {
+        job.append(value, NAME_GAP * on.scale, format(theme::TEXT2));
     }
+    let text = on.painter.layout_job(job);
+    let far = edge + NAME_OFF;
+    let long = f64::from(text.size().x / on.scale);
+    // With the height of its letters.
+    let room = far + f64::from(NAME) / 2.0;
+    let turn = whole.layout.name_turn(turn, room, long);
+    on.named(&text, (turn, far));
 }
 
 /// Whether it can show what Seraphim does.
@@ -574,7 +752,8 @@ fn is_screen(o: &Object) -> bool {
 
 /// Where the icon is that connects the selected screen, and which that is.
 fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
-    let is_free = app.board.handling().is_none()
+    let is_free = app.menu.is_none()
+        && app.board.handling().is_none()
         && !app.board.is_dragging()
         && !app.panning
         && !app.puck.is_open();
@@ -591,11 +770,7 @@ fn link_input(app: &mut App, ui: &Ui, window: Rect) -> bool {
     let Some((_, at)) = link_place(app, ctx) else {
         return false;
     };
-    let is_covered = app.menu.is_some_and(|open| {
-        let (menu, fan, _) = placed(app, ctx, open, window);
-        menu.all.contains(at) || fan.is_some_and(|f| f.all.contains(at))
-    });
-    let reach = LINK_REACH * app.puck.unit(window);
+    let reach = LINK_REACH * app.puck.open_unit(window);
     let is_pressed = ui.input(|i| {
         i.events.iter().any(|e| {
             matches!(e, Event::PointerButton {
@@ -606,11 +781,10 @@ fn link_input(app: &mut App, ui: &Ui, window: Rect) -> bool {
             } if pos.distance(at) <= reach)
         })
     });
-    if !is_pressed || is_covered {
+    if !is_pressed {
         return false;
     }
     app.run(ctx, Command::Link);
-    close(app);
     true
 }
 
@@ -624,7 +798,7 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
     } else {
         (Icon::Link, "link")
     };
-    let scale = app.puck.unit(window);
+    let scale = app.puck.open_unit(window);
     let around = |side: f32| Rect::from_center_size(at, Vec2::splat(side * scale));
     let id = Id::unique("link icon");
     let resp = ui.interact(around(2.0 * LINK_REACH), id, Sense::hover());
@@ -635,48 +809,4 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
         resp.on_hover_text(app.i18n.t(tip));
     }
     icon.paint(ui.painter(), around(LINK), color);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_a_row_opened_stays_while_the_pointer_heads_for_it() {
-        let rows = || {
-            vec![
-                opens(Icon::Copy, "arrange", Section::Arrange),
-                opens(Icon::Copy, "transform", Section::Transform),
-                row(Icon::Copy, "lock", Command::Lock),
-            ]
-        };
-        let menu = put(rows(), pos2(0.0, 0.0), vec2(200.0, 132.0), 1.0);
-        let fan = put(rows(), pos2(204.0, 0.0), vec2(200.0, 132.0), 1.0);
-        let mut open = Open {
-            at: Pos2::ZERO,
-            section: None,
-            from: None,
-            rests: None,
-        };
-        follow(&mut open, &menu, None, pos2(100.0, 20.0), 0.0);
-        assert_eq!(open.section, Some(Section::Arrange));
-        // Slanting over the next row, to the last choice.
-        for i in 1..=10 {
-            let part = i as f32 / 10.0;
-            let at = pos2(100.0, 20.0).lerp(pos2(230.0, 110.0), part);
-            follow(&mut open, &menu, Some(&fan), at, f64::from(part) * 0.1);
-            assert_eq!(open.section, Some(Section::Arrange), "{at:?}");
-        }
-        // Straight down.
-        let mut down = open;
-        follow(&mut down, &menu, Some(&fan), pos2(100.0, 20.0), 1.0);
-        follow(&mut down, &menu, Some(&fan), pos2(98.0, 60.0), 1.1);
-        assert_eq!(down.section, Some(Section::Transform));
-        // Resting on the way.
-        follow(&mut open, &menu, Some(&fan), pos2(100.0, 35.0), 2.0);
-        for time in [2.1, 2.2, 2.5] {
-            follow(&mut open, &menu, Some(&fan), pos2(120.0, 50.0), time);
-        }
-        assert_eq!(open.section, Some(Section::Transform));
-    }
 }

@@ -81,6 +81,11 @@ pub fn apply(ctx: &egui::Context) {
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     // What it lacks is taken from egui's own.
     monospace.insert(0, MONOSPACED.to_owned());
+    // It has the arrows that egui's own font lacks.
+    for family in [FontFamily::Proportional, light()] {
+        let fallbacks = fonts.families.entry(family).or_default();
+        fallbacks.push(MONOSPACED.to_owned());
+    }
     for (family, file) in [
         (FontFamily::Proportional, "segoeui.ttf"),
         (light(), "segoeuisl.ttf"),

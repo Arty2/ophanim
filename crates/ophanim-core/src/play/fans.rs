@@ -47,6 +47,11 @@ pub(super) struct Fan {
 }
 
 impl Fan {
+    #[cfg(test)]
+    pub(super) fn is_on(&self) -> bool {
+        self.is_on
+    }
+
     /// How far it has turned aside, degrees.
     fn aside(&self) -> f64 {
         SWINGS * (self.swing * std::f64::consts::TAU).sin()
@@ -234,6 +239,20 @@ mod tests {
         let air = fan(true, 0.0).at(pt(0.0, 1000.0));
         assert!(air.y > 0.6 && air.x.abs() < 1e-9);
         assert_eq!(fan(true, 0.0).at(pt(0.0, -1000.0)), Pt::default());
+    }
+
+    #[test]
+    fn one_that_is_turned_off_stands_still_until_someone_turns_it_on() {
+        let (play, ids) = scene(&[("fan", 0.0)], None);
+        assert!(play.fans.iter().any(|f| f.is_on));
+        let mut drawing = play.before.clone();
+        let traits = Traits {
+            paused: true,
+            ..drawing.get(ids[0]).unwrap().traits
+        };
+        drawing.set_traits(ids[0], traits);
+        let play = Play::new(&drawing, false, None);
+        assert!(!play.fans.iter().any(|f| f.is_on));
     }
 
     #[test]

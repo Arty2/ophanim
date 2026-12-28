@@ -144,7 +144,13 @@ impl Play {
             above.way = above.from + above.glance;
             return;
         }
-        let must_go = figure.spot.is_some() || self.is_carried_along(figure);
+        let sways = !figure.other.has_gone
+            && !self.is_plan
+            && self.steps.is_multiple_of(LOOKS)
+            && self
+                .foot(figure)
+                .is_some_and(|foot| self.board_at(to_metres(foot)).is_some());
+        let must_go = figure.spot.is_some() || sways || self.is_carried_along(figure);
         if must_go && !figure.other.has_gone {
             figure.other.has_gone = true;
             self.raise(figure, 1.0);
@@ -401,6 +407,7 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
+        heads: crate::heads::Heads::None,
     };
 
     #[test]

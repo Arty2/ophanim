@@ -2,13 +2,16 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.0). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.1). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
 |---|---|
 | The dial: what's at each place, and what it opens; drawing it, and what it does | `core/dial.rs`; `app/puck.rs` |
 | Drawing, undo, snapping, versions, the menu's commands | `core/board.rs`, `core/drawing.rs` |
+| An object's menu: where everything is on its ring; what it offers, and drawing it | `core/ring.rs`; `app/menu.rs` |
+| Arrowheads | `core/heads.rs` |
+| What people and animals do when asked to in the menu | `core/play/liven.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
 | Size calibration: corners, a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
@@ -32,6 +35,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
+| Play looked at from another side than it's played on, on the map too | `core/play/cameras.rs`, `Body::seen_from` in `core/body.rs`, `core/sight.rs` |
+| What the mouse does in Play; what stands on a seesaw | `core/play/touching.rs`; `core/play/tilting.rs` |
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The six views: what's seen from each, where each was looked at, and the room turning between them | `core/mesh.rs` (`View`), `core/view.rs` (`Cameras`), `core/tipping.rs`, `app/app.rs` |
@@ -64,16 +69,24 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
-- An object's menu: opening its sections, Rotate, Pivot and the link icon were tried with a mouse on Linux; scaling by a drag, the
-  motions and pictures only in unit tests or not at all.
-- The menu's rows beside it, and the grid's two kinds of dots: looked at with a mouse on Linux. Dragging the point something
-  turns about, what levitates and is pushed, clicking what's locked, and calibrations and hand-drawn lines from earlier
+- An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
+  rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
+  and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
+- Scaling by a drag, and what most motions do in Play: only in unit tests.
+- The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
+  and is pushed, and calibrations and hand-drawn lines from earlier
   versions only in unit tests. Calibrating by one arm only: not tried.
 - The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person
   with a tape can check.
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
   above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
   save it, and opening it in a spreadsheet, not at all.
+- The mouse in Play: throwing a ball, sliding a chair with who sits on it, the phone and the Gravity row were looked at on Linux.
+  Lifting a cat, clicking a fan or the Monitor, and what tips a seesaw only in unit tests; falling asleep, taking pictures and
+  the other gravities weren't looked at.
+- Play from another side: walking, sitting, a phone, a cat, a fan and the map were looked at on Linux from all six sides in lines, from the
+  left and from behind in Cell, and once begun from above. From behind, a raised arm stands a little off the shoulder. Doors only in a unit
+  test; cars, bicycles, balloons, carrying and Clay from there not at all, nor how long a frame takes.
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
@@ -97,13 +110,20 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Styles: looked at on Linux with a software graphics card, whose speed says nothing but that shadows as seen from the light cost
   a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
+  Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
   big-endian files aren't read. 6,000 damaged files were read without a crash.
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
+- The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
+  Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
 - Windows: lints pass for the Windows target.
+- The pivots' dots, clicking what's locked, the annotations panel, the Dictionary's list, the
+  selection and the players on the map, the Controls panel with keys lighting up, and two players on one keyboard from Ctrl+2 were tried
+  with a scripted mouse and keys on Linux. Throwing the dial, dragging the map, reading notes from a CSV and starting with View are only in unit
+  tests or not checked, and so are both Alt keys, which Windows may take for itself.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.
 
@@ -130,4 +150,4 @@ The [plan for the next session](proposals/next-session.md) comes first: batch 1 
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
-3. Go on with [six cameras](proposals/cameras.md): steps 1 to 4 are built. Next is Play in every camera (step 5), then Cell and Clay from all sides.
+3. Go on with [six cameras](proposals/cameras.md): steps 1 to 5 are built. Next is Cell and Clay from all sides (step 6).

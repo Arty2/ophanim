@@ -443,7 +443,9 @@ mod tests {
             let plain = Model::new(kind, View::Front, pt(1800.0, 0.0), 0);
             let seen = plain.clone().eyed(Some(Eye::flat(0.0, Held::default())));
             let (a, b) = (around(&plain).max.y, around(&seen).max.y);
-            assert!((a - b).abs() < 15.0, "{kind:?} at {b} and not {a}");
+            // A movable wall's boards end 2 cm above the floor, and hide its wheels.
+            let off = if kind == Kind::Wall { 21.0 } else { 15.0 };
+            assert!((a - b).abs() < off, "{kind:?} at {b} and not {a}");
         }
     }
 

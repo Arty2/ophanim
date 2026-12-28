@@ -51,7 +51,7 @@ const HELD: f32 = 28.0;
 /// The room the open dial keeps around its center, with the names outside its fans.
 const ROOM: Vec2 = vec2(204.0, 204.0);
 /// The lines behind the icons and the circles around them: as thick as the icons' own.
-const LINE: f64 = dial::ICON / 16.0;
+pub(crate) const LINE: f64 = dial::ICON / 16.0;
 /// How far black goes around a line, to clear what's behind it.
 const CLEAR: f64 = 6.0;
 /// Black in the middle of an icon, of its side: hollow ones would show what's behind.
@@ -61,10 +61,10 @@ const BACKING: f32 = 0.3;
 const CIRCLE_LEAST: f32 = 17.0 / 32.0;
 const CIRCLE_OFF: f32 = 3.0 / 32.0;
 /// Names, and how far outside the dial their middle is.
-const NAME: f32 = 18.0;
-const NAME_OFF: f64 = 14.0;
+pub(crate) const NAME: f32 = 18.0;
+pub(crate) const NAME_OFF: f64 = 14.0;
 /// Between a name and what it is now.
-const NAME_GAP: f32 = 7.0;
+pub(crate) const NAME_GAP: f32 = 7.0;
 /// The dark edge that keeps a name apart from the drawing behind it.
 const HALO: f32 = 2.5;
 /// How thick the colors' band is, and the line at least and at most: short of the last tool.
@@ -94,6 +94,8 @@ pub struct Puck {
     /// What's held down on it.
     held: Option<Held>,
     grab: Option<Grab>,
+    /// How fast it glides after it was thrown, points a second.
+    glides: Vec2,
     hold: Option<Hold>,
     scrolled: f32,
 }
@@ -131,6 +133,12 @@ struct Hold {
     over: bool,
 }
 
+/// How fast it's let go to be thrown, points a second, how quickly that slows down, and how slow
+/// is still.
+const THROWN: f32 = 250.0;
+const SLOWS: f32 = 3.2;
+const STILL: f32 = 12.0;
+
 /// How far across the window it's parked at first, of its width, and how far below the map,
 /// in the dial's units.
 const PARKED: f32 = 0.94;
@@ -149,6 +157,7 @@ impl Default for Puck {
             opened: None,
             held: None,
             grab: None,
+            glides: Vec2::ZERO,
             hold: None,
             scrolled: 0.0,
         }
@@ -179,6 +188,7 @@ impl Puck {
     }
 
     fn unfold(&mut self) {
+        self.glides = Vec2::ZERO;
         self.open = Some(Dial::default());
         self.opened = Some(Instant::now());
     }
@@ -193,12 +203,18 @@ impl Puck {
 
     /// How large its units are now, points. The open dial is smaller where it wouldn't fit.
     fn scale(&self, window: Rect) -> f32 {
-        let fits = window.size() / 2.0 / ROOM;
         if self.is_open() {
-            self.unit(window).min(fits.min_elem())
+            self.open_unit(window)
         } else {
             self.unit(window)
         }
+    }
+
+    /// How large the units of the open dial are, points, and those of an object's menu: their
+    /// icons are of one size. Smaller where the dial wouldn't fit.
+    pub fn open_unit(&self, window: Rect) -> f32 {
+        let fits = window.size() / 2.0 / ROOM;
+        self.unit(window).min(fits.min_elem())
     }
 
     /// How large its units and the menu's are in this window, as set, points.
@@ -231,6 +247,31 @@ impl Puck {
     fn size(&self, window: Rect) -> [f64; 2] {
         let fits = (window.size() / 2.0 / ROOM).min_elem();
         [self.scale(window), fits].map(|s| f64::from(s / scale(window)) * 100.0)
+    }
+
+    /// Puts its center there, or as near as it's all inside the window.
+    fn put(&mut self, at: Pos2, window: Rect) {
+        self.at = Some((at - window.min) / window.size());
+        // Where it was kept inside, not where the pointer went.
+        self.at = Some((self.center(window) - window.min) / window.size());
+    }
+
+    /// Glides on for `dt` seconds, slower and slower, and stops at the window's edge. Whether
+    /// it still does.
+    fn glide(&mut self, window: Rect, dt: f32) -> bool {
+        let to = self.center(window) + self.glides * dt;
+        self.put(to, window);
+        let off = self.center(window) - to;
+        for axis in 0..2 {
+            if off[axis].abs() > 0.01 {
+                self.glides[axis] = 0.0;
+            }
+        }
+        self.glides *= (-dt * SLOWS).exp();
+        if self.glides.length() < STILL {
+            self.glides = Vec2::ZERO;
+        }
+        self.glides != Vec2::ZERO
     }
 
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
@@ -268,6 +309,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                     && !app.board.is_dragging()
                     && !app.panning
                 {
+                    app.puck.glides = Vec2::ZERO;
                     app.puck.grab = Some(Grab {
                         from: pos,
                         offset: app.puck.center(window) - pos,
@@ -280,8 +322,15 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 pressed: false,
                 ..
             } => {
-                if app.puck.grab.take().is_some_and(|g| !g.moved) {
-                    app.puck.unfold();
+                match app.puck.grab.take() {
+                    Some(grab) if !grab.moved => app.puck.unfold(),
+                    Some(_) if !app.settings.calm => {
+                        let speed = ui.input(|i| i.pointer.velocity());
+                        if speed.length() > THROWN {
+                            app.puck.glides = speed;
+                        }
+                    }
+                    _ => {}
                 }
                 let_go(app, ui.ctx());
             }
@@ -289,9 +338,8 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 if let Some(grab) = &mut app.puck.grab {
                     grab.moved |= grab.from.distance(pos) > CLICK;
                     if grab.moved {
-                        app.puck.at = Some((pos + grab.offset - window.min) / window.size());
-                        // Where it was kept inside the window, not where the pointer went.
-                        app.puck.at = Some((app.puck.center(window) - window.min) / window.size());
+                        let to = pos + grab.offset;
+                        app.puck.put(to, window);
                     }
                 } else if app.puck.is_open() {
                     move_to(app, ui.ctx(), window, pos);
@@ -305,6 +353,12 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 scroll(app, steps);
             }
             _ => {}
+        }
+    }
+    if app.puck.glides != Vec2::ZERO {
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        if app.puck.glide(window, dt) {
+            ui.ctx().request_repaint();
         }
     }
     rest(app, ui.ctx());
@@ -408,9 +462,12 @@ fn let_go(app: &mut App, ctx: &Context) {
 }
 
 /// Brings the puck to the pointer and opens it, once the drag button was held still; on an
-/// object, opens its menu instead. Call it after the canvas, which starts the drag.
+/// object, opens its menu instead, as the right button does. Call it after the canvas, which
+/// starts the drag.
 pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
-    let (true, Some(at)) = (app.board.is_drag_held(), app.pointer) else {
+    let is_drag = app.board.is_drag_held();
+    let is_held = is_drag || app.board.is_select_held();
+    let (true, Some(at)) = (is_held, app.pointer) else {
         app.puck.hold = None;
         return;
     };
@@ -429,10 +486,12 @@ pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
         let is_on = app.board.point_out()
             || canvas::pointer(app, ctx).is_some_and(|p| app.board.select_locked(p));
         if is_on {
-            menu::open(app);
-        } else {
+            menu::open_held(app);
+        } else if is_drag {
             open_at_pointer(app, window);
         }
+        // Without the size of what was held.
+        ctx.request_repaint();
     } else {
         ctx.request_repaint_after(left);
     }
@@ -564,7 +623,7 @@ fn stays(command: &Command) -> bool {
     )
 }
 
-fn paint_with(app: &mut App, color: Rgb) {
+pub fn paint_with(app: &mut App, color: Rgb) {
     take_color(app, color);
     close(app);
 }
@@ -706,6 +765,7 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             &[Tool::Text3d, Tool::Text, Tool::Annotate],
         ),
         run(Icon::Terminal, "words", Command::Words).with(vec![
+            run(Icon::Book, "all-words", Command::AllWords),
             run(Icon::Debug, "debug", Command::Debug),
             panel(Icon::Help, "shortcuts", Panel::Keys),
             run(Icon::Calibrate, "calibrate", Command::Calibrate),
@@ -789,7 +849,7 @@ fn mode_name(mode: PenMode) -> &'static str {
     }
 }
 
-fn dash_name(dash: Dash) -> &'static str {
+pub(crate) fn dash_name(dash: Dash) -> &'static str {
     match dash {
         Dash::Solid => "solid",
         Dash::Dashed => "dashed",
@@ -884,11 +944,10 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         on.painter.multiply_opacity(part);
         ui.ctx().request_repaint();
     }
-    let is_size = dial.hot == Some(Spot::Size);
-    ui.ctx().set_cursor_icon(if is_size {
-        CursorIcon::ResizeNeSw
-    } else {
-        CursorIcon::Default
+    ui.ctx().set_cursor_icon(match app.puck.held {
+        Some(Held::Size { .. }) => CursorIcon::Grabbing,
+        _ if dial.hot == Some(Spot::Size) => CursorIcon::Grab,
+        _ => CursorIcon::Default,
     });
     let items = items(app, ui.ctx());
     let fans = fans(&items);
@@ -919,21 +978,21 @@ fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
 }
 
 /// Paints in the dial's units and angles.
-struct Drawn {
-    painter: Painter,
-    center: Pos2,
-    scale: f32,
+pub(crate) struct Drawn {
+    pub painter: Painter,
+    pub center: Pos2,
+    pub scale: f32,
     /// How far all of it is turned clockwise, degrees.
-    turned: f64,
+    pub turned: f64,
 }
 
 impl Drawn {
-    fn len(&self, units: f64) -> f32 {
+    pub fn len(&self, units: f64) -> f32 {
         units as f32 * self.scale
     }
 
     /// The place that way, so far from the center.
-    fn at(&self, turn: f64, far: f64) -> Pos2 {
+    pub fn at(&self, turn: f64, far: f64) -> Pos2 {
         let p = dial::place(turn + self.turned, far);
         self.center + vec2(self.len(p.x), self.len(p.y))
     }
@@ -955,7 +1014,7 @@ impl Drawn {
 
     /// Lines along the circle so far from the center, each from one direction to another, in
     /// black that clears what's behind them.
-    fn lines(&self, lines: &[([f64; 2], f64, Color32)]) {
+    pub fn lines(&self, lines: &[([f64; 2], f64, Color32)]) {
         for ([from, to], far, _) in lines {
             let thick = LINE + 2.0 * CLEAR;
             self.band(*from, *to, *far, thick, theme::CANVAS);
@@ -966,7 +1025,7 @@ impl Drawn {
     }
 
     /// Black around an icon, to clear what's behind it, or in all of the circle around it.
-    fn clear(&self, spot: &Placed) {
+    pub fn clear(&self, spot: &Placed) {
         let rect = self.square(spot);
         let radius = match self.circle(spot) {
             Some(radius) => radius + self.len(LINE / 2.0 + CLEAR * 0.6),
@@ -982,7 +1041,7 @@ impl Drawn {
     }
 
     /// The icon, in a circle if it's pointed at.
-    fn icon(&self, spot: &Placed) {
+    pub fn icon(&self, spot: &Placed) {
         let rect = self.square(spot);
         let color = spot.look.color();
         if let Some(radius) = self.circle(spot) {
@@ -999,9 +1058,13 @@ impl Drawn {
     }
 
     fn square(&self, spot: &Placed) -> Rect {
-        // Square to its corners, which would be far from the others.
-        let is_square = spot.icon == Icon::HintonPlot;
-        let part = if is_square { 0.8 } else { 1.0 };
+        let part = match spot.icon {
+            // Square to its corners, which would be far from the others.
+            Icon::HintonPlot => 0.8,
+            // Only marks a place.
+            Icon::DotMark => 0.5,
+            _ => 1.0,
+        };
         let side = self.len(dial::ICON) * part;
         Rect::from_center_size(self.at(spot.at.0, spot.at.1), Vec2::splat(side))
     }
@@ -1043,7 +1106,7 @@ impl Drawn {
     }
 
     /// A name along a circle, with a dark edge that keeps it apart from the drawing.
-    fn named(&self, text: &Galley, at: (f64, f64)) {
+    pub fn named(&self, text: &Galley, at: (f64, f64)) {
         for i in 0..8 {
             let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
             let by = vec2(sin, cos) * HALO * self.scale;
@@ -1053,26 +1116,52 @@ impl Drawn {
     }
 }
 
+/// What the dial and the map are sized by. It's no icon beside the line, as the others are: the
+/// line goes on up to its small circle, between its two arrows.
+pub(crate) struct Handle {
+    pub at: Pos2,
+    pub side: f32,
+    /// Clockwise from where its arrows go up and down, radians.
+    pub turn: f32,
+    /// What it's on.
+    pub ground: Color32,
+}
+
+impl Handle {
+    /// Clears what's behind it, before the line is drawn.
+    pub fn clear(&self, painter: &Painter) {
+        Icon::AutoScroll.paint_outline(painter, self.at, self.side, self.turn, self.ground);
+    }
+
+    /// Over the line.
+    pub fn paint(&self, painter: &Painter, color: Color32) {
+        /// The radius of its circle, to the middle of that's line, of its side.
+        const CIRCLE: f32 = 3.0 / 32.0;
+        painter.circle_filled(self.at, CIRCLE * self.side, self.ground);
+        Icon::AutoScroll.paint_turned(painter, self.at, self.side, self.turn, color);
+    }
+}
+
 /// The radius of the circle that fits closely around an icon, of its side.
 pub fn circled(icon: Icon, ctx: &Context) -> f32 {
     (icon.reach(ctx) + CIRCLE_OFF).max(CIRCLE_LEAST)
 }
 
 /// An icon on the dial: which way, how far from the center, and how it looks now.
-struct Placed {
-    icon: Icon,
-    at: (f64, f64),
+pub(crate) struct Placed {
+    pub icon: Icon,
+    pub at: (f64, f64),
     /// Turned clockwise by so many radians.
-    turn: f32,
-    look: Look,
+    pub turn: f32,
+    pub look: Look,
 }
 
 #[derive(Clone, Copy)]
-struct Look {
-    is_hot: bool,
-    is_on: bool,
-    is_enabled: bool,
-    is_dim: bool,
+pub(crate) struct Look {
+    pub is_hot: bool,
+    pub is_on: bool,
+    pub is_enabled: bool,
+    pub is_dim: bool,
 }
 
 impl Look {
@@ -1127,18 +1216,18 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
         });
     }
     let way = dial::size_turn();
-    placed.push(Placed {
-        icon: Icon::AutoScroll,
-        at: (way, dial::RING),
-        // Its arrows go up and down: turned, they point out from the center.
-        turn: way.to_radians() as f32,
-        look: Look {
-            is_hot: dial.hot == Some(Spot::Size),
-            is_on: matches!(app.puck.held, Some(Held::Size { .. })),
-            is_enabled: true,
-            is_dim,
-        },
-    });
+    let size = Look {
+        is_hot: dial.hot == Some(Spot::Size),
+        is_on: matches!(app.puck.held, Some(Held::Size { .. })),
+        is_enabled: true,
+        is_dim,
+    };
+    let handle = Handle {
+        at: on.at(way, dial::RING),
+        side: on.len(dial::ICON),
+        turn: (way + on.turned).to_radians() as f32,
+        ground: theme::CANVAS,
+    };
     if let Some(fan) = dial.fan {
         let turn = |i| fans[fan].turn(fan, i);
         // From the middle of the first to that of the last.
@@ -1159,10 +1248,12 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
             });
         }
     }
+    handle.clear(&on.painter);
     on.lines(&lines);
     // All of the black first: no icon's then cuts into the next one.
     placed.iter().for_each(|p| on.clear(p));
     placed.iter().for_each(|p| on.icon(p));
+    handle.paint(&on.painter, size.color());
 }
 
 /// The two colors, one over the other, and around them the line and every other color.
@@ -1263,13 +1354,17 @@ fn line(on: &Drawn, dash: Dash, width: f64, color: Color32) {
     }
 }
 
+/// A color as it's written.
+pub(crate) fn rgb(Rgb([r, g, b]): Rgb) -> String {
+    format!("RGB {r} {g} {b}")
+}
+
 /// Names what's pointed at, along the outside of the dial, with what it is now in gray.
 fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     let t = |id| app.i18n.t(id);
     let Some(hot) = dial.hot else {
         return;
     };
-    let rgb = |Rgb([r, g, b]): Rgb| format!("RGB {r} {g} {b}");
     let (name, now, turn) = match hot {
         Spot::Icon(i) => (t(items[i].text), value(app, &items[i]), dial::icon_turn(i)),
         Spot::Choice(i) => {
@@ -1313,4 +1408,36 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     }
     let text = on.painter.layout_job(job);
     on.named(&text, (turn, dial.edge() + NAME_OFF));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thrown_it_glides_slows_down_and_stays_in_the_window() {
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
+        let mut puck = Puck::parked(Some([0.2, 0.5]));
+        let from = puck.center(window);
+        puck.glides = vec2(900.0, 0.0);
+        let mut last = f32::INFINITY;
+        let mut frames = 0;
+        loop {
+            let was = puck.center(window);
+            let goes_on = puck.glide(window, 1.0 / 60.0);
+            let step = puck.center(window).distance(was);
+            assert!(step < last + 0.01);
+            last = step;
+            frames += 1;
+            if !goes_on {
+                break;
+            }
+        }
+        assert!((60..300).contains(&frames), "{frames}");
+        assert!((200.0..320.0).contains(&(puck.center(window).x - from.x)));
+        // Against the edge it stops.
+        puck.glides = vec2(-9000.0, 0.0);
+        while puck.glide(window, 1.0 / 60.0) {}
+        assert!(puck.center(window).x >= window.left() + PUCK);
+    }
 }

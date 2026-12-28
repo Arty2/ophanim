@@ -4,15 +4,16 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, Pos2, ViewportCommand};
-use ophanim_core::board::{Ask, Board, PenMode, Stamp, Tool, Way};
+use ophanim_core::board::{Ask, Board, PenMode, Pointer, Stamp, Tool, Way};
 use ophanim_core::dial::Palette;
-use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order};
+use ophanim_core::drawing::{Drawing, Motion, ObjectId, Order, Rgb, Shape};
 use ophanim_core::events::Event;
 use ophanim_core::eye::{Eye, Eyed, Perspective};
 use ophanim_core::file::Document;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::mesh::View as Side;
 use ophanim_core::minimap::{Minimap, within};
+use ophanim_core::play::Liven;
 use ophanim_core::session::{self, Session};
 use ophanim_core::settings::{self, Settings};
 use ophanim_core::solid::Shader;
@@ -83,10 +84,12 @@ pub enum Command {
     Aside {
         left: bool,
     },
-    /// Sends the lift of what's selected up or down.
+    /// Sends the lift of what's selected up or down, by half its way.
     Lift,
     /// Another shape for a plant or a tree.
     Reroll,
+    /// Opens one end of a movable wall, then both, then none.
+    OpenEnd,
     /// Stand what was read from a 3D file up another way.
     StandUp,
     Delete,
@@ -111,13 +114,33 @@ pub enum Command {
     NextMode,
     /// The next line style: solid, dashed, dotted, dash and dot.
     NextDash,
+    /// The same only for the selection, not for what's drawn next.
+    LineStyle,
+    /// The selection in this color, not what's drawn next.
+    Color(Rgb),
+    /// Arrowheads at the next ends of the selected lines.
+    NextHeads,
+    /// Turns what's selected about its upright axis, degrees clockwise as seen from above.
+    Pivot(f64),
+    /// Has what's selected look to the front.
+    FaceFront,
+    /// Selects everything of the same kind.
+    SelectSimilar,
+    /// Asks for a picture to show in place of this one.
+    Replace(ObjectId),
+    /// Makes a box of a rectangle and a cylinder of a circle, or a ball of a circle.
+    Solid {
+        is_ball: bool,
+    },
+    /// Has someone do one of the things they do in Play, once.
+    Liven(ObjectId),
     /// Moves the selection to the front or back of the others.
     Order(Order),
     /// Locks the selection, or unlocks it.
     Lock,
     /// Shows the selection faintly, or as it is again.
     Fade,
-    /// Stops moving pictures, or lets them move.
+    /// Stops moving pictures, or lets them move; turns fans off, or on.
     Pause,
     /// What the selection does while the drawing plays.
     Motion(Motion),
@@ -147,8 +170,12 @@ pub enum Command {
     Panel(Panel),
     /// Open the box of words, or close it.
     Words,
+    /// The Dictionary with all its words.
+    AllWords,
     /// Play the drawing, or stop and put everything back.
     Play,
+    /// Play it with this player.
+    Start(usize),
     /// Stop playing and keep everything where it is.
     KeepPlay,
     /// Set the real size of the projection.
@@ -306,10 +333,17 @@ pub struct App {
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
     pub playing: Option<Playing>,
+    /// Where the mouse was pressed on the canvas while it plays.
+    pub pressed: Option<Pointer>,
     /// Who fades in again after playing, and since when.
     pub returning: Option<(ObjectId, f64)>,
     /// Since when the people yawn, once it's opened.
     pub yawn: canvas::Yawn,
+    /// Who does something they were asked to.
+    pub liven: Option<Liven>,
+    /// The picture that the one in this file is to be shown in place of, once it's read; none if
+    /// it was in a drawing that's closed.
+    replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
@@ -425,8 +459,11 @@ impl App {
             sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
+            pressed: None,
             returning: None,
             yawn: canvas::Yawn::default(),
+            liven: None,
+            replacing: None,
             scene: canvas::Scene::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
@@ -631,7 +668,8 @@ impl App {
         self.cameras.keep(from.0, &self.view);
         self.board.look_from(side);
         self.go_there(ctx);
-        if !self.settings.calm {
+        // While it plays only the look at it changes, and it goes on.
+        if !self.settings.calm && self.playing.is_none() {
             let room = self.board.drawing();
             self.tipping = Some(Tipping::new(from, (side, self.view), room));
             // Until it's halfway.
@@ -695,12 +733,8 @@ impl App {
     pub fn followed(&self) -> Option<[f64; 3]> {
         /// How high the middle of a player is, millimetres.
         const MIDDLE: f64 = 900.0;
-        let side = self.board.view();
         if let Some(playing) = &self.playing {
-            let at = playing.figure_at()?;
-            let walker = playing.walker().and_then(|id| self.board.drawing().get(id));
-            let near = walker.and_then(|o| Some(o.shape.model()?.nearness()));
-            let [x, y, _] = side.unsee(at, near.unwrap_or_default());
+            let [x, y, _] = playing.spot()?;
             return Some([x, y, MIDDLE]);
         }
         let selected = self.board.selection().iter();
@@ -799,6 +833,21 @@ impl App {
             .map_or_else(|| self.i18n.t("untitled"), stem)
     }
 
+    /// Whether someone's doing something they were asked to with [`Command::Liven`].
+    pub fn lives(&self, id: ObjectId) -> bool {
+        self.liven.as_ref().is_some_and(|l| l.id() == id)
+    }
+
+    /// Whether there's a video or a picture with several frames among what's selected.
+    pub fn has_moving_picture(&self) -> bool {
+        self.board.any_selected(|o| match o.shape {
+            Shape::Picture { picture, .. } => {
+                self.pictures.moves(picture) || self.board.pictures().video(picture).is_some()
+            }
+            _ => false,
+        })
+    }
+
     /// Whether what `command` switches is on, and whether it would do anything now.
     pub fn state(&self, command: &Command) -> (bool, bool) {
         match command {
@@ -843,6 +892,15 @@ impl App {
             Command::Paper => (self.real.has_paper, true),
             Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
+            Command::FaceFront => (false, self.board.is_pivoted()),
+            Command::Liven(id) => (false, !self.lives(*id)),
+            Command::LineStyle | Command::Color(_) | Command::NextHeads => {
+                (false, self.board.has_free_selected())
+            }
+            Command::Replace(_) => {
+                let is_free = !self.files.is_busy() && self.replacing.is_none();
+                (false, is_free && self.board.has_free_selected())
+            }
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand.is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -867,7 +925,7 @@ impl App {
     }
 
     pub fn run(&mut self, ctx: &Context, command: Command) {
-        if self.playing.is_some() && !plays_on(&command) {
+        if self.playing.is_some() && !plays_on(&command) && !is_look(&command) {
             // Anything else is about the drawing as it was.
             self.playing = None;
         }
@@ -897,6 +955,7 @@ impl App {
             }
             Command::Lift => self.board.lift_selection(),
             Command::Reroll => self.board.reroll_selection(),
+            Command::OpenEnd => self.board.open_next_end(),
             Command::StandUp => self.board.stand_selection_up(),
             Command::Larger | Command::Smaller => {
                 let at = canvas::pointer(self, ctx);
@@ -930,6 +989,23 @@ impl App {
                 self.board.take_pen(if is_pen { mode.next() } else { mode });
             }
             Command::NextDash => self.board.next_dash(),
+            Command::LineStyle => self.board.next_dash_of_selection(),
+            Command::Color(color) => self.board.restyle_selection(|s| s.color = color),
+            Command::NextHeads => self.board.next_heads(),
+            Command::Pivot(by) => self.board.pivot_selection(by),
+            Command::FaceFront => self.board.face_front(),
+            Command::SelectSimilar => self.board.select_similar(),
+            Command::Replace(id) => {
+                let kind = self.i18n.t("replace-kind");
+                self.files.replace(ctx, kind, id);
+            }
+            Command::Solid { is_ball } => self.board.make_solid(is_ball),
+            Command::Liven(id) => {
+                // Another each time.
+                let any = ctx.input(|i| i.time).to_bits();
+                let o = self.board.drawing().get(id);
+                self.liven = o.and_then(|o| Liven::new(o, any));
+            }
             Command::Order(order) => self.board.order(order),
             Command::Lock => self.board.lock_selection(),
             Command::Fade => self.board.fade_selection(),
@@ -979,8 +1055,10 @@ impl App {
                 self.tray.is_top = None;
                 self.panel = (was != Some(panel)).then_some(panel);
             }
-            Command::Words => wordbox::toggle(self, ctx),
+            Command::Words => wordbox::toggle(self, ctx, false),
+            Command::AllWords => wordbox::toggle(self, ctx, true),
             Command::Play => playing::toggle(self, ctx),
+            Command::Start(player) => playing::start_with(self, ctx, player),
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
             Command::Paper => self.real.has_paper = !self.real.has_paper,
@@ -1062,6 +1140,10 @@ impl App {
                     panels::close(self);
                 } else if self.real.is_on() {
                     self.real.show_all(false);
+                } else if self.playing.is_some() && is_spread(ctx) {
+                    screen::toggle_spread(&self.screen, ctx);
+                } else if self.playing.is_some() && is_full_screen(ctx) {
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                 } else if self.playing.is_some() {
                     self.playing = None;
                 } else if happening::put_out(self) {
@@ -1251,7 +1333,21 @@ impl App {
         let Some((path, read)) = self.pictures.poll(ctx) else {
             return;
         };
+        let is_it = |(_, file): &mut (Option<ObjectId>, PathBuf)| *file == path;
+        let replaced = self.replacing.take_if(is_it).map(|(id, _)| id);
         match read {
+            Ok(read) if replaced.is_some() && read.form.is_none() => {
+                let [w, h] = read.about.size;
+                // None if another drawing was opened since.
+                let new = replaced.flatten().and_then(|id| {
+                    self.playing = None;
+                    self.board
+                        .replace_picture(id, read.data, w / h, read.about.inverted)
+                });
+                if let (Some(new), Some(video)) = (new, read.video) {
+                    self.board.add_video(new, &video);
+                }
+            }
             Ok(read) => {
                 let Some(read) = tray::take_picture(self, ctx, &path, read) else {
                     return;
@@ -1319,6 +1415,10 @@ impl App {
         // They were about the drawing before.
         panels::revert(self);
         self.tipping = None;
+        self.liven = None;
+        if let Some((id, _)) = &mut self.replacing {
+            *id = None;
+        }
         self.board.replace(document);
         self.view = self.fresh_view();
         self.cameras = Cameras::default();
@@ -1340,6 +1440,10 @@ impl App {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
             Done::Import(files) => self.take_files(ctx, files, None),
+            Done::Replace(path, id) => {
+                self.pictures.read([path.clone()]);
+                self.replacing = Some((Some(id), path));
+            }
             // It goes behind what's drawn.
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
@@ -1522,6 +1626,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::KeepPlay
             | Command::Escape
             | Command::Words
+            | Command::AllWords
             | Command::FullScreen
             | Command::AllDisplays
             | Command::Controls
@@ -1535,6 +1640,25 @@ fn plays_on(command: &Command) -> bool {
             | Command::Maximize
             // It asks first, and stops it then.
             | Command::Quit
+    )
+}
+
+/// Whether it only changes how the drawing looks: from the dial or by a word it can be done
+/// while it plays too, but the keys are the players' then.
+fn is_look(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Grid
+            | Command::Sizes
+            | Command::Sectors
+            | Command::Areas
+            | Command::Shader(_)
+            | Command::NextShader
+            | Command::NextHand
+            | Command::Perspective
+            | Command::Plan
+            | Command::Look(_)
+            | Command::Units
     )
 }
 
@@ -1564,7 +1688,7 @@ fn type_size(board: &mut Board, ctx: &Context) {
 }
 
 /// The keys. A shortcut also matches with Shift held if none with Shift comes before it.
-fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
+pub fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
     let key = |k, c| (KeyboardShortcut::new(Modifiers::NONE, k), c);
     let shift = |k, c| (KeyboardShortcut::new(Modifiers::SHIFT, k), c);
     let ctrl = |k, c| (KeyboardShortcut::new(Modifiers::COMMAND, k), c);
@@ -1618,6 +1742,9 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::O, Command::Open(None)),
         ctrl(Key::A, Command::SelectAll),
         ctrl(Key::Enter, Command::FullScreen),
+        ctrl(Key::Num1, Command::Start(0)),
+        ctrl(Key::Num2, Command::Start(1)),
+        key(Key::Enter, Command::Start(0)),
         ctrl(Key::D, Command::Duplicate),
         ctrl(Key::G, Command::Group),
         ctrl(Key::Num0, Command::ResetView),

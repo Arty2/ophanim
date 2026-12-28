@@ -1066,18 +1066,27 @@ pub(crate) fn seen(kind: Kind, now: &Stance) -> Option<Seen> {
     Some(Beast::of(kind)?.seen(now))
 }
 
-/// One that stands still, seen from anywhere.
-pub(crate) fn still(kind: Kind, sight: Sight) -> Option<Seen> {
+/// The look at one, but never right along its back.
+fn beside(sight: Sight) -> Sight {
     /// Seen this nearly along its back, of 1, it's turned a little, degrees: all of it is in
     /// one line there, and no part is beside another.
     const ALONG: f64 = 0.012;
     const ASIDE: f64 = 0.8;
-    let sight = if sight.turn().to_radians().cos().abs() < ALONG {
+    if sight.turn().to_radians().cos().abs() < ALONG {
         sight.turned(ASIDE)
     } else {
         sight
-    };
-    Some(Beast::of(kind)?.seen_from(&Stance::STILL, sight))
+    }
+}
+
+/// One as it is now, looked at from where it's turned so much further, clockwise seen from above.
+pub(crate) fn seen_from(kind: Kind, now: &Stance, sight: impl Fn(f64) -> Sight) -> Option<Seen> {
+    Some(Beast::of(kind)?.seen_from(now, beside(sight(now.way))))
+}
+
+/// One that stands still, seen from anywhere.
+pub(crate) fn still(kind: Kind, sight: Sight) -> Option<Seen> {
+    Some(Beast::of(kind)?.seen_from(&Stance::STILL, beside(sight)))
 }
 
 /// About where one turns round, and how high it is.

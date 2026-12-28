@@ -132,6 +132,7 @@ pub fn shake(app: &App, canvas: Rect) -> Vec2 {
 /// What it does to things that play. `sight` is what the canvas shows, millimetres.
 pub fn forces(app: &App, sight: Bounds) -> Forces {
     let mut forces = Forces {
+        gravity: app.settings.gravity,
         is_scary: app.events.iter().any(Event::is_scary),
         ..Forces::default()
     };
