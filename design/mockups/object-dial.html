@@ -199,7 +199,7 @@ const follow=p=>{
 };
 const say=t=>{did.textContent=t};
 const act=()=>{const h=S.hot,t=h&&(h.k==='mid'?actions()[h.i]:h.k==='in'?ring()[h.i]:fan()[h.i]?.t);if(!t||t.kids&&!t.does)return;
- if(t.motion)S.motion=t.motion;if(t.lock)S.locked=!S.locked;if(t.lift)S.up=(S.up+1)%4;if(t.runs)S.runs=!S.runs;if(t.lives)live();if(t.pauses)S.paused=!S.paused;if(t.links)S.linked=!S.linked;if(t.becomes){S.what=t.becomes;bars()}
+ if(t.motion)S.motion=t.motion;if(t.lock)S.locked=!S.locked;if(t.lift)S.up=(S.up+1)%4;if(t.runs)S.runs=!S.runs;if(t.lives)live();if(t.pauses)S.paused=!S.paused;if(t.links)S.linked=!S.linked;if(t.becomes){S.what=t.becomes;S.fan=S.hot=null;bars()}
  const stays=t.stay||h.k==='mid'&&!t.closes;say(stays?t.name:`${t.name}.${again}`);
  if(!stays){S.open=false;S.fan=S.hot=null}};
 const show=e=>{const b=win.getBoundingClientRect();S.at=[(e.clientX-b.x)/b.width,(e.clientY-b.y)/b.height];S.where='';S.open=true;S.fan=S.hot=null;from=null;say('');bars()};
