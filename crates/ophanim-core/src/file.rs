@@ -230,9 +230,44 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
         pictures,
         plan: contents.plan,
         shader: contents.shader,
-        hand: contents.hand,
+        hand: if contents.hand.is_clean() {
+            old_hand(text)
+        } else {
+            contents.hand
+        },
         background: contents.background,
     })
+}
+
+/// Whose hand drew most of a drawing from when each object had its own, up to 0.4.0-beta.
+fn old_hand(text: &str) -> Hand {
+    #[derive(Deserialize)]
+    struct Style {
+        #[serde(default)]
+        hand: Hand,
+    }
+    #[derive(Deserialize)]
+    struct Styled {
+        style: Style,
+    }
+    #[derive(Deserialize)]
+    struct Old {
+        versions: Vec<Objects<Styled>>,
+    }
+    // Later ones have none there, and needn't be read twice.
+    if !text.contains("\"hand\"") {
+        return Hand::Clean;
+    }
+    let Ok(old) = serde_json::from_str::<Old>(text) else {
+        return Hand::Clean;
+    };
+    let objects = || old.versions.iter().flat_map(|v| &v.objects);
+    let count = |hand| objects().filter(|o| o.style.hand == hand).count();
+    let hands = [Hand::Wobbly, Hand::Jittery, Hand::Clean];
+    hands
+        .into_iter()
+        .max_by_key(|h| count(*h))
+        .unwrap_or_default()
 }
 
 /// Saves a drawing. A crash part-way leaves the file that was there.
@@ -339,6 +374,27 @@ mod tests {
             },
         );
         d
+    }
+
+    #[test]
+    fn lines_drawn_by_hand_in_an_earlier_version_stay_so() {
+        let old = |hands: [&str; 3]| {
+            let object = |(id, hand): (usize, &str)| {
+                format!(
+                    r#"{{"id":{id},"style":{{"color":[9,9,9],"width":5.0{hand}}},"shape":{{"line":{{"a":[0.0,0.0],"b":[5.0,0.0]}}}}}}"#
+                )
+            };
+            let all: Vec<_> = hands.into_iter().enumerate().map(object).collect();
+            let text = format!(
+                r#"{{"schema_version":2,"versions":[{{"objects":[{}]}}]}}"#,
+                all.join(",")
+            );
+            read(&text).unwrap().hand
+        };
+        let jittery = r#","hand":"jittery""#;
+        assert_eq!(old([jittery, "", jittery]), Hand::Jittery);
+        assert_eq!(old([jittery, "", ""]), Hand::Clean);
+        assert_eq!(old(["", "", ""]), Hand::Clean);
     }
 
     #[test]
