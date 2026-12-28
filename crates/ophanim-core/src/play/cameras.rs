@@ -302,6 +302,7 @@ impl Play {
             pieces: placed(&part.pieces, place),
             near: near + part.near * about.high * scale,
             deep,
+            grows: None,
         });
         Some(Moving {
             layers: layers.collect(),
@@ -343,6 +344,7 @@ impl Play {
                 pieces: pieces.unwrap_or_default(),
                 near: 0.0,
                 deep: 0.25,
+                grows: None,
             }];
             now.lines = lines;
         } else if let Some(window) = self.window(figure) {

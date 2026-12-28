@@ -84,6 +84,7 @@ impl Play {
                     .collect(),
                 near: near + at * size,
                 deep: deep * size,
+                grows: None,
             })
             .collect();
         let (own, beside) = figure.looks.own_lines();

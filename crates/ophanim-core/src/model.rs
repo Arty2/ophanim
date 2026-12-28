@@ -1199,23 +1199,21 @@ impl Model {
         let of = |size: [f64; 3]| (size[0] * cos).hypot(size[1] * sin);
         let wide = of(self.size) / of(natural.size);
         let high = self.size[2] / natural.size[2];
-        let layers = still.layers.iter_mut();
-        let pieces = layers.flat_map(|layer| {
+        let place = |p: &mut Pt| *p = pt(p.x * wide * side, p.y * high);
+        still.lines.iter_mut().flatten().for_each(place);
+        for layer in &mut still.layers {
             layer.near *= wide;
             layer.deep *= wide;
-            &mut layer.pieces
-        });
-        for line in still.lines.iter_mut().chain(pieces) {
-            for p in line.iter_mut() {
-                *p = pt(p.x * wide * side, p.y * high);
-            }
-            if self.mirrored {
-                line.reverse();
-            }
+            layer.points_mut().for_each(place);
+        }
+        if self.mirrored {
+            let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
+            let lines = still.lines.iter_mut().chain(pieces);
+            lines.for_each(|line| line.reverse());
         }
         if let Some((eye, k)) = self.shrunk() {
-            let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
-            for p in still.lines.iter_mut().chain(pieces).flatten() {
+            let points = still.layers.iter_mut().flat_map(Layer::points_mut);
+            for p in still.lines.iter_mut().flatten().chain(points) {
                 *p = eye + (*p - eye) * k;
             }
         }
