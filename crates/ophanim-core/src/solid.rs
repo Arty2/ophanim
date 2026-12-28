@@ -90,27 +90,6 @@ pub struct Layer {
     pub near: f64,
     /// The most it's swollen to each side.
     pub deep: f64,
-    /// If it grows out of another one without an edge, as an arm out of a shoulder.
-    pub grows: Option<Grows>,
-}
-
-impl Layer {
-    /// All that's somewhere in the drawing, to be put elsewhere.
-    pub(crate) fn points_mut(&mut self) -> impl Iterator<Item = &mut Pt> {
-        let grows = self.grows.iter_mut();
-        let ends = grows.flat_map(|g| [&mut g.from, &mut g.to]);
-        self.pieces.iter_mut().flatten().chain(ends)
-    }
-}
-
-/// How a layer grows out of another.
-#[derive(Debug, Clone, Copy)]
-pub struct Grows {
-    /// Which of the layers it's on.
-    pub on: usize,
-    /// Where it's level with that, and from where it's all its own.
-    pub from: Pt,
-    pub to: Pt,
 }
 
 fn corner(at: [f64; 3], faces: [f64; 3]) -> Corner {
@@ -144,6 +123,13 @@ impl Solid {
             }
             return solid;
         }
+        if let Some(mut solid) = Self::of_figure(&model) {
+            if let Some(chair) = model.emptied() {
+                let chair = Self::of(&chair).placed(&chair);
+                solid.corners.extend(chair.corners);
+            }
+            return solid;
+        }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
         if let Some(layers) = model.layers() {
@@ -153,10 +139,6 @@ impl Solid {
                 for c in &mut solid.corners {
                     c.at[2] -= c.at[1] * std::f32::consts::FRAC_1_SQRT_2;
                 }
-            }
-            if let Some(chair) = model.emptied() {
-                let chair = Self::of(&chair).placed(&chair);
-                solid.corners.extend(chair.corners);
             }
             return solid;
         }
@@ -169,7 +151,6 @@ impl Solid {
                     pieces: pieces.by_ref().take(many).collect(),
                     near: near * high,
                     deep: deep / 2.0,
-                    grows: None,
                 })
                 .collect();
             return Self::of_layers(&layers, Shape::Model(model).lines());
@@ -192,6 +173,24 @@ impl Solid {
         }
         solid.cutout(&lines, pieces, near, half, model.kind() == Kind::Tree);
         solid
+    }
+
+    /// The person who stands or sits: the same body from every side, with the lines it has from
+    /// there. `None` for all else, and from above.
+    fn of_figure(model: &Model) -> Option<Self> {
+        let place = model.figure()?;
+        Some(Self {
+            corners: crate::figure::skin(model.kind())?
+                .iter()
+                .flatten()
+                .map(|c| {
+                    let (at, faces) = place(*c);
+                    corner(at, unit(faces))
+                })
+                .collect(),
+            lines: Shape::Model(model.clone()).lines(),
+            ..Self::default()
+        })
     }
 
     fn of_mesh(mesh: &Mesh, view: View) -> Self {
@@ -270,7 +269,6 @@ impl Solid {
                     pieces: triangles(line),
                     near: near + half * 0.6 * (1 + layers.len()) as f64,
                     deep: half,
-                    grows: None,
                 });
                 self.lines.push(line.clone());
                 continue;
@@ -300,7 +298,6 @@ impl Solid {
             pieces,
             near,
             deep: half,
-            grows: None,
         };
         for layer in std::iter::once(&whole).chain(&layers) {
             self.swell(layer);
@@ -342,13 +339,11 @@ impl Solid {
             pieces,
             near,
             deep: half,
-            grows: None,
         });
         let whole = Layer {
             pieces: triangles(around),
             near,
             deep: half,
-            grows: None,
         };
         // The legs come apart little by little until they leave the seat.
         let from = seat.lerp(hip, PARTS);
@@ -395,11 +390,7 @@ impl Solid {
             ..Self::default()
         };
         for layer in layers {
-            let on = layer.grows.and_then(|g| Some((g, layers.get(g.on)?)));
-            match on {
-                Some((grows, on)) => solid.grow_out(layer, on, grows.from, grows.to),
-                None => solid.swell(layer),
-            }
+            solid.swell(layer);
         }
         solid
     }
@@ -964,7 +955,6 @@ mod tests {
             pieces: vec![hull(&around)],
             near: 50.0,
             deep: 1000.0,
-            grows: None,
         });
         let nearest = |x: f32| {
             let near = |c: &&Corner| (c.at[0] - x).abs() < 6.0 && c.at[1].abs() < 6.0;

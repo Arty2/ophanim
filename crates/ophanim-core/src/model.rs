@@ -1187,8 +1187,9 @@ impl Model {
             return None;
         }
         let (sin, cos) = turn.to_radians().sin_cos();
-        // A tree is another one from behind, and all others are the other way round.
-        let is_drawn = sin.abs() < SQUARE_ON && (self.kind != Kind::Tree || cos > 0.0);
+        // A tree and who sits are others from behind, and the rest are the other way round.
+        let is_other = matches!(self.kind, Kind::Tree | Kind::Sitting);
+        let is_drawn = sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
         if self.view.is_level() && is_drawn {
             return None;
         }
@@ -1204,7 +1205,7 @@ impl Model {
         for layer in &mut still.layers {
             layer.near *= wide;
             layer.deep *= wide;
-            layer.points_mut().for_each(place);
+            layer.pieces.iter_mut().flatten().for_each(place);
         }
         if self.mirrored {
             let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
@@ -1212,12 +1213,41 @@ impl Model {
             lines.for_each(|line| line.reverse());
         }
         if let Some((eye, k)) = self.shrunk() {
-            let points = still.layers.iter_mut().flat_map(Layer::points_mut);
+            let points = still
+                .layers
+                .iter_mut()
+                .flat_map(|l| &mut l.pieces)
+                .flatten();
             for p in still.lines.iter_mut().flatten().chain(points) {
                 *p = eye + (*p - eye) * k;
             }
         }
         Some(still)
+    }
+
+    /// Where a corner of the standing or the sitting person is seen from its foot, and which way
+    /// it faces there. `None` for all else, and from above.
+    pub(crate) fn figure(&self) -> Option<impl Fn(crate::flesh::Corner) -> (Spot, Spot)> {
+        if !matches!(self.kind, Kind::Person | Kind::Sitting) || self.view == View::Above {
+            return None;
+        }
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let sight = Sight::of(self.view, self.seen_yaw() * side);
+        let natural = self.natural();
+        // Wide, up and deep, as it's made.
+        let k = [0, 2, 1].map(|i| self.size[i] / natural.size[i]);
+        let shrunk = self.shrunk();
+        Some(move |(at, faces): crate::flesh::Corner| {
+            let [x, up, before] = std::array::from_fn(|i| at[i] * k[i] * sight.scale());
+            let (p, near) = sight.see(x, up, before);
+            let mut p = pt(p.x * side, -p.y);
+            if let Some((eye, k)) = shrunk {
+                p = eye + (p - eye) * k;
+            }
+            let [x, up, before] = std::array::from_fn(|i| faces[i] / k[i]);
+            let (to, toward) = sight.see(x, up, before);
+            ([p.x, p.y, near], [to.x * side, -to.y, toward])
+        })
     }
 
     /// The parts of what's seen from a side it isn't drawn from by hand, the farthest first, from

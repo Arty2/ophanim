@@ -91,7 +91,6 @@ pub(crate) struct Limbs {
     pub(crate) legs: [Vec<Vec<Pt>>; 2],
     pub(crate) arms: [Vec<Vec<Pt>>; 2],
     pub(crate) shoulders: [Pt; 2],
-    pub(crate) hips: [Pt; 2],
 }
 
 /// A length of 1 that goes so many degrees forward of straight down, and so many out to the
@@ -118,12 +117,6 @@ pub(crate) struct Pose {
     /// How far each part of them is out to its side: the thigh and the calf, the upper arm
     /// and the forearm.
     aside: [[[f64; 2]; 2]; 2],
-    /// How much further forward and out than its forearm each hand goes.
-    hands: [[f64; 2]; 2],
-    /// How much higher and farther out each shoulder is.
-    shoulders: [[f64; 2]; 2],
-    /// How wide the chest is, of what it usually is.
-    chest: f64,
 }
 
 const STANDING: Pose = Pose {
@@ -133,9 +126,6 @@ const STANDING: Pose = Pose {
     legs: [[-3.0, 2.0, 0.0], [6.0, 5.0, 0.0]],
     arms: [[-4.0, 14.0], [6.0, 16.0]],
     aside: [[[0.0; 2]; 2]; 2],
-    hands: [[0.0; 2]; 2],
-    shoulders: [[0.0; 2]; 2],
-    chest: 1.0,
 };
 
 /// Going up, with a knee raised and the arms thrown up.
@@ -296,13 +286,6 @@ impl Pose {
                     std::array::from_fn(|n| mix(self.aside[i][k][n], other.aside[i][k][n], part))
                 })
             }),
-            hands: std::array::from_fn(|i| {
-                std::array::from_fn(|k| mix(self.hands[i][k], other.hands[i][k], part))
-            }),
-            shoulders: std::array::from_fn(|i| {
-                std::array::from_fn(|k| mix(self.shoulders[i][k], other.shoulders[i][k], part))
-            }),
-            chest: mix(self.chest, other.chest, part),
         }
     }
 
@@ -351,9 +334,6 @@ impl Pose {
             breath: 0.0,
             legs: [[0.0; 3]; 2],
             arms: [[0.0; 2]; 2],
-            hands: [[0.0; 2]; 2],
-            shoulders: [[0.0; 2]; 2],
-            chest: 1.0,
             aside: [
                 [[-6.0, 5.0], [9.0, 13.0]],
                 [
@@ -381,19 +361,6 @@ impl Pose {
             nod: -5.0,
             ..Self::looking()
         }
-    }
-
-    /// As the sitting person is drawn, with their hands on their knees: the right one hangs
-    /// over it, the left one lies across.
-    pub(crate) fn sitting(rest: Rest) -> Self {
-        let mut pose = Self::resting(rest, 0.0);
-        pose.arms = [[30.0, 3.0], [19.5, 30.5]];
-        pose.aside[1] = [[4.5, -46.0], [7.0, -22.0]];
-        // The right shoulder hangs, and the left one is drawn up and in.
-        pose.shoulders = [[-0.013, -0.011], [0.01, -0.028]];
-        pose.chest = 0.9;
-        pose.hands = [[0.0, 36.0], [-10.0, -48.0]];
-        pose
     }
 
     /// Crouching at a part of a stride, going by a part from 0 to 1. The feet are put under
@@ -576,7 +543,6 @@ impl Pose {
             legs: [right_leg, left_leg],
             arms: [right_arm, left_arm],
             shoulders,
-            ..
         } = limbs;
         let side = angle.to_radians().sin();
         // Looking to the right, their right side is the nearer one.
@@ -697,7 +663,6 @@ impl Pose {
         let grown = |slices: [[f64; 4]; 4]| {
             slices.map(|[up, back, ahead, wide]| {
                 let by = if up > 0.2 { self.breath } else { 0.0 };
-                let wide = if up > 0.2 { wide * self.chest } else { wide };
                 round([up + by, back, ahead + by, wide])
             })
         };
@@ -708,9 +673,8 @@ impl Pose {
         let base = neck + head_up * 0.022;
         let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
         let shoulder = |i: usize| {
-            let [up, out] = self.shoulders[i];
-            let out = SHOULDERS * build.shoulders + out;
-            hip + spine * (SHOULDER + self.breath) + seen(0.0, up, out * WAYS[i])
+            hip + spine * (SHOULDER + self.breath)
+                + seen(0.0, 0.0, SHOULDERS * build.shoulders * WAYS[i])
         };
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
@@ -719,15 +683,13 @@ impl Pose {
             let elbow = shoulder + toward(forward, upper, WAYS[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, WAYS[i]);
             let wrist = elbow + along * FOREARM;
-            let [ahead, out] = self.hands[i];
-            let points = toward(forward + bent + ahead, lower + out, WAYS[i]);
             let hand = mix(0.04, 0.075, front.abs());
             vec![
                 limb(shoulder, elbow, thick([0.056, 0.043])),
                 limb(elbow, wrist, thick([0.043, 0.028])),
                 limb(
                     wrist,
-                    wrist + points * hand,
+                    wrist + along * hand,
                     [0.034, mix(0.026, 0.05, front.abs())],
                 ),
             ]
@@ -759,7 +721,6 @@ impl Pose {
             legs,
             arms,
             shoulders: [0, 1].map(shoulder),
-            hips: WAYS.map(|way| hip + seen(0.0, 0.0, HIPS * build.hips * way)),
         };
         if build.long_hair > 0.02 {
             // Out of the head, as far as it's grown.
@@ -787,10 +748,9 @@ impl Pose {
             legs,
             arms,
             shoulders,
-            hips,
         } = &mut limbs;
         let parts = [trunk, head].into_iter().chain(legs).chain(arms);
-        for p in parts.flatten().flatten().chain(shoulders).chain(hips) {
+        for p in parts.flatten().flatten().chain(shoulders) {
             *p = placed(*p);
         }
         limbs
@@ -925,11 +885,6 @@ fn scaled(
     (drawn, bun)
 }
 
-/// The pieces of the person as it's drawn, as [`toward_drawn`] takes them.
-pub(crate) fn person_drawn() -> Vec<Numbered> {
-    front::pieces(Gesture::default(), &DRAWN).0
-}
-
 /// The pieces of someone this tall who stands as they're drawn by hand, a part of the way to
 /// that. From behind it's the same the other way round.
 pub(crate) fn toward_drawn(
@@ -959,7 +914,7 @@ pub(crate) fn opened_at(lines: Vec<Vec<Pt>>, shoulder: Pt, tall: f64) -> Vec<Vec
 }
 
 /// `lines` without what's nearer than `r` to `middle`.
-pub(crate) fn opened(lines: Vec<Vec<Pt>>, middle: Pt, r: f64) -> Vec<Vec<Pt>> {
+fn opened(lines: Vec<Vec<Pt>>, middle: Pt, r: f64) -> Vec<Vec<Pt>> {
     let mut left = Vec::with_capacity(lines.len());
     for line in lines {
         if line.iter().all(|p| p.dist(middle) > 4.0 * r) {

@@ -179,6 +179,16 @@ pub fn outline(layers: &[Vec<Vec<Pt>>]) -> Vec<Vec<Pt>> {
 /// The outline of one body made of convex pieces, where none of those that are nearer hides
 /// it.
 pub(crate) fn outline_behind(layer: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let sides = contour(layer).into_iter();
+    joined(
+        sides
+            .flat_map(|(_, [a, b])| left(a, b, behind(a, b, nearer)))
+            .collect(),
+    )
+}
+
+/// The sides of that outline, each with which piece it's of.
+pub(crate) fn contour(layer: &[Vec<Pt>]) -> Vec<(usize, [Pt; 2])> {
     let mut segments = Vec::new();
     for (k, piece) in layer.iter().enumerate() {
         let beside = layer.iter().enumerate().filter(|(n, _)| *n != k);
@@ -190,10 +200,10 @@ pub(crate) fn outline_behind(layer: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<
             let own = own.iter().filter_map(|(p, is_first)| {
                 inside(*a, b, p, |is_same_way| *is_first || !is_same_way)
             });
-            segments.extend(left(*a, b, own.chain(behind(*a, b, nearer))));
+            segments.extend(left(*a, b, own).into_iter().map(|side| (k, side)));
         }
     }
-    joined(segments)
+    segments
 }
 
 /// Lines without what's hidden by the convex pieces that are nearer.
@@ -229,7 +239,7 @@ fn left(a: Pt, b: Pt, hidden: impl Iterator<Item = (f64, f64)>) -> Vec<[Pt; 2]> 
 }
 
 /// Pieces of lines that meet, as whole lines.
-fn joined(mut segments: Vec<[Pt; 2]>) -> Vec<Vec<Pt>> {
+pub(crate) fn joined(mut segments: Vec<[Pt; 2]>) -> Vec<Vec<Pt>> {
     let size = segments
         .iter()
         .flatten()
