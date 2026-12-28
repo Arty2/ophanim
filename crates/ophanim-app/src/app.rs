@@ -222,6 +222,13 @@ enum Leaving {
     GoBack,
 }
 
+impl Leaving {
+    /// Whether this Ophanim ends then, rather than going on with another drawing.
+    fn ends(&self) -> bool {
+        matches!(self, Self::Quit | Self::Update | Self::GoBack)
+    }
+}
+
 pub struct App {
     pub i18n: I18n,
     pub board: Board,
@@ -1107,13 +1114,15 @@ impl App {
 
     /// Something wasn't written: says so, and stays open if it was about to close.
     pub fn failed_writing(&mut self, id: &str) {
-        self.leaving_later = None;
+        if self.leaving_later.take().is_some() {
+            // It goes on, so it's kept again.
+            self.is_dropped = false;
+        }
         self.message = Some(self.i18n.t(id));
     }
 
     fn go(&mut self, ctx: &Context, to: Leaving) {
-        let ends = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
-        if ends && self.is_writing() {
+        if to.ends() && self.is_writing() {
             self.message = Some(self.i18n.t("leaving-later"));
             self.leaving_later = Some((to, self.board.document()));
             return;
@@ -1410,8 +1419,8 @@ impl App {
                 self.after_save = Some(to);
             }
             Answer::Discard => {
-                // Then it isn't there again after a restart either.
-                self.is_dropped = true;
+                // Then it isn't there again after a restart either. What comes in its place is.
+                self.is_dropped = to.ends();
                 self.go(ctx, to);
             }
             Answer::Save | Answer::Cancel => {}
