@@ -19,3 +19,4 @@ the drafts stay as the reasons behind them.
 | [The first scene, animals, an easel, steps](scene-and-steps.md) | Animals that sit, Steps on castors, furniture pushed by holding a button, cars with windows, another shape for a plant | Large | 0.3.0 |
 | [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | 0.3.0 |
 | [The dial, shapes, and notes](dial.md) | One dial with fans, more shapes, an L-shaped square to check sizes, true-size notes with a list, 3D text | Large | Built, in 0.3.1; not tried on Windows or with a real sheet of A4 yet |
+| [Next session](next-session.md) | The owner's list of fixes, stencils, two-player keys and a hen, in batches | Large | Not yet |
