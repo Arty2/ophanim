@@ -1,6 +1,6 @@
 # Six cameras, and a round map that is one
 
-Asked for on 2026-12-28, with a sketch on paper, and gone on with after the first mockup. **Steps 1 to 4 are built (v0.4.0); 5 and 6 aren't.** The [mockup](../../design/mockups/cameras.html) shows how the
+Asked for on 2026-12-28, with a sketch on paper, and gone on with after the first mockup. **Steps 1 to 5 are built (v0.4.0); 6 isn't.** The [mockup](../../design/mockups/cameras.html) shows how the
 map, the views and the arrows behave; its boxes stand in for the real objects. Follows [One room](model-space.md), and
 replaces what [the map](map-and-petting.md) does now.
 
@@ -9,6 +9,10 @@ replaces what [the map](map-and-petting.md) does now.
 - **From above, perspective has two modes,** none and a *perspective plan*, asked for on 2026-12-28: things stand where they are on
   the plan, and a bit of their height is seen. The eye is 12 m over the middle of the window, and the floor is at real size. The
   choice is kept apart from that of the other views (`plan_perspective`). The map has no perspective.
+- **Play from elsewhere** (`core/play/cameras.rs`): it's played on the side it began on, and `Play::seen_from` makes the drawing from
+  another one out of the joints. Players keep their numbers on the map, over their heads. Left out from elsewhere: the arrows of
+  the forces, a wheelie's tilt, leaves that are stroked, and who's in a car from above. The big view goes to another side at once
+  while it plays. A room that recedes still doesn't in Play.
 - **The line where wall and floor meet** is seen from above only in the perspective plan, and never on the map.
 - Play that's started isometrically goes to the side that was last on first, as there's no gravity on a slope.
 - Until step 5, going to another view still ends Play, in Play the receding perspective is as the flat one, and the map shows

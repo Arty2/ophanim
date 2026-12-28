@@ -49,6 +49,11 @@ impl Play {
         });
     }
 
+    /// What the mouse has hold of.
+    pub fn holds(&self) -> Option<ObjectId> {
+        self.grab.map(|g| g.id)
+    }
+
     /// The mouse goes to `at` with what it has hold of.
     pub fn drag(&mut self, at: Pt) {
         let Some(mut grab) = self.grab else { return };

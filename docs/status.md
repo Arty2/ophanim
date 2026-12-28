@@ -32,6 +32,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
+| Play looked at from another side than it's played on, on the map too | `core/play/cameras.rs`, `Body::seen_from` in `core/body.rs`, `core/sight.rs` |
 | What the mouse does in Play; what stands on a seesaw | `core/play/touching.rs`; `core/play/tilting.rs` |
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
@@ -78,6 +79,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The mouse in Play: throwing a ball, sliding a chair with who sits on it, the phone and the Gravity row were looked at on Linux.
   Lifting a cat, clicking a fan or the Monitor, and what tips a seesaw only in unit tests; falling asleep, taking pictures and
   the other gravities weren't looked at.
+- Play from another side: walking, sitting, a phone, a cat, a fan and the map were looked at on Linux from all six sides in lines, from the
+  left and from behind in Cell, and once begun from above. From behind, a raised arm stands a little off the shoulder. Doors only in a unit
+  test; cars, bicycles, balloons, carrying and Clay from there not at all, nor how long a frame takes.
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
@@ -138,4 +142,4 @@ The [plan for the next session](proposals/next-session.md) comes first: batch 1 
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
-3. Go on with [six cameras](proposals/cameras.md): steps 1 to 4 are built. Next is Play in every camera (step 5), then Cell and Clay from all sides.
+3. Go on with [six cameras](proposals/cameras.md): steps 1 to 5 are built. Next is Cell and Clay from all sides (step 6).

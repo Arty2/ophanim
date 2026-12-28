@@ -638,7 +638,8 @@ impl App {
         self.cameras.keep(from.0, &self.view);
         self.board.look_from(side);
         self.go_there(ctx);
-        if !self.settings.calm {
+        // While it plays only the look at it changes, and it goes on.
+        if !self.settings.calm && self.playing.is_none() {
             let room = self.board.drawing();
             self.tipping = Some(Tipping::new(from, (side, self.view), room));
             // Until it's halfway.
@@ -702,12 +703,8 @@ impl App {
     pub fn followed(&self) -> Option<[f64; 3]> {
         /// How high the middle of a player is, millimetres.
         const MIDDLE: f64 = 900.0;
-        let side = self.board.view();
         if let Some(playing) = &self.playing {
-            let at = playing.figure_at()?;
-            let walker = playing.walker().and_then(|id| self.board.drawing().get(id));
-            let near = walker.and_then(|o| Some(o.shape.model()?.nearness()));
-            let [x, y, _] = side.unsee(at, near.unwrap_or_default());
+            let [x, y, _] = playing.spot()?;
             return Some([x, y, MIDDLE]);
         }
         let selected = self.board.selection().iter();
@@ -1565,6 +1562,8 @@ fn is_look(command: &Command) -> bool {
             | Command::NextShader
             | Command::NextHand
             | Command::Perspective
+            | Command::Plan
+            | Command::Look(_)
             | Command::Units
     )
 }

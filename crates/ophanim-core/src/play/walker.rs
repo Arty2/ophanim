@@ -525,32 +525,12 @@ impl Play {
         self.figures.iter().take(PLAYERS).any(Option::is_some)
     }
 
-    /// Where a player's figure is, millimetres.
-    /// Who isn't a player and still sits on the chair they're drawn on.
-    pub fn sitters(&self) -> Vec<ObjectId> {
-        let others = self.figures.iter().skip(PLAYERS).flatten();
-        let sitting = others.filter(|f| f.sat_there());
-        sitting.filter_map(Figure::on).collect()
-    }
-
-    /// Who's on or at something, people and animals, and what.
-    pub fn on_things(&self) -> Vec<(ObjectId, ObjectId)> {
-        let people = self.figures.iter().flatten();
-        let people = people.filter_map(|f| Some((f.id.unwrap_or(f.seen_as), f.on()?)));
-        let animals = self.animals.iter().filter_map(|a| {
-            let on = a.perched()?;
-            let used = self.uses.iter().find(|(_, body, ..)| *body == on);
-            let moved = || self.movers.iter().find(|m| m.body == on).map(|m| m.id);
-            Some((a.id, used.map(|(id, ..)| *id).or_else(moved)?))
-        });
-        people.chain(animals).collect()
-    }
-
     /// What a player goes by in what's shown.
     pub fn player(&self, player: usize) -> Option<ObjectId> {
         Some(self.figures.get(player)?.as_ref()?.seen_as)
     }
 
+    /// Where a player's figure is, millimetres.
     pub fn figure_at(&self, player: usize) -> Option<Pt> {
         let figure = self.figures.get(player)?.as_ref()?;
         Some(to_mm(self.world.bodies.get(figure.body)?.translation()))
@@ -1841,7 +1821,6 @@ impl Play {
 
     /// The figure as it moves.
     pub(super) fn drawn(&self, figure: &Figure) -> Option<Shape> {
-        let part = figure.looks.rests();
         let place = self.placed(figure)?;
         let mut lines = match &figure.above {
             Some(above) => {
@@ -1850,25 +1829,41 @@ impl Play {
             }
             None => figure.looks.lines(),
         };
-        if part > 0.6
-            && let Some(using) = figure.using
-            && using.role.what == Use::Drive
-        {
-            let rest = self.rest(figure, using);
-            lines = above(lines, rest.up + BELOW_WINDOW);
+        if let Some(window) = self.window(figure) {
+            lines = above(lines, window);
         }
-        let t = figure.leaving.unwrap_or(0.0);
-        let air = figure.air.max(eased(t / SWELLS));
-        if air > 0.0 {
-            lines = blown(lines, air, figure.here, figure.above.is_some());
-        }
-        if t > SWELLS {
-            lines = burst(&lines, t - SWELLS, figure.above.is_some());
-        }
+        lines = Self::bursting(figure, &lines, figure.above.is_some()).unwrap_or(lines);
         for p in lines.iter_mut().flatten() {
             *p = place(*p);
         }
         Some(Shape::Figure { lines })
+    }
+
+    /// How high the lower edge of the window is that who drives is seen in, in parts of their
+    /// height.
+    pub(super) fn window(&self, figure: &Figure) -> Option<f64> {
+        let using = figure.using.filter(|u| u.role.what == Use::Drive)?;
+        let up = self.rest(figure, using).up + BELOW_WINDOW;
+        (figure.looks.rests() > 0.6).then_some(up)
+    }
+
+    /// The lines of who's full of air, or burst.
+    pub(super) fn bursting(
+        figure: &Figure,
+        lines: &[Vec<Pt>],
+        is_above: bool,
+    ) -> Option<Vec<Vec<Pt>>> {
+        let t = figure.leaving.unwrap_or(0.0);
+        let air = figure.air.max(eased(t / SWELLS));
+        if air <= 0.0 {
+            return None;
+        }
+        let lines = blown(lines.to_vec(), air, figure.here, is_above);
+        Some(if t > SWELLS {
+            burst(&lines, t - SWELLS, is_above)
+        } else {
+            lines
+        })
     }
 
     /// What a figure hides, in pieces without hollows. Nothing if they're seen in a window,
@@ -1882,8 +1877,7 @@ impl Play {
             let Shape::Figure { lines } = self.drawn(figure)? else {
                 return None;
             };
-            let closed = lines.iter().filter(|l| l.first() == l.last());
-            return Some(closed.flat_map(|l| triangles(l)).collect());
+            return Some(filled(&lines));
         }
         let place = self.placed(figure)?;
         let pieces = match &figure.above {
@@ -2426,6 +2420,12 @@ fn height_at(line: &[Vector], x: f32) -> f32 {
         (Some(p), None) | (None, Some(p)) => p.y,
         (None, None) => f32::MIN,
     }
+}
+
+/// What closed lines hide.
+pub(super) fn filled(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let closed = lines.iter().filter(|l| l.first() == l.last());
+    closed.flat_map(|l| triangles(l)).collect()
 }
 
 /// The parts of lines above a height.

@@ -1418,8 +1418,13 @@ impl Drawing {
     /// Puts what's nearer in front of what's farther, among the places things in the room
     /// have: what's flat stays where it is.
     pub fn sort_by_nearness(&mut self) {
-        let is_model = |o: &Arc<Object>| o.shape.model().is_some();
-        let near = |o: &Arc<Object>| o.shape.model().map_or(0.0, Model::nearness);
+        self.sort_by_near(|o| o.shape.model().map(Model::nearness));
+    }
+
+    /// Puts those that `f` has a nearness for in the order of that, among the places they have.
+    pub(crate) fn sort_by_near(&mut self, f: impl Fn(&Object) -> Option<f64>) {
+        let is_model = |o: &Arc<Object>| f(o).is_some();
+        let near = |o: &Arc<Object>| f(o).unwrap_or_default();
         let mut models: Vec<_> = self
             .objects
             .iter()
@@ -1663,6 +1668,11 @@ impl Drawing {
     /// parts there. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
         self.frontmost(|o| !o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
+    }
+
+    /// As [`Self::hit`], but whatever can be seen there, from any side and locked too.
+    pub fn seen_at(&self, p: Pt, slack: f64) -> Option<ObjectId> {
+        self.frontmost(|o| o.hit(p, slack) || o.covers(p))
     }
 
     /// This one and all in its color, but for those that are locked. Pictures and notes have

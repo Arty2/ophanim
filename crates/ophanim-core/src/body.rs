@@ -11,6 +11,7 @@ use crate::geom::{Pt, pt};
 use crate::hand::hash;
 use crate::outline::{between, hull, limb, outline};
 use crate::sight::Sight;
+use crate::still::{self, Still};
 
 const THIGH: f64 = 0.245;
 const CALF: f64 = 0.235;
@@ -613,6 +614,16 @@ impl Pose {
         rest: Option<(Rest, f64)>,
         build: &Build,
     ) -> Limbs {
+        // Who lies is turned in the drawing where they're seen right from their side.
+        let lies = rest.filter(|(r, _)| r.how == How::Lies);
+        let lies = lies.map_or(0.0, |(_, part)| 90.0 * part);
+        let (room, across) = (sight, -sight.turn().to_radians().sin());
+        let is_beside = sight.is_level() && across.abs() > 0.99;
+        let sight = if lies == 0.0 || is_beside {
+            sight
+        } else {
+            sight.tipped(lies)
+        };
         // What's so far forward, up and to their left, as it's seen.
         let seen = |ahead: f64, up: f64, left: f64| sight.at(left, up, ahead);
         let toward = |ahead: f64, aside: f64, way: f64| toward(sight, ahead, aside, way);
@@ -692,15 +703,12 @@ impl Pose {
         let lowest = level.iter().flatten().flatten();
         let lowest = lowest.map(|p| p.y).fold(0.0, f64::min);
         let mut lift = mix(-lowest, HIP, in_air);
-        let mut lies = 0.0;
+        let lies = if is_beside { lies * side.signum() } else { 0.0 };
         if let Some((rest, part)) = rest {
             lift = mix(lift, rest.up, part);
             if matches!(rest.how, How::Sits | How::SitsFront) {
                 // The feet never go into the floor.
                 lift = lift.max(-lowest);
-            }
-            if rest.how == How::Lies {
-                lies = 90.0 * part * side.signum();
             }
         }
         let mut limbs = Limbs {
@@ -736,7 +744,7 @@ impl Pose {
             });
             limbs.head.push(piece(base, tilt, &slices));
         }
-        let lift = seen(0.0, lift, 0.0);
+        let lift = room.at(0.0, lift, 0.0);
         let placed = |p: Pt| p.turned(lies, hip) + lift;
         let Limbs {
             trunk,
@@ -1211,6 +1219,13 @@ struct Layers {
     shoulder: Option<Pt>,
 }
 
+/// How someone holds themselves, which way they look, degrees, and how they're on something.
+struct Joints {
+    pose: Pose,
+    angle: f64,
+    rest: Option<(Rest, f64)>,
+}
+
 /// The figure over time: from one pose into the next, never at once.
 #[derive(Debug, Clone, Copy)]
 pub struct Body {
@@ -1667,11 +1682,11 @@ impl Body {
     }
 
     /// The phone in the hand that's farther from us, in that pose, `up` being how high their
-    /// hip is. It's as deep in the room as it's wide.
-    fn phone(pose: &Pose, angle: f64, up: f64) -> Vec<Vec<Pt>> {
+    /// hip is and `left` how far to their left that hand. It's as deep in the room as it's wide.
+    fn phone(pose: &Pose, sight: Sight, up: f64, left: f64) -> Vec<Vec<Pt>> {
         /// How far it leans back from upright, degrees.
         const LEANS: f64 = 28.0;
-        let (side, front) = angle.to_radians().sin_cos();
+        let front = sight.turn().to_radians().cos();
         let toward = |angle: f64| {
             let (sin, cos) = angle.to_radians().sin_cos();
             pt(sin, -cos)
@@ -1690,7 +1705,7 @@ impl Body {
                     for off in off {
                         let ahead = hand.x + along * sin + off * cos;
                         let y = hand.y + along * cos - off * sin;
-                        corners.push(pt(ahead * side + aside * front, y + up - HIP));
+                        corners.push(sight.at(aside + left, y + up - HIP, ahead));
                     }
                 }
             }
@@ -1882,7 +1897,78 @@ impl Body {
         if self.front >= 1.0 {
             return None;
         }
-        let (mirror, gesture) = (self.mirror(), self.gesture());
+        let gesture = self.gesture();
+        let Joints { pose, angle, rest } = self.joints(gesture);
+        let part = self.rests();
+        let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
+        let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
+        if let ([body], true) = (&mut *parts, self.drawn() > 0.0) {
+            let gesture = gesture.risen(eased(self.front));
+            let to = front::pieces(gesture, &self.build);
+            *body = nearly_drawn(body, scaled(to, front::TALL), self.drawn());
+        }
+        if self.shows_phone(part) {
+            // Behind the arm that's nearer to us.
+            let last = parts.len() - usize::from(parts.len() > 1);
+            let up = rest.map_or(HIP, |(rest, _)| rest.up);
+            parts.insert(last, Self::phone(&pose, Sight::level(-angle), up, 0.0));
+        }
+        Some(Layers {
+            parts,
+            angle,
+            rest,
+            shoulder,
+            brush: if is_in_hand {
+                pose.brush(angle.to_radians().sin())
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    /// Whether they have their phone in their hand, resting by a part.
+    fn shows_phone(&self, part: f64) -> bool {
+        let since = since_taken(self.phone_since());
+        let is_seated = self.scrolls > 0.3 && since > TAKEN && part >= 1.0;
+        let is_snapping = self.snapped > 0.35 && self.snapped < SNAPS - 0.35 && part == 0.0;
+        is_seated || is_snapping
+    }
+
+    /// As they're seen from elsewhere than where they move across: `to` has the look at them,
+    /// of how far they're turned for who sees them move. In parts of their height, up from
+    /// their feet, with how near each part is.
+    pub(crate) fn seen_from(&self, to: impl Fn(f64) -> Sight) -> Still {
+        let Joints {
+            mut pose,
+            angle,
+            rest,
+        } = self.joints(self.gesture());
+        if self.is_mirrored {
+            // Their right is their left then.
+            pose.legs.swap(0, 1);
+            pose.arms.swap(0, 1);
+            pose.aside[0].swap(0, 1);
+            pose.aside[1].swap(0, 1);
+        }
+        let sight = to(-angle * self.mirror());
+        let limbs = pose.limbs(sight, self.in_air, rest, &self.build);
+        let mut still = still::assembled(limbs, sight, 1.0, None);
+        if self.shows_phone(self.rests()) {
+            let up = rest.map_or(HIP, |(rest, _)| rest.up);
+            if self.is_mirrored {
+                pose.arms.swap(0, 1);
+            }
+            let off = SHOULDERS * self.build.shoulders * WAYS[1] * self.mirror();
+            let phone = Self::phone(&pose, sight, up, off);
+            still.add_beside(phone, sight.see(0.0, 0.0, 0.2).1);
+        }
+        still
+    }
+
+    /// How they hold themselves, not mirrored yet, with the angle they look at and how
+    /// they're on something.
+    fn joints(&self, gesture: Gesture) -> Joints {
+        let mirror = self.mirror();
         let walking = Pose::walking(self.stride, self.runs);
         let mut pose = Pose::standing(self.still).mixed(walking, self.moves);
         let low = Pose::crouching(self.stride, self.moves);
@@ -2068,33 +2154,7 @@ impl Body {
             angle = mix(angle, on_it, part);
         }
         pose.nod += self.gaze * (1.0 - eased(self.front));
-        let is_in_hand = self.has_brush && self.painted > IN_HAND && self.paints > 0.3;
-        let since = since_taken(self.phone_since());
-        let (mut parts, shoulder) = pose.layers(angle, self.in_air, rest, &self.build);
-        if let ([body], true) = (&mut *parts, self.drawn() > 0.0) {
-            let gesture = gesture.risen(eased(self.front));
-            let to = front::pieces(gesture, &self.build);
-            *body = nearly_drawn(body, scaled(to, front::TALL), self.drawn());
-        }
-        let is_seated = self.scrolls > 0.3 && since > TAKEN && part >= 1.0;
-        let is_snapping = self.snapped > 0.35 && self.snapped < SNAPS - 0.35 && part == 0.0;
-        if is_seated || is_snapping {
-            // Behind the arm that's nearer to us.
-            let last = parts.len() - usize::from(parts.len() > 1);
-            let up = rest.map_or(HIP, |(rest, _)| rest.up);
-            parts.insert(last, Self::phone(&pose, angle, up));
-        }
-        Some(Layers {
-            parts,
-            angle,
-            rest,
-            shoulder,
-            brush: if is_in_hand {
-                pose.brush(angle.to_radians().sin())
-            } else {
-                Vec::new()
-            },
-        })
+        Joints { pose, angle, rest }
     }
 }
 

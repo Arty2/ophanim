@@ -23,6 +23,21 @@ pub(crate) struct Still {
     pub(crate) layers: Vec<Layer>,
 }
 
+impl Still {
+    /// Puts something in their hand, so near: before them, or behind them if they look away.
+    pub(crate) fn add_beside(&mut self, pieces: Vec<Vec<Pt>>, near: f64) {
+        let layer = Layer {
+            pieces,
+            near,
+            deep: 0.01,
+        };
+        let at = if near < 0.0 { 0 } else { self.layers.len() };
+        self.layers.insert(at, layer);
+        let all: Vec<_> = self.layers.iter().map(|l| l.pieces.clone()).collect();
+        self.lines = outline(&all);
+    }
+}
+
 /// How far each arm and each leg is from their middle, and how thick those and the body are to
 /// each side, parts of their height.
 const ARM: [f64; 2] = [0.17, 0.03];
@@ -164,31 +179,15 @@ fn sides(sight: Sight) -> (f64, f64) {
 
 /// Someone who stands.
 fn someone(pose: Pose, build: &Build, sight: Sight, drawn: Vec<Numbered>) -> Still {
-    let limbs = pose.limbs(sight, 0.0, None, build);
-    let (side, front) = sides(sight);
-    let Limbs {
-        trunk,
-        head,
-        legs: [right_leg, left_leg],
-        arms: [right_arm, left_arm],
-        shoulders,
-    } = limbs;
-    let placed = Placed {
-        high: TALL * build.tall,
-        at: Pt::default(),
-    };
-    let is_apart = side.abs() >= body::APART;
-    let near = usize::from(side < 0.0);
-    let (mut legs, mut arms) = ([right_leg, left_leg], [right_arm, left_arm]);
+    let mut limbs = pose.limbs(sight, 0.0, None, build);
     if *build == DRAWN {
         // Who reaches up lifts the shoulder too.
-        let from = shoulders[1];
-        for p in arms[1].iter_mut().flatten() {
+        let from = limbs.shoulders[1];
+        for p in limbs.arms[1].iter_mut().flatten() {
             *p = from + (*p - from) * REACHES;
         }
     }
-    let mut whole = trunk;
-    let mut head = head;
+    let head = &mut limbs.head;
     if *build == SMALL {
         // They're no taller by that.
         let points = head.iter().flatten().copied();
@@ -199,6 +198,30 @@ fn someone(pose: Pose, build: &Build, sight: Sight, drawn: Vec<Numbered>) -> Sti
             *p = top + (*p - top) * LARGER;
         }
     }
+    assembled(limbs, sight, TALL * build.tall, Some(drawn))
+}
+
+/// Someone so high out of their limbs, on their way to how they're `drawn` from the front.
+pub(crate) fn assembled(
+    limbs: Limbs,
+    sight: Sight,
+    high: f64,
+    drawn: Option<Vec<Numbered>>,
+) -> Still {
+    let (side, front) = sides(sight);
+    let Limbs {
+        trunk: mut whole,
+        mut head,
+        mut legs,
+        mut arms,
+        shoulders,
+    } = limbs;
+    let placed = Placed {
+        high,
+        at: Pt::default(),
+    };
+    let is_apart = side.abs() >= body::APART;
+    let near = usize::from(side < 0.0);
     if sight.is_level() {
         whole.append(&mut head);
     }
@@ -213,7 +236,7 @@ fn someone(pose: Pose, build: &Build, sight: Sight, drawn: Vec<Numbered>) -> Sti
         for limb in legs.iter_mut().chain([left, right]) {
             whole.append(limb);
         }
-        if sight.is_level() {
+        if let Some(drawn) = drawn.filter(|_| sight.is_level()) {
             // On their way to how they're drawn.
             let part = 1.0 - body::eased(side.abs() / body::APART);
             whole = body::toward_drawn(&whole, drawn, placed.high, part, front < 0.0);

@@ -62,10 +62,10 @@ pub(super) struct Spot {
 
 #[derive(Debug)]
 pub(super) struct Door {
-    id: ObjectId,
+    pub(super) id: ObjectId,
     is_open: bool,
     /// From 0 to 1.
-    open: f64,
+    pub(super) open: f64,
 }
 
 /// What's there to do.
@@ -508,20 +508,55 @@ impl Play {
 /// A door opened by a part from 0 to 1: its leaf turned about its hinges, in its frame.
 fn opened(o: &Object, open: f64) -> Option<Shape> {
     let role = o.traits.role?;
-    let across = role.to - role.from;
-    let wide = across.len();
-    if wide < 1e-6 {
-        return None;
-    }
-    let u = across * (1.0 / wide);
-    let v = pt(-u.y, u.x);
+    let wide = role.to.dist(role.from);
+    let (u, v) = axes(role)?;
     let (sin, cos) = (AJAR * open).to_radians().sin_cos();
-    let turned = |p: Pt| {
-        let d = p - role.from;
-        let (along, up) = (d.x * u.x + d.y * u.y, d.x * v.x + d.y * v.y);
-        // Nearer to us it looks a little larger.
+    // Nearer to us it looks a little larger.
+    let turned = |along: f64, up: f64| {
         role.from + u * (along * cos) + v * (up * (1.0 + 0.07 * sin * along / wide))
     };
+    let (frame, leaf) = leaf(o, role)?;
+    let leaf = leaf
+        .iter()
+        .map(|l| l.iter().map(|p| turned(p.x, p.y)).collect());
+    Some(Shape::Figure {
+        lines: frame.into_iter().chain(leaf).collect(),
+    })
+}
+
+/// The same from another side of the room: `see` has where something is seen that's there in
+/// the drawing, and so much nearer than the door.
+pub(super) fn opened_from(o: &Object, open: f64, see: impl Fn(Pt, f64) -> Pt) -> Option<Shape> {
+    let role = o.traits.role?;
+    let (u, v) = axes(role)?;
+    let (sin, cos) = (AJAR * open).to_radians().sin_cos();
+    let (frame, leaf) = leaf(o, role)?;
+    let frame = frame
+        .iter()
+        .map(|l| l.iter().map(|p| see(*p, 0.0)).collect());
+    let leaf = leaf.iter().map(|l| {
+        let turned = |p: &Pt| see(role.from + u * (p.x * cos) + v * p.y, p.x * sin);
+        l.iter().map(turned).collect()
+    });
+    Some(Shape::Figure {
+        lines: frame.chain(leaf).collect(),
+    })
+}
+
+/// Along a door from its hinges, and across that.
+fn axes(role: Role) -> Option<(Pt, Pt)> {
+    let across = role.to - role.from;
+    let wide = across.len();
+    let u = across * (1.0 / wide.max(1e-6));
+    (wide >= 1e-6).then_some((u, pt(-u.y, u.x)))
+}
+
+type Lines = Vec<Vec<Pt>>;
+
+/// The lines of a door's frame, and those of its leaf from its hinges on: along it and across.
+fn leaf(o: &Object, role: Role) -> Option<(Lines, Lines)> {
+    let (u, v) = axes(role)?;
+    let wide = role.to.dist(role.from);
     let mut lines = o.shape.lines();
     let (frame, leaf) = if let Some(model) = o.shape.model() {
         // What's on the leaf lies between the sides of the frame. The leaf's own edges are the
@@ -547,10 +582,12 @@ fn opened(o: &Object, open: f64) -> Option<Shape> {
             std::mem::take(&mut lines),
         )
     };
-    let leaf = leaf.iter().map(|l| l.iter().copied().map(turned).collect());
-    Some(Shape::Figure {
-        lines: frame.into_iter().chain(leaf).collect(),
-    })
+    let on_leaf = |p: &Pt| {
+        let d = *p - role.from;
+        pt(d.x * u.x + d.y * u.y, d.x * v.x + d.y * v.y)
+    };
+    let leaf = leaf.iter().map(|l| l.iter().map(on_leaf).collect());
+    Some((frame, leaf.collect()))
 }
 
 impl Figure {

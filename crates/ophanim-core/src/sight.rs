@@ -18,6 +18,8 @@ pub(crate) struct Sight {
     turned: (f64, f64),
     /// How far down one looks at it.
     down: (f64, f64),
+    /// How far what's seen lies back.
+    tipped: (f64, f64),
     /// How much larger it's drawn than it's seen.
     scale: f64,
 }
@@ -29,6 +31,7 @@ impl Sight {
             turn,
             turned: turn.to_radians().sin_cos(),
             down: (0.0, 1.0),
+            tipped: (0.0, 1.0),
             scale: 1.0,
         }
     }
@@ -54,6 +57,14 @@ impl Sight {
         }
     }
 
+    /// The same look at what lies back so far, degrees: at 90 what was up is behind it.
+    pub(crate) fn tipped(self, by: f64) -> Self {
+        Self {
+            tipped: by.to_radians().sin_cos(),
+            ..self
+        }
+    }
+
     pub(crate) fn turn(self) -> f64 {
         self.turn
     }
@@ -70,6 +81,8 @@ impl Sight {
     /// is; and how near that is.
     pub(crate) fn see(self, along: f64, up: f64, before: f64) -> (Pt, f64) {
         let ((sin, cos), (down, level)) = (self.turned, self.down);
+        let (back, stands) = self.tipped;
+        let (up, before) = (up * stands + before * back, before * stands - up * back);
         let near = along * sin + before * cos;
         (
             pt(along * cos - before * sin, up * level - near * down),

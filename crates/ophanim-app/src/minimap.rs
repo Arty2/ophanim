@@ -17,6 +17,7 @@ use ophanim_core::geom::{Pt, pt};
 use ophanim_core::hand::Hand;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::minimap::{Map, Played, REACH, Towards};
+use ophanim_core::play::Elsewhere;
 use ophanim_core::settings::{MAP_LEAST, MAP_MOST};
 use ophanim_core::solid::Shader;
 
@@ -52,8 +53,8 @@ const OPENS: f32 = 106.0;
 const HARDLY: f32 = 5.0;
 /// A player: a circle with their number, points.
 const PLAYER: f32 = 9.0;
-/// How high the middle of a player is, millimetres.
-const MIDDLE: f64 = 900.0;
+/// How far over the middle of a player that is, millimetres.
+const OVER: f64 = 1350.0;
 /// The icon fades once the pointer has kept still for so long, and takes so long, seconds.
 const STILL: f64 = 10.0;
 const FADES: f64 = 0.4;
@@ -91,6 +92,8 @@ impl Waking {
 /// What's done to the map now.
 #[derive(Debug, Clone, Default)]
 pub struct Held {
+    /// What plays, as it's seen from there.
+    elsewhere: Elsewhere,
     drag: Option<Drag>,
     pan: Option<Pan>,
     /// A finger tapped it: its icons stay, as nothing points at it then.
@@ -418,14 +421,16 @@ fn look(app: &mut App, ctx: &Context) -> Map {
     let is_kept = |p: &Pan| p.side == side && (p.held.is_some() || p.after == after);
     app.on_map.pan = app.on_map.pan.filter(is_kept);
     let mut minimap = std::mem::take(&mut app.minimap);
+    if let Some(playing) = &app.playing {
+        let was = std::mem::take(&mut app.on_map.elsewhere);
+        app.on_map.elsewhere = playing.seen_from(side, app.board.drawing(), &was);
+    }
     let played = app
         .playing
         .as_ref()
-        .map_or_else(Played::default, |p| Played {
+        .map_or_else(Played::default, |_| Played {
             room: Some(app.board.drawing()),
-            walker: p.walker(),
-            sitters: p.sitters(),
-            on: p.on_things(),
+            elsewhere: Some(&app.on_map.elsewhere),
         });
     let chosen = if app.playing.is_none() {
         app.board.selection()
@@ -755,22 +760,14 @@ fn players(app: &App, painter: &egui::Painter, map: &Map, pos: impl Fn(Pt) -> Po
     let Some(playing) = &app.playing else {
         return;
     };
-    let depth = |id| {
-        let model = playing.drawing().get(id)?.shape.model();
-        let model = model.or_else(|| app.board.drawing().get(id)?.shape.model());
-        Some(model?.nearness())
-    };
-    // As near as the one who walks was, or as what they're on.
-    let walker = playing.walker().and_then(depth);
     let colors = [theme::TEXT, theme::ACCENT];
-    let players = playing.seen().into_iter().zip(colors).enumerate();
-    for (i, (seen, color)) in players {
-        let Some((at, on)) = seen else {
+    let players = playing.spots().into_iter().zip(colors).enumerate();
+    for (i, (spot, color)) in players {
+        let Some([x, y, z]) = spot else {
             continue;
         };
-        let near = on.and_then(depth).or(walker).unwrap_or_default();
-        let [x, y, _] = app.board.view().unsee(at, near);
-        let at = shows(app).see([x, y, MIDDLE]).0;
+        // Over their head, but for from above.
+        let at = shows(app).see([x, y, z + OVER]).0;
         if map.has(at) {
             let at = pos(at);
             painter.circle(at, PLAYER, theme::PANEL, Stroke::new(WIDTH, color));

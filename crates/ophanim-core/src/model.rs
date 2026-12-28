@@ -620,6 +620,12 @@ impl Model {
         self
     }
 
+    /// The same one, so near who looks at it from there, where it's seen now.
+    pub(crate) fn brought(mut self, view: View, near: f64) -> Self {
+        self.at = view.unsee(view.see(self.at).0, near);
+        self
+    }
+
     /// The same one seen from elsewhere.
     #[must_use]
     pub fn aimed(mut self, view: View) -> Self {
@@ -958,6 +964,18 @@ impl Model {
     /// Whether both are seen the same way: that doesn't make them different ones.
     pub fn is_eyed_as(&self, other: &Self) -> bool {
         self.eye == other.eye && self.view == other.view
+    }
+
+    /// The same one with how `was` looks, if that's how it looks too: then it isn't worked out
+    /// again.
+    pub(crate) fn looks_as(self, was: &Self) -> Self {
+        let mut same = was.clone();
+        (same.at, same.raised) = (self.at, self.raised);
+        if same == self && same.is_eyed_as(&self) {
+            same
+        } else {
+            self
+        }
     }
 
     /// It as it is before it's put anywhere or tumbled over.
