@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.0 · unreleased
+## v0.4.1 · unreleased
 
 ### New
 - One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. A fan stays open while the pointer heads for it. Select, Shape, Text and Pen show the tool used last and take it again. New are Select rectangle, Select by color, Color picker (the next click takes a color from the drawing), Import (pictures, plans and 3D models) and the shapes Circle, Hexagon and Triangle; hold Shift for equal sides. The middle has two colors that swap, 13 more, the line (click it for dashes, drag it for width) and the last tool. Drag the corner on the ring to size the dial. Canvas has the Minimap's switch and Play the sound's. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines, now one choice for the whole canvas, whose jittery ones are rougher. Thrown, the dial glides on and slows down. In the Dictionary every word is listed by kind with its key (Ctrl+Shift+P, or All words in its fan), and it works while playing
