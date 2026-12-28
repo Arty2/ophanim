@@ -31,6 +31,8 @@ pub struct Playing {
     rustling: Vec<(ObjectId, f64)>,
     /// Seconds since each player came, while they're here.
     came: [Option<f64>; PLAYERS],
+    /// Where the mouse was.
+    mouse: Option<Pt>,
 }
 
 /// How long 1 or 2 is held before it's more than a press.
@@ -269,6 +271,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         is_ending: false,
         rustling: Vec::new(),
         came: [None; PLAYERS],
+        mouse: None,
     });
 }
 
@@ -310,6 +313,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     let here = app.pads.now;
     let typing = ctx.egui_wants_keyboard_input();
     let style = guest(app.board.style);
+    let mouse = canvas::pointer(app, ctx).map(|p| p.at);
     let Some(playing) = &mut app.playing else {
         return;
     };
@@ -371,6 +375,12 @@ pub fn advance(app: &mut App, ctx: &Context) {
             (controls.across, controls.along) = (way.x, way.y);
         }
     }
+    if let (Some(from), Some(to)) = (playing.mouse, mouse)
+        && from != to
+    {
+        playing.play.push_at(to, to - from, dt);
+    }
+    playing.mouse = mouse;
     let was_there = playing.play.has_anyone();
     playing.play.advance(dt, controls, &forces);
     playing.drawing = playing.play.posed();

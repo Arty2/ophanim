@@ -27,11 +27,11 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Dictionary (was Command Palette) | Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
   | Measure | Paper, L-shape, Areas, Dimensions |
-  | Play | |
-  | Canvas (was Show) | Depth, Grid, Squares, Snap grid, Snap objects, Forces, Maximize, Full screen |
+  | Play | Action sounds |
+  | Canvas (was Show) | Depth, Grid, Sectors, Snap grid, Snap objects, Forces, Minimap, Maximize, Full screen |
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Import, Export, Save, Save as… |
-  | Eraser | Undo, Redo, Erase connected |
+  | Eraser | Undo, Redo, Erase groups |
   | Pen | Auto shapes, **Freehand**, Spray |
 
 - The usual tool of a fan, in bold, is straight out from its icon. The icon on the ring becomes that of the tool used last,
@@ -67,7 +67,8 @@ sizes and snapping. Circle is `Shape::Ellipse` and the others `Shape::Polygon`, 
 
 ## 3. Top bar and map
 
-- Settings, Calibrate, Controls and Debug at the top left.
+- Annotations, Settings, Calibrate, Controls and Debug at the top left, in a row under the logo. Buttons on the canvas have no
+  background, and take the accent color when pointed at.
 - With the map hidden, the plan icon is in its place. It fades after 10 seconds without the pointer moving, and comes back
   when it moves. A hidden icon can't be pressed. The remote, a gamepad and a touch count as the pointer.
 

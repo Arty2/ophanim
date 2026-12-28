@@ -111,51 +111,19 @@ pub fn show(app: &mut App, ctx: &Context) {
     Area::new(Id::unique("brand"))
         .anchor(Align2::LEFT_TOP, [MARGIN + covered, MARGIN])
         .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| {
                 ui.set_height(ROW);
                 ui.spacing_mut().item_spacing.x = 10.0;
                 brand(ui, &mut asked);
-                let (color, tip) = if app.last_run.crashed() {
-                    (theme::WARNING, "debug-after-crash")
-                } else {
-                    (theme::TEXT2, "debug")
-                };
-                let is_calibrated = app.screen.is_calibrated();
-                let calibrate = if is_calibrated {
-                    "calibrate"
-                } else {
-                    "not-calibrated"
-                };
-                // Icons side by side, without the gap that's between texts.
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (icon, color, tip, command) in [
-                        (
-                            Icon::Settings,
-                            theme::TEXT2,
-                            "settings",
-                            Command::Panel(Panel::Settings),
-                        ),
-                        (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
-                        (
-                            Icon::Help,
-                            theme::TEXT2,
-                            "shortcuts",
-                            Command::Panel(Panel::Keys),
-                        ),
-                        (Icon::Debug, color, tip, Command::Debug),
-                    ] {
-                        let resp = button(ui, icon, color, &app.i18n.t(tip));
-                        if resp.clicked() {
-                            asked.push(command);
-                        }
-                        if icon == Icon::Calibrate && !is_calibrated {
-                            let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
-                            ui.painter().circle_filled(corner, DOT, theme::WARNING);
-                        }
-                    }
-                });
                 update(app, ui, &mut asked);
+            });
+            ui.horizontal(|ui| {
+                ui.set_height(ROW);
+                // The first icon starts where the logo does.
+                ui.add_space((ICON - ROW) / 2.0);
+                ui.spacing_mut().item_spacing.x = 2.0;
+                toolbar(app, ui, &mut asked);
             });
         });
     Area::new(Id::unique("name"))
@@ -200,6 +168,48 @@ pub fn show(app: &mut App, ctx: &Context) {
         });
     for command in asked {
         app.run(ctx, command);
+    }
+}
+
+/// The icons under the logo and the wordmark.
+fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
+    let (list, hides) = if app.notes.is_open {
+        (Icon::LeftPanelClose, "notes-hide")
+    } else {
+        (Icon::LeftPanelOpen, "notes-show")
+    };
+    let (color, debug) = if app.last_run.crashed() {
+        (theme::WARNING, "debug-after-crash")
+    } else {
+        (theme::TEXT2, "debug")
+    };
+    let is_calibrated = app.screen.is_calibrated();
+    let calibrate = if is_calibrated {
+        "calibrate"
+    } else {
+        "not-calibrated"
+    };
+    let settings = Command::Panel(Panel::Settings);
+    for (icon, color, tip, command) in [
+        (list, theme::TEXT2, hides, Command::Notes),
+        (Icon::Settings, theme::TEXT2, "settings", settings),
+        (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
+        (
+            Icon::Help,
+            theme::TEXT2,
+            "shortcuts",
+            Command::Panel(Panel::Keys),
+        ),
+        (Icon::Debug, color, debug, Command::Debug),
+    ] {
+        let resp = button(ui, icon, color, &app.i18n.t(tip));
+        if resp.clicked() {
+            asked.push(command);
+        }
+        if icon == Icon::Calibrate && !is_calibrated {
+            let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
+            ui.painter().circle_filled(corner, DOT, theme::WARNING);
+        }
     }
 }
 
@@ -272,13 +282,10 @@ fn update(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     }
 }
 
-/// An icon that's lit up when it's pointed at.
+/// An icon in the accent color when it's pointed at.
 fn button(ui: &mut Ui, icon: Icon, color: Color32, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(ROW), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
-    let lit = if resp.hovered() { theme::TEXT } else { color };
+    let lit = if resp.hovered() { theme::ACCENT } else { color };
     let place = Rect::from_center_size(rect.center(), Vec2::splat(ICON));
     icon.paint(ui.painter(), place, lit);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));

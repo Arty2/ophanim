@@ -11,7 +11,7 @@ use egui::{CursorIcon, Event, PointerButton, Pos2, Rect, Sense, Shape, Stroke, U
 use ophanim_core::board::{Board, Button, ERASER_PX, Pointer, Tool, Way};
 use ophanim_core::body::Said;
 use ophanim_core::calibrate::Warp;
-use ophanim_core::drawing::{self, Drawing, FADED, Motion, Object, ObjectId, Rgb, Style};
+use ophanim_core::drawing::{self, Drawing, FADED, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
 use ophanim_core::eye::{Depth, Eye, Held, Perspective};
 use ophanim_core::file::Fit;
@@ -23,7 +23,7 @@ use ophanim_core::model::Glass;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
-use ophanim_core::pen;
+use ophanim_core::pen::{self, Look};
 use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
@@ -186,11 +186,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         background(app, &painter, still.view_of(rect), &map);
     }
     if app.board.grid {
-        let step = app.board.grid_step(map.view.px_per_mm());
-        grid(&painter, rect, &map, step);
+        let [large, small] = app.board.grid_steps(map.view.px_per_mm());
+        if small < large {
+            grid(&painter, rect, &map, small, (1.0, theme::GRID_DOT));
+        }
+        grid(&painter, rect, &map, large, (1.5, theme::EDGE));
     }
-    if app.board.squares {
-        squares(&painter, rect, &map);
+    if app.board.sectors {
+        sectors(&painter, rect, &map);
     }
     let eye = eye(app, &still);
     let wall = wall(side, eye);
@@ -222,7 +225,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if playing.is_none() {
         app.lit.let_go();
     }
-    let frame = if playing.is_some() && !app.settings.calm {
+    let hand = app.board.hand;
+    let frame = if playing.is_some() {
         let time = ui.input(|i| i.time);
         (time * hand::PER_SECOND) as u64
     } else {
@@ -287,7 +291,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let (wind, quake) = happening::sways(app);
     let mut moved: HashMap<ObjectId, drawing::Shape> = HashMap::new();
     let mut swaying: HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>> = HashMap::new();
-    let is_breezy = !app.settings.calm && !app.board.is_dragging();
+    let is_breezy = !app.board.is_dragging();
     let mut has_leaves = false;
     for o in drawing.objects() {
         if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
@@ -358,7 +362,6 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             swaying: &swaying,
             moved: &moved,
             pose,
-            is_calm: app.settings.calm,
             partly: partly.map(|o| o.id).collect(),
             pieces: &|id| app.playing.as_ref().and_then(|p| p.pieces(id)),
         });
@@ -433,7 +436,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
-            let is_moving = playing.is_some() && !app.settings.calm;
+            let is_moving = playing.is_some();
             let looks = (shader, if is_moving { pose } else { 0 });
             painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
             continue;
@@ -448,15 +451,29 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 theme::color(theme::OUTLINE).gamma_multiply(body.dark)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
-            object(&painter, &map, shown, o.style, dark, 0);
+            object(&painter, &map, shown, o.style, dark, Look { hand, seed: 0 });
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
-                object(&painter, &map, behind, scene::ghost(o.style), own, 0);
+                object(
+                    &painter,
+                    &map,
+                    behind,
+                    scene::ghost(o.style),
+                    own,
+                    Look::default(),
+                );
             }
             if let Some(shape) = &body.beside {
                 let shown = covered
                     .get(&solid::beside(o.id))
                     .map_or(shape, |c| &c.shown);
-                object(&painter, &map, shown, o.style, own, pen::seed(o, frame));
+                object(
+                    &painter,
+                    &map,
+                    shown,
+                    o.style,
+                    own,
+                    Look::of(hand, o, frame),
+                );
             }
             app.sprays.show(&painter, &map, o, hidden, (1.0, light(o)));
             continue;
@@ -505,25 +522,32 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
             }
             let shape = moved.as_ref().unwrap_or(&o.shape);
-            let seed = pen::seed(o, frame);
+            let look = Look::of(hand, o, frame);
             let burned = app.burning.as_ref().and_then(|b| b.burned(o.id));
             if let Some(burned) = burned {
                 let part = burned.whole().part as f32;
                 if let drawing::Shape::Text { .. } = shape {
                     color = color.gamma_multiply(part);
-                    object(&painter, &map, shape, o.style, color, seed);
+                    object(&painter, &map, shape, o.style, color, look);
                 } else {
                     let place = (&map, rect);
-                    burning::object(&painter, place, (shape, o.style), color, seed, burned);
+                    burning::object(&painter, place, (shape, o.style), color, look, burned);
                 }
                 app.sprays
                     .show(&painter, &map, o, hidden, (seen as f32 * part, light(o)));
                 continue;
             }
             let shown = hidden.map_or(shape, |c| &c.shown);
-            object(&painter, &map, shown, o.style, color, seed);
+            object(&painter, &map, shown, o.style, color, look);
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
-                object(&painter, &map, behind, scene::ghost(o.style), color, 0);
+                object(
+                    &painter,
+                    &map,
+                    behind,
+                    scene::ghost(o.style),
+                    color,
+                    Look::default(),
+                );
             }
             app.sprays
                 .show(&painter, &map, o, hidden, (seen as f32, light(o)));
@@ -550,10 +574,24 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let there = still.at_depth(eye.filter(|_| !is_tipping(app)), app.near);
     let map = if playing.is_none() { there } else { map };
     if let Some(shape) = app.board.preview() {
-        object(&painter, &map, &shape, app.board.style, color, 0);
+        object(
+            &painter,
+            &map,
+            &shape,
+            app.board.style,
+            color,
+            Look { hand, seed: 0 },
+        );
     }
     for (shape, style) in held {
-        object(&painter, &map, &shape, style, theme::color(style.color), 0);
+        object(
+            &painter,
+            &map,
+            &shape,
+            style,
+            theme::color(style.color),
+            Look { hand, seed: 0 },
+        );
     }
     let is_at_rest = playing.is_none() && app.sweeping.is_none() && app.tipping.is_none();
     let held = held_map(app, &still);
@@ -572,7 +610,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if is_aiming && !is_covered {
         if let Some(at) = resp.hover_pos() {
             let wide = map.length(app.board.style.width).max(THINNEST);
-            burning::extinguisher(&painter, at, rect, wide);
+            burning::extinguisher(&painter, at, &map, wide);
         }
         return map;
     }
@@ -818,6 +856,18 @@ pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
     // What's flat isn't where it's drawn, from the sides.
     let on_wall = o.shape.on_wall(app.board.view());
     map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
+}
+
+/// Where the middle of what a screen shows is in the window: a monitor's glass is only a part
+/// of it, which goes up and down.
+pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
+    let Some(glass) = o.shape.glass() else {
+        return of_object(app, ctx, o).center();
+    };
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    let middle =
+        glass.corner + glass.across * (glass.size.x / 2.0) + glass.down * (glass.size.y / 2.0);
+    map_of(app, &map, o).pos(middle)
 }
 
 /// All of the drawing that shows in the window.
@@ -1607,7 +1657,14 @@ fn wall(side: Side, eye: Option<Eye>) -> Option<drawing::Shape> {
     is_seen.then_some(drawing::Shape::Line { a, b })
 }
 
-fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
+/// Dots this far apart, of this radius in pixels.
+fn grid(
+    painter: &egui::Painter,
+    rect: Rect,
+    map: &Map,
+    step: f64,
+    (r, color): (f32, egui::Color32),
+) {
     let Bounds { min, max } = map.sight(rect);
     let along = |a: f64, b: f64| (a / step).ceil() as i64..=(b / step).floor() as i64;
     let side = (1.0 / map.ppp) as f32;
@@ -1616,18 +1673,16 @@ fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
     for y in along(min.y, max.y) {
         for x in along(min.x, max.x) {
             let p = map.pos(pt(x as f64 * step, y as f64 * step));
-            // Every tenth stands out.
-            let r = if x % 10 == 0 && y % 10 == 0 { 1.5 } else { 1.0 };
             let dot = Rect::from_center_size(p, egui::Vec2::splat(2.0 * r * side));
-            mesh.add_colored_rect(dot, theme::GRID_DOT);
+            mesh.add_colored_rect(dot, color);
         }
     }
     painter.add(mesh);
 }
 
-/// Large squares with their names, to copy a drawing by hand: letters to the right, numbers
+/// Sectors: large squares with their names, to copy a drawing by hand: letters to the right, numbers
 /// up from the floor, `A1` at the bottom left.
-fn squares(painter: &egui::Painter, rect: Rect, map: &Map) {
+fn sectors(painter: &egui::Painter, rect: Rect, map: &Map) {
     let step = grid_step(map.view.px_per_mm(), SQUARE_MIN_PX);
     let Bounds { min, max } = map.sight(rect);
     let line = Stroke::new(1.0, theme::LINE);
@@ -1665,14 +1720,13 @@ fn column(mut i: u32) -> String {
     }
 }
 
-/// `seed` is what the look of a hand-drawn line comes from.
 fn object(
     painter: &egui::Painter,
     map: &Map,
     shape: &drawing::Shape,
     style: Style,
     color: egui::Color32,
-    seed: u64,
+    look: Look,
 ) {
     let width = map.length(style.width).max(THINNEST);
     if !painter
@@ -1691,7 +1745,7 @@ fn object(
     }
     // By the width as seen, or hairlines' dots would run together.
     let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
-    for line in pen::pieces(shape, style, unit, seed) {
+    for line in pen::pieces(shape, style, unit, look) {
         let points: Vec<Pos2> = line.points.iter().map(|p| map.pos(*p)).collect();
         let stroke = Stroke::new((width * line.weight as f32).max(THINNEST), color);
         if line.is_closed {
@@ -1833,17 +1887,17 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
     let lasso = app.board.lasso();
     if lasso.len() > 1 {
         let points = lasso.iter().map(|p| map.pos(*p)).collect();
-        painter.add(Shape::closed_line(points, thin));
+        // Only what was drawn: it closes by itself when it's let go.
+        painter.add(Shape::line(points, thin));
     }
     let Some(b) = app.board.selection_bounds() else {
         return;
     };
-    if let Some(o) = app.board.only_selected()
-        && let Motion::Hinge(at) | Motion::Motor(at) = o.traits.motion
-    {
-        painter.circle_stroke(held.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
-    }
     outline(held, b);
+    if let Some((_, at)) = app.board.pivot() {
+        let at = held.pos(at);
+        painter.circle(at, PIVOT, theme::ACCENT, Stroke::new(2.0, theme::CANVAS));
+    }
     if !app.board.can_scale() || app.board.tool() == Tool::SelectRect {
         // That tool only draws rectangles.
         return;

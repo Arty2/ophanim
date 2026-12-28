@@ -39,7 +39,6 @@ pub struct Now<'a> {
     /// Shapes for a moment, as of someone who yawns.
     pub moved: &'a HashMap<ObjectId, Shape>,
     pub pose: u64,
-    pub is_calm: bool,
     /// What comes or goes, or burns: it's lines until it's all there.
     pub partly: Vec<ObjectId>,
     /// What someone who plays hides.
@@ -184,7 +183,7 @@ impl Lit {
             let Some([far, near]) = solid.reach() else {
                 continue;
             };
-            if now.shader == Shader::Clay && self.is_uneven(now) {
+            if now.shader == Shader::Clay && self.is_uneven() {
                 solid.uneven(now.pose.wrapping_add(o.id.0.wrapping_mul(7)));
             }
             let light = self.lights.get(i).copied().unwrap_or(1.0);
@@ -243,8 +242,8 @@ impl Lit {
     }
 
     /// Clay is only touched while it moves.
-    fn is_uneven(&self, now: &Now<'_>) -> bool {
-        !now.is_calm && self.posed.is_some()
+    fn is_uneven(&self) -> bool {
+        self.posed.is_some()
     }
 
     fn solid(

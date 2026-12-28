@@ -250,7 +250,6 @@ mod tests {
     use crate::dash::Dash;
     use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
-    use crate::hand::Hand;
     use crate::mesh::View;
     use crate::model::{Kind, Model};
 
@@ -258,7 +257,6 @@ mod tests {
         color: Rgb::WHITE,
         width: 2.0,
         dash: Dash::Solid,
-        hand: Hand::Clean,
     };
 
     fn after(shape: Shape, from: Pt, to: Pt, r: f64) -> Vec<Shape> {

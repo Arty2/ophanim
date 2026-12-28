@@ -2,7 +2,6 @@
 //! the controls.
 
 use egui::{Context, Slider, Ui, vec2};
-use ophanim_core::board::Board;
 use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
 use ophanim_core::settings::{MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST};
@@ -265,7 +264,7 @@ pub fn revert(app: &mut App) {
     app.board.unit = before.unit;
     app.board.shader = before.shader;
     app.board.grid = before.has_grid;
-    app.board.grid_mm = before.settings.grid;
+    app.board.grid_mm = [before.settings.grid, before.settings.fine_grid];
     let was = &before.settings;
     if app.view.scale() != before.view.scale() || app.settings.floor != was.floor {
         // Both move it about. Otherwise it's where one went meanwhile.
@@ -280,7 +279,8 @@ pub fn revert(app: &mut App) {
     now.check_updates = was.check_updates;
     (now.map, now.map_size) = (was.map, was.map_size);
     now.ui_scale = was.ui_scale;
-    (now.floor, now.ceiling, now.grid) = (was.floor, was.ceiling, was.grid);
+    (now.floor, now.ceiling) = (was.floor, was.ceiling);
+    (now.grid, now.fine_grid) = (was.grid, was.fine_grid);
     // Something else may have saved them since.
     app.save_settings();
 }
@@ -557,32 +557,36 @@ fn ui_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// How far apart the grid's dots are, or that there are none.
+/// How far apart the grid's large and small dots are, or that there are none.
 fn grid_row(app: &mut App, ui: &mut Ui) {
     let unit = app.board.unit;
-    let (is_shown, mm) = (app.board.grid, app.settings.grid);
     dialog::cells(ui, app.i18n.t("grid"), |ui, wide| {
-        let mut now = is_shown.then_some(mm > 0.0);
-        for (this, id) in [(None, "off"), (Some(false), "grid-auto")] {
-            dialog::pick_in(ui, wide(SHORT), &mut now, this, app.i18n.t(id));
+        for (this, id) in [(false, "off"), (true, "on")] {
+            dialog::pick_in(ui, wide(SHORT), &mut app.board.grid, this, app.i18n.t(id));
         }
-        let own = if now == Some(false) { 0.0 } else { mm };
-        let shown = if own > 0.0 {
-            own
-        } else {
-            Board::automatic_step(app.view.px_per_mm())
-        };
-        let (mut slid, mut typed) = (shown, shown);
-        let field = length(&mut typed, unit, GRID_MOST, &app.i18n);
         let size = [wide(SLIDER - 2.0 * SHORT), wide(WORD)];
-        (app.board.grid, app.settings.grid) =
-            match slider(ui, size, Slider::new(&mut slid, GRID_SLID), field) {
-                [true, _] => (true, (slid / GRID_SNAPS).round() * GRID_SNAPS),
-                [_, true] => (true, typed.max(GRID_LEAST)),
-                _ => (now.is_some(), own),
-            };
-        app.board.grid_mm = app.settings.grid;
+        if let Some(mm) = apart(ui, size, app.settings.grid, unit, &app.i18n) {
+            (app.board.grid, app.settings.grid) = (true, mm);
+        }
     });
+    dialog::cells(ui, app.i18n.t("fine-grid"), |ui, wide| {
+        let size = [wide(SLIDER), wide(WORD)];
+        if let Some(mm) = apart(ui, size, app.settings.fine_grid, unit, &app.i18n) {
+            (app.board.grid, app.settings.fine_grid) = (true, mm);
+        }
+    });
+    app.board.grid_mm = [app.settings.grid, app.settings.fine_grid];
+}
+
+/// Asks how far apart dots are; gives what it's changed to.
+fn apart(ui: &mut Ui, size: [f32; 2], now: f64, unit: Unit, i18n: &I18n) -> Option<f64> {
+    let (mut slid, mut typed) = (now, now);
+    let field = length(&mut typed, unit, GRID_MOST, i18n);
+    match slider(ui, size, Slider::new(&mut slid, GRID_SLID), field) {
+        [true, _] => Some((slid / GRID_SNAPS).round() * GRID_SNAPS),
+        [_, true] => Some(typed.max(GRID_LEAST)),
+        _ => None,
+    }
 }
 
 /// What goes after a length: feet are written with their marks.

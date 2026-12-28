@@ -506,7 +506,7 @@ impl Animal {
         }
         let b = shape.bounds();
         let is_dog = self.kind == Kind::Dog;
-        let text = if is_dog { "woof" } else { "hiss" };
+        let text = if is_dog { "WOOF" } else { "HISS" };
         let long = f64::from(self.half.y) * 2000.0;
         // As a thing in the air, it comes quickly and shrinks away.
         let swells = (part / 0.12).min(1.0) * ((1.0 - part) / 0.3).min(1.0);
@@ -667,7 +667,7 @@ impl Play {
                 continue;
             };
             animal.is_held = false;
-            animal.fear.set(self.is_scary, self.is_calm, animal.id.0);
+            animal.fear.set(self.is_scary, animal.id.0);
             let x = f64::from(at.x);
             let met = met.or_else(|| self.looked_at(animal, at));
             if animal.leap.is_none() && !animal.is_busy {

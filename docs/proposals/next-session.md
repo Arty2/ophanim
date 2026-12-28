@@ -5,35 +5,18 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 
 ## How to work through it
 
-- Batches 1 to 8 in order. Each one ends with the checks in `AGENTS.md`, a look at it running on Linux, and its own commit.
-- New UI is sketched in `design/mockups/` and agreed before it's built: the fly-out menu, the dial's animation, the Dictionary's keys page, the
+- Order: batch 2, then 4 and 5 together with Play in every camera ([cameras](cameras.md), step 5), then 6. Batches 3 and 7
+  (stencils and the hen) are for a session of their own. Each batch ends with the checks in `AGENTS.md`, a look at it running
+  on Linux, and its own draft pull request.
+- New UI is sketched in `design/mockups/` and agreed before it's built: the fly-out menu, the Dictionary's keys page, the
   Controls panel's two-player picture and the annotations panel. Sketch these first, together.
-- Bump the version once (0.3.4 → 0.3.5), update `CHANGELOG.md`, `docs/status.md`, `README.md` and `assets/i18n`.
+- Update `CHANGELOG.md`, `docs/status.md`, `README.md` and `assets/i18n`.
 - Icons are taken from Carbon (`@carbon/icons` on the npm registry).
 
 ## 1. Small changes and fixes
 
-| Change | Where |
-|---|---|
-| Ctrl+W closes the window, but not while playing: there it's Left Ctrl (crouch) with W (up) | `app/app.rs` |
-| Every close with unsaved changes asks: Save, Don't save, Cancel. Today it doesn't, as the canvas is kept over a restart | `leave` in `app/app.rs` |
-| "Squares" is renamed "Sectors", also as a word | `.ftl`, `core/words.rs`, `core/greek.rs`, `core/speech.rs` |
-| The objects folder is renamed to stencils | `app/tray.rs`, `.ftl` |
-| Swap the icons of Clear and Erase connected, which is renamed "Erase Groups" | `items` in `app/puck.rs` |
-| Icons: `chart--3d` for Perspective, `visual-inspection` for Canvas, `text--creation` for 3D text, `TXT` for text | `assets/icons/carbon/`, `app/icons.rs`, `app/puck.rs` |
-| The minimap's switch fans out of Canvas; mute and unmute fans out of Play | `app/puck.rs`, `core/dial.rs` |
-| A keys entry fans out of Dictionary | `app/puck.rs` |
-| Toolbar below the logo and wordmark; the annotations panel's button left of Settings | `app/chrome.rs`, `app/notes.rs` |
-| Buttons on the canvas have no background; hovered, they take the accent color | `app/theme.rs`, `app/dialog.rs`, `app/chrome.rs` |
-| Reduce motion covers only the dial's animation and the tipping between front and top view | `calm` in `app/` |
-| The dial opens with an animation | `app/puck.rs` |
-| Sound words in capitals: WOOF, HISS, BLAH | `core/play/animals.rs`, `core/play/deeds.rs` |
-| The lasso shows only what was drawn, not the closing line | `app/canvas.rs` |
-| The Seraphim icon stays in the middle of the screen itself, also when a Monitor lifts (today: the middle of the whole object) | `link_place` in `app/menu.rs`, `glass` in `core/furniture.rs` |
-| The stencil's tree is shown shorter, so the rest is larger | `app/tray.rs` |
-| Exports include the floor line | `core/export.rs` |
-| Jittery lines are more pronounced | `core/hand.rs` |
-| The extinguisher sits on the pointer and is drawn small, at a real extinguisher's size | `app/burning.rs`, `core/fire.rs` |
+Built, but for the keys entry in the Dictionary's fan, which comes with the keys page (batch 2). Perspective and Canvas keep the icons
+they had in the latest version, as the owner chose.
 
 ## 2. Drawing, menus and panels
 
@@ -41,8 +24,9 @@ The owner's list of 2026-12-28, as a plan. No compatibility with earlier files o
 - **Grid**: two levels, primary 100 cm and secondary 20 cm, both set in Settings.
 - **Calibration**: pixels are square. One size per pixel; dragging either arm changes width and height together. The corners
   still square up the picture. (`core/calibrate.rs`, `app/calibrate.rs`)
-- **Menu of an object**: rows fly out to the right (to the left at the window's edge) instead of opening in place, so the
-  others don't move. Reroll comes after Transform. (`app/menu.rs`)
+- **Menu of an object**: rows fly out to the right (to the left at the window's edge) when pointed at, instead of opening in place, so the
+  others don't move. Arrange, Transform, Motion and Lock; then Reroll and what else can be done with it (Raise); then Duplicate and Delete.
+  [Mockup](../../design/mockups/object-menu.html), agreed. (`app/menu.rs`)
 - **Locked objects** can be selected by an ordinary click, to unlock them; they still don't move.
 - **Pivot** with several selected turns each about its own middle (`turn_about` in `core/board.rs`).
 - **Motion** is off for people and animals. "Flies" becomes "Levitates": it floats as in zero gravity and the mouse can push it.
@@ -124,7 +108,9 @@ A new animal (`core/beast.rs`, `core/play/animals.rs`, a stencil and words in En
 
 ## 8. Readme
 
-The Shape Detection picture is replaced by one of the Dictionary; new pictures where the look changed.
+Done: the Action Ring, Contextual Options (an object's menu) and the Minimap are side by side. The picture of Contextual Options is
+of its [mockup](../../design/mockups/object-dial.html), so take a new one when it's built, before this goes to `main`. Left: another way
+to show the Dictionary, whose picture is still in `docs/screenshots/`, and new pictures where the look changes.
 
 ## Not in this list
 

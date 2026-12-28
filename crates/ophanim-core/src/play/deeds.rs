@@ -571,7 +571,6 @@ mod tests {
         color: crate::drawing::Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
     };
 
     /// Someone at 0, and a thing at `x`.
@@ -770,7 +769,7 @@ mod tests {
         run(&mut play, 1.6, NONE);
         let talks = |play: &Play| {
             let words = play.words();
-            assert!(words.iter().all(|(_, said)| said.text == "blah"));
+            assert!(words.iter().all(|(_, said)| said.text == "BLAH"));
             [0, 1].map(|i| {
                 let id = play.figures[i].as_ref().unwrap().seen_as;
                 words.iter().any(|(who, _)| *who == id)

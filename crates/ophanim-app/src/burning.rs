@@ -7,7 +7,7 @@ use egui::{
 };
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape, Style, Use};
 use ophanim_core::events::{Event, Kind};
-use ophanim_core::fire::{Around, Burned, Fire, NOZZLE, Thing};
+use ophanim_core::fire::{Around, Burned, EXTINGUISHER, Fire, NOZZLE, Thing};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::model::Kind as Model;
 use ophanim_core::pen;
@@ -21,9 +21,11 @@ use crate::theme;
 
 /// A burning line is drawn in pieces this long, points: each has its own color.
 const PIECE: f32 = 5.0;
-/// The extinguisher's height, of the canvas's, and where its nozzle's mouth is, of its 32 units:
-/// it's drawn after Carbon's pictogram, turned to the left.
-const TALL: f32 = 0.17;
+/// The extinguisher is as high as a real one, but at least so many points, to be seen at a small
+/// scale.
+const LEAST: f32 = 40.0;
+/// Where its nozzle's mouth is, of its 32 units: it's drawn after Carbon's pictogram, turned to
+/// the left.
 const MOUTH: Vec2 = vec2(5.0, 3.0);
 
 pub struct Burning {
@@ -212,12 +214,12 @@ pub fn object(
     (map, canvas): (&Map, Rect),
     (shape, style): (&Shape, Style),
     color: Color32,
-    seed: u64,
+    look: pen::Look,
     burned: Burned<'_>,
 ) {
     let width = map.length(style.width).max(THINNEST);
     let unit = style.width.max(f64::from(THINNEST / map.length(1.0)));
-    for line in pen::pieces(shape, style, unit, seed) {
+    for line in pen::pieces(shape, style, unit, look) {
         let mut points: Vec<Pos2> = line.points.iter().map(|p| map.pos(*p)).collect();
         if line.is_closed {
             points.extend(points.first().copied());
@@ -244,13 +246,24 @@ pub fn object(
     }
 }
 
-/// The pointer while something burns: what it aims at, and the extinguisher beside it, in lines
-/// as wide as the pen's.
-pub fn extinguisher(painter: &Painter, at: Pos2, canvas: Rect, wide: f32) {
+/// How high the extinguisher is drawn, points.
+fn tall(map: &Map) -> f32 {
+    map.length(EXTINGUISHER).max(LEAST)
+}
+
+/// Where its nozzle is from where it aims, points.
+pub fn nozzle(map: &Map) -> Pt {
+    NOZZLE * (f64::from(tall(map)) / EXTINGUISHER)
+}
+
+/// The pointer while something burns: what it aims at, and the extinguisher right at it, in
+/// lines as wide as the pen's.
+pub fn extinguisher(painter: &Painter, at: Pos2, map: &Map, wide: f32) {
     painter.ctx().set_cursor_icon(CursorIcon::None);
     painter.circle_stroke(at, 5.0, Stroke::new(1.5, theme::DIAL));
-    let nozzle = at + vec2(NOZZLE.x as f32, NOZZLE.y as f32) * canvas.height();
-    let unit = canvas.height() * TALL / 32.0;
+    let by = nozzle(map);
+    let nozzle = at + vec2(by.x as f32, by.y as f32);
+    let unit = tall(map) / 32.0;
     let stroke = Stroke::new(wide, theme::DIAL);
     let place = |(x, y): (f32, f32)| nozzle + (vec2(x, y) - MOUTH) * unit;
     // The bottle, with its round shoulders.
@@ -288,7 +301,6 @@ mod tests {
     use ophanim_core::catalog::THINGS;
     use ophanim_core::dash::Dash;
     use ophanim_core::drawing::Rgb;
-    use ophanim_core::hand::Hand;
 
     #[test]
     fn what_lives_does_not_burn_except_trees() {
@@ -296,7 +308,6 @@ mod tests {
             color: Rgb::WHITE,
             width: 5.0,
             dash: Dash::Solid,
-            hand: Hand::Clean,
         };
         for thing in THINGS {
             let is = |words: &[&str]| thing.words.iter().any(|w| words.contains(w));

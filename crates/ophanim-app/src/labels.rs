@@ -13,6 +13,8 @@ use crate::{dialog, theme};
 
 /// Under the top row.
 pub const TOP: f32 = MARGIN + chrome::ROW + 4.0;
+/// Under the logo and the toolbar at the left.
+const UNDER_TOOLBAR: f32 = TOP + chrome::ROW;
 /// Between the lines at the top in the middle.
 const BETWEEN: f32 = 4.0;
 /// The versions' letters, large enough to read from afar.
@@ -70,7 +72,7 @@ impl Usage {
 /// Ophanim takes of the PC. In full screen only the version, if there are several.
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
-    let top = if is_full { MARGIN } else { TOP };
+    let top = if is_full { MARGIN } else { UNDER_TOOLBAR };
     let covered = notes::covers(app, ctx, app.window);
     Area::new(Id::unique("labels"))
         .anchor(Align2::LEFT_TOP, [MARGIN + covered, top])

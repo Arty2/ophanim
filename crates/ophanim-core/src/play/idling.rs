@@ -143,10 +143,10 @@ impl Play {
     pub(super) fn frighten(&self, figure: &mut Figure) {
         let is_scared = self.is_scary && !figure.leaving_or_full();
         let own = figure.seen_as.0;
-        figure.looks.scare(is_scared, self.is_calm, own);
+        figure.looks.scare(is_scared, own);
         let may = figure.is_free() && !figure.is_moving;
         if let Some(above) = &mut figure.above {
-            above.fear.set(is_scared, self.is_calm, own);
+            above.fear.set(is_scared, own);
             above.fear.advance(1.0 / STEPS, may);
         }
     }
@@ -466,7 +466,7 @@ mod tests {
         for _ in 0..80 {
             wait(&mut play, 0.1, true);
             let words = play.words().into_iter();
-            cried.extend(words.filter(|(_, s)| s.text == "wah").map(|(id, _)| id));
+            cried.extend(words.filter(|(_, s)| s.text == "WAH").map(|(id, _)| id));
         }
         assert!(!cried.is_empty() && cried.iter().all(|id| *id == ids[2]));
         assert!(play.talks.is_empty() && play.antic.is_none());

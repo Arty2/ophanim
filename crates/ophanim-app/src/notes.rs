@@ -14,12 +14,10 @@ use ophanim_core::file::write_atomic;
 use ophanim_core::geom::{Bounds, Pt};
 use ophanim_core::notes::{self, Note};
 
-use crate::app::{App, Command};
-use crate::chrome::MARGIN;
-use crate::icons::Icon;
+use crate::app::App;
 use crate::panels::unit_name;
 use crate::screen::is_full_screen;
-use crate::{canvas, dialog, theme};
+use crate::{canvas, theme};
 
 /// How wide the list is, points.
 const WIDE: f32 = 320.0;
@@ -29,8 +27,6 @@ const TEXT: f32 = 15.0;
 const PLACE: f32 = 13.0;
 /// How many lines a note in the list has at least.
 const LINES: usize = 3;
-/// The icon that opens and closes it.
-const ICON: f32 = 36.0;
 /// How large what's written on the canvas is at least, points: a real note may be too small.
 const WRITTEN: Vec2 = vec2(220.0, 140.0);
 
@@ -69,11 +65,6 @@ fn list_place(window: Rect) -> Rect {
     Rect::from_min_size(window.min, vec2(wide, window.height()))
 }
 
-fn icon_place(window: Rect) -> Rect {
-    let corner = window.left_bottom() + vec2(MARGIN, -MARGIN - ICON);
-    Rect::from_min_size(corner, Vec2::splat(ICON))
-}
-
 /// How much of the window's left side the list covers, points.
 pub fn covers(app: &App, ctx: &Context, window: Rect) -> f32 {
     if app.notes.is_open && has_list(app, ctx) {
@@ -83,7 +74,7 @@ pub fn covers(app: &App, ctx: &Context, window: Rect) -> f32 {
     }
 }
 
-/// Whether the pointer is on the list or its icon, which then isn't the canvas's.
+/// Whether the pointer is on the list, which then isn't the canvas's.
 pub fn has_pointer(app: &App, ctx: &Context, window: Rect) -> bool {
     if app.notes.on_canvas.is_some() {
         // A press beside it only ends the writing.
@@ -92,9 +83,7 @@ pub fn has_pointer(app: &App, ctx: &Context, window: Rect) -> bool {
     if !has_list(app, ctx) || app.board.is_dragging() || app.panning {
         return false;
     }
-    let is_on = |p: Pos2| {
-        app.notes.is_open && list_place(window).contains(p) || icon_place(window).contains(p)
-    };
+    let is_on = |p: Pos2| app.notes.is_open && list_place(window).contains(p);
     ctx.pointer_latest_pos().is_some_and(is_on)
 }
 
@@ -106,27 +95,8 @@ pub fn show(app: &mut App, ctx: &Context, window: Rect) {
         if app.notes.is_open {
             list(app, ctx, window);
         }
-        icon(app, ctx, window);
     } else {
         on_canvas(app, ctx, window);
-    }
-}
-
-fn icon(app: &mut App, ctx: &Context, window: Rect) {
-    let (icon, name) = if app.notes.is_open {
-        (Icon::LeftPanelClose, "notes-hide")
-    } else {
-        (Icon::LeftPanelOpen, "notes-show")
-    };
-    let name = app.i18n.t(name);
-    let pressed = Area::new(Id::unique("notes icon"))
-        .order(Order::Foreground)
-        .fixed_pos(icon_place(window).min)
-        .show(ctx, |ui| {
-            dialog::icon(ui, Vec2::splat(ICON), icon, theme::TEXT, &name)
-        });
-    if pressed.inner {
-        app.run(ctx, Command::Notes);
     }
 }
 
@@ -169,27 +139,23 @@ fn rows(app: &mut App, ui: &mut Ui) {
     // A copy, as writing changes the drawing.
     let drawing = app.board.drawing().clone();
     let wanted = app.notes.wanted.take();
-    ScrollArea::vertical()
-        // Clear of the icon at the bottom.
-        .max_height(ui.available_height() - ICON)
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            for note in notes::all(&drawing) {
-                let text = field(app, ui, note, LINES, wanted == Some(note.id));
-                if wanted == Some(note.id) {
-                    text.scroll_to_me(None);
-                }
-                let place = RichText::new(place(app, &drawing, note))
-                    .size(PLACE)
-                    .color(theme::TEXT2);
-                let button = Button::new(place).frame(false).truncate();
-                let tip = app.i18n.t("notes-find");
-                if ui.add(button).on_hover_text(tip).clicked() {
-                    find(app, ui.ctx(), note);
-                }
-                ui.add_space(12.0);
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for note in notes::all(&drawing) {
+            let text = field(app, ui, note, LINES, wanted == Some(note.id));
+            if wanted == Some(note.id) {
+                text.scroll_to_me(None);
             }
-        });
+            let place = RichText::new(place(app, &drawing, note))
+                .size(PLACE)
+                .color(theme::TEXT2);
+            let button = Button::new(place).frame(false).truncate();
+            let tip = app.i18n.t("notes-find");
+            if ui.add(button).on_hover_text(tip).clicked() {
+                find(app, ui.ctx(), note);
+            }
+            ui.add_space(12.0);
+        }
+    });
 }
 
 /// A note's text to write, black on its yellow. All that's written in one go is one step.

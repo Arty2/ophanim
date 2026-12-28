@@ -102,6 +102,7 @@ const RIGHT: Groups = &[
             ("O", "tray"),
             ("Ctrl E", "export"),
             ("Ctrl ,", "settings"),
+            ("Ctrl W", "close"),
             ("F5", "play"),
         ],
     ),

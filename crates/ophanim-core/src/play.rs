@@ -94,10 +94,18 @@ const MOTOR: f64 = -std::f64::consts::FRAC_PI_2;
 const MOTOR_FACTOR: f64 = 100.0;
 /// How long a slider takes there and back, seconds.
 const SLIDES: f64 = 4.0;
-/// A propeller's push, of its weight.
+/// A balloon's and a rocket's push, of its weight.
 const THRUST: f64 = 1.4;
 /// What slows it: how strongly the air holds on, a second.
 const AIR: f64 = 1.5;
+/// What levitates is hardly slowed, and leaves the floor so fast, metres a second.
+const FLOATS: f64 = 0.35;
+const LEAVES: f64 = 0.25;
+/// How near the mouse pushes, metres, how fast at most, metres a second, and how much of that
+/// at once.
+const PUSHES: f64 = 0.06;
+const SHOVES: f64 = 4.0;
+const SHOVED: f64 = 0.5;
 /// How strongly the floor holds on to what's pushed over it, seen from above.
 const DRAG: f64 = 3.0;
 /// A spring's strength, N/m, and what calms it.
@@ -147,8 +155,6 @@ pub struct Forces {
     pub pace: f64,
     /// It's so terrible that people and animals are scared.
     pub is_scary: bool,
-    /// They don't tremble then: motion is reduced.
-    pub is_calm: bool,
 }
 
 impl Default for Forces {
@@ -162,7 +168,6 @@ impl Default for Forces {
             strike: None,
             pace: 1.0,
             is_scary: false,
-            is_calm: false,
         }
     }
 }
@@ -177,6 +182,8 @@ struct Mover {
     motion: Motion,
     /// How large it is, metres.
     size: Vector,
+    /// It goes up by itself.
+    rises: bool,
     /// It was turned round since, by who drives it.
     is_mirrored: bool,
     /// What's special about it, and how often someone took it.
@@ -242,9 +249,8 @@ pub struct Play {
     left: f64,
     steps: u64,
     was_slippery: bool,
-    /// Whether people and animals are scared, and don't tremble.
+    /// Whether people and animals are scared.
     is_scary: bool,
-    is_calm: bool,
     /// The last strike of lightning.
     struck: Option<u64>,
     /// How many times something called out, and the last of that.
@@ -351,7 +357,6 @@ impl Play {
             steps: 0,
             was_slippery: false,
             is_scary: false,
-            is_calm: false,
             struck: None,
             calls: (0, Call::Bark),
             antic: None,
@@ -461,7 +466,8 @@ impl Play {
         let half = real((o.style.width / 2000.0).max(THIN));
         let shape = solid(o, home, half, moves, room)?;
         let damping = match o.traits.motion {
-            Motion::Propeller => (AIR, 4.0),
+            Motion::Propeller if rises(o) => (AIR, 4.0),
+            Motion::Propeller => (FLOATS, FLOATS),
             _ if self.is_plan => (DRAG, DRAG),
             _ if is_round(&o.shape) => (0.0, ROLLS),
             _ => (0.0, 0.1),
@@ -475,6 +481,11 @@ impl Play {
             .translation(to_metres(home))
             .linear_damping(real(damping.0))
             .angular_damping(real(damping.1))
+            .linvel(if o.traits.motion == Motion::Propeller && !self.is_plan {
+                Vector::new(0.0, real(LEAVES))
+            } else {
+                Vector::ZERO
+            })
             // Something small and quick mustn't pass through a line.
             .ccd_enabled(kind == RigidBodyType::Dynamic);
         // Furniture and what's in the background is only in the figures' way from above.
@@ -533,6 +544,7 @@ impl Play {
                 home,
                 motion: o.traits.motion,
                 size: Vector::new(real(b.width() / 1000.0), real(b.height() / 1000.0)),
+                rises: rises(o),
                 is_mirrored: false,
                 toy: Toy::of(o).filter(|_| o.traits.motion == Motion::Loose),
                 taken: 0,
@@ -701,7 +713,7 @@ impl Play {
                 body.wake_up(true);
             }
         }
-        (self.is_scary, self.is_calm) = (forces.is_scary, forces.is_calm);
+        self.is_scary = forces.is_scary;
         self.push(gravity, forces);
         self.strike(forces.strike);
         for (i, controls) in controls.into_iter().enumerate() {
@@ -751,8 +763,11 @@ impl Play {
             let mass = f64::from(body.mass());
             let mut force = Vector::ZERO;
             if mover.motion == Motion::Propeller {
-                let up = body.position().rotation * Vector::Y;
-                force += up * real(THRUST * mass * GRAVITY);
+                force += if mover.rises {
+                    body.position().rotation * Vector::Y * real(THRUST * mass * GRAVITY)
+                } else {
+                    Vector::Y * real(mass * gravity)
+                };
             }
             if forces.wind > 0.0 {
                 // By how much of it the wind meets.
@@ -786,6 +801,34 @@ impl Play {
         }
         if (forces.gravity - 1.0).abs() > f64::EPSILON {
             self.world.wake_up_all(false);
+        }
+    }
+
+    /// The pointer goes to `at`, this far in `seconds`: what levitates there is pushed along.
+    pub fn push_at(&mut self, at: Pt, by: Pt, seconds: f64) {
+        let fast = Vector::new(real(by.x), real(-by.y)) / real(1000.0 * seconds.max(1e-3));
+        let fast = fast.clamp_length_max(real(SHOVES));
+        let [to, from] = [at, at - by].map(to_metres);
+        for mover in self.movers.iter() {
+            if mover.motion != Motion::Propeller {
+                continue;
+            }
+            let Some(body) = self.world.bodies.get_mut(mover.body) else {
+                continue;
+            };
+            let half = mover.size / 2.0 + Vector::splat(real(PUSHES));
+            let is_on = |p: Vector| {
+                let p = body.position().inverse_transform_point(p);
+                p.x.abs() <= half.x && p.y.abs() <= half.y
+            };
+            // Also where a quick pointer was in between.
+            let met = (0..=8)
+                .map(|i| from.lerp(to, i as f32 / 8.0))
+                .find(|p| is_on(*p));
+            if let Some(met) = met {
+                let more = fast - body.velocity_at_point(met);
+                body.apply_impulse_at_point(more * body.mass() * real(SHOVED), met, true);
+            }
         }
     }
 
@@ -1249,6 +1292,12 @@ fn is_convex(points: &[Pt]) -> bool {
     turns.all(|t| t * first >= 0.0) && around.abs() < std::f64::consts::TAU * 1.5
 }
 
+/// Whether what levitates goes up by itself: only a balloon and a rocket.
+fn rises(o: &Object) -> bool {
+    let kind = o.shape.model().map(Model::kind);
+    matches!(kind, Some(Kind::Balloon | Kind::Rocket))
+}
+
 /// Whether something at `at` is held by `o`: on its lines, or inside it.
 fn holds(o: &Object, at: Pt) -> bool {
     let near = HOLDS + o.style.width / 2.0;
@@ -1293,7 +1342,6 @@ mod tests {
         color: Rgb::WHITE,
         width: 5.0,
         dash: crate::dash::Dash::Solid,
-        hand: crate::hand::Hand::Clean,
     };
 
     /// Things of the catalog with their places, and something else. A person walks.
@@ -1344,6 +1392,40 @@ mod tests {
 
     fn middle(drawing: &Drawing, id: ObjectId) -> Pt {
         drawing.get(id).unwrap().shape.bounds().center()
+    }
+
+    #[test]
+    fn what_levitates_hovers_until_it_is_pushed() {
+        let mut d = Drawing::default();
+        let shape = Shape::Rect {
+            a: pt(-200.0, -400.0),
+            b: pt(200.0, 0.0),
+            turn: 0.0,
+        };
+        let id = d.add_with(STYLE, shape, moving(Motion::Propeller));
+        let mut play = Play::new(&d, false, None);
+        let still = [Controls::default(); PLAYERS];
+        let wait = |play: &mut Play| {
+            for _ in 0..600 {
+                play.advance(1.0 / 60.0, still, &Forces::default());
+            }
+        };
+        wait(&mut play);
+        let at = middle(&play.posed(), id);
+        // Off the floor, and not away.
+        assert!(
+            at.y < -500.0 && at.y > -1500.0 && at.x.abs() < 50.0,
+            "{at:?}"
+        );
+        play.push_at(at, pt(30.0, 0.0), 1.0 / 60.0);
+        wait(&mut play);
+        let now = middle(&play.posed(), id);
+        assert!(now.x > at.x + 300.0, "{now:?}");
+        // Nobody pushes from beside it.
+        play.push_at(now + pt(2000.0, 0.0), pt(30.0, 0.0), 1.0 / 60.0);
+        let was = middle(&play.posed(), id);
+        wait(&mut play);
+        assert!((middle(&play.posed(), id).x - was.x).abs() < 100.0);
     }
 
     #[test]
