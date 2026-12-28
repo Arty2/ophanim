@@ -20,3 +20,4 @@ the drafts stay as the reasons behind them.
 | [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | 0.3.0 |
 | [The dial, shapes, and notes](dial.md) | One dial with fans, more shapes, an L-shaped square to check sizes, true-size notes with a list, 3D text | Large | Built, in 0.3.1; not tried on Windows or with a real sheet of A4 yet |
 | [Six cameras, and a round map](cameras.md) | Look from the front, left, back, right, above or isometrically; the map is a round camera on the same scene, also in Play | Large | Steps 1 to 4, in 0.4.0: Play still ends when the camera changes |
+| [Next session](next-session.md) | The owner's list of fixes, stencils, two-player keys and a hen, in batches | Large | Not yet |

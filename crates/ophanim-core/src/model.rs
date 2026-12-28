@@ -51,6 +51,8 @@ pub enum Kind {
     Steps,
     Monitor,
     Easel,
+    /// A tripod stand with a tilted plate.
+    Stand,
     Lounge,
     Ball,
     Balloon,
@@ -64,7 +66,7 @@ pub enum Kind {
 
 impl Kind {
     /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Person,
         Self::Sitting,
         Self::Child,
@@ -88,6 +90,7 @@ impl Kind {
         Self::Steps,
         Self::Monitor,
         Self::Easel,
+        Self::Stand,
         Self::Lounge,
         Self::Ball,
         Self::Balloon,
@@ -462,7 +465,7 @@ impl Model {
 
     /// Whether it has a lift, and how far up that is, of 1.
     pub fn lift(&self) -> Option<f64> {
-        (self.kind == Kind::Monitor).then_some(self.lift)
+        matches!(self.kind, Kind::Monitor | Kind::Stand).then_some(self.lift)
     }
 
     /// Wide, deep and high, before it's turned.
@@ -583,10 +586,14 @@ impl Model {
     /// on it goes with the screen, as paint moves in one piece.
     pub(crate) fn lifts(&self, new: &Self, p: Pt) -> Pt {
         let high = self.size[2] / self.natural().size[2];
+        let travel = match self.kind {
+            Kind::Stand => furniture::STAND_LIFTS,
+            _ => furniture::LIFTS,
+        };
         match self.view {
             View::Above => p,
             // As long as it is, isometrically too.
-            _ => p - pt(0.0, (new.lift - self.lift) * furniture::LIFTS * high),
+            _ => p - pt(0.0, (new.lift - self.lift) * travel * high),
         }
     }
 
@@ -1014,6 +1021,7 @@ impl Model {
             | Kind::Shelf
             | Kind::Lounge
             | Kind::Riser
+            | Kind::Stand
             | Kind::Fan
             | Kind::Form
             | Kind::Text
@@ -1268,7 +1276,7 @@ impl Model {
                 role(Use::Paint, [a, 0.0, low], [b, 0.0, high])
             }
             Kind::Easel => whole(Use::Behind),
-            Kind::Monitor => whole(Use::Lift),
+            Kind::Monitor | Kind::Stand => whole(Use::Lift),
             Kind::Strelitzia | Kind::Monstera => whole(Use::Pet),
             Kind::Sitting | Kind::Child | Kind::Shelf => whole(Use::Behind),
             Kind::Cat | Kind::Dog => whole(Use::Stroke),
@@ -1555,6 +1563,10 @@ mod tests {
         let high = low.clone().lifted(1.0);
         let by = low.frame().min.y - high.frame().min.y;
         assert!((by - 980.0).abs() < 1.0, "{by}");
+        let stand_low = model(Kind::Stand, View::Front);
+        let stand_high = stand_low.clone().lifted(1.0);
+        let stand_by = stand_low.frame().min.y - stand_high.frame().min.y;
+        assert!((stand_by - 480.0).abs() < 1.0, "{stand_by}");
         assert_eq!(model(Kind::Chair, View::Front).lifted(1.0).lift(), None);
     }
 

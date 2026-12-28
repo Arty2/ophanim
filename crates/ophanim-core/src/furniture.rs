@@ -248,6 +248,7 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Riser => riser(m),
         Kind::Monitor => monitor(m, state),
         Kind::Easel => easel(m),
+        Kind::Stand => stand(m, state),
         Kind::Lounge => lounge(m),
         Kind::Ball => ball(m, 11.0),
         Kind::Balloon => balloon(m),
@@ -304,6 +305,14 @@ pub(crate) fn marks(kind: Kind) -> Vec<Vec<(f64, f64)>> {
         Kind::Steps => vec![across(20.5, 24.0), across(41.0, 24.0)],
         // The canvas on it.
         Kind::Easel => vec![frame([-HALF_CANVAS, HALF_CANVAS], [-6.0, 14.0])],
+        // The tilted plate, as seen from above.
+        Kind::Stand => {
+            let half_d = STAND_PLATE[1] * 0.5 * STAND_TILT.to_radians().cos();
+            vec![frame(
+                [-STAND_PLATE[0] * 0.5, STAND_PLATE[0] * 0.5],
+                [-half_d, half_d],
+            )]
+        }
         _ => Vec::new(),
     }
 }
@@ -1021,6 +1030,78 @@ fn easel(m: &mut Mesh) {
         [y - 3.0, y + 6.5],
         [CANVAS[1], CANVAS[1] + 6.0],
     );
+}
+
+/// How far the stand rises, centimetres (70 to 118 cm).
+pub(crate) const STAND_LIFTS: f64 = 48.0;
+const STAND_LOW: f64 = 70.0;
+/// The stand's tilted plate: 35 cm wide, 28 cm deep, leaning toward who looks at it.
+const STAND_PLATE: [f64; 2] = [35.0, 28.0];
+const STAND_TILT: f64 = 35.0;
+
+/// A tripod stand with a telescoping column (70 to 118 cm to the plate's middle), three plain
+/// legs spread to 54 cm across, and a tilted 35 × 28 cm plate with a front lip.
+fn stand(m: &mut Mesh, lift: f64) {
+    const LEG_R: f64 = 1.0;
+    const HALF_SPAN: f64 = 27.0;
+    let leg_r = (HALF_SPAN - LEG_R) / 30.0_f64.to_radians().cos();
+
+    const HUB_HIGH: f64 = 29.0;
+    const CLAMP_Z: f64 = 54.0;
+    let plate_z = STAND_LOW + STAND_LIFTS * lift;
+
+    // Lower outer tube and upper inner tube.
+    m.round(
+        0.0,
+        0.0,
+        8,
+        &[
+            (1.6, 5.0, true),
+            (1.6, CLAMP_Z, true),
+            (1.2, CLAMP_Z, false),
+            (1.2, plate_z - 1.5, true),
+        ],
+    );
+
+    // Three legs spaced 120° apart: two angled forward (+y) and one straight back (-y).
+    for deg in [30.0_f64, 150.0, 270.0] {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        m.tube([0.0, 0.0, HUB_HIGH], [leg_r * cos, leg_r * sin, 0.0], LEG_R);
+    }
+
+    // Tilted 35 × 28 cm plate with a small lip along the lower front edge.
+    let (sin, cos) = STAND_TILT.to_radians().sin_cos();
+    let hw = STAND_PLATE[0] * 0.5;
+    let hd = STAND_PLATE[1] * 0.5;
+    // Local frame: u along plate down-slope (+y, -z), n perpendicular up-forward (+y, +z).
+    let at = |x: f64, u: f64, n: f64| [x, u * cos + n * sin, plate_z - u * sin + n * cos];
+    let plate_bottom = [
+        at(-hw, -hd, 0.0),
+        at(hw, -hd, 0.0),
+        at(hw, hd, 0.0),
+        at(-hw, hd, 0.0),
+    ];
+    let plate_top = [
+        at(-hw, -hd, 0.6),
+        at(hw, -hd, 0.6),
+        at(hw, hd, 0.6),
+        at(-hw, hd, 0.6),
+    ];
+    m.between_floors(plate_bottom, plate_top);
+
+    let lip_bottom = [
+        at(-hw, hd - 0.45, 0.6),
+        at(hw, hd - 0.45, 0.6),
+        at(hw, hd, 0.6),
+        at(-hw, hd, 0.6),
+    ];
+    let lip_top = [
+        at(-hw, hd - 0.45, 1.8),
+        at(hw, hd - 0.45, 1.8),
+        at(hw, hd, 1.8),
+        at(-hw, hd, 1.8),
+    ];
+    m.between_floors(lip_bottom, lip_top);
 }
 
 /// The steps from the lowest up: from which x to which, and how high.

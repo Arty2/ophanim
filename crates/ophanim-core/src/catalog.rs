@@ -144,6 +144,17 @@ pub const THINGS: &[Thing] = &[
         Kind::Easel,
     ),
     room(
+        "thing-stand",
+        &[
+            "stand",
+            "tripod stand",
+            "music stand",
+            "laptop stand",
+            "projector stand",
+        ],
+        Kind::Stand,
+    ),
+    room(
         "thing-strelitzia",
         &["strelitzia", "plant", "planter", "flower pot"],
         Kind::Strelitzia,
