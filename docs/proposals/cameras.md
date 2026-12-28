@@ -35,7 +35,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - It has a width in the room, 6 m at first, and keeps whoever is played in its middle, else what's selected, else the
   middle of the room. It stops at the room's edge, and a room that's smaller than the circle stays in the middle.
   With two players it follows the first. It glides there; with *Reduce motion* it's there at once.
-- Four short ticks on the diagonals are always there. Three do nothing for now.
+- Four short ticks on the diagonals are always there. The two on the right at the bottom and on the left at the top
+  do nothing for now.
 - Icons show only while the map is pointed at or has the focus. The angles at the bottom, left, top and right look from the
   front, left, back and right. The view that's on is in the accent color.
 - **The eye** in the middle goes to what the map shows, from above or isometric. Pressed again, it goes back to the front.
@@ -44,10 +45,13 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - The icons keep their size when the map is made larger or smaller. The edge and the ticks are as wide as the icons' lines,
   at every size; what's in the room is drawn finer. The map is never so small that the icons touch,
   so the least that can be set, 25 % now (`MAP_LEAST`), goes up.
+- **Resizing:** the tick at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
+  is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
+  same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
 - **With the map off** the icon in its place, `floorplan` or `chart--3D` if the map was isometric, does what the eye does. So it no
   longer brings the map back: that's Shift+Q, *map* in the Dictionary, or Settings. It fades as it does now.
 - By touch, the first tap shows the icons and the second chooses. They're pressed by the remote and a gamepad as by the mouse.
-- A click on the map beside the icons does nothing. Its size stays in Settings.
+- A click on the map beside the icons does nothing. Its size can still be set in Settings too.
 - The eye is Carbon's `view`. The angle is Carbon's `angle` (its `watson-health` folder), and `build.rs` takes the little circle
   away and turns it, as it does with other icons. It points to the middle, as in the sketch.
 
@@ -99,7 +103,7 @@ Each is a commit that works by itself.
 
 1. **A place for each camera.** A `Camera` with six sides in `core/view.rs`, and a kept place for each; the front no longer moves.
    Tests: going round all six and back leaves the front as it was, to the last bit, also after moving and scaling elsewhere.
-2. **The round map**, with its icons, ticks and following, with the front and above, which exist. The other angles and the isometric icon come with step 3.
+2. **The round map**, with its icons, ticks, resizing and following, with the front and above, which exist. The other angles and the isometric icon come with step 3.
 3. **Left, back and right** for all that has a mesh: `View` gets three more sides and the isometric one, and dragging, snapping, sizes, order and export
    follow. `model.rs` and `board.rs` have most of the places. The arrows, and the room turning.
 4. **Bodies** for people, animals and trees, with a drawing from each side out of the same joints. From the front they look as they do now.
