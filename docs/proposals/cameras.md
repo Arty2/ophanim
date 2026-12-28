@@ -54,7 +54,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
   | | Icon | Does |
   |---|---|---|
-  | Top right | `ibm-cloud--vpc-block-storage-snapshots`, or `floorplan` while isometric is chosen | Chooses isometric or from above. If the big view is one of the two, it becomes the other |
+  | Top right | That of the one that's chosen: `floorplan` for from above, `ibm-cloud--vpc-block-storage-snapshots` for isometric | Chooses the other of the two. If the big view is one of the two, it becomes the other |
   | Bottom right | That of the perspective that's on: `plan`, the folded map, for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
   | Top left | `ibm--data-product-exchange`, as in the dial | The next of Line, Cell and Clay |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |

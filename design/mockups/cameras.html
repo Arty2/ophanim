@@ -185,7 +185,7 @@ function show(){
   $('#name').textContent=NAMES[cam];
   for(const b of document.querySelectorAll('#map button[data-cam]'))b.setAttribute('aria-pressed',(b.dataset.cam==='above'?flat():b.dataset.cam)===cam);
   const icon=(b,svg,name)=>{b.innerHTML=outlined(svg);b.title=name;b.setAttribute('aria-label',name)};
-  icon($('#iso'),isIso?PLAN:ISO,isIso?'From above':'Isometric');
+  icon($('#iso'),isIso?ISO:PLAN,'Plan or isometric: '+(isIso?'isometric':'plan'));
   icon($('#depth'),[FOLDED,CHART,DEPTH][deep],'Perspective: '+WAYS[deep]);$('#depth').disabled=!DEPTHS.includes(cam);$('#depth').setAttribute('aria-pressed',deep>0);
   icon($('#style'),STYLE,'Render: '+STYLES[style]);
   const goes=cam===flat()?'Look from the front':isIso?'Look isometrically':'Look from above';
