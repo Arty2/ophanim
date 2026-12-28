@@ -39,6 +39,7 @@ pub struct Screen {
     is_plain: bool,
     is_calibrated: bool,
     mm_per_px: Option<f64>,
+    mm_down: Option<f64>,
     warp: Option<Warp>,
 }
 
@@ -61,6 +62,16 @@ impl Screen {
 
     pub fn mm_per_px(&self) -> f64 {
         self.mm_per_px.unwrap_or(UNCALIBRATED_MM_PER_PX)
+    }
+
+    /// How high the canvas is, millimetres.
+    pub fn height_mm(&self) -> f64 {
+        f64::from(self.canvas[1]) * self.mm_down()
+    }
+
+    /// Millimetres in a pixel of the display down.
+    pub fn mm_down(&self) -> f64 {
+        self.mm_down.unwrap_or_else(|| self.mm_per_px())
     }
 
     /// The display's place about the window's, for the remote, which points at all of it.
@@ -99,6 +110,7 @@ impl Screen {
         let found = settings.calibration(&self.key, self.resolution, self.canvas);
         self.is_calibrated = found.is_some();
         self.mm_per_px = found.map(|c| c.mm);
+        self.mm_down = found.and_then(|c| c.mm_down);
         self.warp = found.and_then(|c: &Calibration| c.warp(self.canvas));
     }
 

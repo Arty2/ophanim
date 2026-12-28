@@ -46,6 +46,15 @@ impl Warp {
         Some(Self { there, back })
     }
 
+    /// Makes what's drawn `k` times as high, from the line at zero.
+    pub fn down_by(k: f64) -> Self {
+        let scaled = |k: f64| [1.0, 0.0, 0.0, 0.0, k, 0.0, 0.0, 0.0, 1.0];
+        Self {
+            there: scaled(k),
+            back: scaled(1.0 / k),
+        }
+    }
+
     /// First `self`, then `next`.
     pub fn then(&self, next: &Self) -> Self {
         Self {
@@ -67,9 +76,10 @@ impl Warp {
         times(&self.there, first)
     }
 
-    /// Whether it bends nothing: right angles stay right.
+    /// Whether it bends nothing: right angles stay right, and a circle stays round.
     pub fn is_straight(&self) -> bool {
-        [1, 3, 6, 7].iter().all(|i| self.there[*i] == 0.0)
+        let [across, down] = [self.there[0], self.there[4]];
+        [1, 3, 6, 7].iter().all(|i| self.there[*i] == 0.0) && (across - down).abs() < 1e-9
     }
 }
 
@@ -144,8 +154,12 @@ pub struct Calibration {
     /// Where the rectangle's corners were dragged to, as parts of the canvas from its top
     /// left: top left, top right, bottom right, bottom left.
     pub corners: [Pt; 4],
-    /// Millimetres in a pixel, which is square.
+    /// Millimetres in a pixel, across.
     pub mm: f64,
+    /// Millimetres in a pixel down, where width and height were set apart; `None` where
+    /// pixels are square.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mm_down: Option<f64>,
 }
 
 /// A calibration as it's in the file.
@@ -157,6 +171,7 @@ struct Kept {
     corners: [Pt; 4],
     #[serde(default)]
     mm: f64,
+    mm_down: Option<f64>,
     /// Up to 0.4.0-beta: how large the rectangle was, instead.
     measured: Option<Measured>,
 }
@@ -175,6 +190,7 @@ impl From<Kept> for Calibration {
             canvas: kept.canvas,
             corners: kept.corners,
             mm: kept.measured.map_or(kept.mm, |m| m.width / across),
+            mm_down: kept.mm_down,
         }
     }
 }
@@ -215,22 +231,31 @@ pub fn squaring(corners: [Pt; 4], canvas: Pt) -> Option<Warp> {
 }
 
 impl Calibration {
+    /// Millimetres in a pixel down.
+    pub fn down(&self) -> f64 {
+        self.mm_down.unwrap_or(self.mm)
+    }
+
     /// Whether it can be used. One from a file may say anything.
     pub fn is_valid(&self) -> bool {
         let near = |c: &Pt| (-1.0..=2.0).contains(&c.x) && (-1.0..=2.0).contains(&c.y);
         PIXEL.contains(&self.mm)
+            && PIXEL.contains(&self.down())
             && self.corners.iter().all(near)
             && self.warp(self.canvas).is_some()
     }
 
-    /// How a canvas of this size is drawn so that a millimetre is as long across as down. The
-    /// corners only count on the canvas they were dragged on: elsewhere nothing is bent.
+    /// How a canvas of this size is drawn so that a millimetre is as long across as down.
+    /// What's drawn has square pixels, as wide as the display's are: where those aren't
+    /// square it's squashed or stretched from the bottom. The corners only count on the
+    /// canvas they were dragged on: elsewhere nothing else is bent.
     pub fn warp(&self, canvas: [u32; 2]) -> Option<Warp> {
+        let squash = Warp::down_by(self.mm / self.down());
         if !self.is_for(canvas) {
-            return Some(Warp::default());
+            return Some(squash);
         }
         let [w, h] = canvas.map(f64::from);
-        squaring(self.corners, pt(w, h))
+        Some(squash.then(&squaring(self.corners, pt(w, h))?))
     }
 
     /// Whether it was made on a canvas of this size.
@@ -275,6 +300,7 @@ mod tests {
             canvas: [3782, 1200],
             corners: square_corners(),
             mm: 2.94,
+            mm_down: None,
         }
     }
 
@@ -287,6 +313,24 @@ mod tests {
         let corner = warp.apply(pt(metre, -metre));
         assert!((corner.x * c.mm - 1000.0).abs() < 1e-6);
         assert!((corner.y * c.mm + 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_metre_is_a_metre_each_way_where_pixels_are_not_square() {
+        let mut c = calibration();
+        c.mm_down = Some(2.5);
+        assert!(c.is_valid());
+        for canvas in [[3782, 1200], [1280, 800]] {
+            let warp = c.warp(canvas).unwrap();
+            let metre = 1000.0 / c.mm;
+            // Where it's drawn, pixels of the display.
+            let at = warp.apply(pt(metre, -metre));
+            assert!((at.x * c.mm - 1000.0).abs() < 1e-6, "{at:?}");
+            assert!((at.y * c.down() + 1000.0).abs() < 1e-6, "{at:?}");
+            assert!(!warp.is_straight());
+        }
+        let back: Calibration = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
     }
 
     #[test]
@@ -331,7 +375,9 @@ mod tests {
         short.mm = 0.001;
         let mut odd = calibration();
         odd.mm = f64::NAN;
-        for bad in [crossed, short, odd] {
+        let mut flat = calibration();
+        flat.mm_down = Some(0.0);
+        for bad in [crossed, short, odd, flat] {
             assert!(!bad.is_valid(), "{bad:?}");
         }
     }

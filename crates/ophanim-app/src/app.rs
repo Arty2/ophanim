@@ -601,7 +601,7 @@ impl App {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
-        let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
+        let high = self.screen.height_mm();
         let floor = self.settings.floor.min(high);
         [floor, self.settings.ceiling.min(high - floor)]
     }

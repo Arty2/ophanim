@@ -197,7 +197,8 @@ fn write_report(s: &mut String, app: &App, ctx: &Context) -> std::fmt::Result {
     let mm = app.screen.mm_per_px();
     writeln!(
         s,
-        "Canvas: {w} × {h} pixels of {mm:.3} mm, calibrated: {}, squared up: {}",
+        "Canvas: {w} × {h} pixels of {mm:.3} × {:.3} mm, calibrated: {}, squared up: {}",
+        app.screen.mm_down(),
         app.screen.is_calibrated(),
         app.screen.warp().is_some_and(|w| !w.is_straight())
     )?;

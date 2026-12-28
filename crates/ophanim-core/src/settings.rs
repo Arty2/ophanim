@@ -17,8 +17,9 @@ use crate::units::{LONGEST, Unit};
 pub const FILE: &str = "settings.json";
 /// Raise it when an older Ophanim would misread the file.
 ///
-/// 2 adds the calibrations, which 0.1 would leave out when it saves.
-const SCHEMA_VERSION: u32 = 2;
+/// 2 adds the calibrations, which 0.1 would leave out when it saves. 3 lets their pixels be
+/// other than square, which an older one would draw as square.
+const SCHEMA_VERSION: u32 = 3;
 /// The displays calibrations are kept for; the one made longest ago goes first.
 const MOST_DISPLAYS: usize = 32;
 
@@ -309,6 +310,7 @@ mod tests {
             resolution: [1920, 1080],
             canvas: [1920, 1080],
             corners: crate::calibrate::square_corners(),
+            mm_down: None,
             mm,
         };
         calibrated.set_calibration(calibration(2.0));
