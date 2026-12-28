@@ -54,8 +54,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
   | | Icon | Does |
   |---|---|---|
-  | Top right | `chart--3D`, or `floorplan` while isometric is chosen | Chooses isometric or from above. If the big view is one of the two, it becomes the other |
-  | Bottom right | `z-axis`, as in the dial | Perspective, on or off. It can't be pressed in the views from above and isometric, which have none |
+  | Top right | `ibm-cloud--vpc-block-storage-snapshots`, or `floorplan` while isometric is chosen | Chooses isometric or from above. If the big view is one of the two, it becomes the other |
+  | Bottom right | That of the perspective that's on: `floorplan` for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
   | Top left | `ibm--data-product-exchange`, as in the dial | The next of Line, Cell and Clay |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |
 
@@ -73,7 +73,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   so that it doesn't flicker. Once it's folded and let go, it's off as with Shift+Q, and keeps the size it had before the drag.
 - **Opening:** the icon is dragged down and to the left. The map opens at its least size, and grows once the pointer has reached
   its corner. A press that hardly moves is still a click, which changes the view.
-- **With the map off** the icon in its place, `floorplan` or `chart--3D` if isometric was chosen, does what the eye does. So a click no
+- **With the map off** the icon in its place, `floorplan` or the isometric one if that was chosen, does what the eye does. So a click no
   longer brings the map back: that's dragging it, Shift+Q, *map* in the Dictionary, or Settings. It fades as it does now.
 - By touch, the first tap shows the icons and the second chooses. They're pressed by the remote and a gamepad as by the mouse.
 - Its size can still be set in Settings too.
@@ -99,9 +99,19 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - **The scale is one for all** and never changes with the camera. If it's changed elsewhere, the front keeps the point at its
   bottom left corner.
 - **Fitting:** a camera goes to the middle of the scene and back until all of it is before the lens. Without perspective the
-  distance doesn't change any size. With it, things keep their real size at their front, as now. So a scene that's wider than
+  distance doesn't change any size. With the flat one, things keep their real size at their front, as now. So a scene that's wider than
   the window at this scale isn't made smaller: the arrows are for that.
 - The floor is at the same height in the front, left, back and right.
+- **Perspective** is one of three, for the front, left, back and right alike:
+
+  | | What it does | At real size |
+  |---|---|---|
+  | None | Depth isn't seen | Everything |
+  | Flat | As now: each thing by itself is smaller towards its back, and all stand on the floor's line | The front of each thing |
+  | Receding | The whole room: what's farther is smaller and stands higher, up to where floor and wall meet | Only what's at the front edge of the room |
+
+  Shift+P and the dial go through the three too, with the same icons. The eye can be at the Wii Remote with either, as now with the flat one
+  (`Perspective` in `core/eye.rs`, which gets the way apart from whose eye it is; settings from before open as they were).
 - **The isometric view follows** what the map does: whoever is played, else what's selected, up to the room's edge. It waits
   while something is dragged, so that nothing slips away under the pointer. The arrows move it aside from there.
 - Going from one to the next, the room turns by quarters in the time it tips over now, the short way round.
@@ -126,13 +136,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
 ## Being tried in the mockup
 
-Neither is decided.
-
-- **Far things darker:** without perspective, a thing's lines are darker the farther it is, from the front of the room to its end.
-  In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color.
-- **A floor that recedes:** in perspective, what's farther stands higher, up to where floor and wall meet. Either far things
-  are smaller too, as in a real perspective, or everything keeps its real size and only stands higher. With the first, only what's
-  at the front edge of the room is at real size on the wall, which today everything is.
+- **Far things darker**, not decided: without perspective, a thing's lines are darker the farther it is, from the front of the room to
+  its end. In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color.
 
 ## 5. Steps
 
@@ -142,7 +147,7 @@ Each is a commit that works by itself.
    Tests: going round all six and back leaves the front as it was, to the last bit, also after moving and scaling elsewhere.
 2. **The round map**, with its icons, ticks, resizing and following, with the front and above, which exist. The other angles and the isometric icon come with step 3.
 3. **Left, back and right** for all that has a mesh: `View` gets three more sides and the isometric one, and dragging, snapping, sizes, order and export
-   follow. `model.rs` and `board.rs` have most of the places. The arrows, and the room turning.
+   follow. `model.rs` and `board.rs` have most of the places. The arrows, the room turning, and the receding perspective.
 4. **Bodies** for people, animals and trees, with a drawing from each side out of the same joints. From the front they look as they do now.
    This is the largest step. Until it's done they're shown from the sides by their front drawing.
 5. **Play in every camera.** A pose has joints in the room and not only lines, which the big view and the map both draw. The dots go;
