@@ -1,10 +1,22 @@
 # Six cameras, and a round map that is one
 
-Asked for on 2026-12-28, with a sketch on paper, and gone on with after the first mockup. Not built. The [mockup](../../design/mockups/cameras.html) shows how the
+Asked for on 2026-12-28, with a sketch on paper, and gone on with after the first mockup. **Steps 1 to 3 are built (v0.4.0); 4 to 6 aren't.** The [mockup](../../design/mockups/cameras.html) shows how the
 map, the views and the arrows behave; its boxes stand in for the real objects. Follows [One room](model-space.md), and
 replaces what [the map](map-and-petting.md) does now.
 
-## Why the map isn't a camera today
+## As built, where it says more than the plan
+
+- **From above, perspective has two modes,** none and a *perspective plan*, asked for on 2026-12-28: things stand where they are on
+  the plan, and a bit of their height is seen. The eye is 12 m over the middle of the window, and the floor is at real size. The
+  choice is kept apart from that of the other views (`plan_perspective`). The map has no perspective.
+- **The line where wall and floor meet** is seen from above only in the perspective plan, and never on the map.
+- Play that's started isometrically goes to the side that was last on first, as there's no gravity on a slope.
+- Until step 5, going to another view still ends Play, in Play the receding perspective is as the flat one, and the map shows
+  the players as dots.
+- From the back, left and right, what's flat can be seen but not selected. Placing something flat goes to the front first.
+- From above, how near a thing is is told by its top: a press on what leans out there still takes it.
+
+## Why the map wasn't a camera
 
 There's no 3D scene that a second camera could be pointed at.
 
@@ -55,7 +67,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   | | Icon | Does |
   |---|---|---|
   | Top right | That of the one that's chosen: `floorplan` for from above, `ibm-cloud--vpc-block-storage-snapshots` for isometric | Chooses the other of the two. If the big view is one of the two, it becomes the other |
-  | Bottom right | That of the perspective that's on: `table`, turned by 90°, for none, `plan`, the folded map, for flat, `chart--3D` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
+  | Bottom right | That of the perspective that's on: `table`, turned by 90°, for none, `plan`, the folded map, for flat, `chart--3D` for receding | The next of the three. From above it's on or off. It can't be pressed in the isometric view, which has none |
   | Top left, toward the top | `ibm--data-product-exchange` | Render: the next of Line, Cell and Clay |
   | Top left, toward the left | `ibm--power-vs` | Lines: the next of clean, wobbly and jittery |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |

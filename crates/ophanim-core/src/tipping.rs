@@ -1,33 +1,70 @@
-//! The room tips over as it's looked at from elsewhere: from the wall down to the floor, or
-//! back up.
+//! The room turns, or tips over, as it's looked at from elsewhere.
 //!
-//! The wall gets lower as the floor opens out before it. Halfway, where both are as
-//! high, what's seen from the front becomes what's seen from above.
+//! From the front to the left, back or right it turns about its middle by quarters, the short way
+//! round. Between the front and above, the wall gets lower as the floor opens out before it.
+//! Halfway, what's seen from the one side becomes what's seen from the other. Between others
+//! that have no such way, as the isometric one, each thing glides to its new place.
+
+use std::f64::consts::FRAC_PI_2;
 
 use crate::body::eased;
 use crate::drawing::{Drawing, Shape};
-use crate::geom::{Pt, pt};
+use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::View as Side;
 use crate::view::View;
 
 /// How long it takes, seconds: enough to see what goes where.
 const TAKES: f64 = 0.8;
+/// The farthest something is turned away before its other side is seen, radians.
+const EDGE_ON: f64 = FRAC_PI_2 - 2e-3;
 
 /// The view on its way.
 #[derive(Debug, Clone, Copy)]
 pub struct Tipping {
-    from: View,
-    to: View,
-    /// Down to the floor.
-    is_down: bool,
+    from: (Side, View),
+    to: (Side, View),
+    way: Way,
+    /// What it turns about on the floor.
+    middle: Pt,
     since: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    /// By so many quarters: to the left it's more than none.
+    Turns(f64),
+    /// From the front down to above, or back up.
+    Tips,
+    Glides,
+}
+
 impl Tipping {
-    pub fn new(from: View, to: View, is_down: bool) -> Self {
+    /// From one side to another of what's in `room`.
+    pub fn new(from: (Side, View), to: (Side, View), room: &Drawing) -> Self {
+        let has_turned = from.1.quarters() != to.1.quarters();
+        let way = match (from.0, to.0) {
+            _ if has_turned => Way::Glides,
+            (a, b) if a.is_level() && b.is_level() => {
+                let quarters = ((b.round() - a.round()) / 90.0).rem_euclid(4.0);
+                Way::Turns(if quarters > 2.0 {
+                    quarters - 4.0
+                } else {
+                    quarters
+                })
+            }
+            (Side::Front, Side::Above) | (Side::Above, Side::Front) => Way::Tips,
+            _ => Way::Glides,
+        };
+        let feet = room
+            .objects()
+            .iter()
+            .filter_map(|o| Some(o.shape.model()?.at()));
+        let around = Bounds::around(feet.map(|[x, y, _]| pt(x, y)));
         Self {
             from,
             to,
-            is_down,
+            way,
+            middle: around.map(|b| b.center()).unwrap_or_default(),
             since: 0.0,
         }
     }
@@ -37,61 +74,95 @@ impl Tipping {
     }
 
     /// Where it goes.
-    pub fn to(&self) -> View {
+    pub fn to(&self) -> (Side, View) {
         self.to
-    }
-
-    pub fn goes_to_plan(&self) -> bool {
-        self.is_down
     }
 
     pub fn is_over(&self) -> bool {
         self.since >= TAKES
     }
 
-    /// Whether the room is seen from above by now.
-    pub fn is_plan(&self) -> bool {
-        (self.part() >= 0.5) == self.is_down
+    /// The side the room is seen from by now.
+    pub fn side(&self) -> Side {
+        self.now().0
+    }
+
+    fn now(&self) -> (Side, View) {
+        if self.part() < 0.5 {
+            self.from
+        } else {
+            self.to
+        }
     }
 
     fn part(&self) -> f64 {
         eased(self.since / TAKES)
     }
 
-    /// How far the room is tipped, radians: a quarter turn is from above.
+    /// How much it's between the two sides, 1 in the middle and none at either.
+    pub fn between(&self) -> f64 {
+        1.0 - (2.0 * self.part() - 1.0).abs()
+    }
+
+    /// How far it's turned or tipped away from the side it's seen from now, radians.
     fn angle(&self) -> f64 {
-        let part = self.part();
-        std::f64::consts::FRAC_PI_2 * if self.is_down { part } else { 1.0 - part }
-    }
-
-    /// The view now. The line where wall and floor meet goes straight from where it's on
-    /// screen before to where it's after.
-    pub fn view(&self) -> View {
-        let (sin, cos) = self.angle().sin_cos();
-        let line = pt(self.from.origin.x, 0.0);
-        let [a, b] = [self.from, self.to].map(|v| v.to_screen(line));
-        let (view, high) = if self.is_plan() {
-            (self.to, sin)
-        } else {
-            (self.from, cos)
+        let all = match self.way {
+            Way::Turns(quarters) => quarters * FRAC_PI_2,
+            Way::Tips if self.to.0 == Side::Above => FRAC_PI_2,
+            Way::Tips => -FRAC_PI_2,
+            Way::Glides => 0.0,
         };
-        view.lowered(high, line, a.lerp(b, self.part()))
+        let part = self.part();
+        let angle = all * if part < 0.5 { part } else { part - 1.0 };
+        // Never quite edge on: nothing could be found back from there.
+        angle.clamp(-EDGE_ON, EDGE_ON)
     }
 
-    /// The drawing as it's seen on the way: from the front, what stands before the wall comes
-    /// down with the floor under it.
-    pub fn tipped(&self, drawing: &Drawing) -> Drawing {
-        let mut tipped = drawing.clone();
-        if !self.is_plan() {
-            // The view makes it lower, so here it's as far as it would be on the floor.
-            let by = self.angle().tan();
-            tipped.repose(|o| {
-                let model = o.shape.model()?;
-                let down = pt(0.0, model.from_wall() * by);
-                let shape = Shape::Model(model.map(|p: Pt| p + down));
-                Some((shape, o.traits, o.paint.clone()))
-            });
+    /// What it turns about, or the line where wall and floor meet, on this side.
+    fn pivot(&self, side: Side) -> Pt {
+        match self.way {
+            Way::Tips => pt(self.from.1.origin.x, 0.0),
+            _ => side.see([self.middle.x, self.middle.y, 0.0]).0,
         }
+    }
+
+    /// The view now. What it turns about goes straight from where it's on screen before to
+    /// where it's after.
+    pub fn view(&self) -> View {
+        let (side, view) = self.now();
+        let cos = self.angle().cos();
+        let size = match self.way {
+            Way::Turns(_) => [cos, 1.0],
+            Way::Tips => [1.0, cos],
+            Way::Glides => return view,
+        };
+        let [a, b] = [self.from, self.to].map(|(side, v)| v.to_screen(self.pivot(side)));
+        view.squeezed(size, self.pivot(side), a.lerp(b, self.part()))
+    }
+
+    /// The drawing as it's seen on the way, each thing where it stands in the room.
+    pub fn tipped(&self, drawing: &Drawing) -> Drawing {
+        let (side, view) = self.now();
+        let mut tipped = drawing.clone();
+        // The view squeezes it, so here it's as far as it would be without.
+        let by = self.angle().tan();
+        let near = side.see([self.middle.x, self.middle.y, 0.0]).1;
+        tipped.repose(|o| {
+            let model = o.shape.model()?;
+            let off = match self.way {
+                Way::Turns(_) => pt((model.nearness() - near) * by, 0.0),
+                // From the front, what stands before the wall comes down with the floor under it.
+                Way::Tips if side == Side::Front => pt(0.0, model.nearness() * by.abs()),
+                Way::Tips => return None,
+                Way::Glides => {
+                    let foot = |(side, view): (Side, View)| view.to_screen(side.see(model.at()).0);
+                    let now = foot(self.from).lerp(foot(self.to), self.part());
+                    view.to_world(now) - model.foot()
+                }
+            };
+            let shape = Shape::Model(model.map(|p| p + off));
+            Some((shape, o.traits, o.paint.clone()))
+        });
         tipped
     }
 }
@@ -103,22 +174,41 @@ mod tests {
 
     use super::*;
     use crate::drawing::{Object, ObjectId};
-    use crate::mesh::View as Way;
     use crate::start;
 
     #[test]
     fn each_thing_stands_on_the_same_spot_as_the_views_change() {
         let front = start::scene().versions.remove(0);
-        let mut above = front.clone();
-        above.aim(Way::Above);
-        let from = View::default();
-        let mut to = from;
-        to.origin = pt(0.0, 1800.0);
-        for is_down in [true, false] {
-            let (from, to) = if is_down { (from, to) } else { (to, from) };
-            let mut tipping = Tipping::new(from, to, is_down);
+        let seen: HashMap<Side, Drawing> = Side::ALL
+            .into_iter()
+            .map(|side| {
+                let mut drawing = front.clone();
+                drawing.aim(side);
+                (side, drawing)
+            })
+            .collect();
+        let at = |side: Side| {
+            let mut view = View::default();
+            view.origin = pt(
+                if side == Side::Above {
+                    0.0
+                } else {
+                    -40.0 * side.round()
+                },
+                1800.0,
+            );
+            (side, view)
+        };
+        for (a, b) in Side::ALL
+            .into_iter()
+            .flat_map(|a| Side::ALL.map(|b| (a, b)))
+        {
+            if a == b {
+                continue;
+            }
+            let mut tipping = Tipping::new(at(a), at(b), &front);
             let feet = |t: &Tipping| -> HashMap<ObjectId, Pt> {
-                let drawing = t.tipped(if t.is_plan() { &above } else { &front });
+                let drawing = t.tipped(&seen[&t.side()]);
                 let view = t.view();
                 let foot = |o: &Arc<Object>| {
                     let model = o.shape.model()?;
@@ -126,23 +216,36 @@ mod tests {
                 };
                 drawing.objects().iter().filter_map(foot).collect()
             };
-            assert_eq!(tipping.is_plan(), !is_down);
+            assert_eq!(tipping.side(), a);
             let mut was = feet(&tipping);
             while !tipping.is_over() {
                 tipping.advance(1.0 / 240.0);
                 let now = feet(&tipping);
                 assert_eq!(was.len(), now.len());
-                for (id, a) in &was {
-                    let b = &now[id];
-                    assert!(a.dist(*b) < 15.0, "{a:?} {b:?}");
+                for (id, p) in &was {
+                    let q = &now[id];
+                    assert!(p.dist(*q) < 60.0, "{a:?} to {b:?}: {p:?} {q:?}");
                 }
                 was = now;
             }
-            assert_eq!(tipping.is_plan(), is_down);
-            let end = tipping.view();
+            assert_eq!(tipping.side(), b);
+            let (end, to) = (tipping.view(), at(b).1);
             let p = pt(300.0, 700.0);
             assert!(end.to_screen(p).dist(to.to_screen(p)) < 1e-6);
             assert!(end.to_world(end.to_screen(p)).dist(p) < 1e-6);
         }
+    }
+
+    #[test]
+    fn it_turns_the_short_way_round() {
+        let room = Drawing::default();
+        let way =
+            |a: Side, b: Side| Tipping::new((a, View::default()), (b, View::default()), &room).way;
+        assert_eq!(way(Side::Front, Side::Left), Way::Turns(1.0));
+        assert_eq!(way(Side::Front, Side::Right), Way::Turns(-1.0));
+        assert_eq!(way(Side::Right, Side::Front), Way::Turns(1.0));
+        assert_eq!(way(Side::Left, Side::Right), Way::Turns(2.0));
+        assert_eq!(way(Side::Front, Side::Above), Way::Tips);
+        assert_eq!(way(Side::Isometric, Side::Above), Way::Glides);
     }
 }

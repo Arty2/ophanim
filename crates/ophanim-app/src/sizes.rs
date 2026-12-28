@@ -10,7 +10,7 @@ use ophanim_core::drawing::{Object, ObjectId, Shape};
 use ophanim_core::size;
 
 use crate::app::App;
-use crate::canvas::Map;
+use crate::canvas::{self, Map};
 use crate::theme;
 
 const FONT: f32 = 15.0;
@@ -42,6 +42,9 @@ struct Label {
 
 fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
     let shown = |o: &&std::sync::Arc<Object>| {
+        if !app.board.drawing().is_within_reach(o.id) {
+            return false;
+        }
         // Notes are all as large, and what lives shows none.
         if let Shape::Note { .. } = o.shape {
             return false;
@@ -62,7 +65,8 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
         .filter(shown)
         .filter_map(|o| {
             let text = size::of(&o.shape, app.board.unit)?;
-            let rect = place(painter, map, &o.shape, &text)?;
+            let map = canvas::map_of(app, map, o);
+            let rect = place(painter, &map, &o.shape, &text)?;
             Some(Label {
                 id: o.id,
                 locked: o.traits.locked,

@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, ColorImage, Context, Id, Painter, Rect, TextureHandle, TextureOptions};
+use egui::emath::Rot2;
+use egui::{Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect};
+use egui::{TextureHandle, TextureOptions, Vec2};
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
@@ -30,6 +32,20 @@ impl Icon {
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
             color,
         );
+    }
+
+    /// The same in the middle of `at`, so large, turned clockwise by `turn` radians.
+    pub fn paint_turned(self, painter: &Painter, at: Pos2, size: f32, turn: f32, color: Color32) {
+        let px = (size * painter.ctx().pixels_per_point()).round().max(1.0) as u32;
+        let Some(tex) = self.texture(painter.ctx(), [px; 2]) else {
+            return;
+        };
+        let mut mesh = Mesh::with_texture(tex.id());
+        let rect = Rect::from_center_size(at, Vec2::splat(size));
+        let whole = Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0));
+        mesh.add_rect_with_uv(rect, whole, color);
+        mesh.rotate(Rot2::from_angle(turn), at);
+        painter.add(mesh);
     }
 
     /// The icon drawn white at `px`, from the cache or drawn now.

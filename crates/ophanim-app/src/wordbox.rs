@@ -13,7 +13,6 @@ use ophanim_core::catalog::{Group, THINGS};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::events::Kind;
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::mesh::View;
 use ophanim_core::speech;
 use ophanim_core::words::{self, Deed, What, Wish};
 use ophanim_win::speech::{Failed, listen};
@@ -22,7 +21,7 @@ use crate::app::{App, Command};
 use crate::dialog::{self, Buttons};
 use crate::icons::Icon;
 use crate::keyboard::{self, Keyboard, Pressed};
-use crate::{burning, happening, playing, theme, tray};
+use crate::{burning, canvas, happening, playing, theme, tray};
 
 const TEXT: f32 = 32.0;
 const MATCH: f32 = 18.0;
@@ -455,15 +454,15 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 return;
             };
             // Seen from above, that's how it's drawn.
-            let is_plan = app.board.is_plan();
-            let thing = thing.seen_from(View::of(is_plan));
+            let view = app.board.view();
+            let thing = thing.seen_from(view);
             // On a wall they stand on the floor, but for what's to play with: that can fall.
             let stands = match thing.group {
                 Group::Room => true,
                 Group::Play => at.y > -STANDS,
                 Group::Above => false,
             };
-            let at = if stands && !is_plan {
+            let at = if stands && view.is_level() {
                 pt(at.x, 0.0)
             } else {
                 at
@@ -473,7 +472,7 @@ fn appear(app: &mut App, ctx: &Context, what: What, count: usize, color: Option<
                 ..app.board.style
             });
             let number = tray::any_number();
-            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number, is_plan);
+            let stamp = ophanim_core::board::Stamp::of_thing(thing, size, style, number, view);
             put(app, ctx, stamp, at, count);
         }
         What::Own(i) => tray::appear(app, ctx, i, tray::Wanted { at, count, size }),
@@ -486,6 +485,11 @@ const STANDS: f64 = 500.0;
 /// Puts so many of it side by side, about `at`. While the drawing plays, it plays again from
 /// the start with them.
 pub fn put(app: &mut App, ctx: &Context, stamp: ophanim_core::board::Stamp, at: Pt, count: usize) {
+    let mut at = at;
+    if !stamp.is_in_room() && app.look_at_wall(ctx) {
+        // What was pointed at isn't there from the front.
+        at.x = canvas::sight(app, ctx).center().x;
+    }
     let wide = stamp.width() * APART;
     let first = at.x - wide * (count as f64 - 1.0) / 2.0;
     let places: Vec<Pt> = (0..count)

@@ -219,7 +219,7 @@ pub fn show(app: &App, ui: &Ui, canvas: Rect, map: &Map) {
     let sight = map.sight(canvas);
     let floor = [sight.min.x, sight.max.x].map(|x| map.pos(pt(x, 0.0)) - canvas.min.to_vec2());
     let floor = floor.map(|p| pt(p.x.into(), p.y.into()));
-    let floor = (!app.board.is_plan()).then_some((floor[0], floor[1]));
+    let floor = app.board.view().is_level().then_some((floor[0], floor[1]));
     let pointer = app
         .playing
         .as_ref()

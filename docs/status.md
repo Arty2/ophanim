@@ -33,8 +33,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
-| What a new drawing begins with; the map of the room, from the side that isn't seen | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
-| The room tipping over between the views from the front and from above | `core/tipping.rs`, `core/view.rs`, `app/app.rs` |
+| What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
+| The six views: what's seen from each, where each was looked at, and the room turning between them | `core/mesh.rs` (`View`), `core/view.rs` (`Cameras`), `core/tipping.rs`, `app/app.rs` |
+| Perspective, and what's farther being darker | `core/eye.rs`, `app/canvas.rs` |
 | Arrows to what's off the window's sides | `app/beyond.rs` |
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
@@ -53,7 +54,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
-- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse.
+- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors and some of its fans were used with a mouse.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
@@ -71,6 +72,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
   real photograph was tried.
+- The six views and the round map: every view, its icons, resizing, folding up and opening, selecting on it, the three perspectives and the
+  one from above, Depth, moving things from the front, left and isometrically, and playing from the left were tried with a mouse on
+  Linux. By touch, with the remote, and the sizes of the icons on a projector: not tried.
 - The icon in place of a hidden map: that it fades, comes back and is pressed was tried with a mouse on Linux. The remote, a gamepad and
   touch were not tried with it.
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
@@ -113,4 +117,4 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.
-3. Agree on [six cameras and a round map](proposals/cameras.md) and its mockup, then build it step by step.
+3. Go on with [six cameras](proposals/cameras.md): steps 1 to 3 are built. Next are bodies for people, animals and trees (step 4), then Play in every camera.

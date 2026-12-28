@@ -124,7 +124,7 @@ impl Solid {
         }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
-        if let (Some(parts), View::Front) = (crate::beast::parts(model.kind()), view) {
+        if let Some(parts) = crate::beast::parts(model.kind()).filter(|_| view != View::Above) {
             // Each leg on its own, before the others or behind them.
             let mut pieces = model.pieces().into_iter();
             let layers: Vec<_> = parts
@@ -140,23 +140,22 @@ impl Solid {
         let (mut lines, mut pieces) = (Shape::Model(model.clone()).lines(), model.pieces());
         // On the wall it's as deep as it is; on the floor it lies there as high as it is.
         let (mut near, half) = match view {
-            View::Front => (0.0, deep / 2.0),
             View::Above => (high * 0.5, high * 0.4),
+            _ => (0.0, deep / 2.0),
         };
         if let Some(chair) = model.emptied() {
             solid = Self::of(&chair).placed(&chair);
-            match view {
-                // Their own two lines come first.
-                View::Front => {
-                    lines.truncate(2);
-                    pieces = lines.first().map(|l| triangles(l)).unwrap_or_default();
-                }
+            if view == View::Above {
                 // Without the seat, which is a square.
-                View::Above => pieces.retain(|p| p.len() != 4),
+                pieces.retain(|p| p.len() != 4);
+            } else {
+                // Their own two lines come first.
+                lines.truncate(2);
+                pieces = lines.first().map(|l| triangles(l)).unwrap_or_default();
             }
             near = near.max(1.0);
         }
-        if view == View::Front && lines.len() == 2 && model.kind().is_someone() {
+        if view != View::Above && lines.len() == 2 && model.kind().is_someone() {
             solid.arm(&lines[1], &pieces, near + half * 0.45, half);
         }
         solid.cutout(&lines, pieces, near, half, model.kind() == Kind::Tree);

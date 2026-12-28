@@ -41,8 +41,17 @@ fn aspect(size: Pt) -> Option<usize> {
         .position(|(w, h)| (ratio / (w / h) - 1.0).abs() < ALIKE)
 }
 
+/// What's seen at a slant as it is from the front, where its size can be told.
+fn straight(shape: &Shape) -> Option<Shape> {
+    let model = shape.model().filter(|m| m.view() == View::Isometric)?;
+    Some(Shape::Model(model.clone().aimed(View::Front)))
+}
+
 /// A shape's size as written; `None` if it has none worth giving, as a pen stroke.
 pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
+    if let Some(front) = straight(shape) {
+        return of(&front, unit);
+    }
     match shape {
         Shape::Stroke { .. } => None,
         Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
@@ -154,6 +163,12 @@ pub fn rect_end(a: Pt, b: Pt, text: &str, unit: Unit) -> Option<Pt> {
 /// others their bottom-left corner. One number is a circle's diameter, a person's or
 /// picture's height (the proportions stay) and a rectangle's width. What's turned stays about its middle.
 pub fn retyped(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
+    if let Some(front) = straight(shape) {
+        let Shape::Model(model) = retyped(&front, text, unit)? else {
+            return None;
+        };
+        return Some(Shape::Model(model.aimed(View::Isometric)));
+    }
     let new = resized(shape, text, unit)?;
     if shape.turn() == 0.0 {
         return Some(new);
@@ -370,5 +385,16 @@ mod tests {
         let b = retyped(&person, "1130", Unit::Mm).unwrap().bounds();
         assert!((b.width() - at.width() / 2.0).abs() < 1e-6);
         assert!(b.max.y.abs() < 1e-6 && (b.center().x - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_size_is_the_same_at_a_slant() {
+        use crate::model::{Kind, Model};
+        let table = Model::new(Kind::Table, View::Front, pt(0.0, 0.0), 0);
+        let slanted = Shape::Model(table.clone().aimed(View::Isometric));
+        let front = Shape::Model(table);
+        assert_eq!(of(&slanted, Unit::Mm), of(&front, Unit::Mm));
+        let [a, b] = [&slanted, &front].map(|s| retyped(s, "1200", Unit::Mm).unwrap());
+        assert_eq!(of(&a, Unit::Mm), of(&b, Unit::Mm));
     }
 }
