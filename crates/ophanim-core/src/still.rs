@@ -13,7 +13,7 @@ use crate::mesh::{Mesh, View};
 use crate::model::Kind;
 use crate::outline::{hull, outline, outline_behind, uncovered};
 use crate::sight::Sight;
-use crate::solid::Layer;
+use crate::solid::{Grows, Layer, cut};
 
 /// How something looks from a side: down the page from the middle of its foot, centimetres.
 #[derive(Debug, Clone, Default)]
@@ -30,6 +30,7 @@ impl Still {
             pieces,
             near,
             deep: 0.01,
+            grows: None,
         };
         let at = if near < 0.0 { 0 } else { self.layers.len() };
         self.layers.insert(at, layer);
@@ -50,6 +51,12 @@ const HIP: f64 = -20.85;
 const HIP_UP: f64 = 0.29;
 /// How far behind the middle of who sits that of their chair is, centimetres.
 const CHAIR_BEHIND: f64 = 16.65;
+
+/// How far ahead of who sits their hands are, before the knees they're on, of their height, and
+/// how far down their arm the wrist is, of the way to the elbow.
+const ON_KNEES: f64 = 0.3;
+const KNEES: f64 = 0.25;
+const WRIST: f64 = 1.35;
 
 /// The child that's drawn: sturdier than one who walks about, with a larger head.
 const SMALL: Build = Build {
@@ -97,13 +104,9 @@ pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
         *p = place(*p);
     }
     for layer in &mut still.layers {
-        for piece in &mut layer.pieces {
-            for p in piece.iter_mut() {
-                *p = place(*p);
-            }
-            // They go round the other way now.
-            piece.reverse();
-        }
+        layer.points_mut().for_each(|p| *p = place(*p));
+        // They go round the other way now.
+        layer.pieces.iter_mut().for_each(|piece| piece.reverse());
         layer.near *= k;
         layer.deep *= k;
     }
@@ -116,6 +119,95 @@ struct Part {
     /// To their left and ahead of them, parts of their height.
     at: [f64; 2],
     deep: f64,
+    /// If it's an arm that grows out of the body.
+    joint: Option<Joint>,
+    /// Whether it's the body that limbs grow out of.
+    is_trunk: bool,
+}
+
+/// An upper arm from its shoulder to its elbow, or a thigh from its hip to its knee.
+#[derive(Debug, Clone, Copy)]
+struct Joint {
+    shoulder: Pt,
+    elbow: Pt,
+    /// How high they are.
+    high: f64,
+}
+
+impl Joint {
+    /// How far below the shoulder the lines of the arm begin, a little more than half as wide
+    /// as it is there, and how round the shoulder is: parts of their height.
+    const BEGINS: f64 = 0.045;
+    const HALF: f64 = 0.0264;
+    const ROUND: f64 = 0.028;
+    /// How far those of the body still go on there, so that there's no gap.
+    const OVER: f64 = 0.004;
+
+    fn of(shoulder: Pt, upper: &[Pt]) -> Self {
+        let sum = upper.iter().fold(Pt::default(), |a, b| a + *b);
+        let middle = sum * (1.0 / upper.len().max(1) as f64);
+        Self {
+            shoulder,
+            elbow: shoulder + (middle - shoulder) * 2.0,
+            high: 1.0,
+        }
+    }
+
+    fn placed(self, by: &Placed) -> Self {
+        let place = |p: Pt| p * by.high + by.at;
+        Self {
+            shoulder: place(self.shoulder),
+            elbow: place(self.elbow),
+            high: by.high,
+        }
+    }
+
+    fn along(self) -> Pt {
+        let way = self.elbow - self.shoulder;
+        way * (1.0 / way.len().max(1e-6))
+    }
+
+    /// Where the lines of the arm begin.
+    fn begins(self) -> Pt {
+        self.shoulder + self.along() * (Self::BEGINS * self.high)
+    }
+
+    /// How far down the arm from there a point is.
+    fn below(self, p: Pt) -> f64 {
+        let (along, off) = (self.along(), p - self.begins());
+        along.x * off.x + along.y * off.y
+    }
+
+    /// The slope from the neck over the shoulder, without a corner where the arm begins.
+    fn slope(self, chest: &[Pt]) -> Vec<Pt> {
+        let top = chest.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+        let neck = chest.iter().filter(|p| p.y > top - 1e-6);
+        let mut points = grown::ring(self.shoulder, pt(Self::ROUND, Self::ROUND), 12);
+        points.extend(neck);
+        hull(&points)
+    }
+}
+
+/// A foot from the front, with a straight edge from inside the ankle to the floor, and so long
+/// of what it was. `inward` is 1 if the other foot is to the right.
+fn slender(foot: &[Pt], calf: &[Pt], inward: f64, long: f64) -> Vec<Pt> {
+    /// How much of what's inside the ankle is left.
+    const UPRIGHT: f64 = 0.3;
+    let [sole, top] = [f64::min, f64::max].map(|f| foot.iter().map(|p| p.y).reduce(f));
+    let (sole, top) = (sole.unwrap_or_default(), top.unwrap_or_default());
+    let ankle: Vec<Pt> = calf.iter().copied().filter(|p| p.y < top).collect();
+    let Some(inside) = ankle.iter().map(|p| p.x * inward).reduce(f64::max) else {
+        return foot.to_vec();
+    };
+    let kept = foot
+        .iter()
+        .filter(|p| p.y < sole + 1e-6 || p.x * inward < inside)
+        .map(|p| {
+            let off = p.x * inward - inside;
+            let part = if off < 0.0 { long } else { UPRIGHT };
+            pt((inside + off * part) * inward, p.y)
+        });
+    hull(&kept.chain(ankle.iter().copied()).collect::<Vec<_>>())
 }
 
 /// Parts of someone and of what they're on, the farthest first.
@@ -141,6 +233,7 @@ impl Placed {
             pieces,
             near: sight.see(left, 0.0, ahead).1 * self.high,
             deep: part.deep * self.high,
+            grows: None,
         }
     }
 }
@@ -151,6 +244,8 @@ fn arm(i: usize, pieces: Vec<Vec<Pt>>, ahead: f64) -> Part {
         pieces,
         at: [ARM[0] * way, ahead],
         deep: ARM[1],
+        joint: None,
+        is_trunk: false,
     }
 }
 
@@ -160,6 +255,8 @@ fn leg(i: usize, pieces: Vec<Vec<Pt>>, ahead: f64) -> Part {
         pieces,
         at: [LEG[0] * way, ahead],
         deep: LEG[1],
+        joint: None,
+        is_trunk: false,
     }
 }
 
@@ -168,6 +265,15 @@ fn body(pieces: Vec<Vec<Pt>>) -> Part {
         pieces,
         at: [0.0; 2],
         deep: BODY,
+        joint: None,
+        is_trunk: false,
+    }
+}
+
+fn trunk(pieces: Vec<Vec<Pt>>) -> Part {
+    Part {
+        is_trunk: true,
+        ..body(pieces)
     }
 }
 
@@ -215,6 +321,7 @@ pub(crate) fn assembled(
         mut legs,
         mut arms,
         shoulders,
+        ..
     } = limbs;
     let placed = Placed {
         high,
@@ -271,9 +378,10 @@ fn sitting(sight: Sight) -> Still {
     let Limbs {
         trunk: mut whole,
         mut head,
-        legs,
+        mut legs,
         arms: [right_arm, left_arm],
         shoulders,
+        hips,
     } = Pose::sitting(rest).limbs(sees, 0.0, Some((rest, 1.0)), &DRAWN);
     let placed = Placed {
         high: TALL,
@@ -284,7 +392,52 @@ fn sitting(sight: Sight) -> Still {
     let near = usize::from(side < 0.0);
     let far = 1 - near;
     let mut arms = [right_arm, left_arm].map(Some);
-    let mut arm_of = |i: usize| Piece::Own(arm(i, arms[i].take().unwrap_or_default(), 0.13));
+    // Only who's seen from the front has both shoulders in sight.
+    let mut joints = [None; 2];
+    if front >= 0.0 {
+        for (i, upper) in arms.iter().map(|arm| arm.as_ref()?.first()).enumerate() {
+            joints[i] = upper.map(|upper| Joint::of(shoulders[i], upper));
+        }
+    }
+    let mut thigh_of_near = None;
+    if front >= 0.0 && is_apart {
+        thigh_of_near = legs[near].first().map(|t| Joint::of(hips[near], t));
+    } else if front >= 0.0 {
+        // One foot is turned a little more than the other.
+        for (leg, (inward, long)) in legs.iter_mut().zip([(1.0, 1.0), (-1.0, 0.88)]) {
+            if let [_, calf, foot] = leg.as_mut_slice() {
+                *foot = slender(foot, calf, inward, long);
+            }
+        }
+    }
+    let slopes = joints.iter().flatten().map(|j| j.slope(&whole[1]));
+    let slopes: Vec<_> = slopes.collect();
+    whole.extend(slopes);
+    // The top of the far arm, which is behind the body: the shoulder goes over into it.
+    let mut far_top: Option<Vec<Pt>> = None;
+    if let Some(joint) = joints[far].take_if(|_| is_apart) {
+        let upper = arms[far].as_ref().and_then(|arm| arm.first());
+        far_top = upper.map(|upper| {
+            let top = cut(upper, |p| -joint.below(p));
+            top.iter().map(|p| *p * placed.high + placed.at).collect()
+        });
+    }
+    let uppers = joints.iter().zip(&arms).filter_map(|(joint, arm)| {
+        let upper = arm.as_ref()?.first()?;
+        let placed_at = |p: &Pt| *p * placed.high + placed.at;
+        Some((
+            (*joint)?.placed(&placed),
+            upper.iter().map(placed_at).collect(),
+        ))
+    });
+    let mut uppers: Vec<(Joint, Vec<Pt>)> = uppers.collect();
+    let mut arm_of = |i: usize| {
+        let pieces = arms[i].take().unwrap_or_default();
+        Piece::Own(Part {
+            joint: joints[i],
+            ..arm(i, pieces, if joints[i].is_some() { ON_KNEES } else { 0.13 })
+        })
+    };
     if sight.is_level() {
         whole.append(&mut head);
     }
@@ -294,6 +447,7 @@ fn sitting(sight: Sight) -> Still {
         (leg, calf)
     });
     let mut all = Vec::new();
+    let (mut thighs, mut nearer_leg) = ([None; 2], None);
     if front >= 0.0 {
         // The chair is behind them, but for the side of its back.
         all.extend([
@@ -310,16 +464,20 @@ fn sitting(sight: Sight) -> Still {
         };
         let [near_leg, far_leg] = [near, far].map(|i| whole_leg(std::mem::take(&mut legs[i])));
         if is_apart {
+            // Both legs are before the seat, which the body isn't, and grow out of that.
+            let far_thigh = far_leg.first().map(|t| Joint::of(hips[far], t));
+            thighs = [thigh_of_near, far_thigh].map(|t| t.map(|t| t.placed(&placed)));
+            nearer_leg = Some(leg(near, near_leg.clone(), KNEES));
             whole.extend(near_leg);
             all.extend([
                 arm_of(far),
-                Piece::Own(leg(far, far_leg, 0.15)),
-                Piece::Own(body(whole)),
+                Piece::Own(leg(far, far_leg, KNEES)),
+                Piece::Own(trunk(whole)),
                 Piece::Of(ChairPart::Strip(near)),
             ]);
         } else {
             all.extend([
-                Piece::Own(body(whole)),
+                Piece::Own(trunk(whole)),
                 Piece::Own(leg(far, far_leg, 0.2)),
                 Piece::Own(leg(near, near_leg, 0.2)),
                 arm_of(far),
@@ -355,25 +513,67 @@ fn sitting(sight: Sight) -> Still {
     if is_apart || front >= 0.0 {
         all.push(arm_of(near));
     }
-    let opening = is_apart.then(|| shoulders[near] * TALL + placed.at);
+    let opening = (is_apart && joints[near].is_none()).then(|| shoulders[near] * TALL + placed.at);
 
     // What each hides, and its lines if it isn't told by those pieces.
-    let (mut hiding, mut drawn) = (Vec::new(), Vec::new());
-    let mut layers = Vec::new();
+    let (mut hiding, mut drawn, mut begins) = (Vec::new(), Vec::new(), Vec::new());
+    let own = all.iter().filter_map(|one| match one {
+        Piece::Own(part) => Some(part),
+        Piece::Of(_) => None,
+    });
+    let on = own.clone().position(|part| part.is_trunk);
+    let grows = |joint: Joint, far: f64| {
+        Some(Grows {
+            on: on?,
+            from: joint.shoulder,
+            to: joint.shoulder + (joint.elbow - joint.shoulder) * far,
+        })
+    };
+    let mut layers: Vec<Layer> = Vec::new();
+    let mut trunk_at = None;
     for one in all {
         match one {
             Piece::Own(part) => {
-                let layer = placed.layer(part, sees);
-                hiding.push(layer.pieces.clone());
+                let joint = part.joint.map(|j| j.placed(&placed));
+                let is_trunk = part.is_trunk;
+                if is_trunk {
+                    trunk_at = Some(hiding.len());
+                }
+                let mut layer = placed.layer(part, sees);
+                let mut shown = layer.pieces.clone();
+                if let (Some(joint), Some(upper)) = (joint, shown.first_mut()) {
+                    *upper = cut(upper, |p| joint.below(p));
+                    layer.grows = grows(joint, WRIST);
+                } else if is_trunk {
+                    // The arms are one with the body at the shoulders.
+                    for (joint, upper) in std::mem::take(&mut uppers) {
+                        let over = Joint::OVER * joint.high;
+                        shown.push(cut(&upper, |p| over - joint.below(p)));
+                        layer.pieces.push(upper);
+                    }
+                }
+                hiding.push(shown);
                 drawn.push(None);
+                begins.push(joint);
                 layers.push(layer);
             }
             Piece::Of(part) => {
                 let (lines, pieces) = chair(part, sight);
                 hiding.push(pieces);
                 drawn.push(Some(lines));
+                begins.push(None);
             }
         }
+    }
+    if let ([Some(near_thigh), Some(far_thigh)], Some(part)) = (thighs, nearer_leg) {
+        // The far one is right before the body, and the near one has its lines with that.
+        if let Some(leg) = on.and_then(|i| layers.get_mut(i.checked_sub(1)?)) {
+            leg.grows = grows(far_thigh, 1.0);
+        }
+        layers.push(Layer {
+            grows: grows(near_thigh, 1.0),
+            ..placed.layer(part, sees)
+        });
     }
     let mut still = Still {
         lines: Vec::new(),
@@ -386,7 +586,12 @@ fn sitting(sight: Sight) -> Still {
             (None, Some(at)) => body::opened_at(outline_behind(pieces, &nearer), at, TALL),
             (None, None) => outline_behind(pieces, &nearer),
         };
-        still.lines.extend(lines);
+        still.lines.extend(match begins[i] {
+            // Without the line across the arm.
+            Some(joint) => body::opened(lines, joint.begins(), Joint::HALF * joint.high),
+            None if trunk_at == Some(i) => uncovered(&lines, &far_top.iter().collect::<Vec<_>>()),
+            None => lines,
+        });
     }
     still
 }
@@ -428,6 +633,7 @@ fn animal(kind: Kind, sight: Sight) -> Option<Still> {
             pieces: part.pieces,
             near: part.near,
             deep,
+            grows: None,
         });
     }
     let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
@@ -445,6 +651,7 @@ fn tree(number: u64, sight: Sight) -> Still {
             pieces: grown.pieces,
             near: 0.0,
             deep: 0.0,
+            grows: None,
         }],
     }
 }
@@ -536,6 +743,42 @@ mod tests {
                     assert!((a - b).abs() < 1e-6, "{kind:?} {view:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn who_sits_has_their_hands_on_their_knees_from_the_front() {
+        let still = still(Kind::Sitting, 0, Sight::level(90.0)).unwrap();
+        let [_, legs @ .., left_arm, right_arm] = still.layers.as_slice() else {
+            panic!("there are arms and legs");
+        };
+        let around = |piece: &[Pt]| Bounds::around(piece.iter().copied()).unwrap();
+        for arm in [left_arm, right_arm] {
+            // Each grows out of its shoulder, and its hand is before a knee.
+            assert!(arm.grows.is_some_and(|g| g.on == 0));
+            let hand = around(arm.pieces.last().unwrap());
+            let is_on = |leg: &&Layer| around(&leg.pieces[0]).meets(&hand, 0.0);
+            let knee = legs.iter().find(is_on).unwrap();
+            assert!(arm.near > knee.near);
+        }
+    }
+
+    #[test]
+    fn both_legs_of_who_sits_are_before_the_seat_as_they_turn() {
+        for yaw in [50.0, 60.0, 120.0, 130.0] {
+            let model = Model::new(Kind::Sitting, View::Front, Pt::default(), 0).spun(yaw);
+            let body = crate::solid::Solid::of(&model);
+            let chair = model.emptied().unwrap();
+            let chair = crate::solid::Solid::of(&chair).placed(&chair);
+            let [_, seat] = chair.reach().unwrap();
+            let layers = model.layers().unwrap();
+            let is_leg = |l: &&Layer| l.pieces.len() == 3 && l.deep > 60.0 && l.near > 0.0;
+            let legs: Vec<_> = layers.iter().filter(is_leg).collect();
+            assert_eq!(legs.len(), 2, "{yaw}");
+            for leg in legs {
+                assert!(leg.near + leg.deep > 0.8 * f64::from(seat), "{yaw}");
+            }
+            assert!(body.reach().unwrap()[1] > seat, "{yaw}");
         }
     }
 
