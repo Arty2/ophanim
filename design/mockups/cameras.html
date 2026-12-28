@@ -30,7 +30,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-
 #off{position:absolute;top:24px;right:24px;width:44px;height:44px;touch-action:none}#off svg{width:32px;height:32px;fill:currentColor}
 #map[hidden],#off[hidden]{display:none}
 #try{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}#try input{accent-color:var(--accent)}label{display:flex;gap:8px;align-items:center;min-height:44px}
-#map button{position:absolute;width:44px;height:44px;margin:-22px;opacity:0;transition:opacity .15s}
+#map button{position:absolute;width:var(--hit,44px);height:var(--hit,44px);margin:calc(var(--hit,44px)/-2);opacity:0;transition:opacity .15s}
 #map:hover button,#map:focus-within button,#map.open button{opacity:1}
 #map button svg{width:32px;height:32px;fill:currentColor}
 #map button:hover{color:#fff}
@@ -55,9 +55,9 @@ main{max-width:70ch;margin:auto;padding:16px}p{color:var(--dim)}
   </div>
   <button id="off" hidden></button>
 </div>
-<main><div id="try"><label>Map size <input type="range" id="size" min="50" max="200" value="100"></label><label><input type="checkbox" id="shown" checked> Map shown (Shift+Q)</label>
+<main><div id="try"><label>Map size <input type="range" id="size" min="60" max="200" value="100"></label><label><input type="checkbox" id="shown" checked> Map shown (Shift+Q)</label>
 <label><input type="checkbox" id="dims" checked> Depth: far things darker, without perspective (in the dial)</label></div>
-<p>Point at the map, tab into it, or tap it. The angles look from the front (bottom), left, back and right. The eye goes to the view from above, or isometric, and back to the front. At the corners: isometric or from above (top right), perspective (bottom right: none, each thing on its own, or the whole room, with the icon of the one that's on), Line, Cell and Clay (top left), and the size, which is dragged (bottom left; a double click puts it back). Dragged smaller than the least, the map holds there for a bit and then folds up into an icon. Click that to change the view, or drag it down and to the left to open the map.</p>
+<p>Point at the map, tab into it, or tap it. The angles look from the front (bottom), left, back and right. The eye goes to the view from above, or isometric, and back to the front. At the corners: isometric or from above (top right), perspective (bottom right: none, each thing on its own, or the whole room, with the icon of the one that's on), Line, Cell and Clay, and beside it clean, wobbly and jittery lines (top left), and the size, which is dragged (bottom left; a double click puts it back). Dragged smaller than the least, the map holds there for a bit and then folds up into an icon. Click that to change the view, or drag it down and to the left to open the map.</p>
 <p>The map never shows what the big view does: it's from above beside an isometric view, and from the front beside one from above. It's never in perspective. Click something in the big view or on the map to select it. The map and the isometric view follow what's selected, or else whoever walks, up to the room's edge. Every view but the front has arrows at its sides, and each keeps where they moved it.</p></main>
 <script>
 // One room, millimetres: x right, y from the wall to the viewer, z up. Every view draws it.
@@ -119,7 +119,7 @@ function seen(way,eye){
     });
     const own=Math.max(...parts.flat().map(p=>p[2])),front=eye&&deep===2?edge:own;
     const dim=Math.max(0,Math.min(1,(edge-own)/(edge-back)));
-    for(const spots of parts){
+    for(const [part,spots] of parts.entries()){
       const mid=mean(spots),faces=[];
       for(const f of FACES){
         const c=f.map(i=>spots[i]),at=mean(c);let n=cross(minus(c[1],c[0]),minus(c[2],c[0]));
@@ -128,18 +128,37 @@ function seen(way,eye){
         if(dot(n,to)>long*.002)faces.push([f,n.map(v=>v/Math.hypot(...n))]);
       }
       const at=spots.map(([x,y,d])=>{const k=eye?eye.far/(eye.far+front-d):1;return eye?[eye.x+(x-eye.x)*k,high+(y-high)*k]:[x,y]});
-      all.push({o,at,faces,dim,near:mid[2]});
+      all.push({o,at,faces,dim,key:things.indexOf(o)*64+part,near:mid[2]});
     }
   }
   return all.sort((a,b)=>a.near-b.near);
 }
 const LIGHT=[-.45,-.75,.48],STYLES=['Line','Cell','Clay'];let style=0;
+// Whose hand draws the lines, as in core/hand.rs: long soft waves, or short shakes of an uneven weight. Four drawings take turns, 8 a second.
+const HANDS=['clean','wobbly','jittery'];let hand=0;
+const hash=n=>{let x=Math.imul(n^n>>>16,0x45d9f3b);x=Math.imul(x^x>>>16,0x45d9f3b);return((x^x>>>16)>>>0)/2**31-1};
+const noise=(seed,at)=>{const i=Math.floor(at),t=at-i,k=t*t*(3-2*t);return hash(seed*7919+i)*(1-k)+hash(seed*7919+i+1)*k};
+function byHand(g,a,b,seed,width){
+  const long=Math.hypot(b[0]-a[0],b[1]-a[1]);if(long<.5)return;
+  const wave=hand===1?28:7,far=Math.min(width*1.3,wave*.15),n=Math.max(1,Math.ceil(long/wave*6)),out=[(b[1]-a[1])/long,(a[0]-b[0])/long];
+  const spot=k=>{const d=k/n*long,off=noise(seed,d/wave*2)*far*Math.min(1,d/wave*2,(long-d)/wave*2);return[0,1].map(i=>a[i]+(b[i]-a[i])*k/n+out[i]*off)};
+  const step=hand===1?n:3;
+  for(let from=0;from<n;from+=step){
+    g.lineWidth=width*(hand===1?1:1+.33*noise(seed+5e5,from/6));g.beginPath();
+    for(let k=from;k<=Math.min(n,from+step);k++)g.lineTo(...spot(k));
+    g.stroke();
+  }
+}
 function draw(g,all,to,width,style,dims=0){
-  g.lineWidth=width;g.lineJoin='round';
-  for(const {o,at,faces,dim} of all)for(const [f,n] of faces){
+  const turn=calm.matches?0:Math.floor(performance.now()/125)%4;
+  g.lineWidth=width;g.lineJoin=g.lineCap='round';
+  for(const {o,at,faces,dim,key} of all)for(const [f,n] of faces){
     const by=1-.58*dim*dims,lit=Math.max(0,dot(n,LIGHT)),tone=by*(style===1?(lit>.6?225:lit>.3?150:85):70+150*lit),ink=228*by,fill=style?`rgb(${tone},${tone},${tone})`:'#000';
     g.fillStyle=fill;g.strokeStyle=o.id===picked?'#3ddbd9':style===0?`rgb(${ink},${ink},${ink})`:style===1?'#000':fill;
-    g.beginPath();f.forEach(i=>g.lineTo(...to(at[i])));g.closePath();g.fill();g.stroke();
+    g.beginPath();f.forEach(i=>g.lineTo(...to(at[i])));g.closePath();g.fill();
+    if(!hand||style===2){g.lineWidth=width;g.stroke();continue}
+    // The same line for both faces it's an edge of.
+    f.forEach((i,k)=>{const j=f[(k+1)%4],[p,q]=i<j?[i,j]:[j,i];byHand(g,to(at[p]),to(at[q]),(key*64+p*8+q)*4+turn,width)});
   }
 }
 // What's nearest at a point, or within so much of it.
@@ -187,7 +206,7 @@ function show(){
   const icon=(b,svg,name)=>{b.innerHTML=outlined(svg);b.title=name;b.setAttribute('aria-label',name)};
   icon($('#iso'),isIso?ISO:PLAN,'Plan or isometric: '+(isIso?'isometric':'plan'));
   icon($('#depth'),[FOLDED,CHART,DEPTH][deep],'Perspective: '+WAYS[deep]);$('#depth').disabled=!DEPTHS.includes(cam);$('#depth').setAttribute('aria-pressed',deep>0);
-  icon($('#style'),STYLE,'Render: '+STYLES[style]);
+  icon($('#style'),STYLE,'Render: '+STYLES[style]);icon($('#hand'),HAND,'Lines: '+HANDS[hand]);
   const goes=cam===flat()?'Look from the front':isIso?'Look isometrically':'Look from above';
   icon($('#off'),isIso?ISO:PLAN,goes);const eye=$('[data-cam=above]');eye.title=goes;eye.setAttribute('aria-label',goes);
   $('#off').style.color=cam===flat()?'var(--accent)':'';
@@ -240,6 +259,7 @@ const ANGLE='<path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,
 const EYE='<path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/>';
 const DEPTH='<path d="M26 22 26 25.586 17 16.586 17 10 17 6 17 5.828 19.586 8.414 21 7 16 2 11 7 12.414 8.414 15 5.828 15 6 15 10 15 16.586 6 25.586 6 22 4 22 4 29 11 29 11 27 7.414 27 16 18.414 24.586 27 21 27 21 29 28 29 28 22 26 22z"/>';
 const STYLE='<path d="m24,21v2h1.7483c-2.2363,3.1196-5.8357,5-9.7483,5-6.6169,0-12-5.3833-12-12h-2c0,7.7197,6.2803,14,14,14,4.355,0,8.3743-2.001,11-5.3452v1.3452h2v-5h-5Z"/><path d="m22.5046,11.6367l-5.9883-3.5c-.1594-.0933-.3381-.1387-.5164-.1367-.1699.002-.3394.0474-.4915.1357l-6.0117,3.5c-.3076.1792-.4968.5083-.4968.8643v7c0,.356.1892.6851.4968.8643l6.0117,3.5c.1555.0903.3176.1357.4915.1357.1743,0,.3604-.0454.5164-.1367l5.9883-3.5c.3069-.1792.4954-.5078.4954-.8633v-7c0-.3555-.1885-.6841-.4954-.8633Zm-6.4939-1.479l4.0076,2.3423-4.0076,2.3423-4.0232-2.3423,4.0232-2.3423Zm-5.0107,4.0815l4,2.3291v4.6855l-4-2.3291v-4.6855Zm6,7.0249v-4.6836l4-2.3379v4.6836l-4,2.3379Z"/><path d="m16,2c-4.355,0-8.3743,2.001-11,5.3452v-1.3452h-2v5h5v-2h-1.7483c2.2363-3.1196,5.8357-5,9.7483-5,6.6169,0,12,5.3833,12,12h2c0-7.7197-6.2803-14-14-14Z"/>';
+const HAND='<path d="M16,25c-2,0-4-0.7-5.6-2l1.3-1.6c1.3,1,2.8,1.5,4.4,1.5c3.9,0,7-3.1,7-7c0-0.3,0-0.7-0.1-1l2-0.3C25,15.1,25,15.6,25,16 C25,21,21,25,16,25z"/><path d="M7.1,17.3C7,16.9,7,16.4,7,16c0-5,4-9,9-9c2,0,4,0.7,5.6,2l-1.3,1.6C19.1,9.5,17.6,9,16,9c-3.9,0-7,3.1-7,7 c0,0.3,0,0.7,0.1,1L7.1,17.3z"/><circle cx="23" cy="27" r="1"/><circle cx="9" cy="20" r="1"/><circle cx="23" cy="12" r="1"/><circle cx="16" cy="16" r="2"/><circle cx="9" cy="5" r="1"/><path d="M16,30C8.3,30,2,23.7,2,16c0-3.7,1.5-7.3,4.1-9.9l1.4,1.4C5.2,9.8,4,12.8,4,16c0,6.6,5.4,12,12,12c1.4,0,2.8-0.2,4.1-0.7 l0.7,1.9C19.3,29.7,17.6,30,16,30z"/><path d="M25.9,25.9l-1.4-1.4c2.3-2.3,3.5-5.3,3.5-8.5c0-6.6-5.4-12-12-12c-1.4,0-2.8,0.2-4.1,0.7l-0.7-1.9C12.7,2.3,14.4,2,16,2 c7.7,0,14,6.3,14,14C30,19.7,28.5,23.3,25.9,25.9z"/>';
 const FOLDED='<path d="M31,8c0-0.4-0.2-0.7-0.5-0.9l-7-4C23.3,3,23.2,3,23,3s-0.3,0-0.5,0.1L16,6.8L9.5,3.1C9.3,3,9.2,3,9,3S8.7,3,8.5,3.1l-7,4 C1.2,7.3,1,7.6,1,8v20c0,0.6,0.4,1,1,1c0.2,0,0.3-0.1,0.5-0.1l0,0L9,25.2l6.5,3.7C15.7,29,15.8,29,16,29s0.3,0,0.5-0.1l6.5-3.7 l6.5,3.7l0,0c0.1,0.1,0.3,0.1,0.5,0.1c0.6,0,1-0.4,1-1V8z M3,8.6l5-2.9v17.7l-5,2.9V8.6z M15,26.3l-5-2.9V5.7l5,2.9V26.3z M22,23.4 l-5,2.9V8.6l5-2.9V23.4z M24,23.4V5.7l5,2.9l0,17.7L24,23.4z"/>';
 const ISO='<path d="M28,30H4c-1.1,0-2-.9-2-2v-12h2v12h24V4h-12v-2h12c1.1,0,2,.9,2,2v24c0,1.1-.9,2-2,2ZM22.5,12.1l-6-3c-.3-.1-.6-.1-.9,0l-6,3c-.3.2-.5.5-.6.9v7c0,.4.2.7.6.9l6,3c.3.1.6.1.9,0l6-3c.3-.2.5-.5.6-.9v-7c0-.4-.2-.7-.5-.9h-.1ZM16,11.1l3.8,1.9-3.8,1.9-3.8-1.9s3.8-1.9,3.8-1.9ZM11,14.6l4,2v4.8l-4-2v-4.8ZM17,21.4v-4.8l4-2v4.8s-4,2-4,2ZM0,10h5v2H0v-2ZM12,0v5h-2V0h2ZM3.4,2l3.5,3.5-1.4,1.4-3.5-3.5,1.4-1.4Z"/>';
 const CHART='<path d="M28,23v3.5859l-5-5V15a1,1,0,0,0-.5527-.8945L17,11.3818V5.8281l2.5859,2.586L21,7,16,2,11,7l1.4141,1.4141L15,5.8281v5.5537L9.5527,14.1055A1,1,0,0,0,9,15v6.5859l-5,5V23H2v7H9V28H5.4141l4.7832-4.7832,5.3554,2.6777a1.001,1.001,0,0,0,.8946,0l5.3554-2.6777L26.5859,28H23v2h7V23Zm-13,.3818-4-2V16.6182l4,2Zm1-6.5L12.2363,15,16,13.1182,19.7637,15Zm5,4.5-4,2V18.6182l4-2Z"/>';
@@ -253,7 +273,8 @@ for(const [name,x,y,turn] of[['front',50,100,120],['left',0,50,210],['back',50,0
 for(const [id,x,y,does] of[
   ['iso',85.36,14.64,()=>{const was=cam===flat();isIso=!isIso;if(was)look(flat())}],
   ['depth',85.36,85.36,()=>{deep=(deep+1)%3}],
-  ['style',14.64,14.64,()=>{style=(style+1)%3}]]){
+  ['style',0,0,()=>{style=(style+1)%3}],
+  ['hand',0,0,()=>{hand=(hand+1)%3}]]){
   const b=document.createElement('button');b.id=id;b.className='corner';b.style.cssText=`left:${x}%;top:${y}%`;
   b.onclick=()=>{does();show()};map.append(b);
 }
@@ -268,11 +289,15 @@ $('#shown').onchange=e=>open(e.target.checked);
 addEventListener('keydown',e=>{if(e.shiftKey&&e.code==='KeyQ')$('#shown').click()});
 // The map's top right corner stays, and the tick stays under the pointer.
 // Smaller than the least it holds there, and only folds up when it's dragged on. It opens a little later than it folds.
-const grip=$('#grip'),PART=.8536,LEAST=120,FOLDS=70,OPENS=90;let held=null;
+const grip=$('#grip'),PART=.8536,LEAST=144,FOLDS=84,OPENS=106;let held=null;
 function resize(px){
   const most=Math.min(480,.8*Math.min($('#stage').clientWidth,$('#stage').clientHeight)),to=Math.max(LEAST,Math.min(most,px));
+  // The two at the top left are as far from each other as a button is wide, on both sides of the tick, or evenly between the angles if that's less.
+  const turn=Math.min(Math.PI/12,Math.asin(44/to));
+  for(const [id,way] of[['#style',1],['#hand',-1]]){const a=Math.PI/4-way*turn;$(id).style.left=50-50*Math.sin(a)+'%';$(id).style.top=50-50*Math.cos(a)+'%'}
+  map.style.setProperty('--hit',Math.min(44,to*Math.sin(turn))+'px');
   map.style.setProperty('--map',to+'px');$('#size').value=to/2.4;
-  grip.setAttribute('aria-valuemin',50);grip.setAttribute('aria-valuemax',200);grip.setAttribute('aria-valuenow',Math.round(to/2.4));
+  grip.setAttribute('aria-valuemin',60);grip.setAttribute('aria-valuemax',200);grip.setAttribute('aria-valuenow',Math.round(to/2.4));
 }
 $('#size').oninput=e=>resize(2.4*e.target.value);
 const reach=e=>{const b=$('#stage').getBoundingClientRect();return(b.right-36-e.clientX+e.clientY-b.top-36)/2/PART};

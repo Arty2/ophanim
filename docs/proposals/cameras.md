@@ -56,7 +56,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   |---|---|---|
   | Top right | That of the one that's chosen: `floorplan` for from above, `ibm-cloud--vpc-block-storage-snapshots` for isometric | Chooses the other of the two. If the big view is one of the two, it becomes the other |
   | Bottom right | That of the perspective that's on: `plan`, the folded map, for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
-  | Top left | `ibm--data-product-exchange`, as in the dial | The next of Line, Cell and Clay |
+  | Top left, toward the top | `ibm--data-product-exchange` | Render: the next of Line, Cell and Clay |
+  | Top left, toward the left | `ibm--power-vs` | Lines: the next of clean, wobbly and jittery |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |
 
 - The icons keep their size when the map is made larger or smaller. The edge and the ticks are as wide as the icons' lines,
@@ -68,6 +69,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - **Resizing:** the icon at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
   is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
   same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
+- The two at the top left are on both sides of the tick, 44 px apart, or evenly between the angles on a small map.
+- **Perspective, Render and Lines** are here in place of the dial. With the map off they're reached by their keys (Shift+P, Shift+R, Shift+B).
 - **Folding up:** dragged smaller than the least, the map holds at that size while the pointer goes on. At a little over half of it
   the map folds up into the icon that stands in for it. Dragged back, still held, it opens again, a little later than it folded,
   so that it doesn't flicker. Once it's folded and let go, it's off as with Shift+Q, and keeps the size it had before the drag.
@@ -115,7 +118,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   a thing stays on the line. So tables and seats show their undersides and not their tops, in the front view too.
   Receding keeps its eye at 1600 mm.
 
-  Shift+P goes through the three. In the dial, Perspective has the icon of the one that's on and opens the words None, Flat and Receding. The eye can be at the Wii Remote with either, as now with the flat one
+  Shift+P goes through the three. The eye can be at the Wii Remote with either, as now with the flat one
   (`Perspective` in `core/eye.rs`, which gets the way apart from whose eye it is; settings from before open as they were).
 - **The isometric view follows** what the map does: whoever is played, else what's selected, up to the room's edge. It waits
   while something is dragged, so that nothing slips away under the pointer. The arrows move it aside from there.
@@ -124,7 +127,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 
 - **Depth:** without perspective, a thing's lines are darker the farther it is, from the front of the room to its end, down to about 40 %.
   In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color. It's on
-  at first, and switched by *Depth*, Carbon's `replicate`, beside Perspective in the dial. How dark the farthest may be is to be
+  at first, and switched by *Depth*, Carbon's `replicate`, in the dial's fan of Canvas. How dark the farthest may be is to be
   looked at on a projector.
 
 ## 3. The arrows
@@ -151,6 +154,7 @@ Each is a commit that works by itself.
 1. **A place for each camera.** A `Camera` with six sides in `core/view.rs`, and a kept place for each; the front no longer moves.
    Tests: going round all six and back leaves the front as it was, to the last bit, also after moving and scaling elsewhere.
 2. **The round map**, with its icons, ticks, resizing and following, with the front and above, which exist. The other angles and the isometric icon come with step 3.
+   Perspective, Render and Lines leave the dial's fan of Canvas in the same step, not before, as they're on the map from then on.
 3. **Left, back and right** for all that has a mesh: `View` gets three more sides and the isometric one, and dragging, snapping, sizes, order and export
    follow. `model.rs` and `board.rs` have most of the places. The arrows, the room turning, the receding perspective and Depth.
 4. **Bodies** for people, animals and trees, with a drawing from each side out of the same joints. From the front they look as they do now.
