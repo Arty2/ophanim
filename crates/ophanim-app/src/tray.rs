@@ -32,8 +32,8 @@ const FOLDER: &str = "objects";
 const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
-/// The kinds of files that are objects.
-const KINDS: [&str; 10] = [
+/// The kinds of files that are objects, a drawing first.
+pub const KINDS: [&str; 10] = [
     "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
 ];
 /// The height of a picture that doesn't say, millimetres.

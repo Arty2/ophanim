@@ -1625,7 +1625,8 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map) {
         painter.circle_stroke(map.pos(at), PIVOT, Stroke::new(2.0, theme::ACCENT));
     }
     outline(b);
-    if !app.board.can_scale() {
+    if !app.board.can_scale() || app.board.tool() == Tool::SelectRect {
+        // That tool only draws rectangles.
         return;
     }
     for c in b.corners() {

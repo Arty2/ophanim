@@ -9,17 +9,19 @@ use egui::{
     Align2, Color32, Context, CursorIcon, Event, FontId, Galley, Id, LayerId, Order, Painter,
 };
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
-use ophanim_core::board::{PenMode, Tool};
+use ophanim_core::board::{Family, PenMode, Tool};
 use ophanim_core::dash::Dash;
-use ophanim_core::dial::{self, Dial, Fans, ICONS, Spot, TILT, Wedge};
+use ophanim_core::dial::{self, Dial, Fan, Fans, ICONS, Spot, TILT};
 use ophanim_core::drawing::Rgb;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::hand::Hand;
+use ophanim_core::settings::{UI_LEAST, UI_MOST};
 use ophanim_core::solid::Shader;
 use ophanim_core::symbol::Symbol;
 
 use crate::app::{App, Command};
 use crate::canvas::{self, open_line};
+use crate::chrome::is_maximized;
 use crate::icons::Icon;
 use crate::menu;
 use crate::panels::Panel;
@@ -35,6 +37,8 @@ const LARGEST: f32 = 2.0;
 const WIDTH_SCROLL: f32 = 40.0;
 /// Movement under this is a click, points: hands shake.
 const CLICK: f32 = 6.0;
+/// The same for what sizes the dial, which follows the pointer closely.
+const SIZE_CLICK: f32 = 3.0;
 /// Holding the drag button this long, nearly still, opens the puck at the pointer.
 pub const HOLD: Duration = Duration::from_millis(500);
 /// How far it may move meanwhile, points: a remote shakes more than a mouse.
@@ -47,10 +51,17 @@ const REACH: f32 = 6.0;
 /// The icon of the tool in hand, on the puck.
 const HELD: f32 = 28.0;
 /// The room the open dial keeps around its center, with the names outside its fans.
-const ROOM: Vec2 = vec2(236.0, 246.0);
-const ICON: f32 = dial::ICON as f32;
-/// The ring around what's on: as thick as the icons' own lines.
-const RING: f32 = ICON / 16.0;
+const ROOM: Vec2 = vec2(227.0, 237.0);
+/// The lines behind the icons and the circles around them: as thick as the icons' own.
+const LINE: f64 = dial::ICON / 16.0;
+/// How far black goes around a line, to clear what's behind it.
+const CLEAR: f64 = 6.0;
+/// Black in the middle of an icon, of its side: hollow ones would show what's behind.
+const BACKING: f32 = 0.3;
+/// The least radius of a circle around an icon, and how far it is from the icon's farthest
+/// point, both of the icon's side: a line's width between them.
+const CIRCLE_LEAST: f32 = 17.0 / 32.0;
+const CIRCLE_OFF: f32 = 3.0 / 32.0;
 /// Names, and how far outside the dial their middle is.
 const NAME: f32 = 18.0;
 const NAME_OFF: f64 = 14.0;
@@ -61,19 +72,11 @@ const HALO: f32 = 2.5;
 /// Words along a circle, and the space around each.
 const WORD: f32 = 17.0;
 const WORD_SPACE: f64 = 22.0;
-/// The line under the word that's chosen: how far from the word, and how thick.
+/// The line under the word that's pointed at: how far from the word.
 const UNDER: f64 = 13.0;
-const UNDER_HOT: f64 = 10.0;
-const UNDER_LINE: f64 = 2.1;
-/// What's behind the word that's pointed at.
-const WORD_BAND: f64 = 26.0;
 /// How thick the colors' band is, and the line at most.
 const COLORS: f64 = 10.0;
 const LINE_MOST: f64 = 12.0;
-/// How much what isn't meant now is dimmed.
-const DIM: f32 = 0.5;
-const DIM_WORD: f32 = 0.6;
-
 pub struct Puck {
     /// Its center, as parts of the window's width and height, so it stays put when the
     /// window's size changes. `None` until it's moved: it's under the map.
@@ -108,6 +111,14 @@ enum Held {
     Line { from: f64, moved: bool },
     /// The colors: the one it's let go on.
     Colors,
+    /// Dragging away from the center makes the dial larger. How large it was, percent, where
+    /// its center was, and how far from that the press was, points.
+    Size {
+        was: f64,
+        center: Pos2,
+        from: f32,
+        moved: bool,
+    },
 }
 
 /// The drag button held down.
@@ -200,6 +211,12 @@ impl Puck {
         at.clamp(inside.min, inside.max)
     }
 
+    /// How large the open dial is, and the largest it can be in this window, percent.
+    fn size(&self, window: Rect) -> [f64; 2] {
+        let fits = (window.size() / 2.0 / ROOM).min_elem();
+        [self.scale(window), fits].map(|s| f64::from(s / scale(window)) * 100.0)
+    }
+
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
         p.distance(self.center(window)) <= (PUCK + REACH) * self.unit(window)
     }
@@ -250,7 +267,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 if app.puck.grab.take().is_some_and(|g| !g.moved) {
                     app.puck.open = Some(Dial::default());
                 }
-                let_go(app);
+                let_go(app, ui.ctx());
             }
             Event::PointerMoved(pos) => {
                 if let Some(grab) = &mut app.puck.grab {
@@ -261,7 +278,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                         app.puck.at = Some((app.puck.center(window) - window.min) / window.size());
                     }
                 } else if app.puck.is_open() {
-                    point(app, ui.ctx(), window, pos);
+                    move_to(app, ui.ctx(), window, pos);
                 }
             }
             Event::MouseWheel { unit, delta, .. } if app.puck.is_open() => {
@@ -274,7 +291,20 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
             _ => {}
         }
     }
+    rest(app, ui.ctx());
     had || app.puck.is_open() || app.puck.grab.is_some()
+}
+
+/// Opens what the pointer rests on, and comes back when it will have.
+fn rest(app: &mut App, ctx: &Context) {
+    if !app.puck.is_open() {
+        return;
+    }
+    let (fans, time) = (fans(app, ctx), ctx.input(|i| i.time));
+    let left = app.puck.open.as_mut().and_then(|d| d.rest(&fans, time));
+    if let Some(left) = left {
+        ctx.request_repaint_after(Duration::from_secs_f64(left));
+    }
 }
 
 /// Which way `at` is from the middle of the dial, and how far, points.
@@ -283,37 +313,79 @@ fn from_center(app: &App, window: Rect, at: Pos2) -> Pt {
     pt(v.x.into(), v.y.into())
 }
 
-/// Points at what's there on the open dial, or drags what's held along.
+/// Points at what's there on the open dial, whatever the way there.
 fn point(app: &mut App, ctx: &Context, window: Rect, at: Pos2) {
     let v = from_center(app, window, at);
-    if let Some(Held::Line { from, .. }) = app.puck.held {
-        let (steps, next) = dial::widened(from, dial::turn_of(v));
-        if steps != 0 {
-            app.puck.held = Some(Held::Line {
-                from: next,
-                moved: true,
-            });
-            for _ in 0..steps.abs() {
-                widen(app, steps > 0);
-            }
-        }
-        return;
-    }
     let (fans, scale) = (fans(app, ctx), app.puck.scale(window));
     if let Some(dial) = &mut app.puck.open {
         dial.point(&fans, v, scale.into());
     }
 }
 
-/// Lets go of the line or the colors, which count then.
-fn let_go(app: &mut App) {
+/// Drags what's held along, or else points at what's on the pointer's way.
+fn move_to(app: &mut App, ctx: &Context, window: Rect, at: Pos2) {
+    let v = from_center(app, window, at);
+    match app.puck.held {
+        Some(Held::Line { from, .. }) => {
+            let (steps, next) = dial::widened(from, dial::turn_of(v));
+            if steps != 0 {
+                app.puck.held = Some(Held::Line {
+                    from: next,
+                    moved: true,
+                });
+                for _ in 0..steps.abs() {
+                    widen(app, steps > 0);
+                }
+            }
+        }
+        Some(Held::Size {
+            was,
+            center,
+            from,
+            moved,
+        }) => {
+            let far = center.distance(at);
+            if !moved && (far - from).abs() <= SIZE_CLICK {
+                return;
+            }
+            app.puck.held = Some(Held::Size {
+                was,
+                center,
+                from,
+                moved: true,
+            });
+            let [_, fits] = app.puck.size(window);
+            let most = UI_MOST.min(fits.floor()).max(UI_LEAST);
+            let size = dial::sized(was, from.into(), far.into());
+            app.settings.ui_scale = size.clamp(UI_LEAST, most);
+            ctx.request_repaint();
+        }
+        Some(Held::Colors) | None => {
+            let (fans, scale) = (fans(app, ctx), app.puck.scale(window));
+            let time = ctx.input(|i| i.time);
+            if let Some(dial) = &mut app.puck.open {
+                dial.follow(&fans, v, scale.into(), time);
+            }
+        }
+    }
+}
+
+/// Lets go of what's held, which counts then.
+fn let_go(app: &mut App, ctx: &Context) {
     match app.puck.held.take() {
         Some(Held::Line { moved: true, .. }) => app.board.end_restyle(),
         Some(Held::Line { moved: false, .. }) => app.board.next_dash(),
         Some(Held::Colors) => {
-            if let Some(Spot::Color(turn)) = app.puck.open.and_then(|d| d.hot) {
-                paint_with(app, dial::color_at(turn));
+            if let Some(Spot::Color(i)) = app.puck.open.and_then(|d| d.hot) {
+                paint_with(app, dial::color(i));
             }
+        }
+        Some(Held::Size { moved, .. }) => {
+            if !moved && ctx.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)) {
+                app.settings.ui_scale = 100.0;
+                ctx.request_repaint();
+            }
+            app.save_settings();
         }
         None => {}
     }
@@ -404,7 +476,7 @@ fn press(app: &mut App, ctx: &Context, window: Rect, at: Pos2, is_first: bool) {
         close(app);
         return;
     };
-    let items = items(app, is_full_screen(ctx));
+    let items = items(app, ctx);
     let does = match spot {
         Spot::Icon(_) if is_first => return,
         Spot::Icon(i) => items[i].does.clone(),
@@ -423,6 +495,19 @@ fn press(app: &mut App, ctx: &Context, window: Rect, at: Pos2, is_first: bool) {
             app.puck.held = Some(Held::Colors);
             return;
         }
+        Spot::Size => {
+            let center = app.puck.center(window);
+            app.puck.held = Some(Held::Size {
+                was: app.puck.size(window)[0],
+                center,
+                from: center.distance(at),
+                moved: false,
+            });
+            return;
+        }
+        // There's none yet at first.
+        Spot::Last if app.board.last_tool().is_none() => return,
+        Spot::Last => Does::Run(Command::SwapTool),
         Spot::Now => return,
         Spot::Other => {
             // It stays open, to swap them back.
@@ -508,8 +593,11 @@ struct Item {
     icon: Icon,
     text: &'static str,
     does: Does,
-    /// What fans out of it, clockwise.
+    /// It's on, for what only the window knows.
+    is_on: bool,
+    /// What fans out of it, clockwise, and which of that is straight out from it.
     fan: Vec<Item>,
+    usual: Option<usize>,
     words: Option<Words>,
 }
 
@@ -519,13 +607,24 @@ impl Item {
             icon,
             text,
             does,
+            is_on: false,
             fan: Vec::new(),
+            usual: None,
             words: None,
         }
     }
 
     fn with(self, fan: Vec<Self>) -> Self {
         Self { fan, ..self }
+    }
+
+    /// With these fanned out, of which the second is the usual one. The one used last
+    /// stands on the ring itself.
+    fn with_family(self, fan: Vec<Self>) -> Self {
+        Self {
+            usual: Some(1),
+            ..self.with(fan)
+        }
     }
 }
 
@@ -558,9 +657,12 @@ impl Words {
 }
 
 /// What's around the dial, clockwise from the top.
-fn items(app: &App, is_full: bool) -> [Item; ICONS] {
+fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
     let run = |icon, text, command| Item::new(icon, text, Does::Run(command));
-    let tool = |icon, text, tool| run(icon, text, Command::Tool(tool));
+    let take = |tool| {
+        let (icon, text) = tool_look(tool, app.board.mode);
+        run(icon, text, Command::Tool(tool))
+    };
     let open = |icon, text| Item::new(icon, text, Does::Open);
     let panel = |icon, text, panel| run(icon, text, Command::Panel(panel));
     let words = |icon, text, words| Item {
@@ -568,10 +670,32 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         ..open(icon, text)
     };
     let mode = |mode| run(mode_icon(mode), mode_name(mode), Command::Mode(mode));
-    let full = if is_full {
-        Icon::Minimize
+    // It has the icon of its tool that was used last, and takes that.
+    let family = |family, text, tools: &[Tool]| {
+        let latest = Item {
+            text,
+            ..take(app.board.latest(family))
+        };
+        latest.with_family(tools.iter().copied().map(take).collect())
+    };
+    let is_full = is_full_screen(ctx);
+    let full = Item {
+        is_on: is_full,
+        ..run(
+            if is_full {
+                Icon::Minimize
+            } else {
+                Icon::Maximize
+            },
+            "full-screen",
+            Command::FullScreen,
+        )
+    };
+    // As the window's own button.
+    let (size, resize) = if is_maximized(ctx) {
+        (Icon::Copy, "restore")
     } else {
-        Icon::Maximize
+        (Icon::SquareOutline, "maximize")
     };
     let mut render = words(Icon::IbmDataProductExchange, "shader", Words::Render);
     if !app.lit.is_able() {
@@ -579,33 +703,40 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         render = run(Icon::IbmDataProductExchange, "shader", Command::NextShader);
     }
     [
-        tool(Icon::Cursor1, "tool-select", Tool::Select).with(vec![
-            tool(Icon::Lasso, "tool-lasso", Tool::Lasso),
-            run(Icon::Select01, "select-all", Command::SelectAll),
-        ]),
-        tool(Icon::SquareOutline, "tool-rect", Tool::Rect).with(vec![
-            tool(Icon::CircleOutline, "tool-circle", Tool::Circle),
-            tool(Icon::HexagonOutline, "tool-hexagon", Tool::Hexagon),
-            tool(Icon::TriangleOutline, "tool-triangle", Tool::Triangle),
-        ]),
-        tool(Icon::TextCreation, "tool-text", Tool::Text).with(vec![
-            tool(Icon::Software3D, "tool-text-3d", Tool::Text3d),
-            tool(Icon::Stickies, "tool-annotate", Tool::Annotate),
-        ]),
+        family(
+            Family::Select,
+            "tool-select",
+            &[
+                Tool::SelectRect,
+                Tool::Select,
+                Tool::Lasso,
+                Tool::SelectColor,
+            ],
+        ),
+        family(
+            Family::Shape,
+            "shape",
+            &[Tool::Circle, Tool::Rect, Tool::Triangle, Tool::Hexagon],
+        ),
+        family(
+            Family::Text,
+            "tool-text",
+            &[Tool::Text3d, Tool::Text, Tool::Annotate],
+        ),
         run(Icon::Terminal, "words", Command::Words).with(vec![
-            run(full, "full-screen", Command::FullScreen),
             run(Icon::Debug, "debug", Command::Debug),
             panel(Icon::Help, "shortcuts", Panel::Keys),
             run(Icon::Calibrate, "calibrate", Command::Calibrate),
             panel(Icon::Settings, "settings", Panel::Settings),
         ]),
         panel(Icon::Person, "tray", Panel::Tray),
-        tool(Icon::RulerAlt, "tool-measure", Tool::Measure).with(vec![
+        take(Tool::Measure).with(vec![
             run(Icon::DocumentBlank, "card-name", Command::Card),
             run(Icon::Area, "areas", Command::Areas),
             run(Icon::Ruler, "sizes", Command::Sizes),
         ]),
-        open(Icon::View, "show").with(vec![
+        run(Icon::MaterialRequest, "play", Command::Play),
+        open(Icon::SettingsView, "show").with(vec![
             run(Icon::ZAxis, "perspective", Command::Perspective),
             render,
             words(Icon::Activity, "hand-drawn", Words::Lines),
@@ -614,8 +745,9 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             run(Icon::Target, "snap-grid", Command::SnapGrid),
             run(Icon::CenterCircle, "snap-objects", Command::SnapObjects),
             run(Icon::WindStream, "forces", Command::Forces),
+            run(size, resize, Command::Maximize),
+            full,
         ]),
-        run(Icon::Running, "play", Command::Play),
         open(Icon::Layers, "versions").with(vec![
             run(Icon::Clean, "clear", Command::Clear),
             run(Icon::Add, "new", Command::AddVersion),
@@ -625,20 +757,20 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         open(Icon::Catalog, "file").with(vec![
             run(Icon::Document, "new", Command::New),
             run(Icon::Folder, "open", Command::Open(None)),
+            run(Icon::DocumentImport, "import", Command::Import),
             panel(Icon::Export, "export", Panel::Export),
             run(Icon::Save, "save", Command::Save),
             run(Icon::Save, "save-as", Command::SaveAs),
         ]),
-        tool(Icon::Erase, "tool-eraser", Tool::Eraser).with(vec![
+        take(Tool::Eraser).with(vec![
             run(Icon::Undo, "undo", Command::Undo),
             run(Icon::Redo, "redo", Command::Redo),
-            tool(Icon::Delete, "tool-erase-whole", Tool::EraseAll),
+            take(Tool::EraseAll),
         ]),
-        tool(mode_icon(app.board.mode), "tool-pen", Tool::Pen).with(vec![
-            mode(PenMode::Freehand),
+        take(Tool::Pen).with_family(vec![
             mode(PenMode::Shapes),
+            mode(PenMode::Freehand),
             mode(PenMode::Spray),
-            run(Icon::Renew, "last-tool", Command::SwapTool),
         ]),
     ]
 }
@@ -664,7 +796,10 @@ fn fans(app: &App, ctx: &Context) -> Fans {
         Some(words) => words.all().iter().map(wide).collect(),
         None => Vec::new(),
     };
-    items(app, false).map(|item| item.fan.iter().map(words).collect())
+    items(app, ctx).map(|item| Fan {
+        choices: item.fan.iter().map(words).collect(),
+        usual: item.usual,
+    })
 }
 
 fn mode_icon(mode: PenMode) -> Icon {
@@ -712,6 +847,8 @@ fn dash_name(dash: Dash) -> &'static str {
 fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
     match tool {
         Tool::Select => (Icon::Cursor1, "tool-select"),
+        Tool::SelectRect => (Icon::SelectWindow, "tool-select-rect"),
+        Tool::SelectColor => (Icon::ColorPalette, "tool-select-color"),
         Tool::Lasso => (Icon::Lasso, "tool-lasso"),
         Tool::Pen => (mode_icon(mode), "tool-pen"),
         // Only on a key: the pen draws them too, with shapes on.
@@ -740,7 +877,15 @@ fn value(app: &App, item: &Item) -> Option<String> {
         (_, Some(Words::Lines)) => hand_name(app.board.hand()),
         (Does::Run(command), None) => match command {
             Command::Tool(Tool::Pen) => mode_name(app.board.mode),
-            Command::SwapTool => tool_look(app.board.last_tool(), app.board.mode).1,
+            // The one of its family that it takes.
+            Command::Tool(tool) => {
+                let name = tool_look(*tool, app.board.mode).1;
+                if name == item.text {
+                    return None;
+                }
+                name
+            }
+            Command::FullScreen => on_off(item.is_on),
             Command::Card
             | Command::Areas
             | Command::Sizes
@@ -749,19 +894,16 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Squares
             | Command::Forces
             | Command::SnapGrid
-            | Command::SnapObjects
-            | Command::FullScreen => {
-                if app.state(command).0 {
-                    "on"
-                } else {
-                    "off"
-                }
-            }
+            | Command::SnapObjects => on_off(app.state(command).0),
             _ => return None,
         },
         (Does::Open, None) => return None,
     };
     Some(app.i18n.t(id))
+}
+
+fn on_off(is_on: bool) -> &'static str {
+    if is_on { "on" } else { "off" }
 }
 
 pub fn show(app: &App, ui: &Ui, window: Rect) {
@@ -777,19 +919,17 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         closed(app, on, pointer.is_some_and(|p| app.puck.is_at(p, window)));
         return;
     };
-    ui.ctx().set_cursor_icon(CursorIcon::Default);
-    let items = items(app, is_full_screen(ui.ctx()));
+    let is_size = dial.hot == Some(Spot::Size);
+    ui.ctx().set_cursor_icon(if is_size {
+        CursorIcon::ResizeNeSw
+    } else {
+        CursorIcon::Default
+    });
+    let items = items(app, ui.ctx());
     let fans = fans(app, ui.ctx());
-    on.painter
-        .circle_filled(on.center, on.len(dial::EDGES[0]), theme::DIAL_VEIL);
-    for Wedge { turns, far } in dial.wedges(&fans) {
-        let (middle, thick) = (far[0].midpoint(far[1]), far[1] - far[0]);
-        on.band(turns[0], turns[1], middle, thick, theme::DIAL_VEIL);
-    }
-    icons(app, &on, &items, dial);
+    icons(app, &on, &items, &fans, dial);
     if let (Some(fan), Some(of), Some(words)) = (dial.fan, dial.words, opened_words(&items, dial)) {
-        let widths = &fans[fan][of];
-        let places = dial::words(fan, items[fan].fan.len(), of, widths);
+        let places = dial::words(fan, &fans[fan], of);
         for (i, (word, place)) in words.all().iter().zip(places).enumerate() {
             let is_on = app.state(&word.command).0;
             let text = app.i18n.t(word.text);
@@ -797,7 +937,7 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         }
     }
     middle(app, &on, dial);
-    name(app, &on, &items, dial);
+    name(app, &on, &items, &fans, dial);
 }
 
 /// The puck itself: the tool in hand, in a circle of the color in use.
@@ -850,29 +990,56 @@ impl Drawn {
             .add(Shape::line(self.arc(from, to, far), stroke));
     }
 
-    /// An icon that way: in a ring if it's on, and black on white if it's pointed at.
-    fn icon(&self, icon: Icon, (turn, far): (f64, f64), look: Look) {
-        let at = self.at(turn, far);
-        let color = match look {
-            Look { is_hot: true, .. } => theme::CANVAS,
-            Look {
-                is_enabled: false, ..
-            } => theme::OFF,
-            Look { is_dim: true, .. } => theme::DIAL.gamma_multiply(DIM),
-            _ => theme::DIAL,
-        };
-        let ring = self.len(dial::RINGED);
-        if look.is_hot {
-            let radius = ring + RING * self.scale / 2.0;
-            self.painter.circle_filled(at, radius, theme::DIAL);
-        } else if look.is_on {
-            let line = Stroke::new(RING * self.scale, color);
-            self.painter.circle_stroke(at, ring, line);
+    /// Lines along the circle so far from the center, each from one direction to another, in
+    /// black that clears what's behind them.
+    fn lines(&self, lines: &[([f64; 2], f64, Color32)]) {
+        for ([from, to], far, _) in lines {
+            let thick = LINE + 2.0 * CLEAR;
+            self.band(*from, *to, *far, thick, theme::CANVAS);
         }
-        // Square to its corners, which would touch the ring.
-        let part = if icon == Icon::HintonPlot { 0.8 } else { 1.0 };
-        let side = Vec2::splat(ICON * part * self.scale);
-        icon.paint(&self.painter, Rect::from_center_size(at, side), color);
+        for ([from, to], far, color) in lines {
+            self.band(*from, *to, *far, LINE, *color);
+        }
+    }
+
+    /// Black around an icon, to clear what's behind it, or in all of the circle around it.
+    fn clear(&self, spot: &Placed) {
+        let rect = self.square(spot);
+        let radius = match self.circle(spot) {
+            Some(radius) => radius + self.len(LINE / 2.0 + CLEAR * 0.6),
+            None => {
+                spot.icon.paint_outline(&self.painter, rect, theme::CANVAS);
+                BACKING * self.len(dial::ICON)
+            }
+        };
+        self.painter
+            .circle_filled(rect.center(), radius, theme::CANVAS);
+    }
+
+    /// The icon, in a circle if it's pointed at.
+    fn icon(&self, spot: &Placed) {
+        let rect = self.square(spot);
+        let color = spot.look.color();
+        if let Some(radius) = self.circle(spot) {
+            let line = Stroke::new(self.len(LINE), color);
+            self.painter.circle_stroke(rect.center(), radius, line);
+        }
+        spot.icon.paint(&self.painter, rect, color);
+    }
+
+    fn square(&self, spot: &Placed) -> Rect {
+        // Square to its corners, which would be far from the others.
+        let is_square = spot.icon == Icon::HintonPlot;
+        let part = if is_square { 0.8 } else { 1.0 };
+        let side = self.len(dial::ICON) * part;
+        Rect::from_center_size(self.at(spot.at.0, spot.at.1), Vec2::splat(side))
+    }
+
+    /// The radius of the circle around it, if it's pointed at.
+    fn circle(&self, spot: &Placed) -> Option<f32> {
+        let part = circled(spot.icon, self.painter.ctx());
+        let side = self.square(spot).width();
+        spot.look.is_hot.then_some(part * side)
     }
 
     /// Letters along a circle, so far from the center and with their middle that way. They're
@@ -904,40 +1071,47 @@ impl Drawn {
         }
     }
 
+    /// A name or word along a circle, with a dark edge that keeps it apart from the drawing.
+    fn named(&self, text: &Galley, at: (f64, f64)) {
+        for i in 0..8 {
+            let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let by = vec2(sin, cos) * HALO * self.scale;
+            self.letters(text, at, by, Some(theme::CANVAS));
+        }
+        self.letters(text, at, Vec2::ZERO, None);
+    }
+
     /// A word along the circle of words, at the bottom of the dial.
     fn word(&self, text: &str, (middle, wide): (f64, f64), is_hot: bool, is_on: bool) {
-        // Short of the next word's, at both ends.
-        let half = wide / 2.0 - 3.0;
-        if is_hot {
-            let half = half - 2.0;
-            let (a, b) = (middle - half, middle + half);
-            self.band(a, b, dial::WORDS, WORD_BAND, theme::DIAL);
-            for end in [a, b] {
-                let radius = self.len(WORD_BAND / 2.0);
-                let at = self.at(end, dial::WORDS);
-                self.painter.circle_filled(at, radius, theme::DIAL);
-            }
-        }
-        let color = if is_hot {
-            theme::CANVAS
-        } else if is_on {
-            theme::DIAL
-        } else {
-            theme::DIAL.gamma_multiply(DIM_WORD)
+        let look = Look {
+            is_hot,
+            is_on,
+            is_enabled: true,
+            is_dim: false,
         };
+        let color = look.color();
+        if is_hot {
+            // Short of the next word's, at both ends.
+            let half = wide / 2.0 - 3.0;
+            let turns = [middle - half, middle + half];
+            self.lines(&[(turns, dial::WORDS + UNDER, color)]);
+        }
         let font = FontId::proportional(WORD * self.scale);
         let whole = self.painter.layout_no_wrap(text.to_owned(), font, color);
-        self.letters(&whole, (middle, dial::WORDS), Vec2::ZERO, None);
-        if is_on {
-            let (under, color) = if is_hot {
-                (UNDER_HOT, theme::CANVAS)
-            } else {
-                (UNDER, theme::DIAL)
-            };
-            let far = dial::WORDS + under;
-            self.band(middle - half, middle + half, far, UNDER_LINE, color);
-        }
+        self.named(&whole, (middle, dial::WORDS));
     }
+}
+
+/// The radius of the circle that fits closely around an icon, of its side.
+fn circled(icon: Icon, ctx: &Context) -> f32 {
+    (icon.reach(ctx) + CIRCLE_OFF).max(CIRCLE_LEAST)
+}
+
+/// An icon on the dial: which way, how far from the center, and how it looks now.
+struct Placed {
+    icon: Icon,
+    at: (f64, f64),
+    look: Look,
 }
 
 #[derive(Clone, Copy)]
@@ -948,80 +1122,108 @@ struct Look {
     is_dim: bool,
 }
 
-fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
+impl Look {
+    fn color(self) -> Color32 {
+        match self {
+            Self {
+                is_enabled: false, ..
+            } => theme::OFF,
+            Self {
+                is_on: true,
+                is_dim: true,
+                is_hot: false,
+                ..
+            } => theme::ACCENT_DIM,
+            Self { is_on: true, .. } => theme::ACCENT,
+            Self { is_hot: true, .. } => theme::DIAL,
+            Self { is_dim: true, .. } => theme::DIM,
+            _ => theme::TEXT,
+        }
+    }
+}
+
+/// The icons around the dial and in the open fan, each on its line.
+fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     let state = |item: &Item| match &item.does {
-        Does::Run(command) => app.state(command),
+        Does::Run(command) => {
+            let (is_on, is_enabled) = app.state(command);
+            (is_on || item.is_on, is_enabled)
+        }
         Does::Open => (false, true),
     };
     let is_ring = matches!(dial.hot, Some(Spot::Icon(_)));
+    let is_dim = is_ring || dial.fan.is_some();
+    let edge = if is_dim { theme::DIM } else { theme::TEXT };
+    let mut lines = vec![([0.0, 360.0], dial::RING, edge)];
+    let mut placed = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let is_hot = dial.hot == Some(Spot::Icon(i));
         let (is_on, is_enabled) = state(item);
         // The tool in hand that fans out of it stands in for it.
         let is_tool = |c: &&Item| matches!(c.does, Does::Run(Command::Tool(_))) && state(c).0;
         let held = item.fan.iter().find(is_tool);
-        let icon = held.filter(|_| !is_hot).map_or(item.icon, |c| c.icon);
-        let look = Look {
-            is_hot,
-            is_on: is_on || held.is_some(),
-            is_enabled,
-            is_dim: (is_ring || dial.fan.is_some()) && dial.fan != Some(i),
-        };
-        on.icon(icon, (dial::icon_turn(i), dial::RING), look);
+        placed.push(Placed {
+            icon: held.map_or(item.icon, |c| c.icon),
+            at: (dial::icon_turn(i), dial::RING),
+            look: Look {
+                is_hot: dial.hot == Some(Spot::Icon(i)),
+                is_on: is_on || held.is_some(),
+                is_enabled,
+                is_dim: is_dim && dial.fan != Some(i),
+            },
+        });
     }
-    let Some(fan) = dial.fan else {
-        return;
-    };
-    let count = items[fan].fan.len();
-    for (i, item) in items[fan].fan.iter().enumerate() {
-        let (is_on, is_enabled) = state(item);
-        let look = Look {
-            is_hot: dial.hot == Some(Spot::Choice(i)) && is_enabled,
-            is_on,
-            is_enabled,
-            is_dim: dial.hot.is_some() && !is_ring && dial.words != Some(i),
-        };
-        on.icon(
-            item.icon,
-            (dial::choice_turn(fan, count, i), dial::FAN),
-            look,
-        );
+    if let Some(fan) = dial.fan {
+        let turn = |i| fans[fan].turn(fan, i);
+        // From the middle of the first to that of the last.
+        let last = items[fan].fan.len().saturating_sub(1);
+        lines.push(([turn(0), turn(last)], dial::FAN, theme::TEXT));
+        for (i, item) in items[fan].fan.iter().enumerate() {
+            let (is_on, is_enabled) = state(item);
+            placed.push(Placed {
+                icon: item.icon,
+                at: (turn(i), dial::FAN),
+                look: Look {
+                    is_hot: dial.hot == Some(Spot::Choice(i)) && is_enabled,
+                    is_on,
+                    is_enabled,
+                    is_dim: dial.hot.is_some() && !is_ring && dial.words != Some(i),
+                },
+            });
+        }
     }
+    on.lines(&lines);
+    // All of the black first: no icon's then cuts into the next one.
+    placed.iter().for_each(|p| on.clear(p));
+    placed.iter().for_each(|p| on.icon(p));
 }
 
 /// The two colors, one over the other, and around them the line and every other color.
 fn middle(app: &App, on: &Drawn, dial: Dial) {
+    on.painter
+        .circle_filled(on.center, on.len(dial::GROUND), theme::CANVAS);
     let style = app.board.style;
+    let color = |i| theme::color(dial::color(i));
     let picked = match dial.hot {
-        Some(Spot::Color(turn)) => Some((turn, theme::color(dial::color_at(turn)))),
+        Some(Spot::Color(i)) => Some((dial::color_turn(i), color(i))),
         _ => None,
     };
     let now = picked.map_or(theme::color(style.color), |p| p.1);
     line(on, app.board.dash(), style.width, now);
 
-    // In short pieces, each a little over the next so that nothing shows between them.
-    const PIECES: usize = 60;
-    const OVER: f64 = 0.6;
-    let (first, last) = (180.0 + dial::HALF_COLORS, 180.0 - dial::HALF_COLORS);
-    let long = (first - last) / PIECES as f64;
-    let color = |turn: f64| theme::color(dial::color_at(turn));
-    for i in 0..PIECES {
-        let from = first - long * i as f64;
-        let to = from - long;
-        let over = if i + 1 < PIECES { OVER } else { 0.0 };
-        let turns = (to - over + TILT, from + TILT);
-        on.band(
-            turns.0,
-            turns.1,
-            dial::BAND,
-            COLORS,
-            color(from.midpoint(to)),
-        );
-    }
-    for end in [first, last] {
+    // The round ends first, or they'd lie over the next color.
+    let last = dial::COLORS - 1;
+    for (i, out) in [(0, 0.5), (last, -0.5)] {
+        let end = dial::color_turn(i) + out * dial::COLOR_TURN;
         let at = on.at(end + TILT, dial::BAND);
-        on.painter
-            .circle_filled(at, on.len(COLORS / 2.0), color(end));
+        on.painter.circle_filled(at, on.len(COLORS / 2.0), color(i));
+    }
+    for i in 0..=last {
+        // Each a little under the next, so that nothing shows between them.
+        const UNDER_NEXT: f64 = 0.3;
+        let (middle, half) = (dial::color_turn(i) + TILT, dial::COLOR_TURN / 2.0);
+        let under = if i < last { UNDER_NEXT } else { 0.0 };
+        let (from, to) = (middle - half - under, middle + half);
+        on.band(from, to, dial::BAND, COLORS, color(i));
     }
 
     let other = theme::color(app.palette.other(style.color));
@@ -1036,6 +1238,52 @@ fn middle(app: &App, on: &Drawn, dial: Dial) {
         let edge = Stroke::new(on.len(2.5), theme::CANVAS);
         let at = on.at(turn + TILT, dial::BAND);
         on.painter.circle(at, on.len(9.0), color, edge);
+    }
+    let last = match app.board.last_tool() {
+        Some((tool, mode)) => tool_look(tool, mode).0,
+        None => Icon::Renew,
+    };
+    let is_sizing = matches!(app.puck.held, Some(Held::Size { .. }));
+    beside(on, last, (90.0 + TILT, 0.0), dial.hot, Spot::Last, false);
+    // Its arrows go up and down: turned, they point out from the center.
+    let out = 270.0 + TILT;
+    beside(
+        on,
+        Icon::AutoScroll,
+        (out, out),
+        dial.hot,
+        Spot::Size,
+        is_sizing,
+    );
+}
+
+/// A small icon beside the colors, that way from the center and turned by so much.
+fn beside(
+    on: &Drawn,
+    icon: Icon,
+    (way, turn): (f64, f64),
+    hot: Option<Spot>,
+    spot: Spot,
+    is_on: bool,
+) {
+    let look = Look {
+        is_hot: hot == Some(spot),
+        is_on,
+        is_enabled: true,
+        is_dim: matches!(hot, Some(Spot::Icon(_) | Spot::Choice(_) | Spot::Word(_))),
+    };
+    let circle = circled(icon, on.painter.ctx());
+    let side = on.len(dial::SMALL).min(on.len(dial::SMALL_WITHIN) / circle);
+    let at = on.at(way, dial::ASIDE);
+    if look.is_hot || is_on {
+        let line = Stroke::new(side / 16.0, look.color());
+        on.painter.circle_stroke(at, circle * side, line);
+    }
+    let rect = Rect::from_center_size(at, Vec2::splat(side));
+    if turn == 0.0 {
+        icon.paint(&on.painter, rect, look.color());
+    } else {
+        icon.paint_turned(&on.painter, rect, look.color(), turn as f32);
     }
 }
 
@@ -1060,7 +1308,7 @@ fn line(on: &Drawn, dash: Dash, width: f64, color: Color32) {
 }
 
 /// Names what's pointed at, along the outside of the dial, with what it is now in gray.
-fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
+fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
     let t = |id| app.i18n.t(id);
     let Some(hot) = dial.hot else {
         return;
@@ -1074,7 +1322,7 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
             };
             // The words show it themselves.
             let now = value(app, item).filter(|_| dial.words.is_none());
-            let turn = dial::choice_turn(fan, items[fan].fan.len(), i);
+            let turn = fans[fan].turn(fan, i);
             (t(item.text), now, turn)
         }
         Spot::Word(_) => return,
@@ -1082,7 +1330,19 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
             let width = format!("{} mm", app.board.style.width);
             (t(dash_name(app.board.dash())), Some(width), 0.0)
         }
-        Spot::Color(turn) => (t("color"), Some(rgb(dial::color_at(turn))), 180.0),
+        Spot::Color(i) => (t("color"), Some(rgb(dial::color(i))), 180.0),
+        Spot::Last => {
+            let last = app.board.last_tool().map(|last| match last {
+                (Tool::Pen, mode) => mode_name(mode),
+                (tool, mode) => tool_look(tool, mode).1,
+            });
+            let last = t(last.unwrap_or("last-tool-none"));
+            (t("last-tool"), Some(last), 90.0 + TILT)
+        }
+        Spot::Size => {
+            let size = app.puck.size(app.window)[0].round();
+            (t("dial-size"), Some(format!("{size} %")), 270.0 + TILT)
+        }
         Spot::Now => (t("color-now"), Some(rgb(app.board.style.color)), 0.0),
         Spot::Other => {
             let other = app.palette.other(app.board.style.color);
@@ -1097,11 +1357,5 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
         job.append(&now, NAME_GAP * on.scale, format(theme::TEXT2));
     }
     let text = on.painter.layout_job(job);
-    let at = (turn, dial.edge() + NAME_OFF);
-    for i in 0..8 {
-        let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-        let by = vec2(sin, cos) * HALO * on.scale;
-        on.letters(&text, at, by, Some(theme::CANVAS));
-    }
-    on.letters(&text, at, Vec2::ZERO, None);
+    on.named(&text, (turn, dial.edge() + NAME_OFF));
 }

@@ -65,7 +65,7 @@ fn edge(at: Pos2, window: Rect) -> Option<ResizeDirection> {
     }
 }
 
-fn is_maximized(ctx: &Context) -> bool {
+pub fn is_maximized(ctx: &Context) -> bool {
     ctx.input(|i| i.viewport().maximized.unwrap_or(false))
 }
 

@@ -2,7 +2,8 @@
 
 Asked for on 2026-12-26 and 27. All of it is built. Of 5, nobody has held a real sheet of A4 or a tape against it yet. The
 [mockup](../../design/mockups/dial.html) is what was agreed, and shows how each part looks and moves; this says what the
-mockup can't. Where they differ, the mockup is right about looks, and this about what things do.
+mockup can't. The dial was drawn again afterwards, as the round map is: [its mockup](../../design/mockups/dial-like-map.html)
+takes the first one's place for part 1. Where they differ, the mockup is right about looks, and this about what things do.
 
 Built in this order, each step a commit that works by itself.
 
@@ -11,39 +12,48 @@ Built in this order, each step a commit that works by itself.
 One dial of twelve icons takes the place of the three pages. `core/dial.rs` keeps the geometry (which icon, fan, word or
 color is at a point), with tests; `app/puck.rs` draws it and acts.
 
-- No button shapes, only icons. What's on has a ring, as thick as the icons' lines. What's pointed at is black on a white
-  circle of the ring's size, and never grows.
+- No button shapes and no ground, but for black behind the middle. A line goes through the ring of icons, and one through a
+  fan from the middle of its first icon to that of its last. Lines and icons have black around them, which clears what's behind.
+- What's on is in the accent color. What's pointed at has a circle close around it, as thick as the icons' lines and at
+  least as far from them. The rest is dimmed by its color, as what's behind would show through.
 - The name goes around the outside of the ring, along it and upright, with what it is now in gray: On, Off, a mode, millimeters, RGB.
-- The dark ground is behind the ring of icons, and beyond it only behind the wedge that's open: a fan, and its words.
 - Clockwise from straight up, with each fan clockwise too:
 
   | | Fan |
   |---|---|
-  | Rectangle | Circle, Hexagon, Triangle |
-  | Select | Lasso, Select all |
-  | Text | 3D text, Annotate |
-  | Dictionary (was Command Palette) | Full screen, Debug, Controls, Calibrate, Settings |
+  | Select | Select rectangle, **Select**, Lasso, Select by color |
+  | Shape | Circle, **Rectangle**, Triangle, Hexagon |
+  | Text | 3D text, **Text**, Annotate |
+  | Dictionary (was Command Palette) | Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
   | Measure | Card, Areas, Dimensions |
-  | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects, Forces |
   | Play | |
+  | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects, Forces, Maximize, Full screen |
   | Versions | Clear, New, Next, Previous |
-  | File | New, Open…, Export, Save, Save as… |
-  | Eraser | Undo, Redo |
-  | Pen | Freehand, Auto shapes, Spray, Last tool |
+  | File | New, Open…, Import, Export, Save, Save as… |
+  | Eraser | Undo, Redo, Erase connected |
+  | Pen | Auto shapes, **Freehand**, Spray |
 
+- The usual tool of a fan, in bold, is straight out from its icon. The icon on the ring becomes that of the tool used last,
+  stays so with another tool in hand, and takes that tool again.
+- Select rectangle always draws a rectangle, even from on top of an object; a click picks what's there. Select by color
+  takes everything in the color of what's clicked, but for what's locked. Select all has its key (Ctrl+A) and its words.
+- The way to a fan leads over other icons. While each stretch of 6 units heads into a triangle from where it began to both
+  sides of a choice, the fan stays open. It gives way at once to any other move or a press, and after a quarter of a second's rest.
 - Render (was Style) opens the words Line, Cell and Clay; Lines (was Hand-drawn) opens Clean, Wobbly and Jittery.
   Perspective is on or off by itself. With the [round map](cameras.md) all three go from the dial to the map, and Depth comes to Canvas, as
-  the mockup shows already.
+  its mockup shows already.
 - The middle is turned 30°, on the line from Pen to Measure: the color in use toward Pen, the other toward Measure.
   Pressing the other swaps them. Around them, the line in its color, dashes and weight (a click changes the dashes, a drag
-  or the wheel the weight), and the colors, white first, with round ends.
+  or the wheel the weight), and the colors in 13 steps, white first, with round ends.
+- Beside the two colors, toward Text, is the last tool: its own icon, and a pen's mode counts as a tool. At first there's none yet.
+  Across from it is Size: dragged outward it makes the dial and menus larger, and a double click goes back to 100 %.
 - It works by mouse, touch, pen, the remote and a gamepad. With a finger, the first tap opens a fan.
 - The names change everywhere: the Command Palette, Controls, Settings, the README. Saved settings still open.
 - Line, Reset view and All displays aren't in the dial. They keep their keys, and All displays its word.
 
 Icons come from Carbon as they are: the names are in the mockup's source, as `i-…`. The grid's, `hinton-plot`, is drawn at
-80% so that it's clear of its ring.
+80%, as it's square to its corners.
 
 Done when: every command the three pages had is in the dial, in a menu, or in the line above; tests cover what's at each
 point, at 1× and 2×; and the dial was looked at beside the mockup.

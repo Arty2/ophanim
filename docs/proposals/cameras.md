@@ -73,6 +73,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   motion* they're there at once.
 - The two at the top left are on both sides of the tick, 44 px apart, or evenly between the angles on a small map.
 - **Perspective, Render and Lines** are here in place of the dial. With the map off they're reached by their keys (Shift+P, Shift+R, Shift+B).
+- **What's pointed at** has a circle as on the dial: as thick as the icon's lines, at least as far from the icon, and close
+  around it. `icons.rs` tells how far each icon goes (`Icon::reach`), and [the dial's mockup](../../design/mockups/dial-like-map.html) shows both.
 - **Folding up:** dragged smaller than the least, the map holds at that size while the pointer goes on. At a little over half of it
   the map folds up into the icon that stands in for it. Dragged back, still held, it opens again, a little later than it folded,
   so that it doesn't flicker. Once it's folded and let go, it's off as with Shift+Q, and keeps the size it had before the drag.

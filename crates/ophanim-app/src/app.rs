@@ -66,6 +66,8 @@ pub enum Command {
     New,
     /// Open this file, or ask which.
     Open(Option<PathBuf>),
+    /// Ask for pictures, plans and 3D files, and place them.
+    Import,
     Save,
     SaveAs,
     Undo,
@@ -714,6 +716,10 @@ impl App {
         match command {
             Command::New => self.leave(ctx, Leaving::New),
             Command::Open(path) => self.leave(ctx, Leaving::Open(path)),
+            Command::Import => {
+                let kind = self.i18n.t("import-kind");
+                self.files.import(ctx, kind);
+            }
             Command::Save => self.save(ctx, self.path.clone()),
             Command::SaveAs => self.save(ctx, None),
             Command::Undo => self.board.undo(),
@@ -755,12 +761,10 @@ impl App {
             Command::Forces => self.forces = !self.forces,
             Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
-                self.board.cancel();
+                let mode = self.board.mode;
                 // With another tool in hand it only takes the pen.
-                if self.board.tool() == Tool::Pen {
-                    self.board.mode = self.board.mode.next();
-                }
-                self.board.set_tool(Tool::Pen);
+                let is_pen = self.board.tool() == Tool::Pen;
+                self.board.take_pen(if is_pen { mode.next() } else { mode });
             }
             Command::NextDash => self.board.next_dash(),
             Command::Order(order) => self.board.order(order),
@@ -1001,7 +1005,7 @@ impl App {
         }
     }
 
-    /// Takes files dropped on the window: a drawing is opened, pictures are placed.
+    /// Takes files dropped on the window.
     fn take_dropped(&mut self, ctx: &Context) {
         let files: Vec<PathBuf> = ctx.input(|i| {
             let files = i.raw.dropped_files.iter().take(MOST_DROPPED);
@@ -1010,16 +1014,21 @@ impl App {
         if files.is_empty() || self.asking.is_some() {
             return;
         }
-        if let Some(drawing) = files.iter().find(|f| pictures::is_drawing(f)) {
-            self.run(ctx, Command::Open(Some(drawing.clone())));
-            return;
-        }
         let at = ophanim_win::os::pointer().and_then(|(x, y)| {
             let window = ctx.input(|i| i.viewport().inner_rect)?;
             let at = egui::pos2(x as f32, y as f32) / ctx.pixels_per_point();
             Some(at - window.min.to_vec2())
         });
-        self.dropped = (at.or(self.pointer), 0);
+        self.take_files(ctx, files, at.or(self.pointer));
+    }
+
+    /// A drawing is opened; pictures, plans and 3D files are placed there, or in the middle.
+    fn take_files(&mut self, ctx: &Context, files: Vec<PathBuf>, at: Option<egui::Pos2>) {
+        if let Some(drawing) = files.iter().find(|f| pictures::is_drawing(f)) {
+            self.run(ctx, Command::Open(Some(drawing.clone())));
+            return;
+        }
+        self.dropped = (at, 0);
         let (plans, pictures): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|f| pictures::is_plan(f));
         self.pictures.read(pictures);
@@ -1123,6 +1132,7 @@ impl App {
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => self.show(Some(path), document),
+            Done::Import(files) => self.take_files(ctx, files, None),
             // It goes behind what's drawn.
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {

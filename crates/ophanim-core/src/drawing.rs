@@ -1560,6 +1560,21 @@ impl Drawing {
         self.frontmost(|o| !o.traits.locked && (o.hit(p, slack) || o.covers(p)))
     }
 
+    /// This one and all in its color, but for those that are locked. Pictures and notes have
+    /// colors of their own, so they're by themselves.
+    pub fn in_color_of(&self, id: ObjectId) -> Vec<ObjectId> {
+        let color = |o: &Object| match o.shape {
+            Shape::Picture { .. } | Shape::Note { .. } => None,
+            _ => Some(o.style.color),
+        };
+        let this = self.get(id).and_then(color);
+        let others = self.objects.iter().filter(|o| {
+            let is_same = this.is_some() && color(o) == this;
+            is_same && !o.traits.locked && o.id != id
+        });
+        std::iter::once(id).chain(others.map(|o| o.id)).collect()
+    }
+
     /// As [`Self::hit`], but only locked ones.
     pub fn hit_locked(&self, p: Pt, slack: f64) -> Option<ObjectId> {
         self.frontmost(|o| o.traits.locked && (o.hit(p, slack) || o.covers(p)))

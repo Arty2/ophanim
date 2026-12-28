@@ -53,7 +53,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
-- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse.
+- The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors, words and some of its fans were used with a mouse,
+  and so were its size, the last tool, the tool each icon remembers, Select rectangle and Select by color. Import's dialog, and
+  Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, the card's Exit calibration and the pen's ring: tried on Linux with a

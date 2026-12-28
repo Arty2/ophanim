@@ -135,6 +135,10 @@ impl PenMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Select,
+    /// Selects what's in a rectangle, which it draws even from on top of an object.
+    SelectRect,
+    /// Selects everything in the color of what's clicked.
+    SelectColor,
     /// Selects what a line is drawn around, and moves what's selected.
     Lasso,
     Pen,
@@ -166,7 +170,20 @@ pub enum Tool {
 impl Tool {
     /// Whether it's to pick objects with, which stay selected.
     pub fn selects(self) -> bool {
-        matches!(self, Self::Select | Self::Lasso)
+        matches!(
+            self,
+            Self::Select | Self::SelectRect | Self::SelectColor | Self::Lasso
+        )
+    }
+
+    /// Those it's one of, if they share a place on the dial.
+    pub fn family(self) -> Option<Family> {
+        match self {
+            _ if self.selects() => Some(Family::Select),
+            Self::Rect | Self::Circle | Self::Triangle | Self::Hexagon => Some(Family::Shape),
+            Self::Text | Self::Text3d | Self::Annotate => Some(Family::Text),
+            _ => None,
+        }
     }
 
     /// Whether it goes from one point to another, rather than between corners.
@@ -174,6 +191,17 @@ impl Tool {
         matches!(self, Self::Line | Self::Measure | Self::Known(_))
     }
 }
+
+/// Tools that share a place on the dial, where the one used last is: see [`Board::latest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Select,
+    Shape,
+    Text,
+}
+
+/// The tool used last of each [`Family`], in its order.
+const LATEST: [Tool; 3] = [Tool::Select, Tool::Rect, Tool::Text];
 
 /// How the next press and drag changes what's selected: see [`Board::handle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -570,8 +598,10 @@ pub struct Board {
     /// What the next press does to it.
     way: Option<Way>,
     tool: Tool,
-    /// The tool before this one.
-    last_tool: Tool,
+    /// The tool before this one, and what the pen made of a stroke then.
+    last_tool: Option<(Tool, PenMode)>,
+    /// The one used last of each [`Family`].
+    latest: [Tool; 3],
     pub style: Style,
     pub grid: bool,
     /// How far apart its dots are, millimetres; 0 has it follow the view.
@@ -645,7 +675,8 @@ impl Board {
             nudging: false,
             way: None,
             tool: Tool::Pen,
-            last_tool: Tool::Select,
+            last_tool: None,
+            latest: LATEST,
             style: Style {
                 color: Rgb::WHITE,
                 width: 5.0,
@@ -699,6 +730,7 @@ impl Board {
             pictures: document.pictures,
             tool: self.tool,
             last_tool: self.last_tool,
+            latest: self.latest,
             style: self.style,
             grid: self.grid,
             grid_mm: self.grid_mm,
@@ -736,32 +768,49 @@ impl Board {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.take_tool(tool, self.mode);
+    }
+
+    fn take_tool(&mut self, tool: Tool, mode: PenMode) {
         self.is_picked = false;
         self.cancel();
+        let is_other = tool != self.tool || tool == Tool::Pen && mode != self.mode;
         // Measuring in a picture is done once: there's no going back to it.
-        if tool != self.tool && !matches!(self.tool, Tool::Known(_)) {
-            self.last_tool = self.tool;
+        if is_other && !matches!(self.tool, Tool::Known(_)) {
+            self.last_tool = Some((self.tool, self.mode));
         }
         self.tool = tool;
+        self.mode = mode;
+        if let Some(family) = tool.family() {
+            self.latest[family as usize] = tool;
+        }
         if !tool.selects() {
             self.selection.clear();
         }
     }
 
-    /// Goes back to the tool before this one; again, to this one.
+    /// Goes back to the tool before this one; again, to this one. Each of the pen's modes
+    /// counts as a tool. There's none at first.
     pub fn swap_tool(&mut self) {
-        self.set_tool(self.last_tool);
+        if let Some((tool, mode)) = self.last_tool {
+            let is_pen = tool == Tool::Pen;
+            self.take_tool(tool, if is_pen { mode } else { self.mode });
+        }
     }
 
-    /// The tool that swapping them takes.
-    pub fn last_tool(&self) -> Tool {
+    /// The tool that swapping them takes, and what the pen makes of a stroke then.
+    pub fn last_tool(&self) -> Option<(Tool, PenMode)> {
         self.last_tool
+    }
+
+    /// The tool of these that was used last.
+    pub fn latest(&self, family: Family) -> Tool {
+        self.latest[family as usize]
     }
 
     /// Takes the pen, which makes this of a stroke.
     pub fn take_pen(&mut self, mode: PenMode) {
-        self.set_tool(Tool::Pen);
-        self.mode = mode;
+        self.take_tool(Tool::Pen, mode);
     }
 
     /// The lines showing what's being lined up with.
@@ -1551,12 +1600,17 @@ impl Board {
             Tool::Symbol(symbol) => Drag::Place(symbol, self.placed(symbol, p)),
             Tool::Eraser => return self.press_erase(p, false),
             Tool::EraseAll => return self.press_erase(p, true),
-            Tool::Select | Tool::Lasso => self.press_select(p),
+            Tool::Select | Tool::SelectRect | Tool::SelectColor | Tool::Lasso => {
+                self.press_select(p)
+            }
         };
         self.drag = Some((drag, before));
     }
 
     fn press_select(&mut self, p: Pointer) -> Drag {
+        if self.tool == Tool::SelectRect {
+            return self.press_marquee(p);
+        }
         if let Some(b) = self.selection_bounds().filter(|_| self.can_scale()) {
             let c = b.corners();
             if let Some(i) = (0..4).find(|i| c[*i].dist(p.at) <= p.mm(PICK_PX)) {
@@ -1577,18 +1631,19 @@ impl Board {
             };
         }
         let Some(id) = hit else {
-            if !p.add {
-                self.selection.clear();
-            }
-            return Drag::Marquee {
-                from: p.at,
-                to: p.at,
-                keep: self.selection.clone(),
-            };
+            return self.press_marquee(p);
         };
-        let picked = self.drawing.with_groups(vec![id]);
+        let is_by_color = self.tool == Tool::SelectColor;
+        let picked = if is_by_color {
+            self.drawing.in_color_of(id)
+        } else {
+            vec![id]
+        };
+        let picked = self.drawing.with_groups(picked);
         match self.selection.contains(&id) {
             true if p.add => self.selection.retain(|s| !picked.contains(s)),
+            // The rest in that color, if only this one was.
+            true if is_by_color => self.pick(picked, true),
             true => {}
             false => self.pick(picked, p.add),
         }
@@ -1597,6 +1652,17 @@ impl Board {
             moved: false,
             taps: !p.add,
             turn: 0.0,
+        }
+    }
+
+    fn press_marquee(&mut self, p: Pointer) -> Drag {
+        if !p.add {
+            self.selection.clear();
+        }
+        Drag::Marquee {
+            from: p.at,
+            to: p.at,
+            keep: self.selection.clone(),
         }
     }
 
@@ -1758,6 +1824,14 @@ impl Board {
                 };
                 let caught = self.drawing.with_groups(caught);
                 self.pick(caught, true);
+            }
+            Drag::Marquee { from, .. }
+                if self.tool == Tool::SelectRect && from.dist(p.at) <= p.mm(CLICK_PX) =>
+            {
+                // A click picks what's there.
+                let hit = self.drawing.hit(p.at, p.mm(PICK_PX)).into_iter().collect();
+                let hit = self.drawing.with_groups(hit);
+                self.pick(hit, true);
             }
             Drag::Stroke(points) => {
                 let shape =
@@ -3419,12 +3493,96 @@ mod tests {
     #[test]
     fn the_last_two_tools_swap() {
         let mut b = board();
+        assert_eq!(b.last_tool(), None);
+        b.swap_tool();
+        assert_eq!(b.tool(), Tool::Pen);
         b.set_tool(Tool::Rect);
         b.set_tool(Tool::Rect);
         b.swap_tool();
         assert_eq!(b.tool(), Tool::Pen);
         b.swap_tool();
         assert_eq!(b.tool(), Tool::Rect);
+    }
+
+    #[test]
+    fn each_mode_of_the_pen_is_a_tool_to_go_back_to() {
+        let mut b = board();
+        b.take_pen(PenMode::Freehand);
+        b.take_pen(PenMode::Spray);
+        b.take_pen(PenMode::Spray);
+        assert_eq!(b.last_tool(), Some((Tool::Pen, PenMode::Freehand)));
+        b.swap_tool();
+        assert_eq!((b.tool(), b.mode), (Tool::Pen, PenMode::Freehand));
+        // Another tool leaves the pen's mode as it was.
+        b.set_tool(Tool::Rect);
+        b.take_pen(PenMode::Shapes);
+        b.swap_tool();
+        assert_eq!((b.tool(), b.mode), (Tool::Rect, PenMode::Shapes));
+    }
+
+    #[test]
+    fn the_tool_used_last_of_a_family_is_remembered() {
+        let mut b = board();
+        assert_eq!(b.latest(Family::Shape), Tool::Rect);
+        b.set_tool(Tool::Hexagon);
+        b.set_tool(Tool::Lasso);
+        b.set_tool(Tool::Pen);
+        assert_eq!(b.latest(Family::Shape), Tool::Hexagon);
+        assert_eq!(b.latest(Family::Select), Tool::Lasso);
+        assert_eq!(b.latest(Family::Text), Tool::Text);
+        b.replace(Document::default());
+        assert_eq!(b.latest(Family::Shape), Tool::Hexagon);
+    }
+
+    #[test]
+    fn a_rectangle_selects_from_on_top_of_an_object_and_a_click_what_is_there() {
+        let (mut b, ids) = room(true, &[("riser", 0.0, 0.0), ("riser", 2000.0, 0.0)]);
+        b.set_tool(Tool::SelectRect);
+        let was = b.drawing().get(ids[0]).unwrap().shape.bounds();
+        // From the middle of the first, around the second.
+        drag_along(&mut b, &[(0.0, -900.0), (3000.0, 900.0)], false);
+        assert_eq!(b.selection(), &ids[1..]);
+        // It never moves or scales anything.
+        drag_along(&mut b, &[(2000.0, 0.0), (9000.0, 9000.0)], false);
+        assert!(b.selection().is_empty());
+        assert_eq!(b.drawing().get(ids[0]).unwrap().shape.bounds(), was);
+        drag_along(&mut b, &[(0.0, 0.0)], false);
+        assert_eq!(b.selection(), &ids[..1]);
+        drag_along(&mut b, &[(2000.0, 0.0)], true);
+        assert_eq!(b.selection(), ids);
+    }
+
+    #[test]
+    fn a_click_selects_everything_in_that_color() {
+        let red = Rgb([255, 0, 0]);
+        let mut b = Board::default();
+        let line = |y: f64| Shape::Line {
+            a: pt(0.0, y),
+            b: pt(100.0, y),
+        };
+        for (y, color) in [
+            (-100.0, red),
+            (-300.0, Rgb::WHITE),
+            (-500.0, red),
+            (-700.0, red),
+        ] {
+            b.drawing.add(Style { color, ..b.style }, line(y));
+        }
+        let ids: Vec<_> = b.drawing().objects().iter().map(|o| o.id).collect();
+        b.selection = vec![ids[3]];
+        b.lock_selection();
+        b.set_tool(Tool::SelectColor);
+        drag_along(&mut b, &[(50.0, -100.0)], false);
+        // Not what's locked.
+        assert_eq!(b.selection(), [ids[0], ids[2]]);
+        drag_along(&mut b, &[(50.0, -300.0)], true);
+        assert_eq!(b.selection(), [ids[0], ids[2], ids[1]]);
+        drag_along(&mut b, &[(50.0, -500.0)], true);
+        assert_eq!(b.selection(), [ids[1]]);
+        // Picked alone with another tool, it brings the rest.
+        b.selection = vec![ids[2]];
+        drag_along(&mut b, &[(50.0, -500.0)], false);
+        assert_eq!(b.selection(), [ids[2], ids[0]]);
     }
 
     fn rect_board() -> (Board, ObjectId) {
