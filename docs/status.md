@@ -72,6 +72,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
+- Calibration's corners starting at the screen's corners, a dragged one kept after saving, Exit calibration at the top left and
+  the alignment box keeping its place on the check step: looked at on Linux, with a made-up recording for the remote.
 - Scaling by a drag, and what most motions do in Play: only in unit tests.
 - The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
   and is pushed, and calibrations and hand-drawn lines from earlier

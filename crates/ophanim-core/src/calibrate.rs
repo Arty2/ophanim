@@ -190,6 +190,23 @@ pub fn square_corners() -> [Pt; 4] {
     ]
 }
 
+/// The canvas's own corners, as parts of it, in the order of [`square_corners`].
+const WHOLE: [Pt; 4] = [pt(0.0, 0.0), pt(1.0, 0.0), pt(1.0, 1.0), pt(0.0, 1.0)];
+
+/// Where the canvas's own corners go when those of [`square_corners`] go to `corners`: these
+/// are what's dragged. `None` if the corners make no sense.
+pub fn handles(corners: [Pt; 4]) -> Option<[Pt; 4]> {
+    let warp = Warp::between(square_corners(), corners)?;
+    Some(WHOLE.map(|c| warp.apply(c)))
+}
+
+/// What [`Calibration::corners`] are once the canvas's own corners are dragged to `handles`.
+/// `None` if the handles make no sense.
+pub fn corners_for(handles: [Pt; 4]) -> Option<[Pt; 4]> {
+    let warp = Warp::between(WHOLE, handles)?;
+    Some(square_corners().map(|c| warp.apply(c)))
+}
+
 /// How the canvas is bent to square up the projection: positions are pixels from its bottom
 /// left. `None` if the corners make no sense.
 pub fn squaring(corners: [Pt; 4], canvas: Pt) -> Option<Warp> {
@@ -291,6 +308,19 @@ mod tests {
         let to = c.warp([3782, 1200]).unwrap().apply(from);
         assert!(to.dist(pt(0.08 * 3782.0, -0.98 * 1200.0)) < 1e-6, "{to:?}");
         assert!(c.warp([1280, 800]).unwrap().is_straight());
+    }
+
+    #[test]
+    fn what_is_dragged_starts_at_the_canvas_s_corners_and_comes_back() {
+        let start = handles(square_corners()).unwrap();
+        for (at, whole) in start.iter().zip(WHOLE) {
+            assert!(at.dist(whole) < 1e-9, "{at:?}");
+        }
+        let dragged = [pt(0.0, 0.0), pt(0.9, 0.1), pt(1.0, 1.0), pt(0.05, 0.97)];
+        let back = handles(corners_for(dragged).unwrap()).unwrap();
+        for (a, b) in back.iter().zip(dragged) {
+            assert!(a.dist(b) < 1e-9, "{a:?} {b:?}");
+        }
     }
 
     #[test]

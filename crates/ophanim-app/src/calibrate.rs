@@ -4,7 +4,7 @@
 
 use egui::{Button, Context, Event, Key, Modifiers, Order, PointerButton, Pos2};
 use egui::{Rect, RichText, Stroke, Ui, vec2};
-use ophanim_core::calibrate::{Calibration, Warp, square_corners, squaring};
+use ophanim_core::calibrate::{Calibration, Warp, corners_for, handles, square_corners, squaring};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::square::Measure;
 
@@ -16,7 +16,8 @@ use crate::{real, theme};
 
 /// How near a corner is taken, points.
 const REACH: f32 = 40.0;
-const HANDLE: f32 = 12.0;
+/// A corner's circle. It starts at the window's corner, where only a quarter of it shows.
+const HANDLE: f32 = 24.0;
 /// The grid's own lines, to see where it bends: as many each way.
 const CELLS: usize = 8;
 const TEXT: f32 = 16.0;
@@ -34,6 +35,7 @@ const FASTER: f64 = 10.0;
 /// The calibration screen.
 #[derive(Debug)]
 pub struct Calibrating {
+    /// Where the window's corners were dragged to, as parts of it.
     corners: [Pt; 4],
     /// What's in hand, and from the pointer to it.
     held: Option<(Held, egui::Vec2)>,
@@ -69,7 +71,7 @@ pub fn start(app: &mut App, ctx: &Context) {
     );
     let mm = known.map_or_else(|| app.screen.mm_per_px(), |c| c.mm);
     app.calibrating = Some(Calibrating {
-        corners: known.map_or_else(square_corners, |c| c.corners),
+        corners: handles(known.map_or_else(square_corners, |c| c.corners)).unwrap_or_else(whole),
         held: None,
         chosen: None,
         mm,
@@ -137,7 +139,7 @@ impl Calibrating {
             display: app.screen.key().to_owned(),
             resolution: app.screen.resolution(),
             canvas,
-            corners: self.corners,
+            corners: corners_for(self.corners)?,
             mm: self.mm,
         };
         made.is_valid().then_some(made)
@@ -147,14 +149,14 @@ impl Calibrating {
         let was = self.corners[i];
         self.corners[i] = pt(to.x.clamp(0.0, 1.0), to.y.clamp(0.0, 1.0));
         // Only where the four still make a rectangle's picture.
-        if squaring(self.corners, size(window)).is_none() {
+        if self.warp(window).is_none() {
             self.corners[i] = was;
         }
     }
 
     /// How the grid is drawn, points of the window up from its left bottom.
     fn warp(&self, window: Rect) -> Option<Warp> {
-        squaring(self.corners, size(window))
+        squaring(corners_for(self.corners)?, size(window))
     }
 
     /// Points in a millimetre across.
@@ -208,6 +210,11 @@ impl Calibrating {
         };
         self.set_length(arms.length(self.is_upright), long * ppp);
     }
+}
+
+/// The corners before any is dragged: the window's own.
+fn whole() -> [Pt; 4] {
+    [pt(0.0, 0.0), pt(1.0, 0.0), pt(1.0, 1.0), pt(0.0, 1.0)]
 }
 
 /// The finest and coarsest pixels, millimetres.
@@ -350,17 +357,16 @@ fn keys(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) {
 /// The grid to square up, bent as its corners say.
 fn grid(painter: &egui::Painter, window: Rect, c: &Calibrating) {
     let size = size(window);
-    if let Some(warp) = squaring(c.corners, size) {
-        let [from, _, to, _] = square_corners();
+    if let Some(warp) = c.warp(window) {
         let at = |u: f64, v: f64| {
-            let part = pt(from.x + (to.x - from.x) * u, from.y + (to.y - from.y) * v);
-            let p = warp.apply(pt(part.x * size.x, (part.y - 1.0) * size.y));
+            let p = warp.apply(pt(u * size.x, (v - 1.0) * size.y));
             window.left_bottom() + vec2(p.x as f32, p.y as f32)
         };
         for i in 0..=CELLS {
             let part = i as f64 / CELLS as f64;
             let line = if i == 0 || i == CELLS {
-                Stroke::new(2.0, theme::DIAL)
+                // Half of it is off the window where it wasn't dragged in.
+                Stroke::new(4.0, theme::DIAL)
             } else {
                 Stroke::new(1.0, theme::LINE)
             };
@@ -450,7 +456,7 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
                 ui.vertical_centered(press).inner
             };
             if press(left, "calibrate-reset", true) {
-                c.corners = square_corners();
+                c.corners = whole();
                 (c.chosen, c.is_upright) = (None, false);
             }
             if press(right, "calibrate-remove", app.screen.is_calibrated()) {

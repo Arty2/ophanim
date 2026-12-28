@@ -41,7 +41,7 @@ left.
 Before calibration, sizes on the wall are not real. The calibrate button at the top left shows a grid and an L-shaped square
 over the whole display.
 
-1. **Square the grid.** Drag its corners until the grid is square on the wall. This also corrects a projector that stands at
+1. **Square the grid.** Its corners start at those of the screen. Drag them until the grid is square on the wall. This also corrects a projector that stands at
    an angle.
 2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
    screen says. Either arm changes both, as pixels are square.
