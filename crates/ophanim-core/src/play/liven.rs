@@ -4,6 +4,7 @@ use super::*;
 use crate::front;
 use crate::mesh::View;
 use crate::outline::uncovered;
+use crate::solid::Solid;
 
 /// How long who sits has their phone, or nods off, seconds.
 const PASTIME: f64 = 7.0;
@@ -69,6 +70,8 @@ impl Does {
 #[derive(Debug)]
 pub struct Liven {
     was: Object,
+    /// Whose eye they're seen from, in perspective.
+    eye: Option<Eye>,
     does: Does,
     since: f64,
     /// Whether they're about to be as they were.
@@ -94,6 +97,7 @@ impl Liven {
     fn doing(o: &Object, does: Does) -> Option<Self> {
         let mut now = Self {
             was: o.clone(),
+            eye: None,
             does,
             since: 0.0,
             ends: false,
@@ -120,9 +124,25 @@ impl Liven {
         self.was.id
     }
 
-    /// Whether they're still where they were when it began.
+    /// Whether they're still where they were when it began, and looked at from the same side.
     pub fn is_of(&self, o: &Object) -> bool {
-        self.was.id == o.id && self.was.shape == o.shape
+        self.was.id == o.id && self.was.shape == o.shape && self.was.shape.view() == o.shape.view()
+    }
+
+    /// Has them seen from there.
+    pub fn look_from(&mut self, eye: Option<Eye>) {
+        self.eye = eye;
+    }
+
+    /// Where a point of them is seen that's `down` from where they are: they're flat, so all
+    /// of them is as much smaller as they're farther away.
+    fn seen(&self, down: f64) -> impl Fn(Pt) -> Pt + use<> {
+        let near = self.was.shape.model().map(Model::nearness);
+        let eye = self.eye.zip(near);
+        move |p| {
+            let p = p - pt(0.0, down);
+            eye.map_or(p, |(eye, near)| eye.at + (p - eye.at) * eye.shrinks(near))
+        }
     }
 
     pub fn is_over(&self) -> bool {
@@ -147,9 +167,9 @@ impl Liven {
         if self.is_over() {
             return None;
         }
-        match (&self.alone, self.does) {
-            (Some((play, down)), _) => {
-                let mut lines = Vec::new();
+        let mut lines = Vec::new();
+        let down = match &self.alone {
+            Some((play, down)) => {
                 let mut nearer = Vec::new();
                 // Who sits is apart from their chair then, and hides some of it.
                 for o in play.posed().objects().iter().rev() {
@@ -157,12 +177,21 @@ impl Liven {
                     lines.extend(uncovered(&o.shape.lines(), &by));
                     nearer.extend(play.pieces(o.id).unwrap_or_else(|| o.shape.pieces()));
                 }
-                raise(&mut lines, *down);
-                Some(Shape::Figure { lines })
+                *down
             }
-            (None, Does::Yawns) => self.was.shape.yawning(self.since),
-            (None, _) => self.was.shape.waving(self.since),
-        }
+            None => {
+                let shape = &self.was.shape;
+                let now = match self.does {
+                    Does::Yawns => shape.yawning(self.since),
+                    _ => shape.waving(self.since),
+                };
+                lines = now?.lines();
+                0.0
+            }
+        };
+        let to = self.seen(down);
+        lines.iter_mut().flatten().for_each(|p| *p = to(*p));
+        Some(Shape::Figure { lines })
     }
 
     /// What they hide now, in pieces without hollows; `None` if it's what they usually do.
@@ -172,15 +201,24 @@ impl Liven {
         let all = posed.objects().iter();
         let all = all.flat_map(|o| play.pieces(o.id).unwrap_or_else(|| o.shape.pieces()));
         let mut all: Vec<_> = all.collect();
-        raise(&mut all, *down);
+        let to = self.seen(*down);
+        all.iter_mut().flatten().for_each(|p| *p = to(*p));
         Some(all)
     }
-}
 
-/// Back up from the floor.
-fn raise(lines: &mut [Vec<Pt>], by: f64) {
-    for p in lines.iter_mut().flatten() {
-        p.y -= by;
+    /// Their body, and what they sit on, to be lit; `None` for who is only drawn another way.
+    pub fn solid(&self) -> Option<Solid> {
+        let (play, down) = self.alone.as_ref()?;
+        let mut bodies = play.solids();
+        let mut whole = Solid::default();
+        for o in play.posed().objects() {
+            let own = |model: &Model| Solid::of(model).placed(model);
+            let body = bodies.remove(&o.id).or_else(|| o.shape.model().map(own));
+            whole.join(body.or_else(|| crate::solid::of_symbol(&o.shape))?);
+        }
+        whole.bend(self.seen(*down));
+        whole.lines = self.shape()?.lines();
+        Some(whole)
     }
 }
 
@@ -255,6 +293,36 @@ mod tests {
                     let off = first.min.dist(last.min).max(first.max.dist(last.max));
                     assert!(off < 60.0, "{word} {does:?}: {off} at the end");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn they_are_seen_in_perspective_and_have_a_body() {
+        for word in ["person", "sitting", "cat"] {
+            let (play, ids) = scene(&[(word, 900.0)], None);
+            // Up on something, far behind the front of the room.
+            let mut was = Object::clone(&play.before.objects()[0]);
+            let model = was.shape.model().unwrap().clone();
+            was.shape = Shape::Model(model.put_from_wall(500.0)).map(|p| p - pt(0.0, 700.0));
+            let was = Arc::new(was);
+            assert_eq!(was.id, ids[0]);
+            let eye = Eye::receding(2500.0, Default::default(), 3000.0);
+            for eye in [None, Some(eye)] {
+                let seen = looked_at(&was, eye).unwrap_or_else(|| Arc::clone(&was));
+                let mut now = Liven::new(&was, 1).unwrap();
+                now.look_from(eye);
+                // Its bounds would be those without perspective.
+                let around =
+                    |shape: &Shape| Bounds::around(shape.lines().into_iter().flatten()).unwrap();
+                let (now_at, at) = (around(&now.shape().unwrap()), around(&seen.shape));
+                let high = |b: Bounds| b.height() / around(&was.shape).height();
+                assert_eq!(high(at) < 0.8, eye.is_some(), "{word}");
+                let off = now_at.min.dist(at.min).max(now_at.max.dist(at.max));
+                // Who sits holds their feet a little otherwise.
+                assert!(off < 110.0, "{word} {off} {now_at:?} {at:?}");
+                assert_eq!(now.solid().is_some(), word != "person");
+                assert!(now.solid().is_none_or(|s| !s.corners.is_empty()));
             }
         }
     }

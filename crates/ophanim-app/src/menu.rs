@@ -266,8 +266,8 @@ fn motions(app: &App) -> Option<Item> {
 /// What it does while the drawing plays.
 fn motion(motion: Motion) -> (Icon, &'static str) {
     match motion {
-        Motion::Fixed => (Icon::Pin, "motion-fixed"),
-        Motion::Loose => (Icon::Download, "motion-loose"),
+        Motion::Fixed => (Icon::Router, "motion-fixed"),
+        Motion::Loose => (Icon::Wikis, "motion-loose"),
         Motion::Hinge(_) => (Icon::Connect, "motion-hinge"),
         Motion::Motor(_) => (Icon::Gears, "motion-motor"),
         Motion::Slider => (Icon::ArrowsHorizontal, "motion-slider"),
@@ -454,6 +454,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         return false;
     }
     let (events, time) = ui.input(|i| (i.events.clone(), i.time));
+    let is_touch = events.iter().any(|e| matches!(e, Event::Touch { .. }));
     for e in events {
         let Some(mut open) = app.menu else {
             break;
@@ -493,7 +494,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 open.press = Some(Press {
                     opened_at: None,
                     is_first: false,
-                    only_opens: open.ring.fan.is_some() && open.ring.fan != was,
+                    only_opens: is_touch && open.ring.fan.is_some() && open.ring.fan != was,
                 });
                 app.menu = Some(open);
             }

@@ -278,6 +278,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     );
     let dt = ui.input(|i| i.stable_dt).into();
     if let Some(liven) = &mut app.liven {
+        liven.look_from(eye);
         liven.advance(dt);
         let o = app.board.drawing().get(liven.id());
         if playing.is_some() || liven.is_over() || !o.is_some_and(|o| liven.is_of(o)) {
@@ -397,6 +398,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 Some(playing) => playing.pieces(id),
                 None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
             },
+            body: &|id| app.liven.as_ref().filter(|l| l.id() == id)?.solid(),
         });
     }
     let bodies = app.lit.drawn();

@@ -43,6 +43,8 @@ pub struct Now<'a> {
     pub partly: Vec<ObjectId>,
     /// What someone who plays hides.
     pub pieces: &'a dyn Fn(ObjectId) -> Option<Vec<Vec<Pt>>>,
+    /// The body of someone who does something without Play.
+    pub body: &'a dyn Fn(ObjectId) -> Option<Solid>,
 }
 
 #[derive(Default)]
@@ -254,6 +256,9 @@ impl Lit {
     ) -> Option<Solid> {
         if let Some(solid) = self.bent.get(&o.id) {
             return Some(solid.clone());
+        }
+        if let Some(solid) = (now.body)(o.id) {
+            return Some(solid);
         }
         let shape = now
             .moved

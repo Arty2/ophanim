@@ -28,7 +28,7 @@ mirrored from the back and only a line from the left and right. (`core/scene.rs`
 
 - **Scaling**: stencils can't be scaled, except people (height, within limits), plants (the plant, not the pot) and trees
   (crown and trunk), neither of the last two stretched. Drawn shapes, pictures and models still scale.
-- **People**: Reroll in their menu goes through the avatars, as − and + do.
+- **People**: Metamorphose in their menu goes through the avatars, as − and + do.
 - **Seesaw**: one model, seen from the front and from above. The Spring stencil is removed, with `thing-spring-plan`; lines can still be set to Springs.
 - **Ball**: a basketball, 24 cm across (today 22 cm), with its seams.
 - **Strelitzia**: leaves point in varied directions around the stem.

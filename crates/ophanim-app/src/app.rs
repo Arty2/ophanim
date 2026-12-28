@@ -339,8 +339,9 @@ pub struct App {
     pub yawn: canvas::Yawn,
     /// Who does something they were asked to.
     pub liven: Option<Liven>,
-    /// The picture that the one in this file is to be shown in place of, once it's read.
-    replacing: Option<(ObjectId, PathBuf)>,
+    /// The picture that the one in this file is to be shown in place of, once it's read; none if
+    /// it was in a drawing that's closed.
+    replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
@@ -891,7 +892,13 @@ impl App {
             Command::Notes => (self.notes.is_open, true),
             Command::FaceFront => (false, self.board.is_pivoted()),
             Command::Liven(id) => (false, !self.lives(*id)),
-            Command::Replace(_) => (false, !self.files.is_busy()),
+            Command::LineStyle | Command::Color(_) | Command::NextHeads => {
+                (false, self.board.has_free_selected())
+            }
+            Command::Replace(_) => {
+                let is_free = !self.files.is_busy() && self.replacing.is_none();
+                (false, is_free && self.board.has_free_selected())
+            }
             Command::NextDash => (!self.board.dash().is_solid(), true),
             Command::NextHand => (!self.board.hand.is_clean(), true),
             Command::Areas => (self.board.areas, true),
@@ -1323,13 +1330,14 @@ impl App {
         let Some((path, read)) = self.pictures.poll(ctx) else {
             return;
         };
-        let is_it = |(_, file): &mut (ObjectId, PathBuf)| *file == path;
+        let is_it = |(_, file): &mut (Option<ObjectId>, PathBuf)| *file == path;
         let replaced = self.replacing.take_if(is_it).map(|(id, _)| id);
         match read {
             Ok(read) if replaced.is_some() && read.form.is_none() => {
                 self.playing = None;
                 let [w, h] = read.about.size;
-                let new = replaced.and_then(|id| {
+                // None if another drawing was opened since.
+                let new = replaced.flatten().and_then(|id| {
                     self.board
                         .replace_picture(id, read.data, w / h, read.about.inverted)
                 });
@@ -1404,6 +1412,10 @@ impl App {
         // They were about the drawing before.
         panels::revert(self);
         self.tipping = None;
+        self.liven = None;
+        if let Some((id, _)) = &mut self.replacing {
+            *id = None;
+        }
         self.board.replace(document);
         self.view = self.fresh_view();
         self.cameras = Cameras::default();
@@ -1427,7 +1439,7 @@ impl App {
             Done::Import(files) => self.take_files(ctx, files, None),
             Done::Replace(path, id) => {
                 self.pictures.read([path.clone()]);
-                self.replacing = Some((id, path));
+                self.replacing = Some((Some(id), path));
             }
             // It goes behind what's drawn.
             Done::Plan(path) => plans::start(self, path),

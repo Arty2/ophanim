@@ -32,7 +32,7 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Import, Export, Save, Save as… |
   | Eraser | Undo, Redo, Erase groups |
-  | Pen | Auto shapes, **Freehand**, Spray |
+  | Pen | Auto shapes, **Manual** (first called Freehand), Spray |
 
 - The usual tool of a fan, in bold, is straight out from its icon. The icon on the ring becomes that of the tool used last,
   stays so with another tool in hand, and takes that tool again.
@@ -79,7 +79,7 @@ Built as a ring, called Contextual Options, after [its mockup](../../design/mock
 - Eight places, always the same: Arrange, Transform, what only this object has, Draw, Delete, Duplicate, Lock and Motion. A
   dot marks a place with nothing to do. It opens around the pointer, moved only as far as it needs to fit.
 - The third place is Picture, Pivot, Make 3D or, for a screen, its Ratio.
-- In the middle are one or two actions, often pressed several times over: Reroll, the lift, standing it up another way, Seraphim,
+- In the middle are one or two actions, often pressed several times over: Metamorphose, the lift, standing it up another way, Seraphim,
   a fan's switch, Animate, Edit text, pausing, making a screen or a ball, and arrowheads. The menu stays open for them.
 - Holding a button on the object, sliding and letting go chooses; what's in the middle needs a click of its own.
 - Draw changes the selection only, not what's drawn next.

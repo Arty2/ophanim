@@ -432,6 +432,13 @@ impl Solid {
         self
     }
 
+    /// Adds the surfaces of another one, but not its lines.
+    pub(crate) fn join(&mut self, other: Self) {
+        self.corners.extend(other.corners);
+        self.glass.extend(other.glass);
+        self.beside.extend(other.beside);
+    }
+
     /// Moves everything as it's seen, as wind does with leaves, and turns what it faces with
     /// it.
     pub fn bend(&mut self, f: impl Fn(Pt) -> Pt) {

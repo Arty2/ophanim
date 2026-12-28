@@ -23,6 +23,7 @@ use ophanim_core::solid::Shader;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
+use crate::puck::Handle;
 use crate::screen::is_full_screen;
 use crate::{labels, puck, theme};
 
@@ -530,7 +531,7 @@ fn drag(app: &mut App, resp: &Response, window: Rect) -> bool {
         app.on_map.drag = Some(drag);
     }
     if ctx.input(|i| i.pointer.any_down()) {
-        ctx.set_cursor_icon(CursorIcon::ResizeNeSw);
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
         return false;
     }
     app.on_map.drag = None;
@@ -607,9 +608,6 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         painter.line(line, Stroke::new(WIDTH, theme::ACCENT));
     }
     players(app, painter, &map, pos);
-    let edge = Stroke::new(EDGE, theme::TEXT);
-    painter.circle_stroke(place.middle, place.radius, edge);
-
     let all = ui.interact(place.rect(), Id::unique("map"), Sense::click());
     let icons: Vec<_> = Spot::ALL
         .into_iter()
@@ -639,6 +637,11 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         || app.on_map.drag.is_some();
     let is_open = is_pointed && !app.board.is_dragging() && !app.panning || has_focus;
     let part = ctx.animate_bool_with_time(Id::unique("map icons"), is_open, COMES);
+    if part > 0.0 {
+        handle(place, part).clear(painter);
+    }
+    let edge = Stroke::new(EDGE, theme::TEXT);
+    painter.circle_stroke(place.middle, place.radius, edge);
     ticks(painter, place, 1.0 - part);
     let mut chosen = None;
     for (spot, resp) in &icons {
@@ -693,6 +696,17 @@ fn ticks(painter: &egui::Painter, map: Place, part: f32) {
     }
 }
 
+/// What it's sized by; `part` of it is there while the icons come.
+fn handle(map: Place, part: f32) -> Handle {
+    Handle {
+        at: Spot::Grip.place(map),
+        side: ICON,
+        // Its arrows point out from the middle.
+        turn: TAU * 5.0 / 8.0,
+        ground: theme::PANEL.gamma_multiply(part),
+    }
+}
+
 fn icon(
     app: &App,
     painter: &egui::Painter,
@@ -724,7 +738,9 @@ fn icon(
     let turn = TAU * (quarters / 4.0 + thirds / 3.0);
     let at = spot.place(map);
     let clear = theme::PANEL.gamma_multiply(part);
-    if is_pointed || is_grip && app.on_map.drag.is_some() {
+    if is_grip {
+        handle(map, part).paint(painter, color.gamma_multiply(part));
+    } else if is_pointed {
         // A circle close around it, as on the dial.
         let radius = puck::circled(icon, ctx) * ICON;
         let line = Stroke::new(EDGE, color.gamma_multiply(part));
@@ -739,7 +755,9 @@ fn icon(
             icon.paint_turned(painter, at + off, ICON, turn, clear);
         }
     }
-    icon.paint_turned(painter, at, ICON, turn, color.gamma_multiply(part));
+    if !is_grip {
+        icon.paint_turned(painter, at, ICON, turn, color.gamma_multiply(part));
+    }
     if resp.has_focus() {
         let around = Rect::from_center_size(at, Vec2::splat(map.hit()));
         let line = Stroke::new(EDGE, theme::ACCENT);
@@ -747,7 +765,7 @@ fn icon(
     }
     if is_pointed && app.on_map.drag.is_none() {
         ctx.set_cursor_icon(match () {
-            () if is_grip => CursorIcon::ResizeNeSw,
+            () if is_grip => CursorIcon::Grab,
             () if is_able => CursorIcon::PointingHand,
             () => CursorIcon::Default,
         });

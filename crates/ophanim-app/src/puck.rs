@@ -936,11 +936,10 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         on.painter.multiply_opacity(part);
         ui.ctx().request_repaint();
     }
-    let is_size = dial.hot == Some(Spot::Size);
-    ui.ctx().set_cursor_icon(if is_size {
-        CursorIcon::ResizeNeSw
-    } else {
-        CursorIcon::Default
+    ui.ctx().set_cursor_icon(match app.puck.held {
+        Some(Held::Size { .. }) => CursorIcon::Grabbing,
+        _ if dial.hot == Some(Spot::Size) => CursorIcon::Grab,
+        _ => CursorIcon::Default,
     });
     let items = items(app, ui.ctx());
     let fans = fans(&items);
@@ -1109,6 +1108,32 @@ impl Drawn {
     }
 }
 
+/// What the dial and the map are sized by. It's no icon beside the line, as the others are: the
+/// line goes on up to its small circle, between its two arrows.
+pub(crate) struct Handle {
+    pub at: Pos2,
+    pub side: f32,
+    /// Clockwise from where its arrows go up and down, radians.
+    pub turn: f32,
+    /// What it's on.
+    pub ground: Color32,
+}
+
+impl Handle {
+    /// Clears what's behind it, before the line is drawn.
+    pub fn clear(&self, painter: &Painter) {
+        Icon::AutoScroll.paint_outline(painter, self.at, self.side, self.turn, self.ground);
+    }
+
+    /// Over the line.
+    pub fn paint(&self, painter: &Painter, color: Color32) {
+        /// The radius of its circle, to the middle of that's line, of its side.
+        const CIRCLE: f32 = 3.0 / 32.0;
+        painter.circle_filled(self.at, CIRCLE * self.side, self.ground);
+        Icon::AutoScroll.paint_turned(painter, self.at, self.side, self.turn, color);
+    }
+}
+
 /// The radius of the circle that fits closely around an icon, of its side.
 pub fn circled(icon: Icon, ctx: &Context) -> f32 {
     (icon.reach(ctx) + CIRCLE_OFF).max(CIRCLE_LEAST)
@@ -1183,18 +1208,18 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
         });
     }
     let way = dial::size_turn();
-    placed.push(Placed {
-        icon: Icon::AutoScroll,
-        at: (way, dial::RING),
-        // Its arrows go up and down: turned, they point out from the center.
-        turn: way.to_radians() as f32,
-        look: Look {
-            is_hot: dial.hot == Some(Spot::Size),
-            is_on: matches!(app.puck.held, Some(Held::Size { .. })),
-            is_enabled: true,
-            is_dim,
-        },
-    });
+    let size = Look {
+        is_hot: dial.hot == Some(Spot::Size),
+        is_on: matches!(app.puck.held, Some(Held::Size { .. })),
+        is_enabled: true,
+        is_dim,
+    };
+    let handle = Handle {
+        at: on.at(way, dial::RING),
+        side: on.len(dial::ICON),
+        turn: (way + on.turned).to_radians() as f32,
+        ground: theme::CANVAS,
+    };
     if let Some(fan) = dial.fan {
         let turn = |i| fans[fan].turn(fan, i);
         // From the middle of the first to that of the last.
@@ -1215,10 +1240,12 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
             });
         }
     }
+    handle.clear(&on.painter);
     on.lines(&lines);
     // All of the black first: no icon's then cuts into the next one.
     placed.iter().for_each(|p| on.clear(p));
     placed.iter().for_each(|p| on.icon(p));
+    handle.paint(&on.painter, size.color());
 }
 
 /// The two colors, one over the other, and around them the line and every other color.
