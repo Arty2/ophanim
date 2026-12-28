@@ -88,6 +88,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
   big-endian files aren't read. 6,000 damaged files were read without a crash.
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
+- The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
+  Clay on Linux, and a wall's *Open sides* clicked through. Sitting on the sofa's two seats and cats on its back only in unit tests.
 - Windows: lints pass for the Windows target.
 - **Not tried anywhere:** speech recognition, hearing the sounds, pairing, Bluetooth and HID with a real remote, real gamepads, file dialogs, dropping files, resizing by the
   edges, several displays, crash records, a real update.

@@ -857,9 +857,10 @@ mod tests {
     }
 
     #[test]
-    fn a_car_has_glass_and_a_bicycle_is_tubes() {
+    fn a_car_and_the_coffee_table_have_glass() {
         for (kind, solid) in all(View::Front) {
-            assert_eq!(solid.glass.is_empty(), kind != Kind::Car, "{kind:?}");
+            let has_glass = matches!(kind, Kind::Car | Kind::CoffeeTable);
+            assert_eq!(!solid.glass.is_empty(), has_glass, "{kind:?}");
         }
         let cat = Solid::of(&Model::new(Kind::Cat, View::Front, Pt::default(), 0));
         // One leg is before the other.

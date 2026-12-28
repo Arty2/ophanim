@@ -173,6 +173,17 @@ fn outer_rows(app: &App) -> Vec<Row> {
             row(Icon::ArrowDown, "lower", Command::Lift)
         });
     }
+    if let Some(open) = app.board.open_ends() {
+        let value = match open {
+            0 => "open-ends-none",
+            1 => "open-ends-one",
+            _ => "open-ends-two",
+        };
+        rows.push(Row {
+            value: Some(app.i18n.t(value)),
+            ..row(Icon::Compare, "open-ends", Command::OpenEnd)
+        });
+    }
     if app.board.can_reroll() {
         rows.push(row(Icon::Renew, "reroll", Command::Reroll));
     }
@@ -378,6 +389,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                     Command::Order(Order::Forward | Order::Backward)
                         | Command::Motion(_)
                         | Command::Reroll
+                        | Command::OpenEnd
                         | Command::StandUp
                         | Command::Screen
                 ) {
