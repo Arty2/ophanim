@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::dash::Dash;
 use crate::form::Form;
 use crate::geom::{Bounds, Pt, polyline_distance, pt};
-use crate::heads::Heads;
+use crate::heads::{self, Heads};
 use crate::mesh::View;
 use crate::model::{Glass, Model};
 use crate::notes::{self, Side};
@@ -832,10 +832,13 @@ impl Shape {
         let b = self.bounds();
         Some(match view {
             View::Back => self.flipped(false, Pt::default()),
-            View::Left | View::Right => Self::Line {
-                a: pt(0.0, b.min.y),
-                b: pt(0.0, b.max.y),
-            },
+            View::Left | View::Right => {
+                let (top, bottom) = (pt(0.0, b.min.y), pt(0.0, b.max.y));
+                // It goes the way it was drawn, for its arrowheads.
+                let is_up = heads::ends(self).is_some_and(|[from, to]| from.y > to.y);
+                let (a, b) = if is_up { (bottom, top) } else { (top, bottom) };
+                Self::Line { a, b }
+            }
             _ => {
                 let mut lines = self.lines();
                 if lines.iter().all(|l| l.len() < 2) || matches!(self, Self::Picture { .. }) {
