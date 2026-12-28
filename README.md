@@ -24,7 +24,7 @@ shows black as nothing.
 
 | Action Ring | Shape Detection |
 | --- | --- |
-| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The Action Ring: the two colors, the line and all colors in the middle, twelve icons around them, and four more fanned out of the pen"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
+| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="300" alt="The Action Ring: the last tool, the other color, the line and all colors in the middle, twelve icons around them, and four more fanned out of the pen"></a> | <a href="./docs/screenshots/shapes.png"><img src="./docs/screenshots/shapes.png" width="480" alt="Above, a circle, a square and a triangle drawn unevenly by hand; below, the same three made regular, with their sizes"></a> |
 
 Ophanim is fully usable with just a mouse and keyboard, or with a gamepad. A Wii Remote is optional.
 
@@ -46,7 +46,7 @@ over the whole display.
 2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
    screen says. The other arm can be corrected in the same way.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
-   tape measure and a real sheet of paper.
+   tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
 
 Each display keeps its own calibration. A projector that has been moved must be calibrated again.
 

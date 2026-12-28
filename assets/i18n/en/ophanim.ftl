@@ -21,7 +21,6 @@ tool-eraser = Eraser
 tool-erase-whole = Erase connected
 last-tool = Last tool
 color = Any color
-color-now = Color in use
 color-other = Other color
 
 # Commands
@@ -71,7 +70,8 @@ versions = Versions
 clear = Clear
 next = Next
 previous = Previous
-card-name = Card
+paper = Paper
+l-square = L-shape
 areas = Areas
 units = Units
 scale = Scale
@@ -337,7 +337,6 @@ keys-size = Real size
 keys-view = View
 keys-open = Open
 key-puck = Dial of tools
-key-card = Check card
 key-hide = Hide the controls
 controls-draw = Draw
 controls-play = Play

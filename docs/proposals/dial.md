@@ -24,19 +24,19 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Text | 3D text, Annotate |
   | Dictionary (was Command Palette) | Full screen, Debug, Controls, Calibrate, Settings |
   | Stencil (was Objects) | |
-  | Measure | Card, Areas, Dimensions |
+  | Measure | Paper, L-shape, Areas, Dimensions |
   | Canvas (was Show) | Perspective, Render, Lines, Grid, Squares, Snap grid, Snap objects, Forces |
   | Play | |
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Export, Save, Save as… |
   | Eraser | Undo, Redo |
-  | Pen | Freehand, Auto shapes, Spray, Last tool |
+  | Pen | Freehand, Auto shapes, Spray |
 
 - Render (was Style) opens the words Line, Cell and Clay; Lines (was Hand-drawn) opens Clean, Wobbly and Jittery.
   Perspective is on or off by itself. With the [round map](cameras.md) all three go from the dial to the map, and Depth comes to Canvas, as
   the mockup shows already.
-- The middle is turned 30°, on the line from Pen to Measure: the color in use toward Pen, the other toward Measure.
-  Pressing the other swaps them. Around them, the line in its color, dashes and weight (a click changes the dashes, a drag
+- The middle is turned 30°, on the line from Pen to Measure: the last tool toward Pen, the other color toward Measure.
+  Pressing the tool takes it, and pressing the color swaps it with the one in use, which the line shows. Around them, the line in its color, dashes and weight (a click changes the dashes, a drag
   or the wheel the weight), and the colors, white first, with round ends.
 - It works by mouse, touch, pen, the remote and a gamepad. With a finger, the first tap opens a fan.
 - The names change everywhere: the Command Palette, Controls, Settings, the README. Saved settings still open.
@@ -72,7 +72,9 @@ Narrower, and no row wraps. Arrange, Transform, Picture and Motion open their ro
 
 ## 5. The card, and an L-shaped square
 
-- Card no longer covers the drawing. It shows a sheet of A4, upright, with a folded corner and "A4" in its middle, and an
+- *Paper* and *L-shape* are apart: each is switched on its own (K, Shift+K). With feet and inches the paper is Letter and the
+  square 36 by 18 inches, with a mark every 3.
+- The card no longer covers the drawing. It shows a sheet of A4, upright, with a folded corner and "A4" in its middle, and an
   L-shaped square of 1 by 0.5 m with a mark every 100 mm. Both can be dragged. They aren't part of the drawing: not saved,
   exported or undone.
 - In Calibrate the same square takes the place of the two bars, standing on its short arm. Dragging the end of an arm

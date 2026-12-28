@@ -2,8 +2,8 @@
 //! that opens; and the colors it offers and the line widths it steps through.
 //!
 //! Twelve icons go around it. Those with more to choose fan out beside themselves, and a few
-//! of those open words, farther out still. The middle has the two colors, with the line and
-//! every other color around them.
+//! of those open words, farther out still. The middle has the last tool and the other color,
+//! with the line and every color around them.
 //!
 //! What's picked depends mostly on the direction from the center, so there's nothing small to
 //! hit, as hands shake. Lengths are in the dial's own units, angles in degrees clockwise from
@@ -28,10 +28,11 @@ pub const ICON: f64 = 35.0;
 pub const RINGED: f64 = ICON * 0.68;
 /// Where the line and the colors around the middle are.
 pub const BAND: f64 = 66.0;
-/// The two colors in the middle: their radius, and how far each is from the center.
+/// The last tool and the other color in the middle: their radius, and how far each is from the
+/// center.
 pub const DISC: f64 = RINGED + ICON / 32.0;
 pub const DISC_AT: f64 = 19.0;
-/// How far the middle is turned, so that the color in use is toward the last icon and the
+/// How far the middle is turned, so that the last tool is toward the last icon and the
 /// other one toward the sixth.
 pub const TILT: f64 = -30.0;
 /// How far around the middle the line goes to each side, and the colors.
@@ -79,8 +80,8 @@ pub enum Spot {
     Line,
     /// One of all the colors, by its direction in the turned middle: see [`color_at`].
     Color(f64),
-    /// The color in use.
-    Now,
+    /// The tool used before this one.
+    Tool,
     /// The other color.
     Other,
 }
@@ -195,9 +196,9 @@ pub struct Wedge {
 fn middle(v: Pt) -> Spot {
     let v = v.turned(-TILT, Pt::default());
     if v.dist(Pt::default()) < DISCS_TO {
-        // The one in use is over the other.
+        // The tool is over the color.
         return if v.dist(pt(0.0, -DISC_AT)) < DISC + 2.0 {
-            Spot::Now
+            Spot::Tool
         } else {
             Spot::Other
         };
@@ -450,7 +451,7 @@ mod tests {
     #[test]
     fn the_middle_is_turned_toward_the_last_icon() {
         let mut dial = Dial::default();
-        assert_eq!(pointed(&mut dial, icon_turn(11), 25.0), Some(Spot::Now));
+        assert_eq!(pointed(&mut dial, icon_turn(11), 25.0), Some(Spot::Tool));
         assert_eq!(pointed(&mut dial, icon_turn(5), 25.0), Some(Spot::Other));
         for off in [-80.0, 0.0, 80.0] {
             let hot = pointed(&mut dial, icon_turn(11) + off, BAND);

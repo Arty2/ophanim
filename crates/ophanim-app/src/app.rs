@@ -151,8 +151,10 @@ pub enum Command {
     Notes,
     /// Write this note.
     WriteNote(ObjectId),
-    /// Show or hide the sheet of A4 and the square.
-    Card,
+    /// Show or hide the sheet of paper.
+    Paper,
+    /// Show or hide the L-shaped square.
+    Square,
     Units,
     /// Show or hide areas.
     Areas,
@@ -290,8 +292,6 @@ pub struct App {
     pub calibrating: Option<Calibrating>,
     /// Where the remote points is being set.
     pub aiming: Option<Aiming>,
-    /// The sheet of A4 and the square show.
-    pub card: bool,
     pub real: real::Real,
     pub notes: notes::Notes,
     pub cutting: cutting::Cutting,
@@ -398,7 +398,6 @@ impl App {
             top: 0.0,
             calibrating: None,
             aiming: None,
-            card: false,
             real: real::Real::default(),
             notes: notes::Notes::default(),
             cutting: cutting::Cutting::default(),
@@ -684,7 +683,8 @@ impl App {
                 (is_on, true)
             }
             Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
-            Command::Card => (self.card, true),
+            Command::Paper => (self.real.has_paper, true),
+            Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
             Command::Hand(hand) => (self.board.hand() == *hand, true),
             Command::NextDash => (!self.board.dash().is_solid(), true),
@@ -815,7 +815,8 @@ impl App {
             Command::Play => playing::toggle(self, ctx),
             Command::KeepPlay => playing::keep(self),
             Command::Calibrate => calibrate::start(self, ctx),
-            Command::Card => self.card = !self.card,
+            Command::Paper => self.real.has_paper = !self.real.has_paper,
+            Command::Square => self.real.has_square = !self.real.has_square,
             Command::Notes => self.notes.is_open = !self.notes.is_open,
             Command::WriteNote(id) => notes::write(self, ctx, id),
             Command::Units => self.board.unit = self.board.unit.next(),
@@ -866,8 +867,8 @@ impl App {
                     self.debug.open = false;
                 } else if self.panel.is_some() {
                     panels::close(self);
-                } else if self.card {
-                    self.card = false;
+                } else if self.real.is_on() {
+                    self.real.show_all(false);
                 } else if self.playing.is_some() {
                     self.playing = None;
                 } else if happening::put_out(self) {
@@ -1371,6 +1372,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::L, Command::Lock),
         shift(Key::F, Command::Fade),
         shift(Key::B, Command::NextHand),
+        shift(Key::K, Command::Square),
         ctrl_shift(Key::S, Command::SaveAs),
         ctrl_shift(Key::Z, Command::Redo),
         // As with B held on the remote.
@@ -1431,7 +1433,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::I, Command::Tool(Tool::Text)),
         key(Key::Y, Command::Tool(Tool::Measure)),
         key(Key::O, Command::Panel(Panel::Tray)),
-        key(Key::K, Command::Card),
+        key(Key::K, Command::Paper),
         key(Key::U, Command::Units),
         key(Key::F1, Command::Panel(Panel::Keys)),
         key(Key::F5, Command::Play),

@@ -2,10 +2,10 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.3.4 · unreleased
+## v0.4.0 · unreleased
 
 ### New
-- One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has two colors that swap, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines. New shapes fan out of Rectangle: Circle, Hexagon and Triangle; hold Shift for equal sides
+- One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. The middle has the last tool, a second color to swap with, all other colors, and the line: click it for dashes, drag it for width. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines. New shapes fan out of Rectangle: Circle, Hexagon and Triangle; hold Shift for equal sides
 - Annotations: Annotate, in the fan of Text, sticks yellow notes of 76 mm on the drawing or on an object, which they then go along with. A list at the left has them all to edit, and exports them as a spreadsheet
 - Mouse and keys: right click selects, and again opens the menu; middle click opens the menu or the dial. The view stays put: an arrow at a side goes to what's off it, Ctrl and the wheel zoom, and Ctrl with the middle button moves it. Arrow keys and the D-pad move what's selected, [ and ] change the width, and the pen shows it. The eraser cuts shapes as it does lines, and Shift+E takes all that's connected
 - One room: what stands on the wall is the same thing on the floor. Shift+G looks at it from above, and turning a chair there turns it on the wall too. People look the same from both sides
@@ -19,7 +19,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - An object's menu opens its rows in place. Remove background makes a plain color around what's in a picture clear, and takes the place of Invert. Scale, Rotate and Pivot are new there: choose one, then drag. What an object does in Play is a list under Motion, and Seraphim is a link icon in the middle of a selected screen. Lasso (J) selects what it's drawn around, and Group (Ctrl+G, or in the menu) keeps things together
 - A map at the top right shows the whole room from the other side, in its proportions: from above, or from the front while you look from above. Click it to switch, and the room tips over. Shift+Q hides it, an icon in its place brings it back, and its size is in Settings
 - A new drawing begins with two people, a cat, a plant in the wind of a fan, and a few objects. No two plants are the same, as with trees; Reroll in the menu gives another
-- Settings show at once behind their box, with sliders for the scale and the grid; Cancel puts everything back. The dial and menus can be made larger or smaller there. Calibrate is a button beside the gear, with an orange dot until it's done, and has an L-shaped square of 1 by 0.5 m to measure. Card (K) lays the same square and a sheet of A4 over the drawing, to drag about. Add to objects is gone: put files in the tray's folder instead. A button leaves the card after calibrating. The file's name moves the window, and a button beside Close fills the screen
+- Settings show at once behind their box, with sliders for the scale and the grid; Cancel puts everything back. The dial and menus can be made larger or smaller there. Calibrate is a button beside the gear, with an orange dot until it's done, and has an L-shaped square of 1 by 0.5 m to measure. Paper (K) and L-shape (Shift+K) lay a sheet of A4 and the same square over the drawing, to drag about; in feet and inches they are Letter and 36 by 18 inches. Add to objects is gone: put files in the tray's folder instead. A button leaves the card after calibrating. The file's name moves the window, and a button beside Close fills the screen
 
 ## v0.2.1 · unreleased
 

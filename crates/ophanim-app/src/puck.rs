@@ -67,9 +67,10 @@ const UNDER_HOT: f64 = 10.0;
 const UNDER_LINE: f64 = 2.1;
 /// What's behind the word that's pointed at.
 const WORD_BAND: f64 = 26.0;
-/// How thick the colors' band is, and the line at most.
+/// How thick the colors' band is, and the line at least and at most: up to the last tool.
 const COLORS: f64 = 10.0;
-const LINE_MOST: f64 = 12.0;
+const LINE_LEAST: f64 = 4.5;
+const LINE_MOST: f64 = 16.0;
 /// How much what isn't meant now is dimmed.
 const DIM: f32 = 0.5;
 const DIM_WORD: f32 = 0.6;
@@ -423,7 +424,7 @@ fn press(app: &mut App, ctx: &Context, window: Rect, at: Pos2, is_first: bool) {
             app.puck.held = Some(Held::Colors);
             return;
         }
-        Spot::Now => return,
+        Spot::Tool => Does::Run(Command::SwapTool),
         Spot::Other => {
             // It stays open, to swap them back.
             swap_colors(app);
@@ -601,7 +602,8 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         ]),
         panel(Icon::Person, "tray", Panel::Tray),
         tool(Icon::RulerAlt, "tool-measure", Tool::Measure).with(vec![
-            run(Icon::DocumentBlank, "card-name", Command::Card),
+            run(Icon::DocumentBlank, "paper", Command::Paper),
+            run(Icon::YAxis, "l-square", Command::Square),
             run(Icon::Area, "areas", Command::Areas),
             run(Icon::Ruler, "sizes", Command::Sizes),
         ]),
@@ -618,7 +620,7 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
         run(Icon::Running, "play", Command::Play),
         open(Icon::Layers, "versions").with(vec![
             run(Icon::Clean, "clear", Command::Clear),
-            run(Icon::Add, "new", Command::AddVersion),
+            run(Icon::SubVolume, "new", Command::AddVersion),
             run(Icon::NextOutline, "next", Command::NextVersion),
             run(Icon::PreviousOutline, "previous", Command::PreviousVersion),
         ]),
@@ -627,7 +629,7 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             run(Icon::Folder, "open", Command::Open(None)),
             panel(Icon::Export, "export", Panel::Export),
             run(Icon::Save, "save", Command::Save),
-            run(Icon::Save, "save-as", Command::SaveAs),
+            run(Icon::SaveModel, "save-as", Command::SaveAs),
         ]),
         tool(Icon::Erase, "tool-eraser", Tool::Eraser).with(vec![
             run(Icon::Undo, "undo", Command::Undo),
@@ -638,7 +640,6 @@ fn items(app: &App, is_full: bool) -> [Item; ICONS] {
             mode(PenMode::Freehand),
             mode(PenMode::Shapes),
             mode(PenMode::Spray),
-            run(Icon::Renew, "last-tool", Command::SwapTool),
         ]),
     ]
 }
@@ -740,8 +741,8 @@ fn value(app: &App, item: &Item) -> Option<String> {
         (_, Some(Words::Lines)) => hand_name(app.board.hand()),
         (Does::Run(command), None) => match command {
             Command::Tool(Tool::Pen) => mode_name(app.board.mode),
-            Command::SwapTool => tool_look(app.board.last_tool(), app.board.mode).1,
-            Command::Card
+            Command::Paper
+            | Command::Square
             | Command::Areas
             | Command::Sizes
             | Command::Perspective
@@ -989,7 +990,8 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
     }
 }
 
-/// The two colors, one over the other, and around them the line and every other color.
+/// The last tool over the other color, and around them every color and the line, which has the
+/// one in use.
 fn middle(app: &App, on: &Drawn, dial: Dial) {
     let style = app.board.style;
     let picked = match dial.hot {
@@ -1031,7 +1033,14 @@ fn middle(app: &App, on: &Drawn, dial: Dial) {
     let above = on.at(TILT, dial::DISC_AT);
     let gap = on.len(3.0);
     on.painter.circle_filled(above, radius + gap, theme::CANVAS);
-    on.painter.circle_filled(above, radius, now);
+    let (icon, _) = tool_look(app.board.last_tool(), app.board.mode);
+    let look = Look {
+        is_hot: dial.hot == Some(Spot::Tool),
+        is_on: false,
+        is_enabled: true,
+        is_dim: false,
+    };
+    on.icon(icon, (TILT, dial::DISC_AT), look);
     if let Some((turn, color)) = picked {
         let edge = Stroke::new(on.len(2.5), theme::CANVAS);
         let at = on.at(turn + TILT, dial::BAND);
@@ -1042,7 +1051,7 @@ fn middle(app: &App, on: &Drawn, dial: Dial) {
 /// The line as it'll be drawn, around the upper half of the middle.
 fn line(on: &Drawn, dash: Dash, width: f64, color: Color32) {
     // Not to scale, which would be a hair or all of the dial, but each width is thicker.
-    let thick = (1.5 + width * 0.4).min(LINE_MOST);
+    let thick = (LINE_LEAST + width * 0.4).min(LINE_MOST);
     // Shorter dashes than a thick line's own, for some of them to fit, and longer than a thin
     // one's, to tell them apart.
     let unit = (thick * 0.5).max(2.4);
@@ -1083,7 +1092,10 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], dial: Dial) {
             (t(dash_name(app.board.dash())), Some(width), 0.0)
         }
         Spot::Color(turn) => (t("color"), Some(rgb(dial::color_at(turn))), 180.0),
-        Spot::Now => (t("color-now"), Some(rgb(app.board.style.color)), 0.0),
+        Spot::Tool => {
+            let (_, last) = tool_look(app.board.last_tool(), app.board.mode);
+            (t("last-tool"), Some(t(last)), 0.0)
+        }
         Spot::Other => {
             let other = app.palette.other(app.board.style.color);
             (t("color-other"), Some(rgb(other)), 180.0)

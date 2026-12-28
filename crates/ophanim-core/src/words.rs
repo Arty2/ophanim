@@ -41,7 +41,10 @@ pub enum Deed {
     Annotate,
     Notes,
     Calibrate,
-    CheckCard,
+    /// The sheet of paper at its real size.
+    Paper,
+    /// The L-shaped square.
+    Square,
     Remote,
     Background,
     Plan,
@@ -78,7 +81,8 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Annotate, &["annotate", "note"]),
     (Deed::Notes, &["notes"]),
     (Deed::Calibrate, &["calibrate"]),
-    (Deed::CheckCard, &["card", "check card", "check", "ruler"]),
+    (Deed::Paper, &["paper", "card", "a4", "letter"]),
+    (Deed::Square, &["l-shape", "l shape", "set square", "ruler"]),
     (Deed::Remote, &["remote", "wii"]),
     (Deed::Background, &["background"]),
     (Deed::Plan, &["plan", "from above"]),
