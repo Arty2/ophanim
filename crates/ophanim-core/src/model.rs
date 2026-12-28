@@ -928,6 +928,33 @@ impl Model {
         })
     }
 
+    /// The lines that its own sides hide, from its foot; none of what's drawn by hand. See
+    /// [`Self::placed`].
+    pub(crate) fn hidden(&self) -> Vec<Vec<Pt>> {
+        // From above, a door is a sign on a plan.
+        if self.kind == Kind::Door && self.view == View::Above {
+            return Vec::new();
+        }
+        let Some(mesh) = self.mesh() else {
+            return Vec::new();
+        };
+        let mut lines = mesh.hidden(self.view);
+        for p in lines.iter_mut().flatten() {
+            *p = *p * CM;
+        }
+        if let Some((eye, k)) = self.shrunk() {
+            for p in lines.iter_mut().flatten() {
+                *p = eye + (*p - eye) * k;
+            }
+        }
+        lines
+    }
+
+    /// Lines from its foot, where it stands and tumbled over as it is.
+    pub(crate) fn placed(&self, lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+        self.moved(lines)
+    }
+
     fn look(&self) -> &Look {
         self.look.get_or_init(|| Arc::new(self.seen()))
     }

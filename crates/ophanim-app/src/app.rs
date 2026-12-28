@@ -20,6 +20,7 @@ use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::tipping::Tipping;
+use ophanim_core::topology::Topology;
 use ophanim_core::view::{Cameras, UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -199,6 +200,8 @@ pub enum Command {
     Isometric,
     /// What's farther is darker.
     Depth,
+    /// Show or hide the hidden lines of things in the room.
+    Topology,
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
@@ -345,6 +348,7 @@ pub struct App {
     /// it was in a drawing that's closed.
     replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
+    pub topology: Topology,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
     /// What's drawn, in perspective.
@@ -465,6 +469,7 @@ impl App {
             liven: None,
             replacing: None,
             scene: canvas::Scene::default(),
+            topology: Topology::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
             eyed: Eyed::default(),
@@ -908,6 +913,7 @@ impl App {
             Command::Look(side) => (self.side() == *side, true),
             Command::Isometric => (self.settings.isometric, true),
             Command::Depth => (self.settings.depth, true),
+            Command::Topology => (self.settings.topology, true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
             Command::Perspective => match self.side() {
@@ -1087,6 +1093,10 @@ impl App {
             }
             Command::Depth => {
                 self.settings.depth = !self.settings.depth;
+                self.save_settings();
+            }
+            Command::Topology => {
+                self.settings.topology = !self.settings.topology;
                 self.save_settings();
             }
             Command::Shader(shader) => self.board.shader = shader,
@@ -1632,6 +1642,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::Controls
             | Command::Map
             | Command::Depth
+            | Command::Topology
             | Command::Isometric
             | Command::Forces
             | Command::Sounds

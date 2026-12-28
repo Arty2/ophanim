@@ -24,6 +24,8 @@ pub enum Deed {
     Areas,
     Sectors,
     Forces,
+    /// The hidden lines of things.
+    Topology,
     Map,
     Clear,
     Undo,
@@ -64,6 +66,7 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Areas, &["areas", "area"]),
     (Deed::Sectors, &["sectors"]),
     (Deed::Forces, &["forces", "force field"]),
+    (Deed::Topology, &["topology", "hidden lines"]),
     (Deed::Map, &["map", "minimap"]),
     (Deed::Clear, &["clear", "delete all"]),
     (Deed::Undo, &["undo"]),
@@ -467,6 +470,7 @@ impl Deed {
                 | Self::Areas
                 | Self::Sectors
                 | Self::Forces
+                | Self::Topology
                 | Self::Map
                 | Self::Background
                 | Self::Plan

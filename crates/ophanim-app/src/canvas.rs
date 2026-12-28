@@ -31,6 +31,7 @@ use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
 use ophanim_core::solid::{self, Shader};
+use ophanim_core::topology::{STRONG, Topology};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
@@ -405,8 +406,15 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         });
     }
     let bodies = app.lit.drawn();
+    // The hidden lines of what's in the room show too.
+    let has_topology = app.settings.topology;
+    if has_topology {
+        app.topology.tidy(drawing);
+    } else {
+        app.topology.rest();
+    }
     let covered = app.scene.take(
-        (app.lit.bodies().number, eye),
+        (app.lit.bodies().number, eye, has_topology),
         (drawing, side),
         app.board.selection(),
         &held,
@@ -417,10 +425,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let objects = drawing.objects().iter().map(|o| {
             if let Some(body) = bodies.get(&o.id) {
                 let is_selected = selected.contains(&o.id) && playing.is_none();
-                return body.seen(o, is_selected);
+                return body.seen(o, is_selected || has_topology);
             }
             let mut seen = Seen::of(o);
             seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
+            seen.is_ghost |= has_topology && is_in_room(o);
             if let Some(to) = swaying.get(&o.id) {
                 seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
             }
@@ -478,9 +487,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
-            let is_moving = playing.is_some();
-            let looks = (shader, if is_moving { pose } else { 0 });
-            painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
+            painter.add(lit(app.lit.bodies(), rect, &map, shake, shader));
             continue;
         };
         let hidden = covered.get(&o.id);
@@ -490,19 +497,32 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let dark = if o.traits.faded {
                 own
             } else {
-                theme::color(theme::OUTLINE).gamma_multiply(body.dark)
+                theme::color(theme::OUTLINE)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
-            object(&painter, &map, shown, o.style, dark, Look { hand, seed: 0 });
+            let style = body.style(o.style);
+            object(&painter, &map, shown, style, dark, Look { hand, seed: 0 });
+            // On white, or on what's before all of it, only what's dark shows.
+            let ghostly = if has_topology {
+                dark.gamma_multiply(STRONG)
+            } else if shader == Shader::Clay {
+                dark
+            } else {
+                own
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    own,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_topology {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                topology(&mut app.topology, &painter, &map, o, bend, ghostly);
             }
             if let Some(shape) = &body.beside {
                 let shown = covered
@@ -589,15 +609,24 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 };
                 object(&painter, &map, &heads, style, color, look);
             }
+            let ghostly = if has_topology && is_in_room(o) {
+                color.gamma_multiply(STRONG)
+            } else {
+                color
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    color,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_topology {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                topology(&mut app.topology, &painter, &map, o, bend, ghostly);
             }
             app.sprays
                 .show(&painter, &map, o, hidden, (seen as f32, light(o)));
@@ -833,7 +862,7 @@ fn lit(
     rect: Rect,
     map: &Map,
     shake: egui::Vec2,
-    (shader, pose): (Shader, u64),
+    shader: Shader,
 ) -> Shape {
     let size = [rect.width(), rect.height()].map(|v| f64::from(v) * map.ppp);
     let shake = [shake.x, shake.y].map(|v| f64::from(v) * map.ppp);
@@ -844,7 +873,6 @@ fn lit(
         back,
         size: size.map(|v| (v.round() as u32).max(1)),
         is_clay: shader == Shader::Clay,
-        pose,
     };
     // Clay is soft, so it can be worked out a little coarser where there's a lot of it.
     let most = if sight.is_clay { CLAY_MOST } else { CELL_MOST };
@@ -1056,6 +1084,31 @@ fn dimmed(o: &Object, color: Rgb, light: f32) -> egui::Color32 {
     }
 }
 
+/// Whether it's a thing in the room, and not drawn by hand.
+fn is_in_room(o: &Object) -> bool {
+    o.shape.model().is_some()
+}
+
+/// The lines of a thing that it hides itself, bent as its leaves are.
+fn topology(
+    known: &mut Topology,
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    bend: Option<&dyn Fn(Pt) -> Pt>,
+    color: egui::Color32,
+) {
+    let Some(hidden) = known.of(o) else {
+        return;
+    };
+    let hidden = match bend {
+        Some(to) => hidden.map(to),
+        None => hidden,
+    };
+    let style = scene::ghost(o.style);
+    object(painter, map, &hidden, style, color, Look::default());
+}
+
 /// Takes what's in front of a monitor out of what it shows.
 fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(map.rect(o.shape.bounds())));
@@ -1084,15 +1137,15 @@ pub struct Scene {
     /// Of this drawing, seen from there, with these selected and this held.
     of: Option<(Drawing, Side, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
-    /// With these bodies, seen from there.
-    from: (u64, Option<Eye>),
+    /// With these bodies, seen from there, and whether all that's hidden shows.
+    from: (u64, Option<Eye>, bool),
 }
 
 impl Scene {
     /// What's kept, if it's still that. Nothing is kept while things move.
     fn take(
         &mut self,
-        from: (u64, Option<Eye>),
+        from: (u64, Option<Eye>, bool),
         (drawing, side): (&Drawing, Side),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],

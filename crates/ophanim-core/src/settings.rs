@@ -57,6 +57,8 @@ pub struct Settings {
     pub remote_eye: bool,
     /// Without perspective, what's farther is darker.
     pub depth: bool,
+    /// The lines that things in the room hide of themselves and of others show too, dashed.
+    pub topology: bool,
     /// Whether the room is looked down on at a slant, and not from above.
     pub isometric: bool,
     /// The keys on the screen are Greek.
@@ -108,6 +110,7 @@ impl Default for Settings {
             plan_perspective: false,
             remote_eye: false,
             depth: true,
+            topology: false,
             isometric: false,
             greek_keys: false,
             gravity: 1.0,
@@ -238,7 +241,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth topology isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

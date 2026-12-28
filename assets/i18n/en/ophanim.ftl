@@ -109,6 +109,7 @@ perspective-receding = Receding
 perspective-eye = Seen by
 perspective-standing = Standing
 depth = Depth
+topology = Topology
 shader = Render
 shader-line = Line
 shader-cell = Cell

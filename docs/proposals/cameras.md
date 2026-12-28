@@ -191,7 +191,7 @@ Steps 1 to 3 give all that's in the sketch. Exact people and Play on the map nee
 ## 6. What to measure
 
 On the largest window, in Play with ten people and falling boxes: how long a frame takes with and without the map. If hidden
-lines cost too much, the map gets 12 poses a second, as Cell and Clay have. No figure is known yet.
+lines cost too much, the map gets 12 poses a second, as Cell has. No figure is known yet.
 
 Done when: a person who waves, sits or climbs, a door, and a box that tumbles are in the same pose at the same moment in
 the big view and on the map, from all six cameras, and the front hasn't moved by a pixel.

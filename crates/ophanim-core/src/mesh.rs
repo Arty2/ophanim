@@ -682,12 +682,7 @@ impl Mesh {
 
     /// Its lines, and the pieces of what it hides, all without hollows.
     pub(crate) fn seen(&self, view: View) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
-        // How much each side faces who looks, from -1 to 1.
-        let faces: Vec<f64> = self
-            .sides
-            .iter()
-            .map(|s| view.see(unit(self.normal(&s.corners))).1)
-            .collect();
+        let faces = self.faces(view);
         let is_seen = |i: usize| faces[i] > EDGE_ON || self.sides[i].is_sheet;
         let mut hiding = Vec::new();
         for (i, side) in self.sides.iter().enumerate() {
@@ -734,23 +729,16 @@ impl Mesh {
         // Always in the same order.
         edges.sort_by_key(|(ends, _)| **ends);
         for ((a, b), edge) in edges {
-            let is_outline = || match edge.sides[..] {
-                [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
-                // Where more meet, or one's gone as it was made coarser, it's as between two.
-                _ if self.is_read && !edge.is_sharp => {
-                    let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
-                    let first = sides.next();
-                    sides.any(|is| Some(is) != first)
-                }
-                _ => true,
-            };
+            let is_outline = || self.is_outline(edge, &faces);
             // The outline of a wall that's nearly flat is between two sides seen from their edge.
             let is_wall = self.is_read && edge.sides.iter().any(|s| faces[*s] > 0.0);
             let is_there = is_wall || edge.sides.iter().any(|s| is_seen(*s));
             if is_there && (edge.is_sharp || is_outline()) {
-                let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
-                let is_fold = !edge.is_sharp && edge.sides.iter().all(is_curve);
-                let lines = if is_fold { &mut folds } else { &mut lines };
+                let lines = if self.is_fold(edge) {
+                    &mut folds
+                } else {
+                    &mut lines
+                };
                 let out = if self.is_read && is_outline() {
                     beside(*a, *b, &edge.sides)
                 } else {
@@ -772,6 +760,58 @@ impl Mesh {
         }
         let pieces: Vec<_> = hiding.into_iter().map(|s| s.corners).collect();
         (joined(&once(lines)), fewer(pieces))
+    }
+
+    /// How much each side faces who looks, from -1 to 1.
+    fn faces(&self, view: View) -> Vec<f64> {
+        let sides = self.sides.iter();
+        let faces = sides.map(|s| view.see(unit(self.normal(&s.corners))).1);
+        faces.collect()
+    }
+
+    /// Whether an edge is where the thing turns away from who looks.
+    fn is_outline(&self, edge: &Edge, faces: &[f64]) -> bool {
+        match edge.sides[..] {
+            [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
+            // Where more meet, or one's gone as it was made coarser, it's as between two.
+            _ if self.is_read && !edge.is_sharp => {
+                let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
+                let first = sides.next();
+                sides.any(|is| Some(is) != first)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether an edge is only the way a curved sheet is made.
+    fn is_fold(&self, edge: &Edge) -> bool {
+        let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
+        !edge.is_sharp && edge.sides.iter().all(is_curve)
+    }
+
+    /// The lines that its own sides hide: all of its edges, but for where [`Self::seen`] has a
+    /// line already.
+    pub(crate) fn hidden(&self, view: View) -> Vec<Vec<Pt>> {
+        let faces = self.faces(view);
+        let mut edges: Vec<_> = self
+            .edges
+            .iter()
+            .filter(|(_, e)| e.is_sharp || !self.is_fold(e) && self.is_outline(e, &faces))
+            .map(|(ends, _)| *ends)
+            .collect();
+        // Always in the same order.
+        edges.sort_unstable();
+        let see = |spot: Spot| view.see(spot).0;
+        let edges = edges
+            .into_iter()
+            .map(|(a, b)| [see(self.spots[a]), see(self.spots[b])]);
+        let wires = self.wires.iter().flat_map(|wire| wire.windows(2));
+        let wires = wires.map(|w| [see(w[0]), see(w[1])]);
+        let all = edges.chain(wires).filter(|[p, q]| p.dist(*q) > SAME);
+        let (seen, _) = self.seen(view);
+        let seen = seen.iter().flat_map(|line| line.windows(2));
+        let seen = seen.map(|w| [w[0], w[1]]).collect();
+        joined(&without(seen, all.collect()))
     }
 
     fn seen_side(&self, i: usize, side: &Side, view: View) -> Option<Seen> {
@@ -1065,8 +1105,21 @@ fn shown<'a>(
 
 /// The lines without the parts that are there already.
 fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
-    let mut kept: Vec<[Pt; 2]> = Vec::with_capacity(lines.len());
-    let mut cells = Cells::new(lines.iter().map(|[p, q]| Bounds::of(*p, *q)));
+    without(Vec::new(), lines)
+}
+
+/// The same, and without the parts that are in `kept`.
+fn without(mut kept: Vec<[Pt; 2]>, lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
+    let first = kept.len();
+    let around = |lines: &[[Pt; 2]]| -> Vec<Bounds> {
+        lines.iter().map(|[p, q]| Bounds::of(*p, *q)).collect()
+    };
+    let there = around(&kept);
+    let all = [there.as_slice(), &around(&lines)].concat();
+    let mut cells = Cells::new(all.into_iter());
+    for b in there {
+        cells.add(b);
+    }
     for [p, q] in lines {
         let d = q - p;
         let long = d.len();
@@ -1091,7 +1144,7 @@ fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
             from = f64::max(from, end);
         }
     }
-    kept
+    kept.split_off(first)
 }
 
 /// Pieces of lines that meet, as whole lines, each going on as straight as it can.
@@ -1217,6 +1270,27 @@ mod tests {
         m.block([5.0, 15.0], [-9.0, -4.0], [0.0, 20.0]);
         let (lines, _) = m.seen(View::Front);
         assert!((long(&lines) - 90.0).abs() < 0.2, "{}", long(&lines));
+    }
+
+    #[test]
+    fn what_a_block_hides_is_what_is_not_seen_of_it() {
+        let mut m = Mesh::default();
+        m.block([0.0, 10.0], [0.0, 5.0], [0.0, 8.0]);
+        // Its back is right behind its front.
+        assert_eq!(m.hidden(View::Front), Vec::<Vec<Pt>>::new());
+        // At a slant three of its twelve edges are behind it, and meet in one corner.
+        let of = |m: &Mesh| {
+            (
+                long(&m.seen(View::Isometric).0),
+                long(&m.hidden(View::Isometric)),
+            )
+        };
+        let (seen, hidden) = of(&m);
+        assert!(hidden > 0.0);
+        assert!((seen - hidden * 3.0).abs() < 0.1, "{seen} {hidden}");
+        // Another one behind it shows there too.
+        m.block([2.0, 4.0], [-4.0, -2.0], [2.0, 4.0]);
+        assert!((long(&m.hidden(View::Front)) - 8.0).abs() < 0.1);
     }
 
     #[test]
