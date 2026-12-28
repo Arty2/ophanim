@@ -129,10 +129,10 @@ fn outer_rows(app: &App) -> Vec<Row> {
     if let Some(o) = app.board.only_selected() {
         match &o.shape {
             Shape::Text { .. } => {
-                rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
+                rows.push(row(Icon::Txt, "edit-text", Command::Reword(o.id)));
             }
             Shape::Model(model) if model.text().is_some() => {
-                rows.push(row(Icon::TextCreation, "edit-text", Command::Reword(o.id)));
+                rows.push(row(Icon::Txt, "edit-text", Command::Reword(o.id)));
             }
             Shape::Note { .. } => {
                 rows.push(row(
@@ -488,8 +488,7 @@ fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
         .board
         .only_selected()
         .filter(|o| is_free && is_screen(o))?;
-    let b = canvas::of_object(app, ctx, o);
-    Some((o, b.center()))
+    Some((o, canvas::screen_middle(app, ctx, o)))
 }
 
 /// Connects the selected screen, or disconnects it, when its icon is clicked.

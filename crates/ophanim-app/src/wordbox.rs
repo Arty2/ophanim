@@ -410,7 +410,7 @@ fn command(deed: Deed) -> Command {
         Deed::Snap => Command::Snap,
         Deed::Sizes => Command::Sizes,
         Deed::Areas => Command::Areas,
-        Deed::Squares => Command::Squares,
+        Deed::Sectors => Command::Sectors,
         Deed::Forces => Command::Forces,
         Deed::Map => Command::Map,
         Deed::Clear => Command::Clear,

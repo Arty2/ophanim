@@ -25,15 +25,16 @@ pub const PER_SECOND: f64 = 8.0;
 /// The length of a wave, millimetres.
 const WOBBLY: f64 = 150.0;
 const JITTERY: f64 = 25.0;
-/// How far a point moves at most, in line widths, and as a part of its wave.
-const FAR: f64 = 1.3;
-const FAR_OF_WAVE: f64 = 0.15;
+/// How far a point moves at most, in line widths, and as a part of its wave: a wobbly line and
+/// a jittery one.
+const FAR: [f64; 2] = [1.3, 2.4];
+const FAR_OF_WAVE: [f64; 2] = [0.15, 0.32];
 /// Points for each wave.
 const POINTS: f64 = 6.0;
 /// The most points a line is given.
 const MOST: f64 = 4000.0;
 /// How much thinner or thicker a jittery line gets.
-const UNEVEN: f64 = 0.33;
+const UNEVEN: f64 = 0.45;
 /// A turn sharper than this is a corner, which stays where it is: the cosine of 30°.
 const CORNER: f64 = 0.866;
 
@@ -66,10 +67,10 @@ impl Hand {
                 weight: 1.0,
             }]
         };
-        let wave = match self {
+        let (wave, which) = match self {
             Self::Clean => return whole(line.to_vec()),
-            Self::Wobbly => WOBBLY,
-            Self::Jittery => JITTERY,
+            Self::Wobbly => (WOBBLY, 0),
+            Self::Jittery => (JITTERY, 1),
         };
         let length: f64 = line.windows(2).map(|w| w[0].dist(w[1])).sum();
         // A dot, or what would take forever.
@@ -78,7 +79,7 @@ impl Hand {
         }
         // Longer waves on what's huge, so that it stays drawable.
         let wave = wave.max(length * POINTS / MOST);
-        let far = (width * FAR).min(wave * FAR_OF_WAVE);
+        let far = (width * FAR[which]).min(wave * FAR_OF_WAVE[which]);
         let mut points = Vec::new();
         let mut along = 0.0;
         for (i, w) in line.windows(2).enumerate() {
@@ -163,12 +164,12 @@ mod tests {
             pt(0.0, 900.0),
             pt(0.0, 0.0),
         ];
-        for hand in [Hand::Wobbly, Hand::Jittery] {
+        for (hand, far) in [(Hand::Wobbly, 6.5), (Hand::Jittery, 8.0)] {
             let pieces = hand.draw(&square, 5.0, 7);
             assert_eq!(pieces, hand.draw(&square, 5.0, 7), "the same each time");
             assert_ne!(pieces, hand.draw(&square, 5.0, 8));
             let points: Vec<Pt> = pieces.iter().flat_map(|p| p.points.clone()).collect();
-            assert!(points.iter().all(|p| polyline_distance(*p, &square) <= 6.5));
+            assert!(points.iter().all(|p| polyline_distance(*p, &square) <= far));
             assert!(points.iter().any(|p| polyline_distance(*p, &square) > 0.5));
             for corner in square {
                 assert!(points.contains(&corner), "{hand:?} {corner:?}");
@@ -178,7 +179,7 @@ mod tests {
                     .windows(2)
                     .all(|w| w[0].points.last() == w[1].points.first())
             );
-            assert!(pieces.iter().all(|p| (0.6..1.4).contains(&p.weight)));
+            assert!(pieces.iter().all(|p| (0.5..1.5).contains(&p.weight)));
         }
     }
 

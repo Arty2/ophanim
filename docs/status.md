@@ -58,6 +58,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   and so were its size, the last tool, the tool each icon remembers, Select rectangle, Select by color and the color picker. Import's
   dialog, and Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
+- The row under the logo, the dial's opening, Minimap and Action sounds in its fans, the lasso, the extinguisher, Ctrl+W and what's asked
+  before closing: looked at with a scripted mouse and keys on Linux. The two new choices weren't clicked, and the floor in
+  an export, jittery lines and Reduce motion were only in unit tests or not checked at all.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
@@ -120,7 +123,7 @@ Speaking Greek, texts in other languages, sound in videos, a second Wii Remote, 
 
 ## Next action
 
-The [plan for the next session](proposals/next-session.md) comes first. Then:
+The [plan for the next session](proposals/next-session.md) comes first: batch 1 is built, and it says what's next. Then:
 
 1. M0b's checks above, on a Windows 11 PC, and how smoothly Clay runs there.
 2. Try [the dial, shapes, and notes](proposals/dial.md) there too, with a finger, the remote and a gamepad: all of it is built.

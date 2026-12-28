@@ -24,7 +24,7 @@ things in the room look; the background stays black in all three.
 |---|---|---|
 | Line | As many as the display shows | As now |
 | Cell | 12, held in between | Quick moves may use 24. Poses snap rather than glide |
-| Clay | 12, held in between | Each pose a touch uneven, as if moved by hand, and the clay with it. *Reduce motion* leaves that out |
+| Clay | 12, held in between | Each pose a touch uneven, as if moved by hand, and the clay with it. |
 
 Only the things in the room step. The pointer, moving the view and the controls stay smooth, and Play works out where
 things are as finely as now, so that nothing is harder to steer.

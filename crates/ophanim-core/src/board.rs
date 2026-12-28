@@ -621,8 +621,8 @@ pub struct Board {
     pub snap_objects: bool,
     /// Whether sizes are written beside lines and rectangles.
     pub sizes: bool,
-    /// Whether the squares are drawn and numbered.
-    pub squares: bool,
+    /// Whether the sectors are drawn and numbered.
+    pub sectors: bool,
     /// What the pen makes of a stroke.
     pub mode: PenMode,
     /// The unit sizes are written and typed in.
@@ -698,7 +698,7 @@ impl Board {
             snap_grid: true,
             snap_objects: true,
             sizes: true,
-            squares: false,
+            sectors: false,
             mode: PenMode::default(),
             unit: Unit::default(),
             areas: false,
@@ -747,7 +747,7 @@ impl Board {
             snap_grid: self.snap_grid,
             snap_objects: self.snap_objects,
             sizes: self.sizes,
-            squares: self.squares,
+            sectors: self.sectors,
             mode: self.mode,
             unit: self.unit,
             areas: self.areas,

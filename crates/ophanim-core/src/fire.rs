@@ -50,8 +50,10 @@ const RETURNS: f64 = 1.5;
 const RAINS: f32 = 0.32;
 const DUSTS: f32 = 5.0;
 
-/// Where the extinguisher's nozzle is from where it aims, of the canvas's height.
-pub const NOZZLE: Pt = Pt { x: 0.11, y: 0.085 };
+/// How high an extinguisher is, and where its nozzle is from where it aims, millimetres: right
+/// at the pointer.
+pub const EXTINGUISHER: f64 = 400.0;
+pub const NOZZLE: Pt = Pt { x: 60.0, y: 30.0 };
 
 const SPARKS: usize = 260;
 /// The glow around it has a cell for so many of the gas's, each way.
@@ -77,6 +79,8 @@ pub struct Around {
     pub water: Option<f64>,
     /// Where an extinguisher aims.
     pub sprayed: Option<Pt>,
+    /// Where its nozzle is from there.
+    pub nozzle: Pt,
     /// It's to end now.
     pub stops: bool,
 }
@@ -444,7 +448,7 @@ impl Fire {
         let lit = spots.filter(|s| s.is_lit).count() as f32;
         let cools = 1.0 + (SMALL - 1.0) * (1.0 - lit / LARGE).max(0.0);
         if let Some(at) = around.sprayed {
-            self.spray(at, dt as f32);
+            self.spray(at, around.nozzle, dt as f32);
         }
         self.gas
             .step(dt as f32, around.wind as f32, self.time, cools);
@@ -600,8 +604,8 @@ impl Fire {
     }
 
     /// Dust comes out of the nozzle, spreads where it's aimed at, and settles.
-    fn spray(&mut self, at: Pt, dt: f32) {
-        let from = at + NOZZLE * self.size.y;
+    fn spray(&mut self, at: Pt, nozzle: Pt, dt: f32) {
+        let from = at + nozzle;
         let (cell, k) = (self.gas.cell, self.gas.scale());
         let long = from.dist(at).max(1.0);
         let way = (at - from) * (1.0 / long);
@@ -622,7 +626,7 @@ impl Fire {
                     let slows = 1.0 - 0.6 * part as f32;
                     c[0] += (x as f32 * speed * slows - c[0]) * pull;
                     c[1] += (y as f32 * speed * slows - c[1]) * pull;
-                    c[3] = (c[3] + 5.5 * more * near * dt).min(1.1);
+                    c[3] = (c[3] + 11.0 * more * near * dt).min(1.1);
                 });
         }
     }
@@ -865,6 +869,7 @@ mod tests {
             let sprayed = Some(pt(20.0 + x, 70.0 + y));
             let around = Around {
                 sprayed,
+                nozzle: pt(6.0, 3.0),
                 ..Around::default()
             };
             fire.advance(STEP, SIZE, &things(), &around);

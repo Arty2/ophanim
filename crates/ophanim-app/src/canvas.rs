@@ -189,8 +189,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let step = app.board.grid_step(map.view.px_per_mm());
         grid(&painter, rect, &map, step);
     }
-    if app.board.squares {
-        squares(&painter, rect, &map);
+    if app.board.sectors {
+        sectors(&painter, rect, &map);
     }
     let eye = eye(app, &still);
     let wall = wall(side, eye);
@@ -222,7 +222,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if playing.is_none() {
         app.lit.let_go();
     }
-    let frame = if playing.is_some() && !app.settings.calm {
+    let frame = if playing.is_some() {
         let time = ui.input(|i| i.time);
         (time * hand::PER_SECOND) as u64
     } else {
@@ -287,7 +287,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let (wind, quake) = happening::sways(app);
     let mut moved: HashMap<ObjectId, drawing::Shape> = HashMap::new();
     let mut swaying: HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>> = HashMap::new();
-    let is_breezy = !app.settings.calm && !app.board.is_dragging();
+    let is_breezy = !app.board.is_dragging();
     let mut has_leaves = false;
     for o in drawing.objects() {
         if let Some((_, since)) = sleepy.iter().find(|(id, _)| *id == o.id) {
@@ -358,7 +358,6 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             swaying: &swaying,
             moved: &moved,
             pose,
-            is_calm: app.settings.calm,
             partly: partly.map(|o| o.id).collect(),
             pieces: &|id| app.playing.as_ref().and_then(|p| p.pieces(id)),
         });
@@ -433,7 +432,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
-            let is_moving = playing.is_some() && !app.settings.calm;
+            let is_moving = playing.is_some();
             let looks = (shader, if is_moving { pose } else { 0 });
             painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
             continue;
@@ -572,7 +571,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if is_aiming && !is_covered {
         if let Some(at) = resp.hover_pos() {
             let wide = map.length(app.board.style.width).max(THINNEST);
-            burning::extinguisher(&painter, at, rect, wide);
+            burning::extinguisher(&painter, at, &map, wide);
         }
         return map;
     }
@@ -818,6 +817,18 @@ pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
     // What's flat isn't where it's drawn, from the sides.
     let on_wall = o.shape.on_wall(app.board.view());
     map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
+}
+
+/// Where the middle of what a screen shows is in the window: a monitor's glass is only a part
+/// of it, which goes up and down.
+pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
+    let Some(glass) = o.shape.glass() else {
+        return of_object(app, ctx, o).center();
+    };
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    let middle =
+        glass.corner + glass.across * (glass.size.x / 2.0) + glass.down * (glass.size.y / 2.0);
+    map_of(app, &map, o).pos(middle)
 }
 
 /// All of the drawing that shows in the window.
@@ -1625,9 +1636,9 @@ fn grid(painter: &egui::Painter, rect: Rect, map: &Map, step: f64) {
     painter.add(mesh);
 }
 
-/// Large squares with their names, to copy a drawing by hand: letters to the right, numbers
+/// Sectors: large squares with their names, to copy a drawing by hand: letters to the right, numbers
 /// up from the floor, `A1` at the bottom left.
-fn squares(painter: &egui::Painter, rect: Rect, map: &Map) {
+fn sectors(painter: &egui::Painter, rect: Rect, map: &Map) {
     let step = grid_step(map.view.px_per_mm(), SQUARE_MIN_PX);
     let Bounds { min, max } = map.sight(rect);
     let line = Stroke::new(1.0, theme::LINE);
@@ -1833,7 +1844,8 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
     let lasso = app.board.lasso();
     if lasso.len() > 1 {
         let points = lasso.iter().map(|p| map.pos(*p)).collect();
-        painter.add(Shape::closed_line(points, thin));
+        // Only what was drawn: it closes by itself when it's let go.
+        painter.add(Shape::line(points, thin));
     }
     let Some(b) = app.board.selection_bounds() else {
         return;

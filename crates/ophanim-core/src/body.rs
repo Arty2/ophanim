@@ -1072,7 +1072,7 @@ fn sleeping(seconds: f64, head: Pt) -> Vec<Said> {
         let sways = 0.03 * (part * 9.0).sin();
         let at = head + pt(sways + 0.05 * part, 0.02 + 0.32 * part);
         (size > 0.001).then_some(Said {
-            text: "z",
+            text: "Z",
             at,
             size,
         })
@@ -1093,7 +1093,7 @@ const CRIES: f64 = 2.2;
 
 /// What a child cries, rising from its head: at a part of [`CRIES`], and how much of it.
 fn crying(at: f64, head: Pt, much: f64) -> Vec<Said> {
-    let words = [(0.0, "wah", -0.07), (0.45, "wah", 0.08)];
+    let words = [(0.0, "WAH", -0.07), (0.45, "WAH", 0.08)];
     let words = words.into_iter().filter_map(|(from, text, aside)| {
         let part = (at - from) / 0.55;
         let size = 0.13 * during(part, 0.0, 0.2, 0.7, 1.0) * much;
@@ -1114,8 +1114,8 @@ const HONKS: f64 = 1.1;
 fn honking(horn: Horn, since: f64, head: Pt) -> Vec<Said> {
     let (text, up) = match horn {
         // Above the car's roof.
-        Horn::Car => ("honk", 0.13),
-        Horn::Bicycle => ("ring", 0.06),
+        Horn::Car => ("HONK", 0.13),
+        Horn::Bicycle => ("RING", 0.06),
     };
     let words = [(0.0, -0.09), (0.2, 0.09)].map(|(from, aside)| {
         let part = (since - from) / (HONKS - 0.2);
@@ -1134,7 +1134,7 @@ fn saying(since: f64, head: Pt, much: f64) -> Vec<Said> {
         let part = (since - from) / HEARD;
         let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
         (size > 0.001).then_some(Said {
-            text: "blah",
+            text: "BLAH",
             at: head + pt(aside, 0.05 + 0.24 * part),
             size,
         })
@@ -1460,9 +1460,9 @@ impl Body {
     }
 
     /// Something terrible goes on, or it doesn't any more: while they've nothing to do they
-    /// hold their arms before them, look about and tremble, unless `is_calm`.
-    pub(crate) fn scare(&mut self, is_on: bool, is_calm: bool, own: u64) {
-        self.fear.set(is_on, is_calm, own);
+    /// hold their arms before them, look about and tremble.
+    pub(crate) fn scare(&mut self, is_on: bool, own: u64) {
+        self.fear.set(is_on, own);
     }
 
     /// Whether their hands are free and they go nowhere.

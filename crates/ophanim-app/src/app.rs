@@ -99,8 +99,10 @@ pub enum Command {
     SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
-    /// Show or hide the numbered squares.
-    Squares,
+    /// Show or hide the numbered sectors.
+    Sectors,
+    /// Have what happens be heard, or not.
+    Sounds,
     /// Show or hide arrows for the forces.
     Forces,
     /// Show or hide the map of the room.
@@ -268,6 +270,8 @@ pub struct App {
     files: Files,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
+    /// The answer was not to save, so that the session isn't kept either.
+    is_dropped: bool,
     /// What to do once nothing is being written, and what was drawn when it was asked for.
     leaving_later: Option<(Leaving, Document)>,
     /// What to do once the save under way is done.
@@ -393,6 +397,7 @@ impl App {
             clicked_middle: None,
             files: Files::default(),
             asking: None,
+            is_dropped: false,
             after_save: None,
             leaving_later: None,
             quit: false,
@@ -815,7 +820,8 @@ impl App {
             Command::SnapGrid => (self.board.snap_grid, self.board.grid),
             Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
-            Command::Squares => (self.board.squares, true),
+            Command::Sectors => (self.board.sectors, true),
+            Command::Sounds => (self.settings.sounds, true),
             Command::Forces => (self.forces, true),
             Command::Map => (self.settings.map, true),
             Command::NextMode => (
@@ -903,7 +909,11 @@ impl App {
             Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
             Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
-            Command::Squares => self.board.squares = !self.board.squares,
+            Command::Sectors => self.board.sectors = !self.board.sectors,
+            Command::Sounds => {
+                self.settings.sounds = !self.settings.sounds;
+                self.save_settings();
+            }
             Command::Forces => self.forces = !self.forces,
             Command::Map => self.settings.map = !self.settings.map,
             Command::NextMode => {
@@ -1082,13 +1092,8 @@ impl App {
         puck::close(self);
         menu::close(self);
         self.board.cancel();
-        // What's on the canvas is there again after a restart: nothing to ask.
-        let restarts = matches!(to, Leaving::Quit | Leaving::Update | Leaving::GoBack);
-        let is_kept = restarts && self.running.is_some() && {
-            let session = self.session();
-            self.keeper.finish(session)
-        };
-        if self.board.is_unsaved() && !is_kept {
+        self.is_dropped = false;
+        if self.board.is_unsaved() {
             self.asking = Some(to);
         } else {
             self.go(ctx, to);
@@ -1125,7 +1130,8 @@ impl App {
             }
             Leaving::Update | Leaving::GoBack => {
                 // The new copy opens it itself where the session is kept.
-                let open = self.path.clone().filter(|_| !self.keeps_session());
+                let is_kept = self.keep_or_drop();
+                let open = self.path.clone().filter(|_| !is_kept);
                 // It takes the place of this one, which gives it up first.
                 self.end_run();
                 let started = if to == Leaving::Update {
@@ -1142,6 +1148,20 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Keeps what's on the canvas for the next start, or drops it if its changes weren't to be
+    /// saved. Gives whether it's kept.
+    fn keep_or_drop(&mut self) -> bool {
+        if self.running.is_none() {
+            return false;
+        }
+        if self.is_dropped {
+            self.keeper.drop_it();
+            return false;
+        }
+        let session = self.session();
+        self.keeper.finish(session)
     }
 
     fn end_run(&mut self) {
@@ -1162,6 +1182,7 @@ impl App {
             Some(News::TakenBack(id)) => {
                 ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                 self.running = self.folder.as_deref().and_then(Running::again);
+                self.is_dropped = false;
                 self.message = Some(self.i18n.t(id));
             }
         }
@@ -1388,7 +1409,11 @@ impl App {
                 self.save(ctx, self.path.clone());
                 self.after_save = Some(to);
             }
-            Answer::Discard => self.go(ctx, to),
+            Answer::Discard => {
+                // Then it isn't there again after a restart either.
+                self.is_dropped = true;
+                self.go(ctx, to);
+            }
             Answer::Save | Answer::Cancel => {}
         }
     }
@@ -1459,7 +1484,8 @@ impl App {
         self.nudge_keys(ctx);
         for (shortcut, command) in shortcuts() {
             // Those are the figure's while it's played.
-            let is_free = self.playing.is_none() || plays_on(&command);
+            // Ctrl with W is one who crouches and goes up.
+            let is_free = self.playing.is_none() || plays_on(&command) && command != Command::Quit;
             // Only the way out.
             let is_free = is_free && (!self.is_busy() || command == Command::Escape);
             if !is_free {
@@ -1494,6 +1520,7 @@ fn plays_on(command: &Command) -> bool {
             | Command::Depth
             | Command::Isometric
             | Command::Forces
+            | Command::Sounds
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
@@ -1575,6 +1602,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         shift(Key::H, Command::Flip { vertical: false }),
         shift(Key::V, Command::Flip { vertical: true }),
         ctrl(Key::S, Command::Save),
+        ctrl(Key::W, Command::Quit),
         ctrl(Key::Z, Command::Undo),
         ctrl(Key::Y, Command::Redo),
         ctrl(Key::N, Command::New),
@@ -1612,7 +1640,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::E, Command::Tool(Tool::Eraser)),
         key(Key::G, Command::Grid),
         key(Key::M, Command::Sizes),
-        key(Key::Q, Command::Squares),
+        key(Key::Q, Command::Sectors),
         key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
@@ -1679,7 +1707,7 @@ impl eframe::App for App {
         exporting::poll(self, ctx);
         let news = self.updates.poll(ctx);
         self.hear(ctx, news);
-        if self.running.is_some() && !self.board.is_dragging() {
+        if self.running.is_some() && !self.board.is_dragging() && !self.is_dropped {
             let session = self.session();
             self.keeper.poll(ctx, session);
         }
@@ -1795,8 +1823,7 @@ impl eframe::App for App {
         self.save_settings();
         if self.running.is_some() {
             // Already kept, unless the window went without being asked to.
-            let session = self.session();
-            self.keeper.finish(session);
+            self.keep_or_drop();
             self.end_run();
         }
     }

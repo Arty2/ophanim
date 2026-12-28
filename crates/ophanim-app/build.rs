@@ -98,7 +98,8 @@ fn generate_icons(assets: &Path) {
     .unwrap();
 }
 
-/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`, `3D-software` → `Software3D`.
+/// `chevron--down` → `ChevronDown`, `cursor--1` → `Cursor1`, `3D-software` → `Software3D`,
+/// `TXT` → `Txt`.
 fn to_ident(name: &str) -> String {
     let mut parts: Vec<&str> = name.split(['-', '_']).filter(|p| !p.is_empty()).collect();
     // No name in Rust starts with a digit.
@@ -108,6 +109,13 @@ fn to_ident(name: &str) -> String {
     parts
         .into_iter()
         .map(|p| {
+            // An acronym is written as a word.
+            let is_word = p.len() > 1 && p.chars().all(|c| c.is_ascii_uppercase());
+            let p = if is_word {
+                p.to_ascii_lowercase()
+            } else {
+                p.to_owned()
+            };
             let mut c = p.chars();
             c.next()
                 .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())

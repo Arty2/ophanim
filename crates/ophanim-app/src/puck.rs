@@ -71,6 +71,12 @@ const HALO: f32 = 2.5;
 const COLORS: f64 = 10.0;
 const LINE_LEAST: f64 = 4.5;
 const LINE_MOST: f64 = 14.0;
+/// How long the dial takes to open, how large it is at first, and how far it's turned then,
+/// degrees.
+const OPENS: Duration = Duration::from_millis(260);
+const OPENS_FROM: f32 = 0.55;
+const OPENS_TURNED: f64 = -40.0;
+
 pub struct Puck {
     /// Its center, as parts of the window's width and height, so it stays put when the
     /// window's size changes. `None` until it's moved: it's under the map.
@@ -83,6 +89,8 @@ pub struct Puck {
     pub grown: f32,
     /// The dial, while it's open.
     open: Option<Dial>,
+    /// When it was opened.
+    opened: Option<Instant>,
     /// What's held down on it.
     held: Option<Held>,
     grab: Option<Grab>,
@@ -138,6 +146,7 @@ impl Default for Puck {
             covered: 0.0,
             grown: 0.0,
             open: None,
+            opened: None,
             held: None,
             grab: None,
             hold: None,
@@ -167,6 +176,19 @@ impl Puck {
 
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    fn unfold(&mut self) {
+        self.open = Some(Dial::default());
+        self.opened = Some(Instant::now());
+    }
+
+    /// How far it is with opening, from 0 to 1.
+    fn opening(&self) -> f32 {
+        let since = self.opened.map_or(OPENS, |at| at.elapsed());
+        let left = 1.0 - (since.as_secs_f32() / OPENS.as_secs_f32()).min(1.0);
+        // Quickly at first, and softly into its place.
+        1.0 - left.powi(3)
     }
 
     /// How large its units are now, points. The open dial is smaller where it wouldn't fit.
@@ -259,7 +281,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
                 ..
             } => {
                 if app.puck.grab.take().is_some_and(|g| !g.moved) {
-                    app.puck.open = Some(Dial::default());
+                    app.puck.unfold();
                 }
                 let_go(app, ui.ctx());
             }
@@ -445,7 +467,7 @@ fn open_at_pointer(app: &mut App, window: Rect) {
     if let Some(at) = app.pointer {
         app.puck.at = Some((at - window.min) / window.size());
     }
-    app.puck.open = Some(Dial::default());
+    app.puck.unfold();
 }
 
 /// Closes the dial.
@@ -529,8 +551,10 @@ fn stays(command: &Command) -> bool {
             | Command::Redo
             | Command::Sizes
             | Command::Areas
-            | Command::Squares
+            | Command::Sectors
             | Command::Forces
+            | Command::Map
+            | Command::Sounds
             | Command::Grid
             | Command::SnapGrid
             | Command::SnapObjects
@@ -655,6 +679,11 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
     } else {
         (Icon::SquareOutline, "maximize")
     };
+    let sounds = if app.settings.sounds {
+        Icon::VolumeUp
+    } else {
+        Icon::VolumeMute
+    };
     [
         family(
             Family::Select,
@@ -689,19 +718,24 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Area, "areas", Command::Areas),
             run(Icon::Ruler, "sizes", Command::Sizes),
         ]),
-        run(Icon::MaterialRequest, "play", Command::Play),
+        run(Icon::MaterialRequest, "play", Command::Play).with(vec![run(
+            sounds,
+            "sounds",
+            Command::Sounds,
+        )]),
         open(Icon::SettingsView, "show").with(vec![
             run(Icon::Replicate, "depth", Command::Depth),
             run(Icon::HintonPlot, "grid", Command::Grid),
-            run(Icon::Grid, "squares", Command::Squares),
+            run(Icon::Grid, "sectors", Command::Sectors),
             run(Icon::Target, "snap-grid", Command::SnapGrid),
             run(Icon::CenterCircle, "snap-objects", Command::SnapObjects),
             run(Icon::WindStream, "forces", Command::Forces),
+            run(Icon::Floorplan, "minimap", Command::Map),
             run(size, resize, Command::Maximize),
             full,
         ]),
         open(Icon::Layers, "versions").with(vec![
-            run(Icon::Clean, "clear", Command::Clear),
+            run(Icon::Delete, "clear", Command::Clear),
             run(Icon::SubVolume, "new", Command::AddVersion),
             run(Icon::NextOutline, "next", Command::NextVersion),
             run(Icon::PreviousOutline, "previous", Command::PreviousVersion),
@@ -781,9 +815,9 @@ fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
         Tool::Symbol(Symbol::Person) => (Icon::Person, "tool-person"),
         Tool::Symbol(Symbol::Sitting) => (Icon::Sitting, "tool-sitting"),
         Tool::Eraser => (Icon::Erase, "tool-eraser"),
-        Tool::EraseAll => (Icon::Delete, "tool-erase-whole"),
-        Tool::Text => (Icon::TextCreation, "tool-text"),
-        Tool::Text3d => (Icon::Software3D, "tool-text-3d"),
+        Tool::EraseAll => (Icon::Clean, "tool-erase-whole"),
+        Tool::Text => (Icon::Txt, "tool-text"),
+        Tool::Text3d => (Icon::TextCreation, "tool-text-3d"),
         Tool::Annotate => (Icon::Stickies, "tool-annotate"),
         Tool::Measure => (Icon::RulerAlt, "tool-measure"),
         Tool::Known(_) => (Icon::Target, "type-known"),
@@ -811,8 +845,10 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Sizes
             | Command::Depth
             | Command::Grid
-            | Command::Squares
+            | Command::Sectors
             | Command::Forces
+            | Command::Map
+            | Command::Sounds
             | Command::SnapGrid
             | Command::SnapObjects => on_off(app.state(command).0),
             _ => return None,
@@ -828,17 +864,26 @@ fn on_off(is_on: bool) -> &'static str {
 
 pub fn show(app: &App, ui: &Ui, window: Rect) {
     let pointer = ui.ctx().pointer_latest_pos();
-    let on = Drawn {
+    let mut on = Drawn {
         painter: ui
             .ctx()
             .layer_painter(LayerId::new(Order::Middle, Id::unique("puck"))),
         center: app.puck.center(window),
         scale: app.puck.scale(window),
+        turned: 0.0,
     };
     let Some(dial) = app.puck.open else {
         closed(app, on, pointer.is_some_and(|p| app.puck.is_at(p, window)));
         return;
     };
+    let part = app.puck.opening();
+    if part < 1.0 && !app.settings.calm {
+        // What's where counts from the start: only how it looks takes a moment.
+        on.scale *= OPENS_FROM + (1.0 - OPENS_FROM) * part;
+        on.turned = OPENS_TURNED * f64::from(1.0 - part);
+        on.painter.multiply_opacity(part);
+        ui.ctx().request_repaint();
+    }
     let is_size = dial.hot == Some(Spot::Size);
     ui.ctx().set_cursor_icon(if is_size {
         CursorIcon::ResizeNeSw
@@ -878,6 +923,8 @@ struct Drawn {
     painter: Painter,
     center: Pos2,
     scale: f32,
+    /// How far all of it is turned clockwise, degrees.
+    turned: f64,
 }
 
 impl Drawn {
@@ -887,7 +934,7 @@ impl Drawn {
 
     /// The place that way, so far from the center.
     fn at(&self, turn: f64, far: f64) -> Pos2 {
-        let p = dial::place(turn, far);
+        let p = dial::place(turn + self.turned, far);
         self.center + vec2(self.len(p.x), self.len(p.y))
     }
 

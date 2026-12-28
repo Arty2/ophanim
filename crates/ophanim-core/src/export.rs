@@ -71,6 +71,27 @@ pub struct Bodies<'a> {
     pub picture: &'a [u8],
 }
 
+/// What of the drawing is exported.
+#[derive(Debug, Clone, Copy)]
+pub struct Part {
+    pub area: Bounds,
+    /// With the floor's line, where that's in it: seen from above there's none.
+    pub has_floor: bool,
+}
+
+impl From<Bounds> for Part {
+    fn from(area: Bounds) -> Self {
+        Self {
+            area,
+            has_floor: false,
+        }
+    }
+}
+
+/// The floor's line, as the canvas has it, and how thick it is, of the export's longer side.
+pub const FLOOR: Rgb = Rgb([0x44, 0x44, 0x44]);
+const FLOOR_THICK: f64 = 0.0008;
+
 /// The dark lines on what has a body, as the canvas has them.
 pub const OUTLINE: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
 
@@ -78,22 +99,23 @@ pub const OUTLINE: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
 pub fn svg(
     drawing: &Drawing,
     pictures: &Pictures,
-    area: Bounds,
+    part: impl Into<Part>,
     behind: Behind,
     unit: Unit,
 ) -> String {
-    svg_with(drawing, pictures, area, behind, unit, None)
+    svg_with(drawing, pictures, part, behind, unit, None)
 }
 
 /// As [`svg`], but what has a body is seen in a picture, for a PNG.
 pub fn svg_with(
     drawing: &Drawing,
     pictures: &Pictures,
-    area: Bounds,
+    part: impl Into<Part>,
     behind: Behind,
     unit: Unit,
     bodies: Option<Bodies<'_>>,
 ) -> String {
+    let Part { area, has_floor } = part.into();
     let none = HashMap::new();
     let drawn = bodies.map_or(&none, |b| b.drawn);
     let (w, h) = (area.width(), area.height());
@@ -124,6 +146,17 @@ pub fn svg_with(
     }
     if let Behind::Picture(b, aspect) = behind {
         background(&mut out, b, aspect, pictures, area);
+    }
+    if has_floor && (area.min.y..=area.max.y).contains(&0.0) {
+        let Rgb([r, g, b]) = FLOOR;
+        let _ = writeln!(
+            out,
+            "<line x1=\"{:.2}\" y1=\"0\" x2=\"{:.2}\" y2=\"0\" stroke=\"#{r:02x}{g:02x}{b:02x}\" \
+             stroke-width=\"{:.2}\"/>",
+            area.min.x,
+            area.max.x,
+            (w.max(h) * FLOOR_THICK).max(0.1),
+        );
     }
     let objects = drawing.objects().iter();
     let seen = objects.map(|o| match drawn.get(&o.id) {
@@ -527,6 +560,20 @@ mod tests {
         assert!(on(Fit::Fit).contains(&format!("height=\"{:.2}\" pres", at.width() / 2.0)));
         assert!(on(Fit::Cover).contains(&format!("width=\"{:.2}\" h", at.height() * 2.0)));
         assert!(on(Fit::Tile).contains("width=\"300.00\" height=\"150.00\"><image"));
+    }
+
+    #[test]
+    fn the_floor_is_exported_where_it_is_in_sight() {
+        let d = Drawing::default();
+        let floors = |top, bottom, has_floor| {
+            let area = Bounds::of(pt(0.0, top), pt(1000.0, bottom));
+            let part = Part { area, has_floor };
+            let text = svg(&d, &Pictures::default(), part, Behind::Nothing, Unit::Mm);
+            text.matches("<line").count()
+        };
+        assert_eq!(floors(-900.0, 20.0, true), 1);
+        assert_eq!(floors(-900.0, 20.0, false), 0);
+        assert_eq!(floors(-900.0, -100.0, true), 0);
     }
 
     #[test]

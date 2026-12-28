@@ -7,9 +7,9 @@ use eframe::wgpu;
 use egui::{Context, Ui};
 use image::ImageEncoder as _;
 use ophanim_core::drawing::Drawing;
-use ophanim_core::export::{self, Behind, Bodies};
+use ophanim_core::export::{self, Behind, Bodies, Part};
 use ophanim_core::file::write_atomic;
-use ophanim_core::geom::{Bounds, Pt};
+use ophanim_core::geom::Pt;
 use ophanim_core::solid::Shader;
 
 use crate::app::App;
@@ -127,6 +127,10 @@ pub fn start(app: &mut App, ctx: &Context) {
     let Some(area) = export::area(&drawing, app.board.unit) else {
         return;
     };
+    let part = Part {
+        area,
+        has_floor: app.board.view().is_level(),
+    };
     let choice = app.exporting.choice;
     let behind = match (choice.ground, app.board.background) {
         (Ground::Nothing, _) => Behind::Nothing,
@@ -138,12 +142,12 @@ pub fn start(app: &mut App, ctx: &Context) {
         _ => Behind::Black,
     };
     let made = if choice.is_png && app.board.shader != Shader::Line {
-        with_bodies(app, ctx, &drawing, (area, behind), choice.width)
+        with_bodies(app, ctx, &drawing, (part, behind), choice.width)
     } else {
         None
     };
     let made = made.unwrap_or_else(|| {
-        let svg = export::svg(&drawing, app.board.pictures(), area, behind, app.board.unit);
+        let svg = export::svg(&drawing, app.board.pictures(), part, behind, app.board.unit);
         let (tx, rx) = channel();
         // The other end is right here.
         let _ = tx.send(Some(svg));
@@ -168,12 +172,13 @@ fn with_bodies(
     app: &App,
     ctx: &Context,
     drawing: &Drawing,
-    (area, behind): (Bounds, Behind),
+    (part, behind): (Part, Behind),
     width: u32,
 ) -> Option<Text> {
     /// The most pixels that are lit: each takes some 24 bytes on the graphics card.
     const MOST: f64 = 16e6;
     let render = app.lit.render()?;
+    let area = part.area;
     let drawn = app.lit.drawn();
     if drawn.is_empty() {
         return None;
@@ -207,7 +212,7 @@ fn with_bodies(
             };
             let bodies = Some(bodies);
             Some(export::svg_with(
-                &drawing, &pictures, area, behind, unit, bodies,
+                &drawing, &pictures, part, behind, unit, bodies,
             ))
         };
         // Fails only if nobody waits any more.
