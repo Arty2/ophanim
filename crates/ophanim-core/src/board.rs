@@ -106,6 +106,8 @@ struct Press {
     at: Pt,
     /// [`Button::Select`] went down on what was selected already.
     again: bool,
+    /// It went down on something locked, which it can't move.
+    on_locked: bool,
 }
 
 /// What the pen makes of a stroke.
@@ -1461,9 +1463,10 @@ impl Board {
         matches!(self.drag, Some((Drag::Move { .. }, _)))
     }
 
-    /// Whether [`Button::Select`] holds an object, to move it or for its menu.
+    /// Whether [`Button::Select`] is held on an object, to move it or for its menu.
     pub fn is_select_held(&self) -> bool {
-        self.press.is_some_and(|p| p.button == Button::Select) && self.holds_object()
+        let press = self.press.filter(|p| p.button == Button::Select);
+        press.is_some_and(|p| p.on_locked || self.holds_object())
     }
 
     /// Turns what's held `by` more degrees clockwise about where it's held, in steps of 15°.
@@ -1642,7 +1645,7 @@ impl Board {
             _ => return,
         };
         self.nudging = false;
-        let mut again = false;
+        let (mut again, mut on_locked) = (false, false);
         match button {
             Button::Draw if self.picking => {
                 if let Some(color) = self.color_at(p) {
@@ -1662,23 +1665,25 @@ impl Board {
                 self.is_picked = false;
                 self.press_erase(p, false);
             }
-            Button::Select => again = self.press_right(p),
+            Button::Select => (again, on_locked) = self.press_right(p),
             Button::Drag => self.press_drag(p),
         }
         self.press = Some(Press {
             button,
             at: p.at,
             again,
+            on_locked,
         });
     }
 
     /// Selects what's at `p`, as [`Tool::Select`] would; gives whether that was selected
-    /// already.
-    fn press_right(&mut self, p: Pointer) -> bool {
+    /// already, and whether it's locked.
+    fn press_right(&mut self, p: Pointer) -> (bool, bool) {
         self.cancel();
         let slack = p.mm(PICK_PX);
-        let hit = self.drawing.hit(p.at, slack);
-        let hit = hit.or_else(|| self.drawing.hit_locked(p.at, slack));
+        let free = self.drawing.hit(p.at, slack);
+        let hit = free.or_else(|| self.drawing.hit_locked(p.at, slack));
+        let on_locked = free.is_none() && hit.is_some();
         let again = hit.is_some_and(|id| self.selection.contains(&id)) && !p.add;
         self.is_picked = true;
         let before = self.drawing.clone();
@@ -1688,7 +1693,7 @@ impl Board {
             *taps = false;
         }
         self.drag = Some((drag, before));
-        again
+        (again, on_locked)
     }
 
     /// Has the next press take the color of what's there, or no more. The tool and what's
@@ -5110,6 +5115,25 @@ mod tests {
         b.undo();
         assert_eq!(now(&b), pen);
         assert!(!b.can_undo());
+    }
+
+    #[test]
+    fn the_right_button_holds_what_is_locked_for_its_menu() {
+        let mut b = with_rect();
+        let on = at(100.0, 0.0);
+        b.button(Button::Select, true, on);
+        assert!(b.is_select_held());
+        b.button(Button::Select, false, on);
+        b.lock_selection();
+        b.leave_selection();
+        b.button(Button::Select, true, on);
+        assert!(b.is_select_held() && !b.holds_object());
+        // As when it's held for long.
+        assert!(!b.point_out() && b.select_locked(on));
+        assert!(!b.is_select_held() && b.selection().len() == 1);
+        b.button(Button::Select, false, on);
+        b.button(Button::Select, true, at(900.0, 900.0));
+        assert!(!b.is_select_held());
     }
 
     #[test]

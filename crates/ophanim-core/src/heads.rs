@@ -85,7 +85,8 @@ pub(crate) fn can_have(shape: &Shape) -> bool {
     ends(shape).is_some()
 }
 
-fn ends(shape: &Shape) -> Option<[Pt; 2]> {
+/// Where a line begins and ends; `None` for what's no line.
+pub(crate) fn ends(shape: &Shape) -> Option<[Pt; 2]> {
     match shape {
         Shape::Line { a, b } => Some([*a, *b]),
         Shape::Stroke { points } => match points.as_slice() {
@@ -193,6 +194,21 @@ mod tests {
     fn they_are_seen_isometrically_too() {
         let seen = line().on_wall(crate::mesh::View::Isometric).unwrap();
         assert_eq!(heads(&seen, with(Heads::Both)).len(), 2);
+    }
+
+    #[test]
+    fn they_are_at_the_same_end_from_the_side() {
+        use crate::mesh::View;
+        let (low, high) = (pt(0.0, 0.0), pt(700.0, -1000.0));
+        for (a, b) in [(low, high), (high, low)] {
+            for shape in [Shape::Line { a, b }, Shape::Stroke { points: vec![a, b] }] {
+                for side in [View::Left, View::Right] {
+                    let seen = shape.on_wall(side).unwrap();
+                    let all = heads(&seen, with(Heads::End));
+                    assert_eq!(all[0][1].y, b.y);
+                }
+            }
+        }
     }
 
     #[test]
