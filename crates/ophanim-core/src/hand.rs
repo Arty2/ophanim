@@ -14,7 +14,8 @@ pub enum Hand {
     Clean,
     /// Long, soft waves, as from a slow, unsure hand.
     Wobbly,
-    /// Short, sharp shakes, and an uneven weight, as from a dry pen.
+    /// A fine tremble and a slightly uneven weight, as from a quick pen, whose strokes go a
+    /// little too far and cross at the corners.
     Jittery,
 }
 
@@ -24,17 +25,21 @@ pub const FRAMES: u64 = 4;
 pub const PER_SECOND: f64 = 8.0;
 /// The length of a wave, millimetres.
 const WOBBLY: f64 = 150.0;
-const JITTERY: f64 = 25.0;
+const JITTERY: f64 = 30.0;
 /// How far a point moves at most, in line widths, and as a part of its wave: a wobbly line and
 /// a jittery one.
-const FAR: [f64; 2] = [1.3, 2.4];
-const FAR_OF_WAVE: [f64; 2] = [0.15, 0.32];
+const FAR: [f64; 2] = [1.3, 0.7];
+const FAR_OF_WAVE: [f64; 2] = [0.15, 0.12];
 /// Points for each wave.
 const POINTS: f64 = 6.0;
 /// The most points a line is given.
 const MOST: f64 = 4000.0;
 /// How much thinner or thicker a jittery line gets.
-const UNEVEN: f64 = 0.45;
+const UNEVEN: f64 = 0.2;
+/// How far a jittery stroke goes past its end, at least and at most: in line widths, and never
+/// more than this part of it.
+const PAST: [f64; 2] = [0.8, 2.6];
+const PAST_OF_STROKE: f64 = 0.06;
 /// A turn sharper than this is a corner, which stays where it is: the cosine of 30°.
 const CORNER: f64 = 0.866;
 
@@ -81,6 +86,8 @@ impl Hand {
         let wave = wave.max(length * POINTS / MOST);
         let far = (width * FAR[which]).min(wave * FAR_OF_WAVE[which]);
         let mut points = Vec::new();
+        // Where they are among the points.
+        let mut corners = Vec::new();
         let mut along = 0.0;
         for (i, w) in line.windows(2).enumerate() {
             let (a, b) = (w[0], w[1]);
@@ -90,6 +97,9 @@ impl Hand {
             }
             let out = pt(b.y - a.y, a.x - b.x) * (1.0 / side);
             let still = [is_corner(line, i), is_corner(line, i + 1)];
+            if still[0] {
+                corners.push(points.len());
+            }
             let n = (side / wave * POINTS).ceil().max(1.0);
             for k in 0..n as u32 {
                 let at = f64::from(k) / n * side;
@@ -102,24 +112,48 @@ impl Hand {
             along += side;
         }
         points.extend(line.last());
+        corners.push(points.len() - 1);
         if self == Self::Wobbly {
             return whole(points);
         }
-        // In short pieces, each with its own weight; every one starts where the last ended.
+        // A stroke from each corner to the next, in short pieces with their own weight. Every
+        // piece of a stroke starts where the one before ended.
         let step = POINTS as usize / 2;
         let mut pieces = Vec::with_capacity(points.len() / step + 1);
-        let mut from = 0;
-        while from + 1 < points.len() {
-            let to = (from + step).min(points.len() - 1);
-            let weight = 1.0 + UNEVEN * noise(!seed, from as f64 / POINTS);
-            pieces.push(Piece {
-                points: points[from..=to].to_vec(),
-                weight,
-            });
-            from = to;
+        for (nth, ends) in corners.windows(2).enumerate() {
+            let stroke = past_its_ends(&points[ends[0]..=ends[1]], width, seed ^ nth as u64);
+            let mut from = 0;
+            while from + 1 < stroke.len() {
+                let to = (from + step).min(stroke.len() - 1);
+                let weight = 1.0 + UNEVEN * noise(!seed, (ends[0] + from) as f64 / POINTS);
+                pieces.push(Piece {
+                    points: stroke[from..=to].to_vec(),
+                    weight,
+                });
+                from = to;
+            }
         }
         pieces
     }
+}
+
+/// The stroke, and a little on in its direction at both ends.
+fn past_its_ends(stroke: &[Pt], width: f64, seed: u64) -> Vec<Pt> {
+    let length: f64 = stroke.windows(2).map(|w| w[0].dist(w[1])).sum();
+    let past = |end: Pt, before: Pt, of: u64| {
+        let part = PAST[0] + (PAST[1] - PAST[0]) * hash(!seed ^ of);
+        let far = (width * part).min(length * PAST_OF_STROKE);
+        let long = end.dist(before);
+        (long > 0.0).then(|| end + (end - before) * (far / long))
+    };
+    // Its direction is told by more than one point, as they tremble.
+    let last = stroke.len() - 1;
+    let on = last.min(POINTS as usize);
+    let mut all = Vec::with_capacity(stroke.len() + 2);
+    all.extend(past(stroke[0], stroke[on], 1 << 32));
+    all.extend(stroke);
+    all.extend(past(stroke[last], stroke[last - on], 2 << 32));
+    all
 }
 
 /// Whether the line's point `i` is an end or a sharp turn.
@@ -164,7 +198,7 @@ mod tests {
             pt(0.0, 900.0),
             pt(0.0, 0.0),
         ];
-        for (hand, far) in [(Hand::Wobbly, 6.5), (Hand::Jittery, 8.0)] {
+        for (hand, far) in [(Hand::Wobbly, 6.5), (Hand::Jittery, 13.5)] {
             let pieces = hand.draw(&square, 5.0, 7);
             assert_eq!(pieces, hand.draw(&square, 5.0, 7), "the same each time");
             assert_ne!(pieces, hand.draw(&square, 5.0, 8));
@@ -174,11 +208,13 @@ mod tests {
             for corner in square {
                 assert!(points.contains(&corner), "{hand:?} {corner:?}");
             }
-            assert!(
-                pieces
-                    .windows(2)
-                    .all(|w| w[0].points.last() == w[1].points.first())
-            );
+            // A jittery one crosses itself at the three corners and where it closes.
+            let gaps = pieces
+                .windows(2)
+                .filter(|w| w[0].points.last() != w[1].points.first());
+            assert_eq!(gaps.count(), if hand == Hand::Jittery { 3 } else { 0 });
+            let is_past = points.iter().any(|p| p.x > 907.0 || p.y > 907.0);
+            assert_eq!(is_past, hand == Hand::Jittery);
             assert!(pieces.iter().all(|p| (0.5..1.5).contains(&p.weight)));
         }
     }

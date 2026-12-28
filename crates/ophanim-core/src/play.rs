@@ -348,7 +348,7 @@ impl Play {
             let floor = ColliderBuilder::new(SharedShape::halfspace(Vector::Y));
             world.insert_collider(floor.friction(0.7), None);
         }
-        // What's drawn in the air comes down.
+        // Who's drawn in the air comes down.
         let mut settled = (!is_plan).then(|| settling::settled(drawing));
         let mut boarded = Vec::new();
         if let Some(settled) = &mut settled {
@@ -957,15 +957,9 @@ impl Play {
             let Some(place) = self.placed(figure).filter(|_| is_whole) else {
                 continue;
             };
-            let size = figure.height * 1000.0;
-            words.extend(figure.looks.says().into_iter().map(|said| {
-                let said = Said {
-                    at: place(said.at),
-                    size: said.size * size,
-                    ..said
-                };
-                (figure.seen_as, said)
-            }));
+            let said = figure.looks.says().into_iter();
+            let said = said.filter_map(|word| word.said(&place));
+            words.extend(said.map(|said| (figure.seen_as, said)));
         }
         for animal in &self.animals {
             let o = self.one_moved(animal.id);
@@ -1077,7 +1071,7 @@ impl Play {
             let mut figures = self.figures.iter().flatten();
             let figure = figures.find(|f| f.id == Some(o.id))?;
             // Paint goes with their feet, whatever they do.
-            let foot = self.foot(figure)?;
+            let foot = self.foot(figure)? + pt(0.0, figure.sinks());
             let paint = if let Some(above) = &figure.above {
                 let to = foot - pt(0.0, figure.below());
                 o.painted(|p| p.turned(above.turned(), above.home) + to - above.home)
@@ -1138,7 +1132,7 @@ impl Play {
             drawing.repose(|o| {
                 let o = self.before.get(o.id).filter(|o| o.id == id)?;
                 let b = o.shape.frame();
-                let mut by = foot - pt(b.center().x, b.max.y);
+                let mut by = foot + pt(0.0, figure.sinks()) - pt(b.center().x, b.max.y);
                 if by.y.abs() < HOVERS {
                     by.y = 0.0;
                 }
@@ -1155,7 +1149,12 @@ impl Play {
 
     /// A spring or rope between where its ends are now.
     fn linked(&self, link: &Link, shape: &Shape) -> Shape {
-        let now = [0, 1].map(|i| {
+        between(shape, link.ends, self.ends_now(link))
+    }
+
+    /// Where the ends of a spring or rope are now.
+    fn ends_now(&self, link: &Link) -> [Pt; 2] {
+        [0, 1].map(|i| {
             let place = link.on[i].and_then(|(body, at)| {
                 let body = self.world.bodies.get(body)?;
                 Some(to_mm(body.position().transform_point(at)))
@@ -1163,8 +1162,7 @@ impl Play {
             place
                 .filter(|p| p.is_within(crate::drawing::REACH))
                 .unwrap_or(link.ends[i])
-        });
-        between(shape, link.ends, now)
+        })
     }
 }
 
@@ -1632,6 +1630,18 @@ mod tests {
             assert!((-1950.0..-1700.0).contains(&at.y), "{motion:?} {at:?}");
             let ends = ends_of(&now.get(line).unwrap().shape).unwrap();
             assert!((ends[1].y - (at.y - 100.0)).abs() < 10.0, "{ends:?} {at:?}");
+        }
+    }
+
+    #[test]
+    fn feet_touch_the_floor_from_the_start() {
+        for id in ["person", "child"] {
+            let (mut play, ids) = scene(&[(id, 0.0)], None);
+            let low = |play: &Play| play.posed().get(ids[0]).unwrap().shape.bounds().max.y;
+            for _ in 0..5 {
+                assert!(low(&play).abs() < 3.0, "{id}: {}", low(&play));
+                run(&mut play, 0.3, Controls::default());
+            }
         }
     }
 

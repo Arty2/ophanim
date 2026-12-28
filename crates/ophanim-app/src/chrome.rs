@@ -9,11 +9,11 @@ use egui::{ViewportCommand, vec2};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
-use crate::notes;
 use crate::panels::Panel;
 use crate::screen::is_full_screen;
 use crate::theme;
 use crate::updater::Offer;
+use crate::{notes, playing};
 
 /// From the window's edges, points: past where they resize it.
 pub const MARGIN: f32 = 12.0;
@@ -251,6 +251,30 @@ fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
         left += size.x + gap;
     }
     moves(&ctx, &resp, asked);
+}
+
+/// While it plays, in the place of the logo: a click has time stand still or go on, and two
+/// end it.
+pub fn timer(app: &mut App, ctx: &Context) {
+    let Some(is_paused) = app.playing.as_ref().map(|p| p.is_paused()) else {
+        return;
+    };
+    let covered = notes::covers(app, ctx, app.window);
+    // Around the middle of the logo's circles.
+    let left = MARGIN + covered + (LOGO - ROW) / 2.0;
+    let (color, tip) = if is_paused {
+        (theme::ACCENT, "play-goes-on")
+    } else {
+        (theme::TEXT, "play-pauses")
+    };
+    let tip = app.i18n.t(tip);
+    let area = Area::new(Id::unique("timer")).fixed_pos([left, MARGIN]);
+    let resp = area.show(ctx, |ui| button(ui, Icon::Timer, color, &tip));
+    if resp.inner.double_clicked() {
+        app.run(ctx, Command::Play);
+    } else if resp.inner.clicked() {
+        playing::pause(app);
+    }
 }
 
 /// What the window is moved by, as by a title bar.

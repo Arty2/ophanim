@@ -3,7 +3,7 @@
 
 use crate::drawing::{Object, Shape, Style};
 use crate::geom::Pt;
-use crate::hand::Hand;
+use crate::hand::{Hand, Piece};
 use crate::heads::heads;
 
 /// A line to draw, with round ends.
@@ -56,20 +56,22 @@ pub fn pieces(shape: &Shape, style: Style, unit: f64, look: Look) -> Vec<Drawn> 
             drawn.extend(by_hand.into_iter().map(open));
             continue;
         }
-        // The dashes follow the whole line, not each of its pieces.
-        let mut whole: Vec<Pt> = Vec::new();
-        for piece in &by_hand {
-            let from = usize::from(!whole.is_empty());
-            whole.extend(piece.points.iter().skip(from));
+        // The dashes follow the whole stroke, not each of its pieces.
+        let goes_on = |a: &Piece, b: &Piece| a.points.last() == b.points.first();
+        for stroke in by_hand.chunk_by(goes_on) {
+            let mut whole: Vec<Pt> = Vec::new();
+            for piece in stroke {
+                let from = usize::from(!whole.is_empty());
+                whole.extend(piece.points.iter().skip(from));
+            }
+            let parts = style.dash.parts(&whole, unit);
+            let all = parts.len();
+            drawn.extend(parts.into_iter().enumerate().map(|(k, points)| Drawn {
+                points,
+                is_closed: false,
+                weight: stroke[k * stroke.len() / all].weight,
+            }));
         }
-        let parts = style.dash.parts(&whole, unit);
-        let of = by_hand.len();
-        let all = parts.len();
-        drawn.extend(parts.into_iter().enumerate().map(|(k, points)| Drawn {
-            points,
-            is_closed: false,
-            weight: by_hand[k * of / all].weight,
-        }));
     }
     // Whole, also where the line is dashed.
     for (i, head) in heads(shape, style).iter().enumerate() {
@@ -80,7 +82,7 @@ pub fn pieces(shape: &Shape, style: Style, unit: f64, look: Look) -> Vec<Drawn> 
     drawn
 }
 
-fn open(piece: crate::hand::Piece) -> Drawn {
+fn open(piece: Piece) -> Drawn {
     Drawn {
         points: piece.points,
         is_closed: false,

@@ -29,6 +29,8 @@ pub enum Deed {
     Undo,
     Redo,
     NewVersion,
+    /// The previous version under this one.
+    Onionskin,
     FullScreen,
     AllDisplays,
     Play,
@@ -69,6 +71,7 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Undo, &["undo"]),
     (Deed::Redo, &["redo"]),
     (Deed::NewVersion, &["new version", "version"]),
+    (Deed::Onionskin, &["onionskin", "onion skin"]),
     (Deed::FullScreen, &["full screen", "fullscreen"]),
     (Deed::AllDisplays, &["all displays"]),
     (Deed::Play, &["play"]),
@@ -464,6 +467,7 @@ impl Deed {
             Self::Grid
                 | Self::Snap
                 | Self::Sizes
+                | Self::Onionskin
                 | Self::Areas
                 | Self::Sectors
                 | Self::Forces

@@ -159,7 +159,7 @@ pub fn is_on_paint(drawing: &Drawing, p: Pt, r: f64) -> bool {
     let front = in_sight(drawing, &[p]);
     let front = front.first().map_or(0, |(_, front)| *front);
     let seen = drawing.objects().iter().skip(front);
-    let objects = seen.filter(|o| !o.traits.locked);
+    let objects = seen.filter(|o| !o.traits.locked && drawing.reaches(o));
     let has_paint = |o: &Object| {
         let left = o.paint.as_ref().and_then(|paint| paint.rubbed(p, p, r));
         left.is_some()
@@ -177,7 +177,7 @@ pub fn erase_paint(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     let sights = in_sight(drawing, &circles(from, to, r));
     let objects = drawing.objects().iter().enumerate();
     let rubbed: Vec<_> = objects
-        .filter(|(_, o)| !o.traits.locked)
+        .filter(|(_, o)| !o.traits.locked && drawing.reaches(o))
         .filter_map(|(place, o)| {
             let was = o.paint.as_ref()?;
             let left = seen_at(&sights, place).fold(None, |left: Option<Paint>, p| {
@@ -291,6 +291,26 @@ mod tests {
         assert!(!is_on_paint(&d, here, 20.0));
         erase_paint(&mut d, here, here, 20.0);
         assert_eq!(d, painted);
+    }
+
+    #[test]
+    fn paint_on_what_is_not_seen_from_there_stays() {
+        let mut d = Drawing::default();
+        let rect = Shape::Rect {
+            a: pt(0.0, -500.0),
+            b: pt(500.0, 0.0),
+            turn: 0.0,
+        };
+        let id = d.add(STYLE, rect);
+        let here = pt(250.0, -250.0);
+        d.puff(id, here, 10.0, Rgb::WHITE, true);
+        d.aim(View::Left);
+        let painted = d.clone();
+        assert!(!is_on_paint(&d, here, 20.0));
+        erase_paint(&mut d, here, here, 20.0);
+        assert_eq!(d, painted);
+        d.aim(View::Front);
+        assert!(is_on_paint(&d, here, 20.0));
     }
 
     #[test]

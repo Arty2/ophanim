@@ -418,6 +418,19 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_read_to_its_last_digit() {
+        let mut drawing = Drawing::default();
+        let style = sample().objects()[0].style;
+        // Nearly 0, as a cosine is, and one with as many digits as there are.
+        for x in [3.673_940_397_442_059e-14, 1_843.919_188_967_514_9] {
+            let (a, b) = (pt(0.0, 0.0), pt(x, -600.0));
+            drawing.add(style, Shape::Line { a, b });
+        }
+        let saved = document(vec![drawing]);
+        assert_eq!(from_json(&to_json(&saved).unwrap()).unwrap(), saved);
+    }
+
+    #[test]
     fn refuses_what_it_would_misread() {
         let newer = r#"{"schema_version": 99, "objects": [{"hologram": 1}]}"#;
         assert!(matches!(from_json(newer), Err(OpenError::Newer(99))));

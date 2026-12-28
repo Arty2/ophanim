@@ -10,8 +10,9 @@ pub(super) fn read(data: &[u8]) -> Result<Raw, Wrong> {
     let mut whole = Vec::new();
     for line in data.split(|b| *b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        // A line may go on in the next.
-        if let Some(start) = line.strip_suffix(b"\\") {
+        // A line may go on in the next, but not a remark: it may end with a folder's name.
+        let is_remark = whole.is_empty() && line.first() == Some(&b'#');
+        if let Some(start) = line.strip_suffix(b"\\").filter(|_| !is_remark) {
             whole.extend_from_slice(start);
             whole.push(b' ');
             continue;

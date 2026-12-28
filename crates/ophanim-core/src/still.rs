@@ -1,11 +1,11 @@
 //! People, animals and trees that are only drawn, from the sides, from behind and
-//! isometrically: out of the joints that whoever moves has. From the front they're as they're
-//! drawn by hand, and turned a little from there they're on their way to that.
+//! isometrically: people out of the parts of how they're drawn by hand, and animals out of the
+//! joints that those who move have.
 
 use crate::beast;
-use crate::body::{self, How, Limbs, Pose, Rest};
-use crate::build::{Build, CHILD, DRAWN};
-use crate::front::{self, Numbered, TALL};
+use crate::body::{self, Limbs};
+use crate::build::Build;
+use crate::front::{self, TALL};
 use crate::furniture::{self, ChairPart};
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown;
@@ -14,6 +14,7 @@ use crate::model::Kind;
 use crate::outline::{hull, outline, outline_behind, uncovered};
 use crate::sight::Sight;
 use crate::solid::Layer;
+use crate::turned::{self, Sat};
 
 /// How something looks from a side: down the page from the middle of its foot, centimetres.
 #[derive(Debug, Clone, Default)]
@@ -43,42 +44,23 @@ impl Still {
 const ARM: [f64; 2] = [0.17, 0.03];
 const LEG: [f64; 2] = [0.075, 0.05];
 const BODY: f64 = 0.08;
-/// Where the middle of who stands is, from that of their drawing, and the hip of who sits,
-/// centimetres; and how high that is, of their height.
-const STANDS: f64 = -4.5;
-const HIP: f64 = -20.85;
-const HIP_UP: f64 = 0.29;
+/// Where the middle of who sits is in their drawing, centimetres.
+const MIDDLE: f64 = 38.75;
 /// How far behind the middle of who sits that of their chair is, centimetres.
 const CHAIR_BEHIND: f64 = 16.65;
-
-/// The child that's drawn: sturdier than one who walks about, with a larger head.
-const SMALL: Build = Build {
-    limbs: 1.4,
-    waist: 1.3,
-    hips: 1.1,
-    ..CHILD
-};
-const LARGER: f64 = 1.18;
-/// How much larger the arm is that the person raises than while they walk about.
-const REACHES: f64 = 1.26;
 
 /// `None` for what's made of solids.
 pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
     let front = furniture::front(kind, number)?;
     let front = Bounds::around(front.lines.iter().flatten().copied())?;
     let mut still = match kind {
-        Kind::Person => someone(Pose::looking(), &DRAWN, sight, body::person_drawn()),
-        Kind::Child => {
-            let drawn = front::child_pieces(furniture::CHILD);
-            someone(Pose::looking_up(), &SMALL, sight, drawn)
-        }
+        Kind::Person | Kind::Child => someone(kind == Kind::Child, number, sight),
         Kind::Sitting => sitting(sight),
         Kind::Tree => tree(number, sight),
         _ => animal(kind, sight)?,
     };
     // They're made about a middle of their own, and stand where they do from the front.
     let own = match kind {
-        Kind::Person => STANDS,
         Kind::Cat | Kind::Dog => beast::middle(kind)?,
         _ => 0.0,
     };
@@ -177,38 +159,35 @@ fn sides(sight: Sight) -> (f64, f64) {
     (-sin, cos)
 }
 
-/// Someone who stands.
-fn someone(pose: Pose, build: &Build, sight: Sight, drawn: Vec<Numbered>) -> Still {
-    let mut limbs = pose.limbs(sight, 0.0, None, build);
-    if *build == DRAWN {
-        // Who reaches up lifts the shoulder too.
-        let from = limbs.shoulders[1];
-        for p in limbs.arms[1].iter_mut().flatten() {
-            *p = from + (*p - from) * REACHES;
-        }
+/// Someone who stands, as they're drawn, but from there.
+fn someone(is_child: bool, number: u64, sight: Sight) -> Still {
+    let build = Build::drawn(is_child, number);
+    let drawn = front::drawn_pieces(is_child, &build);
+    let (mut parts, bones) = turned::standing(drawn, is_child, &build, sight);
+    // The child is drawn as large as it is.
+    let high = if is_child { TALL } else { TALL * build.tall };
+    for p in parts.iter_mut().flat_map(|(_, piece)| piece) {
+        *p = *p * (1.0 / TALL);
     }
-    let head = &mut limbs.head;
-    if *build == SMALL {
-        // They're no taller by that.
-        let points = head.iter().flatten().copied();
-        let top = points
-            .max_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap_or_default();
-        for p in head.iter_mut().flatten() {
-            *p = top + (*p - top) * LARGER;
-        }
-    }
-    assembled(limbs, sight, TALL * build.tall, Some(drawn))
+    let of = |numbers: std::ops::RangeInclusive<usize>| -> Vec<Vec<Pt>> {
+        let own = parts.iter().filter(|(i, _)| numbers.contains(i));
+        own.map(|(_, piece)| piece.clone()).collect()
+    };
+    let limbs = Limbs {
+        trunk: of(0..=2),
+        head: of(3..=3),
+        legs: turned::LEGS.map(of),
+        arms: turned::ARMS.map(of),
+        shoulders: turned::ARMS.map(|arm| bones[*arm.start()].begins(sight) * (1.0 / TALL)),
+    };
+    let mut still = assembled(limbs, sight, high);
+    still.lines = turned::without_specks(still.lines, high / TALL);
+    still
 }
 
-/// Someone so high out of their limbs, on their way to how they're `drawn` from the front.
-pub(crate) fn assembled(
-    limbs: Limbs,
-    sight: Sight,
-    high: f64,
-    drawn: Option<Vec<Numbered>>,
-) -> Still {
-    let (side, front) = sides(sight);
+/// Someone so high out of their limbs.
+pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
+    let (side, _) = sides(sight);
     let Limbs {
         trunk: mut whole,
         mut head,
@@ -231,15 +210,9 @@ pub(crate) fn assembled(
         parts.push(arm(1 - near, std::mem::take(&mut arms[1 - near]), 0.0));
         parts.push(leg(1 - near, std::mem::take(&mut legs[1 - near]), 0.0));
     } else {
-        // In the order in which they become the drawing.
         let [right, left] = &mut arms;
         for limb in legs.iter_mut().chain([left, right]) {
             whole.append(limb);
-        }
-        if let Some(drawn) = drawn.filter(|_| sight.is_level()) {
-            // On their way to how they're drawn.
-            let part = 1.0 - body::eased(side.abs() / body::APART);
-            whole = body::toward_drawn(&whole, drawn, placed.high, part, front < 0.0);
         }
     }
     parts.push(body(whole));
@@ -261,23 +234,17 @@ pub(crate) fn assembled(
 /// Someone on the catalog's chair, about the middle of their drawing. They look to the right.
 fn sitting(sight: Sight) -> Still {
     let sees = sight.turned(-90.0);
-    let rest = Rest {
-        how: How::Sits,
-        up: HIP_UP,
-        pedals: Pt::default(),
-        bar: Pt::default(),
-        sits: 0.0,
-    };
-    let Limbs {
+    let Sat {
         trunk: mut whole,
         mut head,
         legs,
         arms: [right_arm, left_arm],
         shoulders,
-    } = Pose::sitting(rest).limbs(sees, 0.0, Some((rest, 1.0)), &DRAWN);
+    } = turned::sitting(MIDDLE, sight);
+    // They're in centimetres already.
     let placed = Placed {
-        high: TALL,
-        at: sight.at(HIP, 0.0, 0.0),
+        high: 1.0,
+        at: Pt::default(),
     };
     let (side, front) = sides(sees);
     let is_apart = side.abs() >= body::APART;
@@ -289,10 +256,7 @@ fn sitting(sight: Sight) -> Still {
         whole.append(&mut head);
     }
     // Each thigh, and the calf with its foot.
-    let mut legs = legs.map(|mut leg| {
-        let calf = leg.split_off(1);
-        (leg, calf)
-    });
+    let mut legs = legs.map(|[thigh, calf]| (thigh, calf));
     let mut all = Vec::new();
     if front >= 0.0 {
         // The chair is behind them, but for the side of its back.
@@ -355,7 +319,7 @@ fn sitting(sight: Sight) -> Still {
     if is_apart || front >= 0.0 {
         all.push(arm_of(near));
     }
-    let opening = is_apart.then(|| shoulders[near] * TALL + placed.at);
+    let opening = is_apart.then(|| shoulders[near]);
 
     // What each hides, and its lines if it isn't told by those pieces.
     let (mut hiding, mut drawn) = (Vec::new(), Vec::new());
