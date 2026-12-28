@@ -851,7 +851,7 @@ fn dash_name(dash: Dash) -> &'static str {
 fn tool_look(tool: Tool, mode: PenMode) -> (Icon, &'static str) {
     match tool {
         Tool::Select => (Icon::Cursor1, "tool-select"),
-        Tool::SelectRect => (Icon::SelectWindow, "tool-select-rect"),
+        Tool::SelectRect => (Icon::Select01, "tool-select-rect"),
         Tool::SelectColor => (Icon::ColorPalette, "tool-select-color"),
         Tool::Lasso => (Icon::Lasso, "tool-lasso"),
         Tool::Pen => (mode_icon(mode), "tool-pen"),

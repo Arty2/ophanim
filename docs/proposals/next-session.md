@@ -21,6 +21,9 @@ they had in the latest version, as the owner chose.
 
 Built. [The object's menu as a dial](../../design/mockups/object-dial.html) is still to be compared with the list that was built.
 
+Still to do: **text**, but for 3D text, always faces the camera, from every side, as annotations do. So it has no Pivot. Today it's
+mirrored from the back and only a line from the left and right. (`core/scene.rs`, `app/canvas.rs`)
+
 ## 3. Stencils
 
 - **Scaling**: stencils can't be scaled, except people (height, within limits), plants (the plant, not the pot) and trees
@@ -71,7 +74,9 @@ A new animal (`core/beast.rs`, `core/play/animals.rs`, a stencil and words in En
 
 ## 8. Readme
 
-Done: the Dictionary's picture is in place of Shape Detection's. Left: new pictures where the look changes.
+Done: the Action Ring, Contextual Options (an object's menu) and the Minimap are side by side. The picture of Contextual Options is
+of its [mockup](../../design/mockups/object-dial.html), so take a new one when it's built, before this goes to `main`. Left: another way
+to show the Dictionary, whose picture is still in `docs/screenshots/`, and new pictures where the look changes.
 
 ## Not in this list
 
