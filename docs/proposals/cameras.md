@@ -55,7 +55,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   | | Icon | Does |
   |---|---|---|
   | Top right | `ibm-cloud--vpc-block-storage-snapshots`, or `floorplan` while isometric is chosen | Chooses isometric or from above. If the big view is one of the two, it becomes the other |
-  | Bottom right | That of the perspective that's on: `floorplan` for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
+  | Bottom right | That of the perspective that's on: `plan`, the folded map, for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
   | Top left | `ibm--data-product-exchange`, as in the dial | The next of Line, Cell and Clay |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |
 
@@ -110,12 +110,17 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   | Flat | As now: each thing by itself is smaller towards its back, and all stand on the floor's line | The front of each thing |
   | Receding | The whole room: what's farther is smaller and stands higher, up to where floor and wall meet | Only what's at the front edge of the room |
 
-  Shift+P and the dial go through the three too, with the same icons. The eye can be at the Wii Remote with either, as now with the flat one
+  Shift+P goes through the three. In the dial, Perspective has the icon of the one that's on and opens the words None, Flat and Receding. The eye can be at the Wii Remote with either, as now with the flat one
   (`Perspective` in `core/eye.rs`, which gets the way apart from whose eye it is; settings from before open as they were).
 - **The isometric view follows** what the map does: whoever is played, else what's selected, up to the room's edge. It waits
   while something is dragged, so that nothing slips away under the pointer. The arrows move it aside from there.
 - Going from one to the next, the room turns by quarters in the time it tips over now, the short way round.
 - Shift+G goes between above and the side that was last on, or isometric and that side while isometric is chosen.
+
+- **Depth:** without perspective, a thing's lines are darker the farther it is, from the front of the room to its end, down to about 40 %.
+  In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color. It's on
+  at first, and switched by *Depth*, Carbon's `replicate`, beside Perspective in the dial. How dark the farthest may be is to be
+  looked at on a projector.
 
 ## 3. The arrows
 
@@ -134,11 +139,6 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - In Play, changing the camera only changes the look; today it ends Play. What's played goes on as it began: started from the front, left,
   back or right it has gravity, and started from above it's on the floor. Left and right on the controls stay those of the room.
 
-## Being tried in the mockup
-
-- **Far things darker**, not decided: without perspective, a thing's lines are darker the farther it is, from the front of the room to
-  its end. In the front, left, back, right and isometric views, not from above, and not on the map. What's selected keeps its color.
-
 ## 5. Steps
 
 Each is a commit that works by itself.
@@ -147,7 +147,7 @@ Each is a commit that works by itself.
    Tests: going round all six and back leaves the front as it was, to the last bit, also after moving and scaling elsewhere.
 2. **The round map**, with its icons, ticks, resizing and following, with the front and above, which exist. The other angles and the isometric icon come with step 3.
 3. **Left, back and right** for all that has a mesh: `View` gets three more sides and the isometric one, and dragging, snapping, sizes, order and export
-   follow. `model.rs` and `board.rs` have most of the places. The arrows, the room turning, and the receding perspective.
+   follow. `model.rs` and `board.rs` have most of the places. The arrows, the room turning, the receding perspective and Depth.
 4. **Bodies** for people, animals and trees, with a drawing from each side out of the same joints. From the front they look as they do now.
    This is the largest step. Until it's done they're shown from the sides by their front drawing.
 5. **Play in every camera.** A pose has joints in the room and not only lines, which the big view and the map both draw. The dots go;

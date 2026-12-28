@@ -33,7 +33,8 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Pen | Freehand, Auto shapes, Spray, Last tool |
 
 - Render (was Style) opens the words Line, Cell and Clay; Lines (was Hand-drawn) opens Clean, Wobbly and Jittery.
-  Perspective is on or off by itself.
+  Perspective is on or off by itself. With the [six cameras](cameras.md) it opens None, Flat and Receding, and Depth is beside it, as
+  the mockup shows already.
 - The middle is turned 30°, on the line from Pen to Measure: the color in use toward Pen, the other toward Measure.
   Pressing the other swaps them. Around them, the line in its color, dashes and weight (a click changes the dashes, a drag
   or the wheel the weight), and the colors, white first, with round ends.
