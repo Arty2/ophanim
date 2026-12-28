@@ -12,9 +12,17 @@ body{margin:0;background:#000;color:var(--ink);font:16px/1.5 "Segoe UI",system-u
 #main{display:block;width:100%;height:100%}
 button{background:none;border:0;color:var(--ink);padding:0;cursor:pointer;display:grid;place-items:center}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:6px}
-#map{position:absolute;top:36px;right:36px;width:240px;height:240px;touch-action:manipulation}
-#map canvas,#map>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-#map>svg{fill:none;stroke:#fff;stroke-width:1.25;pointer-events:none}
+#map{position:absolute;top:36px;right:36px;width:var(--map,240px);height:var(--map,240px);touch-action:manipulation}
+#map canvas{position:absolute;inset:0;width:100%;height:100%}
+/* The icons are 32 px with lines of 2 px at any size of the map, and so are the edge and the ticks. */
+#map i{position:absolute;pointer-events:none}
+#map .edge{inset:-1px;border:2px solid var(--ink);border-radius:50%}
+#map .tick{width:22px;height:2px;margin:-1px -11px;background:var(--ink)}
+#map:hover .first,#map:focus-within .first,#map.open .first{opacity:0}
+#map #iso{border-radius:50%;background:#000}
+#off{position:absolute;top:24px;right:24px;width:44px;height:44px}#off svg{width:32px;height:32px;fill:currentColor}
+#map[hidden],#off[hidden]{display:none}
+#try{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}#try input{accent-color:var(--accent)}label{display:flex;gap:8px;align-items:center;min-height:44px}
 #map button{position:absolute;width:44px;height:44px;margin:-22px;opacity:0;transition:opacity .15s}
 #map:hover button,#map:focus-within button,#map.open button{opacity:1}
 #map button svg{width:32px;height:32px;fill:currentColor}
@@ -25,7 +33,6 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-
 #less{left:8px}#more{right:8px}
 #name{position:absolute;left:16px;top:12px;color:var(--dim)}
 main{max-width:70ch;margin:auto;padding:16px}p{color:var(--dim)}
-@media(max-width:600px){#map{width:168px;height:168px}}
 </style>
 </head>
 <body>
@@ -35,15 +42,22 @@ main{max-width:70ch;margin:auto;padding:16px}p{color:var(--dim)}
   <button class="side" id="less" aria-label="More to the left"><svg viewBox="0 0 32 32"><path d="M10 16 20 6 21.4 7.4 12.8 16 21.4 24.6 20 26z"/></svg></button>
   <button class="side" id="more" aria-label="More to the right"><svg viewBox="0 0 32 32"><path d="M22 16 12 26 10.6 24.6 19.2 16 10.6 7.4 12 6z"/></svg></button>
   <div id="map" role="group" aria-label="Map of the room"><canvas></canvas>
-    <svg viewBox="-120 -120 240 240"><circle r="120"/><path d="M78 78 92 92M-78 78-92 92M78-78 92-92M-78-78-92-92"/></svg>
+    <i class="edge"></i>
+    <i class="tick first" style="left:85.36%;top:14.64%;rotate:-45deg"></i><i class="tick" style="left:14.64%;top:14.64%;rotate:45deg"></i>
+    <i class="tick" style="left:14.64%;top:85.36%;rotate:-45deg"></i><i class="tick" style="left:85.36%;top:85.36%;rotate:45deg"></i>
   </div>
+  <button id="off" hidden></button>
 </div>
-<main><p>Point at the map, tab into it, or tap it: the eye looks from above, the angles from the front (bottom), left, back and right. Every view but the front has arrows at its sides, and each keeps where they moved it. Click the floor lamp or the table in the big view to select it: the map follows what is selected, or else whoever walks, and stops at the room's edge.</p></main>
+<main><div id="try"><label>Map size <input type="range" id="size" min="50" max="200" value="100"></label><label><input type="checkbox" id="shown" checked> Map shown (Shift+Q)</label></div>
+<p>Point at the map, tab into it, or tap it. The angles look from the front (bottom), left, back and right. The eye goes to what the map shows, from above or isometric, and back to the front. The icon at the top right makes the map isometric, and flat again. With the map off, the icon in its place does what the eye does.</p>
+<p>Every view but the front has arrows at its sides, and each keeps where they moved it. Click the lamp or the table in the big view to select it: the map follows what is selected, or else whoever walks, and stops at the room's edge.</p></main>
 <script>
 // One room, millimetres: x right, y from the wall to the viewer, z up. Every view draws it.
 const ROOM=[8400,4600],HALF=Math.PI/2,$=s=>document.querySelector(s);
-const CAMS={front:[0,0],left:[1,0],back:[2,0],right:[3,0],above:[0,1]};
-const NAMES={front:'Front',left:'Left',back:'Back',right:'Right',above:'Above'};
+const CAMS={front:[0,0],left:[1,0],back:[2,0],right:[3,0],above:[0,1],iso:[.5,Math.asin(Math.tan(Math.PI/6))/HALF]};
+// An isometric drawing has true lengths along all three axes, so it's that much larger than it's seen.
+const large=name=>name==='iso'?Math.sqrt(1.5):1;
+const NAMES={front:'Front',left:'Left',back:'Back',right:'Right',above:'Above',iso:'Isometric'};
 const box=(x,y,z,w,d,h,lean=0)=>({x,y,z,w,d,h,lean});
 const things=[
  {id:'table',at:[2100,1300],parts:[box(0,0,700,1600,800,40),...[[-1,-1],[1,-1],[-1,1],[1,1]].map(([a,b])=>box(a*740,b*340,0,50,50,700))]},
@@ -94,9 +108,12 @@ const SCALE=.19;
 function fit(name,w,h){
   const floor=h-56;
   if(name==='front')return[w/2/SCALE,0,floor];
-  const [q]=CAMS[name],mid=name==='above'?ROOM[0]/2:see([ROOM[0]/2,ROOM[1]/2,0],[q*HALF,0])[0];
-  return[mid+(kept[name]||0),name==='above'?ROOM[1]/2:0,name==='above'?h/2:floor];
+  const way=CAMS[name].map(v=>v*HALF),[x,y]=see([ROOM[0]/2,ROOM[1]/2,name==='iso'?900:0],way),isFlat=name==='above'||name==='iso';
+  return[x+(kept[name]||0),isFlat?y:0,isFlat?h/2:floor];
 }
+let isIso=false;const flat=()=>isIso?'iso':'above';
+// The eye, and the icon while the map is off.
+const toggle=()=>look(cam===flat()?'front':flat());
 let from=null,since=0;const calm=matchMedia('(prefers-reduced-motion:reduce)');
 function look(name){
   if(name===cam)return;
@@ -104,7 +121,7 @@ function look(name){
 }
 function now(){
   const c=$('#main'),w=c.clientWidth,h=c.clientHeight,[q,p]=CAMS[cam];
-  const to=[q*HALF,p*HALF,...fit(cam,w,h)];
+  const to=[q*HALF,p*HALF,...fit(cam,w,h),large(cam)];
   if(!from)return to;
   const t=Math.min(1,(performance.now()-since)/800),k=t*t*(3-2*t);
   let turn=to[0]-from[0];turn=Math.atan2(Math.sin(turn),Math.cos(turn));
@@ -113,7 +130,12 @@ function now(){
 }
 function show(){
   $('#name').textContent=NAMES[cam];
-  for(const b of document.querySelectorAll('#map button'))b.setAttribute('aria-pressed',b.dataset.cam===cam);
+  for(const b of document.querySelectorAll('#map button'))b.setAttribute('aria-pressed',(b.dataset.cam==='above'?flat():b.dataset.cam)===cam);
+  const icon=(b,svg,name)=>{b.innerHTML=`<svg viewBox="0 0 32 32">${svg}</svg>`;b.title=name;b.setAttribute('aria-label',name)};
+  icon($('#iso'),isIso?PLAN:CHART,isIso?'Map from above':'Isometric map');
+  const goes=cam===flat()?'Look from the front':isIso?'Look isometrically':'Look from above';
+  icon($('#off'),isIso?CHART:PLAN,goes);const eye=$('[data-cam=above]');eye.title=goes;eye.setAttribute('aria-label',goes);
+  $('#off').style.color=cam===flat()?'var(--accent)':'';
   for(const b of document.querySelectorAll('.side'))b.hidden=cam==='front';
 }
 function sized(c){
@@ -124,32 +146,43 @@ function sized(c){
 let middle=null,last=0;
 function frame(ms){
   walk(ms/1000);
-  const [g,w,h]=sized($('#main')),[turn,tip,x,y,floor]=now();
-  const to=p=>[(p[0]-x)*SCALE+w/2,(p[1]-y)*SCALE+floor];
+  const [g,w,h]=sized($('#main')),[turn,tip,x,y,floor,by]=now(),scale=SCALE*by;
+  const to=p=>[(p[0]-x)*scale+w/2,(p[1]-y)*scale+floor];
   g.strokeStyle='#666';g.lineWidth=1.25;g.beginPath();
   if(tip<.01){g.moveTo(0,floor);g.lineTo(w,floor)}
   else [[0,0],[ROOM[0],0],[ROOM[0],ROOM[1]],[0,ROOM[1]],[0,0]].forEach(p=>g.lineTo(...to(see([...p,0],[turn,tip]))));
-  g.stroke();draw(g,[turn,tip],SCALE,to,1.5);
-  const [m,size]=sized($('#map canvas')),across=6000,k=size/across;
+  g.stroke();draw(g,[turn,tip],scale,to,1.5);
+  if(!$('#map').hidden)mapped(ms);
+  requestAnimationFrame(frame);
+}
+function mapped(ms){
+  const [m,size]=sized($('#map canvas')),across=6000,way=CAMS[flat()].map(v=>v*HALF),k=size/across*large(flat());
   const one=things.find(o=>o.id===picked)||walker;
   const goal=one.at.map((v,i)=>ROOM[i]<across?ROOM[i]/2:Math.min(Math.max(v,across/2),ROOM[i]-across/2));
   const part=1-Math.exp(-Math.min(.1,(ms-last)/1000)*8);last=ms;
   middle=middle?middle.map((v,i)=>v+(goal[i]-v)*part):goal;
   m.save();m.beginPath();m.arc(size/2,size/2,size/2,0,7);m.fillStyle='#000';m.fill();m.clip();
-  const on=p=>[(p[0]-middle[0])*k+size/2,(p[1]-middle[1])*k+size/2];
-  m.strokeStyle='#666';m.beginPath();m.moveTo(...on([0,0]));m.lineTo(...on([ROOM[0],0]));m.stroke();
-  draw(m,[0,HALF],k,on,1.25);m.restore();
-  requestAnimationFrame(frame);
+  const at=see([...middle,flat()==='iso'?700:0],way),on=p=>[(p[0]-at[0])*k+size/2,(p[1]-at[1])*k+size/2];
+  m.strokeStyle='#666';m.beginPath();m.moveTo(...on(see([0,0,0],way)));m.lineTo(...on(see([ROOM[0],0,0],way)));m.stroke();
+  draw(m,way,k,on,1.25);m.restore();
 }
 // Carbon's angle, without its little circle, turned so that its tip points to the middle.
 const ANGLE='<path d="M17.65 5.56 15.92 4.56 3.53 26H28V24H7.05Z"/><path d="M22,21h2a13,13,0,0,0-5.42-10.56l-1.16,1.62A11,11,0,0,1,22,21Z"/>';
 const EYE='<path d="M30.94,15.66A16.69,16.69,0,0,0,16,5,16.69,16.69,0,0,0,1.06,15.66a1,1,0,0,0,0,.68A16.69,16.69,0,0,0,16,27,16.69,16.69,0,0,0,30.94,16.34,1,1,0,0,0,30.94,15.66ZM16,25c-5.3,0-10.9-3.93-12.93-9C5.1,10.93,10.7,7,16,7s10.9,3.93,12.93,9C26.9,21.07,21.3,25,16,25Z"/><path d="M16,10a6,6,0,1,0,6,6A6,6,0,0,0,16,10Zm0,10a4,4,0,1,1,4-4A4,4,0,0,1,16,20Z"/>';
+const CHART='<path d="M28,23v3.5859l-5-5V15a1,1,0,0,0-.5527-.8945L17,11.3818V5.8281l2.5859,2.586L21,7,16,2,11,7l1.4141,1.4141L15,5.8281v5.5537L9.5527,14.1055A1,1,0,0,0,9,15v6.5859l-5,5V23H2v7H9V28H5.4141l4.7832-4.7832,5.3554,2.6777a1.001,1.001,0,0,0,.8946,0l5.3554-2.6777L26.5859,28H23v2h7V23Zm-13,.3818-4-2V16.6182l4,2Zm1-6.5L12.2363,15,16,13.1182,19.7637,15Zm5,4.5-4,2V18.6182l4-2Z"/>';
+const PLAN='<path d="M28,2H4C2.9,2,2,2.9,2,4v24c0,1.1,0.9,2,2,2h15v-2c0-2.8,2.2-5,5-5v-2c-3.9,0-7,3.1-7,7h-3v-4h-2v4H4V4h8v14h2v-5h4v-2h-4V4 h14v7h-4v2h4v15h-4v2h4c1.1,0,2-0.9,2-2V4C30,2.9,29.1,2,28,2z"/>';
 for(const [name,x,y,turn] of[['front',50,100,120],['left',0,50,210],['back',50,0,300],['right',100,50,30],['above',50,50,0]]){
   const b=document.createElement('button');b.dataset.cam=name;b.title='Look from '+(name==='above'?name:'the '+name);b.setAttribute('aria-label',b.title);
   b.style.cssText=`left:${x}%;top:${y}%`;
   b.innerHTML=`<svg viewBox="0 0 32 32">${name==='above'?EYE:`<g transform="rotate(${turn} 16 16) translate(.3 -3)">${ANGLE}</g>`}</svg>`;
-  b.onclick=()=>look(name);$('#map').append(b);
+  b.onclick=name==='above'?toggle:()=>look(name);$('#map').append(b);
 }
+const iso=document.createElement('button');iso.id='iso';iso.style.cssText='left:85.36%;top:14.64%';$('#map').append(iso);
+iso.onclick=()=>{const was=cam===flat();isIso=!isIso;if(was)look(flat());show()};
+$('#off').onclick=toggle;
+$('#shown').onchange=e=>{$('#map').hidden=!e.target.checked;$('#off').hidden=e.target.checked};
+addEventListener('keydown',e=>{if(e.shiftKey&&e.code==='KeyQ')$('#shown').click()});
+$('#size').oninput=e=>$('#map').style.setProperty('--map',Math.max(120,240*e.target.value/100)+'px');
 // By touch the first tap only shows the icons.
 let wakes=false;const map=$('#map');
 map.addEventListener('pointerdown',e=>{wakes=e.pointerType==='touch'&&!map.classList.contains('open');if(wakes)map.classList.add('open')},true);
@@ -160,12 +193,13 @@ for(const [id,way] of[['#less',-1],['#more',1]])$(id).onclick=()=>{
   kept[cam]=Math.max(-most,Math.min(most,(kept[cam]||0)+way*by));
 };
 $('#main').onclick=e=>{
-  const c=$('#main'),[turn,tip,x,y,floor]=now(),w=c.clientWidth;
-  const p=[(e.offsetX-w/2)/SCALE+x,(e.offsetY-floor)/SCALE+y];let best=null;
+  const w=$('#main').clientWidth,[turn,tip,x,y,floor,by]=now(),k=SCALE*by;let best=null;
+  const p=[(e.offsetX-w/2)/k+x,(e.offsetY-floor)/k+y];
   for(const o of things)for(const b of o.parts){
-    const q=see([o.at[0]+b.x,o.at[1]+b.y,b.z+b.h/2],[turn,tip]),z=see([o.at[0],o.at[1],b.z],[turn,tip])[2];
-    const side=cam==='left'||cam==='right';
-    if(Math.abs(p[0]-q[0])<=(side?b.d:b.w)/2+60&&Math.abs(p[1]-q[1])<=(cam==='above'?b.d:b.h)/2+60&&(!best||z>best[1]))best=[o.id,z];
+    const spots=[];
+    for(const a of[-.5,.5])for(const c of[-.5,.5])for(const u of[0,1])spots.push(see([o.at[0]+b.x+a*b.w,o.at[1]+b.y+c*b.d,b.z+u*b.h],[turn,tip]));
+    const is=i=>p[i]>=Math.min(...spots.map(q=>q[i]))-60&&p[i]<=Math.max(...spots.map(q=>q[i]))+60,near=spots.reduce((n,q)=>n+q[2],0);
+    if(is(0)&&is(1)&&(!best||near>best[1]))best=[o.id,near];
   }
   picked=best&&best[0];
 };
