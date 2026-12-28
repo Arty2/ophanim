@@ -151,6 +151,14 @@ const ARM: &[(f64, f64)] = &[
     (11.0, 97.0),
 ];
 
+/// Where the near leg ends before the far one: up the back of its calf from where the calves
+/// part, and along under its thigh until that's over the seat.
+const LEG: &[(f64, f64)] = &[(55.5, 37.0), (54.8, 48.7), (39.6, 47.3)];
+
+/// The sitting person without the chair: these lines come first.
+const SITTER: [&[(f64, f64)]; SITTER_LINES] = [SITTING, ARM, LEG];
+pub(crate) const SITTER_LINES: usize = 3;
+
 /// The chair, on its own and under the sitting person, from the side: Enzo Mari's Sedia,
 /// 1123 xP (1973), of planks 20 and strips 5 wide, all 2.5 thick. The seat falls to the
 /// back, which leans on the sides and hides what's behind it.
@@ -218,7 +226,7 @@ static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
         line.collect::<Vec<_>>()
     });
     let chair: Vec<_> = chair.collect();
-    let mut lines = vec![SITTING, ARM];
+    let mut lines = SITTER.to_vec();
     lines.extend(chair.iter().map(Vec::as_slice));
     Figure::new(&lines)
 });
@@ -251,8 +259,7 @@ impl Symbol {
     /// The chair under the one who sits, who fills `into` with it.
     pub(crate) fn chair(self, into: Bounds) -> Vec<Vec<Pt>> {
         let all = &self.natural().lines;
-        // Their own two lines come first.
-        self.fitted(all.get(2..).unwrap_or_default(), into)
+        self.fitted(all.get(SITTER_LINES..).unwrap_or_default(), into)
     }
 
     /// The person yawning, so many seconds after they began: as they're drawn before and
