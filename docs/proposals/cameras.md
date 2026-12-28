@@ -46,16 +46,16 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - A click on something on the map selects it in the drawing, as a click on it in the big view does, with the same keys to add
   more. A click beside everything selects nothing. In Play nothing is selected.
 - Four short ticks are on the diagonals. While the map is pointed at or has the focus, there are icons instead, and those below.
-- **The angles** at the bottom, left, top and right look from the front, left, back and right. The view that's on is in the
-  accent color.
-- **The eye** in the middle goes to the view from above, or the isometric one if that was chosen. Pressed again, it goes back to
-  the front.
+- **The angles** at the bottom, left, top and right look from the front, left, back and right. The view that's on is a
+  filled eye, `view--filled`, in the accent color, in place of its angle.
+- **The eye** in the middle goes to the view from above, or the isometric one if that was chosen. It's filled in the same way while
+  that view is on. Pressed again, it goes back to the front.
 - **The corners:**
 
   | | Icon | Does |
   |---|---|---|
   | Top right | That of the one that's chosen: `floorplan` for from above, `ibm-cloud--vpc-block-storage-snapshots` for isometric | Chooses the other of the two. If the big view is one of the two, it becomes the other |
-  | Bottom right | That of the perspective that's on: `plan`, the folded map, for none, `chart--3D` for flat, `z-axis` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
+  | Bottom right | That of the perspective that's on: `table`, turned by 90°, for none, `plan`, the folded map, for flat, `chart--3D` for receding | The next of the three. It can't be pressed in the views from above and isometric, which have none |
   | Top left, toward the top | `ibm--data-product-exchange` | Render: the next of Line, Cell and Clay |
   | Top left, toward the left | `ibm--power-vs` | Lines: the next of clean, wobbly and jittery |
   | Bottom left | `auto-scroll`, turned so that it points to the middle | Dragged, it resizes the map |
@@ -69,6 +69,8 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
 - **Resizing:** the icon at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
   is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
   same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
+- Render and Lines turn about their middle by 120° each time, always onward, so that after all three they're as they were. With *Reduce
+  motion* they're there at once.
 - The two at the top left are on both sides of the tick, 44 px apart, or evenly between the angles on a small map.
 - **Perspective, Render and Lines** are here in place of the dial. With the map off they're reached by their keys (Shift+P, Shift+R, Shift+B).
 - **Folding up:** dragged smaller than the least, the map holds at that size while the pointer goes on. At a little over half of it
