@@ -87,8 +87,8 @@ const reroll=C('renew','Reroll'),stand=C('rotate--clockwise','Stand up another w
 const S={what:'Plant',where:'Middle',at:[.5,.5],open:true,fan:null,hot:{k:'mid',i:0},motion:'Falls',locked:false,runs:false,linked:false,up:0};
 // What only this kind has, at the right, and the actions in the middle. Text in 3D is edited by its button and turned by its fan.
 const turns=C('rotate','Pivot',{kids:pivot,does:1});
-// What the next press does, from low, halfway and high.
-const lifts=[['drag--vertical','Raise halfway'],['arrow--up','Raise'],['arrow--down','Lower']];
+// What the next press does, from low, halfway up, high and halfway down: halfway is always between the two.
+const half=['drag--vertical','Halfway'],lifts=[half,['arrow--up','Raise'],half,['arrow--down','Lower']];
 const link=()=>C(S.linked?'unlink':'link',S.linked?'Disconnect from Seraphim':'Connect to Seraphim',{links:1});
 const kinds={
  Plant:()=>[turns,[reroll]],
@@ -182,7 +182,7 @@ const follow=p=>{
 };
 const say=t=>{did.textContent=t};
 const act=()=>{const h=S.hot,t=h&&(h.k==='mid'?actions()[h.i]:h.k==='in'?ring()[h.i]:fan()[h.i]?.t);if(!t||t.kids&&!t.does)return;
- if(t.motion)S.motion=t.motion;if(t.lock)S.locked=!S.locked;if(t.lift)S.up=(S.up+1)%3;if(t.runs)S.runs=!S.runs;if(t.links)S.linked=!S.linked;if(t.becomes){S.what=t.becomes;bars()}
+ if(t.motion)S.motion=t.motion;if(t.lock)S.locked=!S.locked;if(t.lift)S.up=(S.up+1)%4;if(t.runs)S.runs=!S.runs;if(t.links)S.linked=!S.linked;if(t.becomes){S.what=t.becomes;bars()}
  const stays=t.stay||h.k==='mid';say(stays?t.name:`${t.name}.${again}`);
  if(!stays){S.open=false;S.fan=S.hot=null}};
 const show=e=>{const b=win.getBoundingClientRect();S.at=[(e.clientX-b.x)/b.width,(e.clientY-b.y)/b.height];S.where='';S.open=true;S.fan=S.hot=null;from=null;say('');bars()};
