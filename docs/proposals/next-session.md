@@ -124,7 +124,7 @@ A new animal (`core/beast.rs`, `core/play/animals.rs`, a stencil and words in En
 
 ## 8. Readme
 
-The Shape Detection picture is replaced by one of the Dictionary; new pictures where the look changed.
+Done: the Dictionary's picture is in place of Shape Detection's. Left: new pictures where the look changes.
 
 ## Not in this list
 
