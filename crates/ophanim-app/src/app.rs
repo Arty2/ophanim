@@ -45,8 +45,8 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
-    aiming, calibrate, canvas, chrome, cutting, debug, exporting, happening, labels, laser, link,
-    minimap, notes,
+    aiming, beyond, calibrate, canvas, chrome, cutting, debug, exporting, happening, labels, laser,
+    link, minimap, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -197,6 +197,9 @@ pub enum Command {
 }
 
 /// What waits for an answer about unsaved changes, or for the save that answer started.
+/// How far an arrow moves what's selected, mm: a small step on a wall.
+const NUDGE: f64 = 10.0;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Leaving {
     New,
@@ -236,6 +239,12 @@ pub struct App {
     pub message: Option<String>,
     /// Where the pointer last was, to pan by how far it moves.
     pub pointer: Option<egui::Pos2>,
+    /// The view is being moved by hand, with Ctrl and the middle button.
+    pub panning: bool,
+    /// Where and when the middle button was pressed on the canvas.
+    middle: Option<(Pos2, Instant)>,
+    /// The middle button was clicked there, which opens a menu.
+    clicked_middle: Option<Pos2>,
     files: Files,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
@@ -355,6 +364,9 @@ impl App {
             window: ctx.content_rect(),
             message: None,
             pointer: None,
+            panning: false,
+            middle: None,
+            clicked_middle: None,
             files: Files::default(),
             asking: None,
             after_save: None,
@@ -1208,6 +1220,41 @@ impl App {
         }
     }
 
+    /// Follows the middle button, to tell a click from a drag or a hold.
+    pub fn middle_button(&mut self, at: Pos2, pressed: bool, is_on: bool) {
+        if pressed {
+            self.middle = is_on.then(|| (at, Instant::now()));
+        } else if let Some((from, since)) = self.middle.take()
+            && from.distance(at) <= puck::HOLD_STILL
+            && since.elapsed() < puck::HOLD
+        {
+            self.clicked_middle = Some(at);
+        }
+    }
+
+    /// Moves what's selected a step `way`, as seen; gives whether anything was.
+    pub fn nudge(&mut self, way: Pt) -> bool {
+        self.board.nudge(self.view.way(way) * NUDGE)
+    }
+
+    /// The arrow keys, while something's selected for them to move.
+    fn nudge_keys(&mut self, ctx: &Context) {
+        if self.playing.is_some() || self.is_busy() || ctx.input(|i| i.modifiers.any()) {
+            return;
+        }
+        for (key, way) in [
+            (Key::ArrowLeft, pt(-1.0, 0.0)),
+            (Key::ArrowRight, pt(1.0, 0.0)),
+            (Key::ArrowUp, pt(0.0, -1.0)),
+            (Key::ArrowDown, pt(0.0, 1.0)),
+        ] {
+            let is_pressed = ctx.input(|i| i.key_pressed(key));
+            if is_pressed && self.nudge(way) {
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+            }
+        }
+    }
+
     fn keys(&mut self, ctx: &Context) {
         // A field gives its focus back on Esc, before that gets to the box it's in.
         let has_box = self.asking.is_some()
@@ -1222,6 +1269,7 @@ impl App {
             type_size(&mut self.board, ctx);
             return;
         }
+        self.nudge_keys(ctx);
         for (shortcut, command) in shortcuts() {
             // Those are the figure's while it's played.
             let is_free = self.playing.is_none() || plays_on(&command);
@@ -1302,10 +1350,15 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         )
     };
     vec![
+        ctrl_shift(Key::OpenBracket, Command::Order(Order::Back)),
+        ctrl_shift(Key::OpenCurlyBracket, Command::Order(Order::Back)),
+        ctrl_shift(Key::CloseBracket, Command::Order(Order::Front)),
+        ctrl_shift(Key::CloseCurlyBracket, Command::Order(Order::Front)),
         ctrl_shift(Key::P, Command::Words),
         ctrl(Key::K, Command::Calibrate),
         ctrl(Key::E, Command::Panel(Panel::Export)),
         ctrl(Key::Comma, Command::Panel(Panel::Settings)),
+        shift(Key::E, Command::Tool(Tool::EraseAll)),
         shift(Key::F5, Command::KeepPlay),
         shift(Key::F11, Command::AllDisplays),
         shift(Key::M, Command::Areas),
@@ -1343,8 +1396,8 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         ctrl(Key::Num0, Command::ResetView),
         ctrl(Key::CloseBracket, Command::Order(Order::Forward)),
         ctrl(Key::OpenBracket, Command::Order(Order::Backward)),
-        key(Key::CloseBracket, Command::Order(Order::Front)),
-        key(Key::OpenBracket, Command::Order(Order::Back)),
+        key(Key::CloseBracket, Command::Thicker),
+        key(Key::OpenBracket, Command::Thinner),
         key(Key::V, Command::Tool(Tool::Select)),
         key(Key::J, Command::Tool(Tool::Lasso)),
         key(Key::P, Command::Tool(Tool::Pen)),
@@ -1482,7 +1535,8 @@ impl eframe::App for App {
         // The puck and a menu are about a drawing that stands still.
         let has_controls = self.controls && self.playing.is_none();
         self.puck.below = minimap::bottom(self, &ctx, window);
-        self.puck.beside = notes::covers(self, &ctx, window);
+        self.puck.grown = (self.settings.ui_scale / 100.0 - 1.0) as f32;
+        self.puck.covered = notes::covers(self, &ctx, window);
         let taken = self.asking.is_some()
             || is_tipping
             || self.words.is_some()
@@ -1501,16 +1555,25 @@ impl eframe::App for App {
                 typing::start(self, TypedWhat::Text { at, is_3d });
             }
             Some(Ask::Note(id)) => notes::write(self, &ctx, id),
+            Some(Ask::Menu) => {
+                self.controls = true;
+                menu::open(self);
+            }
             Some(Ask::Known { picture, drawn }) => {
                 typing::start(self, TypedWhat::Known { picture, drawn });
             }
             None => {}
         }
         puck::hold(self, &ctx, window);
+        if let Some(at) = self.clicked_middle.take() {
+            puck::middle_click(self, &ctx, window, at);
+        }
         happening::show(self, ui, window, &map);
         real::show(self, ui, window);
+        real::exit(self, &ctx);
         minimap::show(self, ui, window);
         if has_controls {
+            beyond::show(self, &ctx, window);
             labels::show(self, &ctx);
             // In full screen there's only the drawing, for the wall.
             if !is_full_screen(&ctx) {

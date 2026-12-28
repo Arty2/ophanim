@@ -1,7 +1,9 @@
 //! The card: a sheet of A4 and an L-shaped square at their real size, whatever the view shows,
 //! to hold real ones against and to drag about. They lie over the drawing and aren't part of it.
 
-use egui::{Align2, Event, FontId, PointerButton, Pos2, Stroke, StrokeKind};
+use egui::{
+    Align2, Area, Context, Event, FontId, Frame, Id, Order, PointerButton, Pos2, Stroke, StrokeKind,
+};
 use egui::{CursorIcon, Painter, Rect, Shape, Ui};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::square::{self, A4};
@@ -9,16 +11,17 @@ use ophanim_core::view::View;
 
 use crate::app::App;
 use crate::canvas::{self, Map};
+use crate::notes;
 use crate::panels::unit_name;
 use crate::theme;
 
 const LINE: f32 = 2.0;
 const MARK: f32 = 1.25;
 const TEXT: f32 = 16.0;
+/// How far up from the window's bottom the button is that puts them away, points.
+const EXIT_UP: f32 = 48.0;
 /// How near a press takes one, points.
 const REACH: f32 = 6.0;
-/// The parts of the window's width and height that the square may take.
-const PART: Pt = pt(0.6, 0.75);
 /// From the window's edges and between the two at first, points.
 const FROM: f64 = 32.0;
 
@@ -55,7 +58,8 @@ fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
     let map = canvas::map(app, ui.ctx()).with_view(View::new(app.screen.mm_per_px()));
     let mm = app.screen.mm_per_px() * f64::from(ui.ctx().pixels_per_point());
     let all = pt(window.width().into(), window.height().into()) * mm;
-    let long = square::longest(pt(all.x * PART.x, all.y * PART.y));
+    // Always 1 by 0.5 m, to hold a tape against, also where that's more than the window.
+    let long = square::ARMS[0];
     // All of each stays in the window.
     let within = |p: Pt, high: f64, size: Pt| {
         pt(
@@ -64,11 +68,13 @@ fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
         )
     };
     let from = FROM * mm;
-    let square = app.real.square.unwrap_or(pt(from, -from));
-    let square = within(square, 0.0, pt(long / 2.0, long));
+    // Beside the annotations, where they're open.
+    let covered = f64::from(notes::covers(app, ui.ctx(), window)) * mm;
+    let square = app.real.square.unwrap_or(pt(covered + from, -from));
+    let square = within(square, 0.0, pt(long, long / 2.0));
     let nook = square + pt(1.0, -1.0) * (square::width(long) + from / 2.0) - pt(0.0, A4.y);
-    let beside = square + pt(long / 2.0 + from / 2.0, -A4.y);
-    let fits_nook = square::width(long) + from / 2.0 + A4.x <= long / 2.0;
+    let beside = square + pt(long + from / 2.0, -A4.y);
+    let fits_nook = square::width(long) + from / 2.0 + A4.x <= long;
     let sheet = app
         .real
         .sheet
@@ -103,7 +109,7 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
         app.real.held = None;
         return false;
     }
-    if app.board.is_dragging() || app.board.is_panning() {
+    if app.board.is_dragging() || app.panning {
         return false;
     }
     let was_held = app.real.held.is_some();
@@ -178,6 +184,23 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
     );
 }
 
+/// While they show, a way to put them away.
+pub fn exit(app: &mut App, ctx: &Context) {
+    if !app.card {
+        return;
+    }
+    Area::new(Id::unique("exit calibration"))
+        .order(Order::Foreground)
+        .anchor(Align2::CENTER_BOTTOM, [0.0, -EXIT_UP])
+        .show(ctx, |ui| {
+            Frame::window(ui.style()).show(ui, |ui| {
+                if ui.button(app.i18n.t("calibration-exit")).clicked() {
+                    app.card = false;
+                }
+            });
+        });
+}
+
 /// The square, with how long its arms are: `on` says where a place of it is in the window. Its
 /// long arm and its short one each have a color.
 pub fn draw(
@@ -212,12 +235,17 @@ pub fn draw(
     let name = |mm: f64| app.board.unit.text(mm) + &unit_name(app.board.unit, &app.i18n);
     let gap = egui::vec2(6.0, 6.0);
     for (at, align, by, text) in [
-        (outline[1], Align2::LEFT_TOP, egui::vec2(gap.x, 0.0), long),
+        (
+            outline[1],
+            Align2::LEFT_TOP,
+            egui::vec2(gap.x, 0.0),
+            long / 2.0,
+        ),
         (
             outline[3],
             Align2::RIGHT_BOTTOM,
             egui::vec2(0.0, -gap.y),
-            long / 2.0,
+            long,
         ),
     ] {
         let font = FontId::proportional(TEXT);

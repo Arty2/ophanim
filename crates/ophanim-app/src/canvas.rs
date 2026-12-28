@@ -35,8 +35,8 @@ use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
 use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
-/// Zoom per point scrolled: a wheel's notch is about a tenth.
-const ZOOM_PER_POINT: f32 = 0.002;
+/// The smallest ring that shows the pen's size, points.
+const PEN_RING: f32 = 3.0;
 /// Lines thinner than this look broken on a projector, points.
 pub const THINNEST: f32 = 1.0;
 const HANDLE: f32 = 8.0;
@@ -154,11 +154,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     let is_covered = taken;
     let is_aiming = burning::is_on(app);
     let taken = taken || app.playing.is_some() || sizes::input(app, ui, &map);
-    let pan_key = ui.input(|i| i.key_down(egui::Key::Space));
     if !taken {
         navigate(app, ui, &resp, &mut map);
     }
-    draw(app, ui, &resp, &mut map, taken || pan_key || is_aiming);
+    draw(app, ui, &resp, &mut map, taken || is_aiming);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS);
@@ -535,9 +534,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     };
     size_label(app, &painter, pointer);
     let cursor = match app.board.tool() {
-        _ if app.board.is_panning() => CursorIcon::Grabbing,
-        _ if pan_key || app.board.handling().is_some() => CursorIcon::Grab,
-        tool if tool == Tool::Eraser || app.board.is_erasing() => {
+        _ if app.panning => CursorIcon::Grabbing,
+        _ if app.board.handling().is_some() => CursorIcon::Grab,
+        tool if matches!(tool, Tool::Eraser | Tool::EraseAll) || app.board.is_erasing() => {
             let radius = (ERASER_PX / map.ppp) as f32;
             painter.circle_stroke(pointer, radius, Stroke::new(1.0, theme::TEXT2));
             CursorIcon::None
@@ -550,6 +549,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         }
         // Over a size it was set already.
         Tool::Select => return map,
+        Tool::Pen => {
+            let around = (map.length(app.board.style.width) / 2.0).max(PEN_RING);
+            let color = theme::color(app.board.style.color);
+            painter.circle_stroke(pointer, around, Stroke::new(1.0, color));
+            CursorIcon::Crosshair
+        }
         _ => CursorIcon::Crosshair,
     };
     ui.ctx().set_cursor_icon(cursor);
@@ -607,24 +612,15 @@ fn lit(
     .on(rect)
 }
 
-/// The wheel zooms at the pointer; Space and the left button pans.
+/// Ctrl and the wheel, or a pinch, zoom at the pointer; the wheel alone only turns what's held.
 fn navigate(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map) {
     if app.board.holds_object() {
         turn(app, ui, map);
     } else if let Some(p) = resp.hover_pos() {
-        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
-        let factor = f64::from((scroll * ZOOM_PER_POINT).exp() * pinch);
+        let factor = f64::from(ui.input(|i| i.zoom_delta()));
         if factor != 1.0 {
             app.view.zoom_at(map.screen(p), factor);
         }
-    }
-    let panning = resp.dragged_by(PointerButton::Primary)
-        && !app.board.is_dragging()
-        && ui.input(|i| i.key_down(egui::Key::Space));
-    if panning {
-        let d = resp.drag_delta();
-        app.view
-            .pan(pt(f64::from(d.x) * map.ppp, f64::from(d.y) * map.ppp));
     }
     map.view = app.view;
 }
@@ -1340,20 +1336,39 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                 pressed,
                 ..
             } => {
+                last = Some(pos);
+                // Letting go counts anywhere, pressing only on the canvas.
+                let is_on = resp.contains_pointer() && !elsewhere;
                 let button = match button {
                     PointerButton::Primary => Button::Draw,
-                    PointerButton::Secondary => Button::Erase,
-                    PointerButton::Middle => Button::Drag,
+                    // B on the remote and on a gamepad rubs out; the mouse selects.
+                    PointerButton::Secondary if !pressed => {
+                        app.board.button(Button::Erase, false, at(map, pos));
+                        Button::Select
+                    }
+                    PointerButton::Secondary if app.remote.is_b_held() || app.pads.is_b_held() => {
+                        Button::Erase
+                    }
+                    PointerButton::Secondary => Button::Select,
+                    PointerButton::Middle => {
+                        if pressed && is_on && modifiers.command {
+                            app.panning = true;
+                        } else if pressed || !std::mem::take(&mut app.panning) {
+                            app.middle_button(pos, pressed, is_on);
+                            if !pressed || is_on {
+                                app.board.button(Button::Drag, pressed, at(map, pos));
+                            }
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
-                // Letting go counts anywhere, pressing only on the canvas.
-                if !pressed || (resp.contains_pointer() && !elsewhere) {
+                if !pressed || is_on {
                     app.board.button(button, pressed, at(map, pos));
                 }
-                last = Some(pos);
             }
             Event::PointerMoved(pos) => {
-                if app.board.is_panning()
+                if app.panning
                     && let Some(last) = last
                 {
                     app.view.pan(map.screen(pos) - map.screen(last));

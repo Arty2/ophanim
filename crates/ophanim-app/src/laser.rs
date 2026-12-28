@@ -32,7 +32,9 @@ impl Laser {
 
 pub fn show(app: &mut App, ctx: &Context) {
     let typing = ctx.egui_wants_keyboard_input();
-    let key = !typing && ctx.input(|i| i.key_down(egui::Key::Z) && i.modifiers.is_none());
+    // While it's played, Z is the figure's.
+    let is_free = !typing && app.playing.is_none();
+    let key = is_free && ctx.input(|i| i.key_down(egui::Key::Z) && i.modifiers.is_none());
     let laser = &mut app.laser;
     let lingers = laser
         .steered

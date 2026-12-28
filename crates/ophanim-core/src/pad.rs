@@ -91,11 +91,6 @@ impl Pad {
         }
     }
 
-    /// Whether the shoulders are held, which change who a player is.
-    pub fn changes(&self) -> [bool; 2] {
-        [Button::LeftShoulder, Button::RightShoulder].map(|b| self.buttons.has(b))
-    }
-
     /// How fast the pointer goes and which way, of its full speed.
     pub fn steer(&self) -> Pt {
         let far = self.left.len();

@@ -7,7 +7,8 @@ use rapier2d::control::{
     CharacterAutostep, CharacterCollision, CharacterLength, KinematicCharacterController,
 };
 use rapier2d::parry::query::ShapeCastOptions;
-use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline};
+use rapier2d::parry::query::distance;
+use rapier2d::prelude::{Collider, QueryFilter, QueryPipeline, Ray};
 
 use super::bystanders::Other;
 use super::deeds::{Carried, Spot};
@@ -93,6 +94,11 @@ const DRAGS: f64 = 0.4;
 const REACHES_SIDE: f64 = 1.0;
 /// How long the button is held for that: a shorter press uses the thing, seconds.
 const HOLDS: f64 = 0.3;
+/// Within this long, a second press of down drops through what's walked on, seconds.
+const DOUBLE: f64 = 0.4;
+/// The steepest slope that's walked up as a stair is, and from where on one slides, degrees.
+const CLIMBED: f32 = 60.0;
+const SLIDES_FROM: f32 = 65.0;
 /// How far above or below a top's line someone's feet are who stands on it, metres.
 const STANDS: f32 = 0.05;
 /// What's kicked is at most this large, metres, and flies ahead and up, metres a second.
@@ -272,8 +278,11 @@ pub(super) struct Figure {
     holds: Option<f64>,
     /// What they do by themselves.
     pub(super) idles: Idles,
-    /// How long they've stood where they went, until they're clear of those who sit, seconds.
-    pub(super) aside: Option<f64>,
+    /// Whether down was held, the seconds since it was pressed, and what they're falling
+    /// through.
+    pub(super) was_crouching: bool,
+    pub(super) since_crouch: f64,
+    pub(super) through: Option<ColliderHandle>,
     /// What only those have who aren't players.
     pub(super) other: Other,
     /// What they push about.
@@ -901,7 +910,9 @@ impl Play {
             pets: None,
             holds: None,
             idles: Idles::default(),
-            aside: None,
+            was_crouching: false,
+            since_crouch: DOUBLE,
+            through: None,
             other: Other::default(),
             hauls: None,
             is_running: false,
@@ -1087,7 +1098,6 @@ impl Play {
             && !figure.idles.is_about()
         {
             figure.spot = None;
-            self.step_aside(figure, &controls);
         }
         self.walk(figure, controls, gravity, forces);
     }
@@ -1874,6 +1884,15 @@ impl Play {
             let y = real(-y / 1000.0 + PAST);
             (real(figure.height) > y || top > y).then_some(ceiling)
         }));
+        // People and animals walk through each other.
+        let who = self.figures.iter().flatten().map(|f| f.body);
+        for body in who.chain(self.animals.iter().map(|a| a.body)) {
+            if let Some(body) = bodies.get(body) {
+                passed.extend(body.colliders());
+            }
+        }
+        // What they dropped through.
+        passed.extend(figure.through);
         // Nor is what anyone holds in the way.
         let others = self.figures.iter().flatten();
         for held in others.chain([figure]).filter_map(|f| f.carries) {
@@ -1913,6 +1932,13 @@ impl Play {
         }
         let dt = real(1.0 / STEPS);
         let k = figure.height / TALL;
+        // What's pushed about carries who's on it better with the usual slopes.
+        let (climbs, slides) = if self.is_carried_along(figure) {
+            let usual = KinematicCharacterController::default();
+            (usual.max_slope_climb_angle, usual.min_slope_slide_angle)
+        } else {
+            (CLIMBED.to_radians(), SLIDES_FROM.to_radians())
+        };
         let steps = (STEP * k).max(STEP.min(figure.height * 0.3));
         let walker = KinematicCharacterController {
             autostep: (!self.is_plan).then(|| CharacterAutostep {
@@ -1923,6 +1949,8 @@ impl Play {
             }),
             snap_to_ground: (!self.is_plan && figure.rising <= 0.0)
                 .then(|| CharacterLength::Absolute(real(steps))),
+            max_slope_climb_angle: climbs,
+            min_slope_slide_angle: slides,
             ..KinematicCharacterController::default()
         };
         let passed = self.passed(figure, on);
@@ -2024,6 +2052,9 @@ impl Play {
             self.be_airy(figure, false);
         }
         let dt = 1.0 / STEPS;
+        if !self.is_plan {
+            self.drop_through(figure, controls.crouch);
+        }
         // A child walks slower than a grown person, and jumps less high.
         let k = figure.height / TALL;
         if figure.is_crouched != controls.crouch && !self.is_plan {
@@ -2140,6 +2171,70 @@ impl Play {
         );
     }
 
+    /// Has who presses down twice on a slope or a stair fall through it.
+    fn drop_through(&mut self, figure: &mut Figure, is_down: bool) {
+        figure.since_crouch += 1.0 / STEPS;
+        let pressed = is_down && !std::mem::replace(&mut figure.was_crouching, is_down);
+        figure.was_crouching = is_down;
+        if let Some(through) = figure.through
+            && !self.is_in(figure, through)
+        {
+            figure.through = None;
+        }
+        if !pressed {
+            return;
+        }
+        if figure.since_crouch < DOUBLE
+            && figure.is_grounded
+            && let Some(under) = self.under(figure)
+        {
+            figure.through = Some(under);
+            figure.is_grounded = false;
+        }
+        figure.since_crouch = 0.0;
+    }
+
+    /// What someone stands on, if it's something drawn and not the floor.
+    fn under(&self, figure: &Figure) -> Option<ColliderHandle> {
+        let foot = self.foot(figure).map(to_metres)?;
+        let from = Vector::new(foot.x, foot.y + real(0.3 * figure.height));
+        let ray = Ray::new(from, Vector::new(0.0, -1.0));
+        let passed = self.passed(figure, None);
+        let is_met = |handle: ColliderHandle, c: &Collider| {
+            // A top's only met here: it holds nobody by being in the way.
+            let is_top = self.tops.iter().any(|t| t.collider == handle);
+            (is_top || c.user_data != BEHIND && !c.collision_groups().memberships.is_empty())
+                && !passed.contains(&handle)
+        };
+        let filter = QueryFilter::default()
+            .exclude_rigid_body(figure.body)
+            .predicate(&is_met);
+        let pipeline = self.world.query_pipeline_with_filter(filter);
+        let far = real(0.45 * figure.height);
+        let (met, _) = pipeline.cast_ray(&ray, far, true)?;
+        let shape = self.world.colliders.get(met)?.shape();
+        shape.as_halfspace().is_none().then_some(met)
+    }
+
+    /// Whether someone's body still touches what they dropped through: until it's clear of them
+    /// it doesn't hold them.
+    fn is_in(&self, figure: &Figure, collider: ColliderHandle) -> bool {
+        let Some(body) = self.world.bodies.get(figure.body) else {
+            return false;
+        };
+        let Some(collider) = self.world.colliders.get(collider) else {
+            return false;
+        };
+        let shape = figure.shape(1.0);
+        let apart = distance(
+            body.position(),
+            &*shape,
+            collider.position(),
+            collider.shape(),
+        );
+        apart.is_ok_and(|apart| apart.distance < real(0.05))
+    }
+
     /// Whether someone crouching could stand up there.
     fn has_room(&self, figure: &Figure, middle: Vector) -> bool {
         let passed = self.passed(figure, None);
@@ -2235,7 +2330,7 @@ fn step_up(
     let (_, hit) = around.cast_shape(&to(lifted[1]), Vector::new(0.0, -1.0), shape, down)?;
     let up = high - hit.time_of_impact;
     // Not up a slope that's too steep to stand on.
-    (up > gap && hit.normal1.y > 0.7).then(|| Vector::new(on, up))
+    (up > gap && hit.normal1.y > CLIMBED.to_radians().cos()).then(|| Vector::new(on, up))
 }
 
 fn person_shape(height: f64, is_crouched: bool) -> SharedShape {
@@ -2997,6 +3092,48 @@ mod tests {
         );
         press(&mut play, 14.0);
         assert!((top(&play) - low).abs() < 1.0);
+    }
+
+    /// A straight line from the floor up to the right, so steep, and someone before it.
+    fn beside_a_slope(degrees: f64) -> Play {
+        let up = 1500.0;
+        let across = up / degrees.to_radians().tan();
+        let slope = Shape::Line {
+            a: pt(1000.0, 0.0),
+            b: pt(1000.0 + across, -up),
+        };
+        let mut d = Drawing::default();
+        d.add(STYLE, slope);
+        let thing = THINGS.iter().find(|t| t.words.contains(&"person")).unwrap();
+        let (shape, traits) = thing.placed(pt(0.0, 0.0), None).remove(0);
+        let person = d.add_with(STYLE, shape, traits);
+        Play::new(&d, false, Some(person))
+    }
+
+    #[test]
+    fn a_steep_slope_is_walked_up_and_two_presses_down_drop_through_it() {
+        let mut play = beside_a_slope(52.0);
+        run(&mut play, 0.5, NONE);
+        let right = Controls {
+            across: 1.0,
+            ..NONE
+        };
+        run(&mut play, 2.0, right);
+        let figure = play.figures[0].as_ref().unwrap();
+        assert!(figure.is_grounded);
+        let high = foot(&play).y;
+        assert!(high < -400.0, "{high}");
+        run(&mut play, 0.5, NONE);
+        assert!((foot(&play).y - high).abs() < 40.0, "they don't slide");
+        let down = Controls {
+            crouch: true,
+            ..NONE
+        };
+        for controls in [down, NONE, down, NONE] {
+            run(&mut play, 0.1, controls);
+        }
+        run(&mut play, 1.0, NONE);
+        assert!(foot(&play).y.abs() < 40.0, "{:?}", foot(&play));
     }
 
     #[test]

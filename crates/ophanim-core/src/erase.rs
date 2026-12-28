@@ -1,13 +1,13 @@
 //! Rubbing out: what's left of a line after a round eraser passes over it.
 
 use crate::drawing::{Drawing, Object, Shape};
-use crate::geom::Pt;
+use crate::geom::{Pt, polyline_distance, segments_cross};
 use crate::paint::Paint;
 
 /// Rubs out along the segment `from`–`to` with an eraser of radius `r`.
 ///
-/// Strokes and lines lose the part under the eraser; other shapes go whole when it
-/// touches their outline, or anywhere on a text, note or screen, and pictures stay.
+/// Strokes, lines and drawn shapes lose the part under the eraser; other things go whole
+/// when it touches their outline, or anywhere on a text, note or screen, and pictures stay.
 pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
     let circles = circles(from, to, r);
     let sights = in_sight(drawing, &circles);
@@ -23,7 +23,7 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
         if !circles.iter().any(|c| o.hit(*c, r)) {
             return None;
         }
-        if !matches!(o.shape, Shape::Stroke { .. } | Shape::Line { .. }) {
+        if !is_line(&o.shape) {
             return Some(Vec::new());
         }
         let mut parts = o.shape.lines();
@@ -41,6 +41,88 @@ pub fn erase(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
                 .collect(),
         )
     });
+}
+
+/// Whether it's only its lines, so that part of it can go.
+fn is_line(shape: &Shape) -> bool {
+    matches!(
+        shape,
+        Shape::Stroke { .. }
+            | Shape::Line { .. }
+            | Shape::Rect { .. }
+            | Shape::Ellipse { .. }
+            | Shape::Polygon { .. }
+    )
+}
+
+/// Takes away whole whatever the eraser touches along `from`–`to`, and every line that's
+/// connected to it, over as many as it takes. Pictures and locked ones stay.
+pub fn erase_connected(drawing: &mut Drawing, from: Pt, to: Pt, r: f64) {
+    let circles = circles(from, to, r);
+    let sights = in_sight(drawing, &circles);
+    let objects = drawing.objects();
+    let is_free = |o: &Object| !o.traits.locked && !matches!(o.shape, Shape::Picture { .. });
+    let mut gone = vec![false; objects.len()];
+    let mut next: Vec<usize> = (0..objects.len())
+        .filter(|&place| {
+            let o = &objects[place];
+            is_free(o) && seen_at(&sights, place).any(|c| o.hit(c, r))
+        })
+        .collect();
+    for &place in &next {
+        gone[place] = true;
+    }
+    let lines: Vec<_> = objects
+        .iter()
+        .map(|o| {
+            let is_joining = is_free(o) && is_line(&o.shape);
+            is_joining.then(|| (o.shape.lines(), o.shape.bounds(), o.style.width / 2.0))
+        })
+        .collect();
+    while let Some(place) = next.pop() {
+        let Some((a, a_box, a_wide)) = &lines[place] else {
+            continue;
+        };
+        for (other, found) in lines.iter().enumerate() {
+            let Some((b, b_box, b_wide)) = found.as_ref().filter(|_| !gone[other]) else {
+                continue;
+            };
+            // Ends drawn a hair apart still meet.
+            let near = a_wide + b_wide + JOINS;
+            if a_box.meets(b_box, near) && meet(a, b, near) {
+                gone[other] = true;
+                next.push(other);
+            }
+        }
+    }
+    let ids = objects.iter().zip(&gone).filter(|(_, gone)| **gone);
+    let ids: Vec<_> = ids.map(|(o, _)| o.id).collect();
+    if !ids.is_empty() {
+        drawing.remove(&ids);
+    }
+}
+
+/// The straight pieces of some lines.
+fn pieces(lines: &[Vec<Pt>]) -> Vec<[Pt; 2]> {
+    let pairs = lines.iter().flat_map(|l| l.windows(2));
+    pairs.map(|w| [w[0], w[1]]).collect()
+}
+
+/// How far apart two lines still are connected, besides their widths, millimetres.
+const JOINS: f64 = 2.0;
+
+/// Whether some of these lines cross some of those, or come this near.
+fn meet(a: &[Vec<Pt>], b: &[Vec<Pt>], near: f64) -> bool {
+    let touches = |from: &[Vec<Pt>], to: &[Vec<Pt>]| {
+        let mut points = from.iter().flatten();
+        points.any(|p| to.iter().any(|line| polyline_distance(*p, line) <= near))
+    };
+    touches(a, b) || touches(b, a) || {
+        let other = pieces(b);
+        pieces(a)
+            .iter()
+            .any(|[p, q]| other.iter().any(|[s, t]| segments_cross(*p, *q, *s, *t)))
+    }
 }
 
 /// Where a round eraser is on its way.
@@ -265,7 +347,25 @@ mod tests {
     }
 
     #[test]
-    fn a_rectangle_goes_whole_when_its_outline_is_touched() {
+    fn what_is_connected_goes_together() {
+        let line = |a: (f64, f64), b: (f64, f64)| Shape::Line {
+            a: pt(a.0, a.1),
+            b: pt(b.0, b.1),
+        };
+        let mut d = Drawing::default();
+        // A corner, a line across the second, and one on its own.
+        d.add(STYLE, line((0.0, 0.0), (100.0, 0.0)));
+        d.add(STYLE, line((100.0, 0.0), (100.0, 100.0)));
+        d.add(STYLE, line((50.0, 50.0), (150.0, 50.0)));
+        let alone = line((500.0, 0.0), (600.0, 0.0));
+        d.add(STYLE, alone.clone());
+        erase_connected(&mut d, pt(20.0, 0.0), pt(20.0, 0.0), 5.0);
+        let left: Vec<_> = d.objects().iter().map(|o| o.shape.clone()).collect();
+        assert_eq!(left, [alone]);
+    }
+
+    #[test]
+    fn a_rectangle_loses_only_what_is_rubbed() {
         let rect = Shape::Rect {
             a: pt(0.0, 0.0),
             b: pt(100.0, 100.0),
@@ -274,7 +374,8 @@ mod tests {
         let inside = pt(50.0, 50.0);
         assert_eq!(after(rect.clone(), inside, inside, 5.0).len(), 1);
         let edge = pt(100.0, 50.0);
-        assert!(after(rect, edge, edge, 5.0).is_empty());
+        let left = after(rect, edge, edge, 5.0);
+        assert!(left.iter().all(|s| matches!(s, Shape::Stroke { .. })) && !left.is_empty());
     }
 
     #[test]

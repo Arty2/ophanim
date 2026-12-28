@@ -5,7 +5,7 @@ use egui::{Context, Slider, Ui, vec2};
 use ophanim_core::board::Board;
 use ophanim_core::eye::Perspective;
 use ophanim_core::file::{Fit, TILES};
-use ophanim_core::settings::{MAP_LEAST, MAP_MOST, Settings};
+use ophanim_core::settings::{MAP_LEAST, MAP_MOST, Settings, UI_LEAST, UI_MOST};
 use ophanim_core::solid::Shader;
 use ophanim_core::units::Unit;
 use ophanim_core::view::{self, View};
@@ -278,6 +278,7 @@ pub fn revert(app: &mut App) {
     now.calm = was.calm;
     now.check_updates = was.check_updates;
     (now.map, now.map_size) = (was.map, was.map_size);
+    now.ui_scale = was.ui_scale;
     (now.floor, now.ceiling, now.grid) = (was.floor, was.ceiling, was.grid);
     // Something else may have saved them since.
     app.save_settings();
@@ -295,6 +296,7 @@ fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     group(ui);
     looks(app, ui);
     map_row(app, ui);
+    ui_row(app, ui);
     group(ui);
     switches(app, ui);
     Buttons::new(app.i18n.t("close"), Press::Close)
@@ -521,6 +523,29 @@ fn map_row(app: &mut App, ui: &mut Ui) {
         if app.settings.map {
             // Hidden, it keeps the size it had.
             app.settings.map_size = size.max(MAP_LEAST);
+        }
+    });
+}
+
+/// How large the dial and the menu of an object are.
+fn ui_row(app: &mut App, ui: &mut Ui) {
+    let was = app.settings.ui_scale;
+    let (mut slid, mut typed) = (was, was);
+    dialog::cells(ui, app.i18n.t("ui-scale"), |ui, wide| {
+        let field = egui::DragValue::new(&mut typed)
+            .range(UI_LEAST..=UI_MOST)
+            .speed(0.0)
+            .custom_formatter(|size, _| format!("{size:.0} %"))
+            .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse().ok());
+        match slider(
+            ui,
+            [wide(SLIDER), wide(WORD)],
+            Slider::new(&mut slid, UI_LEAST..=UI_MOST),
+            field,
+        ) {
+            [true, _] => app.settings.ui_scale = (slid / 5.0).round() * 5.0,
+            [_, true] => app.settings.ui_scale = typed.round(),
+            _ => {}
         }
     });
 }

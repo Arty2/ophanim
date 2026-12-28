@@ -35,6 +35,7 @@ mod manners;
 mod paintings;
 mod petting;
 mod pulls;
+mod settling;
 mod toys;
 mod walker;
 
@@ -319,6 +320,9 @@ impl Play {
             let floor = ColliderBuilder::new(SharedShape::halfspace(Vector::Y));
             world.insert_collider(floor.friction(0.7), None);
         }
+        // What's drawn in the air comes down.
+        let settled = (!is_plan).then(|| settling::settled(drawing));
+        let drawing = settled.as_ref().unwrap_or(drawing);
         let mut play = Self {
             world,
             before: drawing.clone(),
