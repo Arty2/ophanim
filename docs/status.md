@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.1). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.3). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
@@ -64,6 +64,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   and so were its size, the last tool, the tool each icon remembers, Select rectangle, Select by color and the color picker. Import's
   dialog, and Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
+- The smaller colors in the dial's middle, the white handles, the map's edge through its handle, Slides after Swings and
+  Debug's dot after a made-up crash report: looked at on Linux at 2×, with a scripted mouse.
 - The row under the logo, the dial's opening, Minimap and Action sounds in its fans, the lasso, the extinguisher, Ctrl+W and what's asked
   before closing: looked at with a scripted mouse and keys on Linux. The two new choices weren't clicked, and the floor in
   an export, jittery lines and Reduce motion were only in unit tests or not checked at all.

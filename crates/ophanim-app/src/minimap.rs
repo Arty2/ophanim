@@ -655,12 +655,13 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     let handle = handle(place, arrows);
     handle.clear(painter);
     let edge = Stroke::new(EDGE, theme::TEXT);
-    painter.circle_stroke(place.middle, place.radius, edge);
+    // egui puts a circle's line around its radius: this one goes through the handle's center.
+    painter.circle_stroke(place.middle, place.radius - EDGE / 2.0, edge);
     ticks(painter, place, 1.0 - part);
     let mut chosen = None;
     for (spot, resp) in &icons {
         if *spot == Spot::Grip {
-            let color = if is_sized { theme::ACCENT } else { theme::TEXT };
+            let color = if is_sized { theme::DIAL } else { theme::TEXT };
             handle.paint(painter, color);
         }
         if part > 0.0 {

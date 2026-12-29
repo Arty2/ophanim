@@ -29,15 +29,16 @@ pub const FAN: f64 = 153.0;
 /// An icon's side.
 pub const ICON: f64 = 35.0;
 /// Where the line and the colors around the middle are.
-pub const BAND: f64 = 69.0;
+pub const BAND: f64 = 64.5;
 /// What's behind the middle.
 pub const GROUND: f64 = BAND + 11.0;
-/// The two colors in the middle: their radius, and how far each is from the center.
-pub const DISC: f64 = ICON * 0.68 + ICON / 32.0;
-pub const DISC_AT: f64 = 19.0;
+/// The two colors in the middle: their radius, that of a button with a circle around it, and
+/// how far each is from the center.
+pub const DISC: f64 = SMALL_WITHIN;
+pub const DISC_AT: f64 = 14.5;
 /// The last tool and the color picker, beside the colors: how far each is from
 /// the center, their icons' side, and what they keep within, with a circle around them.
-pub const ASIDE: f64 = 43.5;
+pub const ASIDE: f64 = 39.0;
 pub const SMALL: f64 = 30.0;
 pub const SMALL_WITHIN: f64 = 19.0;
 /// How far the middle is turned, so that the color in use is toward the last icon and the
@@ -56,7 +57,7 @@ pub const EDGES: [f64; 2] = [134.0, 179.0];
 
 // How far each part goes for the pointer.
 const ASIDE_NEAR: f64 = 20.0;
-const DISCS_TO: f64 = 56.0;
+const DISCS_TO: f64 = 51.5;
 const BAND_TO: f64 = 82.0;
 const RING_TO: f64 = 150.0;
 const FAN_FROM: f64 = (RING + FAN) / 2.0;
@@ -544,6 +545,10 @@ mod tests {
         // Beside the colors, and clear of them.
         assert_eq!(pointed(&mut dial, 60.0, ASIDE), Some(Spot::Last));
         assert_eq!(pointed(&mut dial, 240.0, ASIDE), Some(Spot::Picker));
+        let from_disc = place(TILT, DISC_AT).dist(place(90.0 + TILT, ASIDE));
+        assert!(from_disc > DISC + SMALL_WITHIN + 2.0, "{from_disc}");
+        // And of the colors around them, which are 10 wide.
+        const { assert!(ASIDE + SMALL_WITHIN < BAND - 5.0) };
     }
 
     #[test]
