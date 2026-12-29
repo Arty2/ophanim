@@ -21,6 +21,8 @@ pub struct Build {
     pub head: f64,
     /// From 0 to 1: a head like a wedge, flat above and widest at the jaw.
     pub wedge: f64,
+    /// From 0 to 1: a child's round head.
+    pub round: f64,
     /// From 0 to 1: hair in two tails, at the sides.
     pub tails: f64,
     /// From 0 to 1: hair down to the neck, and hair in a bun.
@@ -39,6 +41,7 @@ pub const DRAWN: Build = Build {
     breast: 0.0,
     head: 1.0,
     wedge: 0.0,
+    round: 0.0,
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
@@ -52,7 +55,8 @@ pub(crate) const CHILD: Build = Build {
     hips: 0.92,
     limbs: 1.25,
     thighs: 0.8,
-    head: 1.15,
+    head: 1.25,
+    round: 1.0,
     ..DRAWN
 };
 
@@ -120,7 +124,6 @@ pub(crate) const KIDS: [Build; 4] = [
     Build {
         shoulders: 0.81,
         limbs: 1.17,
-        long_hair: 0.4,
         tails: 1.0,
         ..CHILD
     },
@@ -180,6 +183,7 @@ impl Build {
             breast: mix(self.breast, other.breast, part),
             head: mix(self.head, other.head, part),
             wedge: mix(self.wedge, other.wedge, part),
+            round: mix(self.round, other.round, part),
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),

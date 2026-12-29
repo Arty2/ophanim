@@ -76,6 +76,8 @@ const HEAD: [[f64; 4]; 4] = [
 
 /// How much wider those of the head are that's a wedge.
 const WEDGE: [f64; 4] = [0.6, 0.2, -0.05, 0.55];
+/// And those of a child's.
+const ROUND_HEAD: [f64; 4] = [0.45, 0.15, 0.18, 0.3];
 /// Hair down to the neck, as the head's slices, and how large a bun is.
 const LONG_HAIR: [[f64; 4]; 4] = [
     [-0.004, -0.06, 0.004, 0.042],
@@ -757,7 +759,7 @@ impl Pose {
         }
         let skull: [[f64; 4]; 4] = std::array::from_fn(|i| {
             let [up, back, ahead, wide] = HEAD[i].map(|v| v * build.head());
-            let by = 1.0 + WEDGE[i] * build.wedge;
+            let by = 1.0 + WEDGE[i] * build.wedge + ROUND_HEAD[i] * build.round;
             [up, back * by, ahead * by, wide * by]
         });
         // The shoulders are a part of it, so that it goes over into the arms without a notch.
@@ -801,8 +803,8 @@ impl Pose {
                     let k = build.head();
                     base + head_up * (up * k) + seen(-back * k, 0.0, left * way * k)
                 };
-                let root = at(0.106, 0.022, 0.044);
-                let tip = root.lerp(at(0.034, 0.068, 0.078), build.tails);
+                let root = at(0.106, 0.036, 0.044);
+                let tip = root.lerp(at(0.036, 0.098, 0.074), build.tails);
                 limbs.head.push(swelling(
                     root,
                     tip,

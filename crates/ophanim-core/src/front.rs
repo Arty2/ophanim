@@ -236,13 +236,13 @@ fn tails(is_child: bool, build: &Build) -> Vec<Vec<Pt>> {
     ];
     // On the head of the person who's drawn.
     const PERSON: [(f64, f64); 7] = [
-        (7.0, 178.5),
-        (11.0, 179.0),
-        (15.0, 175.0),
-        (15.5, 168.5),
-        (13.5, 165.5),
-        (10.5, 167.5),
-        (8.0, 173.5),
+        (8.5, 179.0),
+        (14.0, 179.5),
+        (19.2, 175.0),
+        (19.6, 167.5),
+        (17.3, 164.0),
+        (13.6, 166.5),
+        (10.0, 173.0),
     ];
     if build.tails < 0.02 {
         return Vec::new();
@@ -281,6 +281,17 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
             (7.5, 155.5),
         ];
         let (x, y) = hair[i - HEAD.start()];
+        // As wide at the jaw and as round as the drawn child's.
+        let round = [
+            (-8.5, 164.0),
+            (-10.5, 173.0),
+            (-6.0, 181.8),
+            (2.5, 183.5),
+            (10.0, 176.0),
+            (8.5, 164.5),
+        ];
+        let (to_x, to_y) = round[i - HEAD.start()];
+        let p = p.lerp(pt(to_x, to_y), build.round);
         let p = wedge(false, p, build).lerp(pt(x, y), build.long_hair);
         return (p - THROAT) * build.head() + THROAT;
     }
