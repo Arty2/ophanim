@@ -39,6 +39,8 @@ pub struct Playing {
     /// Where the mouse was, and what it was over.
     mouse: Option<Pt>,
     touched: Option<ObjectId>,
+    /// Time stands still.
+    is_paused: bool,
     /// The first player was moved with the keys last, and not with a gamepad.
     by_keys: bool,
 }
@@ -85,7 +87,7 @@ impl Call {
                 (false, _) => play.join(guest),
             }
             if !self.may_fill {
-                play.change(player, player);
+                play.dress(player);
             }
         }
         self.was_down = is_down;
@@ -124,6 +126,21 @@ impl Playing {
         }
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.is_paused
+    }
+
+    /// Whether the mouse has hold of something.
+    pub fn holds(&self) -> bool {
+        self.play.holds().is_some()
+    }
+
+    /// Whether a click or a drag at a place of the drawing does something.
+    pub fn is_useful_at(&self, at: Pt) -> bool {
+        let seen = self.drawing().seen_at(at, 0.0);
+        !self.is_paused && seen.is_some_and(|id| self.play.is_useful(id))
+    }
+
     pub fn is_someone(&self, id: ObjectId) -> bool {
         self.play.is_someone(id)
     }
@@ -131,8 +148,9 @@ impl Playing {
     /// Has it seen from there. `room` is the drawing before it was played.
     pub fn look_from(&mut self, view: View, eye: Option<Eye>, room: &Drawing) {
         let own = self.play.view() == view;
-        self.play.look_from(eye.filter(|_| own));
-        let is_new = self.view != view;
+        let recedes = eye.and_then(|eye| eye.recedes(view)).is_some();
+        self.play.look_from(eye.filter(|_| own && !recedes));
+        let is_new = self.view != view || self.eye != eye && (recedes || self.recedes().is_some());
         (self.view, self.eye) = (view, eye);
         if is_new {
             self.elsewhere = None;
@@ -142,20 +160,32 @@ impl Playing {
         }
     }
 
-    /// Works out how it's seen from another side.
+    /// The eye that sees all of the room get smaller towards its back, if it does.
+    fn recedes(&self) -> Option<Eye> {
+        self.eye?.recedes(self.view)
+    }
+
+    /// Whether it's looked at from the side it's played on.
+    fn is_own(&self) -> bool {
+        self.play.view() == self.view
+    }
+
+    /// Works out how it's seen from another side, or in a room that recedes.
     fn look(&mut self, room: &Drawing) {
-        let is_elsewhere = self.play.view() != self.view;
-        self.elsewhere = is_elsewhere.then(|| {
-            let was = self.elsewhere.take().unwrap_or_default();
-            self.play.seen_from(self.view, room, self.eye, &was)
-        });
+        let was = self.elsewhere.take().unwrap_or_default();
+        self.elsewhere = match self.recedes() {
+            Some(eye) if self.is_own() => Some(self.play.receded(eye, &was)),
+            _ if self.is_own() => None,
+            _ => Some(self.play.seen_from(self.view, room, self.eye, &was)),
+        };
     }
 
     /// The bodies of those who move, for the shaders.
     pub fn solids(&self) -> HashMap<ObjectId, Solid> {
-        match &self.elsewhere {
-            Some(there) => there.solids(),
-            None => self.play.solids(),
+        match (&self.elsewhere, self.recedes()) {
+            (Some(_), Some(eye)) if self.is_own() => self.play.solids_receded(eye),
+            (Some(there), _) => there.solids(),
+            (None, _) => self.play.solids(),
         }
     }
 
@@ -191,7 +221,7 @@ impl Playing {
 
     /// The words that are heard now, and who says them.
     pub fn words(&self) -> Vec<(ObjectId, Said)> {
-        self.play.words_from(self.view)
+        self.play.words_from(self.view, self.eye)
     }
 
     /// Whether two play.
@@ -219,10 +249,11 @@ impl Playing {
 
     /// The air of the fans at a place, of 1. It's only known on the side it's played on.
     pub fn air(&self, p: Pt) -> Pt {
-        if self.elsewhere.is_some() {
+        if !self.is_own() {
             return Pt::default();
         }
-        self.play.air(p)
+        self.play
+            .air(self.recedes().map_or(p, |eye| eye.unsees(p, 0.0)))
     }
 
     pub fn has_fans(&self) -> bool {
@@ -233,12 +264,9 @@ impl Playing {
         self.play.is_fan(id)
     }
 
-    /// Gravity and friction on what falls and slides, from the side it's played on.
+    /// Gravity and friction on what falls and slides, and what makes other things move.
     pub fn pulls(&self) -> Vec<Pull> {
-        if self.elsewhere.is_some() {
-            return Vec::new();
-        }
-        self.play.pulls()
+        self.play.pulls_from(self.view, self.eye)
     }
 
     fn rustle(&mut self, dt: f64) {
@@ -273,6 +301,7 @@ pub fn toggle(app: &mut App, ctx: &Context) {
     match &mut app.playing {
         Some(playing) if playing.has_figure() && !playing.is_ending => {
             playing.is_ending = true;
+            playing.is_paused = false;
             for player in 0..PLAYERS {
                 playing.play.leave(player);
             }
@@ -282,12 +311,22 @@ pub fn toggle(app: &mut App, ctx: &Context) {
     }
 }
 
+/// Has time stand still, or go on.
+pub fn pause(app: &mut App) {
+    if let Some(playing) = &mut app.playing {
+        playing.is_paused = !playing.is_paused;
+        playing.play.drop_it();
+    }
+}
+
 /// Starts with `walker`, or whoever is selected if that's none.
 pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     puck::close(app);
     app.end_tipping();
-    if app.board.view() == View::Isometric {
-        // There's no gravity on a slope: it's played from the side it was seen from before.
+    let is_slanted = app.board.view() == View::Isometric;
+    if is_slanted {
+        // There's no gravity on a slope: it's played on the side it was seen from before, and
+        // looked at from here.
         app.run(ctx, Command::Plan);
         app.end_tipping();
     }
@@ -311,7 +350,7 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
     menu::close(app);
     let mut play = Play::new(&drawing, app.board.is_plan(), walker);
     play.keep_within(canvas::sight(app, ctx), canvas::ceiling_at(app, ctx));
-    play.change(0, 0);
+    play.dress(0);
     app.playing = Some(Playing {
         view: play.view(),
         elsewhere: None,
@@ -326,8 +365,12 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         came: [None; PLAYERS],
         mouse: None,
         touched: None,
+        is_paused: false,
         by_keys: false,
     });
+    if is_slanted {
+        app.run(ctx, Command::Look(View::Isometric));
+    }
 }
 
 /// Starts with whoever's selected, and with the second player if it's them.
@@ -342,7 +385,7 @@ pub fn start_with(app: &mut App, ctx: &Context, player: usize) {
 pub fn join(app: &mut App) {
     if let Some(playing) = &mut app.playing {
         playing.play.join(guest(app.board.style));
-        playing.play.change(1, 1);
+        playing.play.dress(1);
     }
 }
 
@@ -381,7 +424,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     // Where it was pressed: it may have gone on since.
     let press = app.pressed.take().map(|p| (p.at, p.mm(NEAR)));
     let is_down = ctx.input(|i| i.pointer.primary_down());
-    let Some(playing) = &mut app.playing else {
+    let Some(playing) = app.playing.as_mut().filter(|p| !p.is_paused) else {
         return;
     };
     let dt = f64::from(ctx.input(|i| i.stable_dt));
@@ -448,10 +491,16 @@ pub fn advance(app: &mut App, ctx: &Context) {
             (controls.across, controls.along) = (way.x, way.y);
         }
     }
+    // From behind, right is left.
+    let own = playing.play.view();
+    let [from, to] = [0.0, 1.0].map(|x| playing.view.see(own.unsee(pt(x, 0.0), 0.0)).0.x);
+    if own.is_level() && to < from {
+        controls.iter_mut().for_each(|c| c.across = -c.across);
+    }
     if let (Some(from), Some(to)) = (playing.mouse, mouse)
         && from != to
     {
-        let there = |id, p| playing.play.there(id, playing.view, p);
+        let there = |id, p| playing.play.there(id, playing.view, playing.eye, p);
         let (at, was) = (there(None, to), there(None, from));
         let held = there(playing.play.holds(), to);
         playing.play.push_at(at, at - was, dt);
@@ -464,7 +513,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     }
     if let Some((from, slack)) = press {
         if let Some(id) = playing.drawing().seen_at(from, slack) {
-            let there = |p| playing.play.there(Some(id), playing.view, p);
+            let there = |p| playing.play.there(Some(id), playing.view, playing.eye, p);
             let (from, to) = (there(from), there(mouse.unwrap_or(from)));
             playing.play.grab(id, from);
             playing.play.drag(to);

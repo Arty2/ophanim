@@ -18,6 +18,7 @@ use crate::picture::Pictures;
 use crate::scene::{self, Covered, Seen};
 use crate::size;
 use crate::solid::{self, Drawn};
+use crate::topology::{self, Net, STRONG, Topology};
 use crate::units::Unit;
 
 /// Room left around the drawing, of its longer side.
@@ -79,6 +80,10 @@ pub struct Part {
     pub area: Bounds,
     /// With the floor's line, where that's in it: seen from above there's none.
     pub has_floor: bool,
+    /// With the edges and corners that things in the room are made of.
+    pub has_topology: bool,
+    /// With their hidden lines.
+    pub has_hidden: bool,
     /// Who draws its lines.
     pub hand: Hand,
 }
@@ -88,6 +93,8 @@ impl From<Bounds> for Part {
         Self {
             area,
             has_floor: false,
+            has_topology: false,
+            has_hidden: false,
             hand: Hand::Clean,
         }
     }
@@ -96,9 +103,6 @@ impl From<Bounds> for Part {
 /// The floor's line, as the canvas has it, and how thick it is, of the export's longer side.
 pub const FLOOR: Rgb = Rgb([0x44, 0x44, 0x44]);
 const FLOOR_THICK: f64 = 0.0008;
-
-/// The dark lines on what has a body, as the canvas has them.
-pub const OUTLINE: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
 
 /// The drawing as an SVG's text, with something behind it.
 pub fn svg(
@@ -123,6 +127,8 @@ pub fn svg_with(
     let Part {
         area,
         has_floor,
+        has_topology,
+        has_hidden,
         hand,
     } = part.into();
     let none = HashMap::new();
@@ -168,12 +174,27 @@ pub fn svg_with(
         );
     }
     let objects = drawing.objects().iter();
-    let seen = objects.map(|o| match drawn.get(&o.id) {
-        Some(body) => body.seen(o, false),
-        None => Seen::of(o),
+    let seen = objects.map(|o| {
+        let is_ghost = has_hidden && o.shape.model().is_some();
+        match drawn.get(&o.id) {
+            Some(body) => body.seen(o, is_ghost),
+            None => {
+                let seen = Seen::of(o);
+                let is_ghost = seen.is_ghost || is_ghost;
+                Seen { is_ghost, ..seen }
+            }
+        }
     });
     let mut seen: Vec<_> = seen.collect();
     solid::add_beside(&mut seen, drawn);
+    let mut made = Topology::default();
+    let nets: HashMap<_, _> = drawing
+        .objects()
+        .iter()
+        .filter(|_| has_topology)
+        .filter_map(|o| Some((o.id, made.net(o)?)))
+        .collect();
+    topology::add_nets(&mut seen, &nets);
     let covered = scene::cover(&seen);
     for i in solid::in_order(drawing.objects(), drawn) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
@@ -190,14 +211,16 @@ pub fn svg_with(
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
         if let Some(body) = drawn.get(&o.id) {
-            let (color, dark) = if o.traits.faded {
-                (o.style.color, 1.0)
-            } else {
-                (OUTLINE, body.dark)
-            };
-            let shown = covered.get(&o.id).map_or(&body.lines, |c| &c.shown);
+            let color = body.ink;
+            let left = covered.get(&o.id);
+            let shown = left.map_or(&body.lines, |c| &c.shown);
             let look = Look { hand, seed: 0 };
-            lines(&mut out, shown, o.style, (color, dark), look);
+            let _ = writeln!(out, "<g opacity=\"{}\">", body.strength);
+            lines(&mut out, shown, body.style(o.style), color, look);
+            out.push_str("</g>\n");
+            if let Some(behind) = left.and_then(|c| c.hidden.as_ref()) {
+                hidden(&mut out, behind, o, color);
+            }
             if let Some(shape) = &body.beside {
                 let shown = covered.get(&solid::beside(o.id));
                 let shown = shown.map_or(shape, |c| &c.shown);
@@ -205,12 +228,25 @@ pub fn svg_with(
                     &mut out,
                     shown,
                     o.style,
-                    (o.style.color, 1.0),
+                    o.style.color,
                     Look::of(hand, o, 0),
                 );
             }
         } else {
             object(&mut out, o, covered.get(&o.id), pictures, (unit, hand));
+        }
+        let color = drawn.get(&o.id).map_or(o.style.color, |body| body.ink);
+        if let Some(behind) = made.hidden(o).filter(|_| has_hidden) {
+            hidden(&mut out, &behind, o, color);
+        }
+        if let Some(net) = nets.get(&o.id) {
+            edges(
+                &mut out,
+                net,
+                covered.get(&topology::net_of(o.id)),
+                o,
+                color,
+            );
         }
         paint(&mut out, o, covered.get(&o.id));
         if o.traits.faded {
@@ -268,13 +304,40 @@ fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures,
     let _ = writeln!(out, "{}", image(c.x - wide / 2.0, c.y - high / 2.0));
 }
 
-/// Only the lines of a shape, in some color, more or less of it.
-fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32), look: Look) {
+/// The hidden lines of a thing, in some color.
+fn hidden(out: &mut String, shape: &Shape, o: &Object, color: Rgb) {
+    // Writing to a String can't fail.
+    let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
+    lines(out, shape, scene::ghost(o.style), color, Look::default());
+    out.push_str("</g>\n");
+}
+
+/// The edges and corners a thing is made of, in some color.
+fn edges(out: &mut String, net: &Net, covered: Option<&Covered>, o: &Object, color: Rgb) {
+    let shown = covered.map_or(&net.edges, |c| &c.shown);
+    // Writing to a String can't fail.
+    let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
+    lines(out, shown, topology::edge(o.style), color, Look::default());
+    out.push_str("</g>\n<path d=\"");
+    let corners = net.corners.iter();
+    for p in corners.filter(|p| covered.is_none_or(|c| !c.hides(**p))) {
+        let _ = write!(out, "M{:.2} {:.2}h0", p.x, p.y);
+    }
+    let _ = writeln!(
+        out,
+        "\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>",
+        hex(color),
+        net.dot(o.style.width, 0.0) * 2.0,
+    );
+}
+
+/// Only the lines of a shape, in some color.
+fn lines(out: &mut String, shape: &Shape, style: Style, color: Rgb, look: Look) {
     // Writing to a String can't fail.
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
-         stroke-linejoin=\"round\" opacity=\"{dark:.2}\">",
+         stroke-linejoin=\"round\">",
         hex(color),
         style.width,
     );
@@ -595,6 +658,32 @@ mod tests {
     }
 
     #[test]
+    fn edges_and_hidden_lines_are_exported_if_they_are_shown() {
+        let mut d = Drawing::default();
+        let kind = crate::model::Kind::Table;
+        let view = crate::mesh::View::Isometric;
+        let model = crate::model::Model::new(kind, view, Pt::default(), 0);
+        let style = Style {
+            color: Rgb::WHITE,
+            width: 5.0,
+            dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
+        };
+        d.add(style, Shape::Model(model));
+        let paths = |has_topology, has_hidden| {
+            let part = Part {
+                has_topology,
+                has_hidden,
+                ..area(&d, Unit::Mm).unwrap().into()
+            };
+            let text = svg(&d, &Pictures::default(), part, Behind::Nothing, Unit::Mm);
+            text.matches("<path").count()
+        };
+        assert!(paths(false, true) > paths(false, false));
+        assert!(paths(true, false) > paths(false, false));
+    }
+
+    #[test]
     fn what_has_a_body_is_in_the_picture_and_not_drawn_again() {
         let model = |x| {
             let at = pt(x, 0.0);
@@ -617,7 +706,9 @@ mod tests {
         d.add(style, model(3000.0));
         let body = Drawn {
             lines: Shape::Figure { lines: Vec::new() },
-            dark: 1.0,
+            ink: Rgb([0; 3]),
+            strength: 0.5,
+            wide: 1.0,
             beside: None,
             pieces: Vec::new(),
         };

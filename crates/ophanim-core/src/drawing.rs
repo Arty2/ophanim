@@ -864,6 +864,12 @@ impl Shape {
 }
 
 impl Object {
+    /// Whether a file may have it: one that has another isn't opened.
+    fn is_valid(&self) -> bool {
+        let is_paint = self.paint.as_ref().is_none_or(Paint::is_valid);
+        self.shape.is_valid() && self.traits.is_valid() && self.style.is_valid() && is_paint
+    }
+
     /// Whether the rectangles around both, with their lines, overlap.
     fn overlaps(&self, o: &Self) -> bool {
         let slack = f64::midpoint(self.style.width, o.style.width);
@@ -1147,11 +1153,7 @@ impl Drawing {
     /// makes no sense (no points, a negative width, a place a thousand kilometres away).
     pub fn from_objects(objects: Vec<Object>) -> Option<Self> {
         let mut seen = std::collections::HashSet::with_capacity(objects.len());
-        let good = |o: &Object| {
-            let is_paint = o.paint.as_ref().is_none_or(Paint::is_valid);
-            o.shape.is_valid() && o.traits.is_valid() && o.style.is_valid() && is_paint
-        };
-        if !objects.iter().all(|o| good(o) && seen.insert(o.id)) {
+        if !objects.iter().all(|o| o.is_valid() && seen.insert(o.id)) {
             return None;
         }
         let last = objects.iter().map(|o| o.id.0).max();
@@ -1171,6 +1173,16 @@ impl Drawing {
 
     pub fn objects(&self) -> &[Arc<Object>] {
         &self.objects
+    }
+
+    /// Whether all that's another than in `before` could be read from a file again.
+    pub(crate) fn can_follow(&self, before: &Self) -> bool {
+        let was: HashSet<_> = before.objects.iter().map(Arc::as_ptr).collect();
+        let mut new = self
+            .objects
+            .iter()
+            .filter(|o| !was.contains(&Arc::as_ptr(o)));
+        new.all(|o| o.is_valid())
     }
 
     pub fn get(&self, id: ObjectId) -> Option<&Object> {
@@ -1709,7 +1721,7 @@ impl Drawing {
         let this = self.get(id).and_then(Object::own_color);
         let others = self.objects.iter().filter(|o| {
             let is_same = this.is_some() && o.own_color() == this;
-            is_same && !o.traits.locked && o.id != id
+            is_same && !o.traits.locked && o.id != id && self.reaches(o)
         });
         std::iter::once(id).chain(others.map(|o| o.id)).collect()
     }

@@ -6,7 +6,8 @@
 use std::sync::LazyLock;
 
 use crate::body::{during, eased, mix};
-use crate::build::Build;
+use crate::build::{Build, CHILD};
+use crate::furniture::CHILD as DRAWN_CHILD;
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
 use crate::outline::{hull, triangles};
@@ -191,6 +192,74 @@ const KNEES: f64 = 50.0;
 /// How large the bun is, centimetres.
 const BUN: f64 = 5.5;
 
+/// A point of a head and its neck, if they're a wedge: a flat top, straight sides that go out
+/// to the jaw, and a neck nearly as wide.
+fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
+    /// At these heights: the middle, how much wider, and how much higher.
+    type Rows = [[f64; 4]; 5];
+    const SMALL: Rows = [
+        [97.0, 0.0, 1.7, 0.0],
+        [100.0, 0.0, 1.8, 0.0],
+        [104.0, 0.0, 1.25, -0.5],
+        [112.0, 0.0, 0.94, 0.0],
+        [119.0, 0.5, 1.2, 1.7],
+    ];
+    const LARGE: Rows = [
+        [156.0, 0.0, 1.45, 0.0],
+        [161.0, 0.0, 1.75, 0.0],
+        [165.0, 0.0, 1.3, -0.5],
+        [176.0, -0.5, 1.03, 0.0],
+        [182.0, -1.5, 2.0, 0.5],
+    ];
+    let rows = if is_child { SMALL } else { LARGE };
+    let mut at = rows[0];
+    for [from, to] in rows.array_windows() {
+        let part = ((p.y - from[0]) / (to[0] - from[0])).clamp(0.0, 1.0);
+        if part > 0.0 {
+            at = std::array::from_fn(|k| mix(from[k], to[k], part));
+        }
+    }
+    let [_, middle, wider, higher] = at;
+    p.lerp(pt((p.x - middle) * wider, p.y + higher), build.wedge)
+}
+
+/// The tails of someone's hair, the right one of the drawing first.
+fn tails(is_child: bool, build: &Build) -> Vec<Vec<Pt>> {
+    const CHILD: [(f64, f64); 7] = [
+        (9.5, 118.0),
+        (15.0, 118.5),
+        (20.5, 113.5),
+        (21.0, 105.0),
+        (18.5, 101.5),
+        (14.5, 104.0),
+        (10.5, 111.5),
+    ];
+    // On the head of the person who's drawn.
+    const PERSON: [(f64, f64); 7] = [
+        (8.5, 179.0),
+        (14.0, 179.5),
+        (19.2, 175.0),
+        (19.6, 167.5),
+        (17.3, 164.0),
+        (13.6, 166.5),
+        (10.0, 173.0),
+    ];
+    if build.tails < 0.02 {
+        return Vec::new();
+    }
+    let corners = if is_child { CHILD } else { PERSON };
+    let root = pt(corners[0].0, corners[0].1);
+    let tail = |way: f64| {
+        let corners = corners.iter().map(|(x, y)| {
+            let p = root.lerp(pt(*x, *y), build.tails);
+            let p = pt(p.x * way, p.y);
+            if is_child { p } else { on_head(p, build) }
+        });
+        corners.collect()
+    };
+    vec![tail(1.0), tail(-1.0)]
+}
+
 /// The drawn person's corner number `i` for someone of another build.
 fn built(i: usize, p: Pt, build: &Build) -> Pt {
     let round = |axis: f64, thick: f64| axis + (p.x - axis) * thick;
@@ -204,19 +273,30 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
     if HEAD.contains(&i) {
         // Down to the neck, with the crown a little higher.
         let hair = [
-            (-13.0, 157.0),
-            (-12.5, 174.0),
-            (-6.0, 185.0),
-            (3.0, 186.0),
-            (11.5, 178.0),
-            (13.0, 157.5),
+            (-7.5, 155.0),
+            (-10.3, 172.0),
+            (-5.5, 183.5),
+            (2.5, 184.5),
+            (9.6, 176.0),
+            (7.5, 155.5),
         ];
         let (x, y) = hair[i - HEAD.start()];
-        let p = p.lerp(pt(x, y), build.long_hair);
+        // As wide at the jaw and as round as the drawn child's.
+        let round = [
+            (-8.5, 164.0),
+            (-10.5, 173.0),
+            (-6.0, 181.8),
+            (2.5, 183.5),
+            (10.0, 176.0),
+            (8.5, 164.5),
+        ];
+        let (to_x, to_y) = round[i - HEAD.start()];
+        let p = p.lerp(pt(to_x, to_y), build.round);
+        let p = wedge(false, p, build).lerp(pt(x, y), build.long_hair);
         return (p - THROAT) * build.head() + THROAT;
     }
     if NECK.contains(&i) {
-        return p;
+        return wedge(false, p, build);
     }
     if p.y >= WAIST {
         let part = (p.y - WAIST) / (139.0 - WAIST);
@@ -241,6 +321,79 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
     pt(axis + (x - axis) * mix(1.0, build.thighs, between), p.y)
 }
 
+/// A part of someone who's drawn: their body with the head, a leg or an arm, by the side of the
+/// drawing it's at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Region {
+    Body,
+    LeftLeg,
+    RightLeg,
+    Hanging,
+    Lifted,
+}
+
+/// Where a point of the drawn person, or of the child, is for one of another build: as the
+/// corners beside it. Without their hair.
+pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt {
+    let bald = Build {
+        long_hair: 0.0,
+        ..*build
+    };
+    // A corner of the drawing in that part, and how low the body goes over into the legs.
+    let (corner, low) = match (is_child, region) {
+        (false, Region::Hanging) => (*HANGING.start(), 0.0),
+        (false, Region::Lifted) => (*LIFTED.start(), 0.0),
+        (false, Region::Body) if p.y > 164.0 => (*HEAD.start(), 0.0),
+        (false, Region::Body) if p.y > 155.0 => (*NECK.start(), 0.0),
+        (false, Region::Body) => (0, HIPS),
+        (false, Region::LeftLeg) => (1, 0.0),
+        (false, Region::RightLeg) => (0, 0.0),
+        (true, Region::Hanging) => (*CHILD_HANGING.start(), 0.0),
+        (true, Region::Lifted) => (*CHILD_LIFTED.start(), 0.0),
+        (true, Region::Body) if p.y > 101.0 => (*CHILD_HEAD.start(), 0.0),
+        // With the neck, which is the same for all.
+        (true, Region::Body) => (0, CHILD_HIPS),
+        (true, Region::LeftLeg) => (1, 0.0),
+        (true, Region::RightLeg) => (0, 0.0),
+    };
+    let from = pt(p.x, p.y.max(low));
+    if is_child {
+        return child_built(corner, from, &bald) + (p - from);
+    }
+    let at = built(corner, from, &bald) + (p - from);
+    if region == Region::Hanging {
+        // Around a belly it hangs further out.
+        return at.turned(-belly(build), LEFT + pt(out(LEFT, build), 0.0));
+    }
+    at
+}
+
+/// How far an arm hangs out around a belly, degrees.
+fn belly(build: &Build) -> f64 {
+    27.0 * (build.hips - 1.0).max(0.0)
+}
+
+/// The middle of a bun of this build and how large it is.
+pub(crate) fn bun(is_child: bool, build: &Build) -> Option<(Pt, f64)> {
+    let r = BUN * build.bun;
+    let middle = if is_child {
+        pt(0.0, CHILD_TOP + r * CHILD_BUN)
+    } else {
+        pt(-1.0, crown(build) + r * 0.85)
+    };
+    (build.bun > 0.02).then_some((middle, r))
+}
+
+/// How high the top of the head is.
+fn crown(build: &Build) -> f64 {
+    THROAT.y + (TALL - THROAT.y) * build.head()
+}
+
+/// Where a point of the head is that's larger, as this build's is.
+pub(crate) fn on_head(p: Pt, build: &Build) -> Pt {
+    (p - THROAT) * build.head() + THROAT
+}
+
 /// Where the arms begin, and the head.
 const LEFT: Pt = pt(-27.0, 146.0);
 const RIGHT: Pt = pt(25.0, 149.0);
@@ -261,7 +414,7 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     } = gesture;
     let on_neck = |p: Pt| p.turned(-tilt, THROAT);
     // Around a belly the arm hangs further out.
-    let hanging = [hanging[0] + 27.0 * (build.hips - 1.0).max(0.0), hanging[1]];
+    let hanging = [hanging[0] + belly(build), hanging[1]];
     // An arm turns as a whole; the corners at the shoulder go between how they are around a
     // hanging arm and a raised one.
     let arm = |p: Pt, shoulder: Pt, elbow: Pt, [turn, bend]: [f64; 2], way: f64| {
@@ -319,7 +472,7 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     let mut lines = vec![points];
     if build.bun > 0.02 {
         let r = BUN * build.bun;
-        let top = THROAT.y + (TALL - THROAT.y) * build.head();
+        let top = crown(build);
         let around = |i: u8| {
             let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 8.0 + 0.3).sin_cos();
             on_neck(pt(-1.0 + r * cos, top + r * (0.85 + sin)))
@@ -327,6 +480,11 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         let mut bun: Vec<Pt> = (0..8).map(around).collect();
         bun.push(bun[0]);
         lines.push(bun);
+    }
+    for mut tail in tails(false, build) {
+        tail.iter_mut().for_each(|p| *p = on_neck(*p));
+        tail.push(tail[0]);
+        lines.push(tail);
     }
     for p in lines.iter_mut().flatten() {
         let above = (p.y - WAIST).max(0.0);
@@ -416,26 +574,113 @@ const CHILD_PARTS: [(usize, &[usize]); 16] = [
     (15, &[14, 15, 16, 17, 18]),
 ];
 
-/// The pieces of the child, given as it's drawn, with the numbers of [`pieces`].
-pub(crate) fn child_pieces(drawing: &[(f64, f64)]) -> Vec<Numbered> {
-    let corner = |i: usize| drawing.get(i).map_or(Pt::default(), |(x, y)| pt(*x, *y));
-    let all = divided(drawing, &CHILD_PARTS).into_iter();
-    all.map(|(part, t)| (part, hull(&t.map(corner)))).collect()
+/// How high the child is, and the corners of its head and of its arms.
+const CHILD_TOP: f64 = 122.0;
+/// How high its bun is over that, of how large it is: at the back of the head, partly behind it.
+const CHILD_BUN: f64 = 0.1;
+const CHILD_HEAD: std::ops::RangeInclusive<usize> = 24..=30;
+const CHILD_HANGING: std::ops::RangeInclusive<usize> = 13..=20;
+const CHILD_LIFTED: std::ops::RangeInclusive<usize> = 34..=42;
+/// Where its hips are, and its waist.
+const CHILD_HIPS: f64 = 50.0;
+const CHILD_WAIST: f64 = 70.0;
+
+/// The drawn child's corner number `i` for a child of another build, as [`built`] has those of
+/// the person.
+fn child_built(i: usize, p: Pt, build: &Build) -> Pt {
+    let of = |to: f64, usual: f64| to / usual;
+    let limbs = of(build.limbs, CHILD.limbs);
+    let shoulders = of(build.shoulders, CHILD.shoulders);
+    let hips = of(build.hips, CHILD.hips);
+    let round = |axis: f64| axis + (p.x - axis) * limbs;
+    if CHILD_HANGING.contains(&i) {
+        return pt(round(-21.5) + 17.0 * (1.0 - shoulders), p.y);
+    }
+    if CHILD_LIFTED.contains(&i) {
+        return pt(
+            p.x - 14.0 * (1.0 - shoulders),
+            88.0 + (p.y - 88.0) * limbs.min(1.05),
+        );
+    }
+    if CHILD_HEAD.contains(&i) {
+        let hair = [
+            (-8.5, 95.0),
+            (-12.0, 111.0),
+            (-8.0, 119.8),
+            (1.0, 123.0),
+            (9.0, 119.8),
+            (12.0, 111.0),
+            (8.5, 95.0),
+        ];
+        let (x, y) = hair[i - CHILD_HEAD.start()];
+        return wedge(true, p, build).lerp(pt(x, y), build.long_hair);
+    }
+    if p.y > 95.0 {
+        return wedge(true, p, build);
+    }
+    let waist = of(build.waist, CHILD.waist);
+    if p.y >= CHILD_WAIST {
+        let part = (p.y - CHILD_WAIST) / (86.0 - CHILD_WAIST);
+        return pt(p.x * mix(waist, shoulders, part.min(1.0)), p.y);
+    }
+    if p.y >= 40.0 {
+        let part = (p.y - CHILD_HIPS) / (CHILD_WAIST - CHILD_HIPS);
+        return pt(p.x * mix(hips, waist, part.max(0.0)), p.y);
+    }
+    let axis = if (1..=8).contains(&i) { -7.5 } else { 13.0 };
+    // The shoes are as large.
+    let part = (p.y / 8.0).min(1.0);
+    pt(mix(p.x, round(axis), part), p.y)
 }
+
+/// The parts of someone as they're drawn, of this build: of the person, or of the child. A bun
+/// is a part of the head.
+pub(crate) fn drawn_pieces(is_child: bool, build: &Build) -> Vec<Numbered> {
+    let (mut all, hair) = if is_child {
+        let corner = |i: usize| {
+            let (x, y) = DRAWN_CHILD.get(i).copied().unwrap_or_default();
+            child_built(i, pt(x, y), build)
+        };
+        let all = divided(DRAWN_CHILD, &CHILD_PARTS).into_iter();
+        let mut hair = tails(is_child, build);
+        hair.extend((build.bun > 0.0).then(|| {
+            let around = |i: u8| {
+                let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 8.0 + 0.3).sin_cos();
+                pt(BUN * cos, CHILD_TOP + BUN * (CHILD_BUN + sin))
+            };
+            (0..8).map(around).collect()
+        }));
+        (
+            all.map(|(part, t)| (part, t.map(corner).to_vec()))
+                .collect(),
+            hair,
+        )
+    } else {
+        pieces(Gesture::default(), build)
+    };
+    all.extend(hair.into_iter().map(|piece| (HEAD_PART, piece)));
+    for (_, piece) in &mut all {
+        *piece = hull(piece);
+    }
+    all
+}
+
+/// The number of the head in [`PARTS`].
+pub(crate) const HEAD_PART: usize = 3;
 
 /// A piece with the number of its part in [`PARTS`].
 pub(crate) type Numbered = (usize, Vec<Pt>);
 
 /// What [`lines`] go around, in pieces without hollows that are always the same ones, with
-/// their number in [`PARTS`]; and the bun, if there's one.
-pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Option<Vec<Pt>>) {
+/// their number in [`PARTS`]; and the bun and the tails, if there are any.
+pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec<Pt>>) {
     let mut lines = lines(gesture, build).into_iter();
     let around = lines.next().unwrap_or_default();
     let corner = |i: usize| around.get(i).copied().unwrap_or_default();
     let pieces = TRIANGLES
         .iter()
         .map(|(part, t)| (*part, t.map(corner).to_vec()));
-    (pieces.collect(), lines.next())
+    (pieces.collect(), lines.collect())
 }
 
 #[cfg(test)]
@@ -475,8 +720,8 @@ mod tests {
                 .sum();
             twice.abs() / 2.0
         };
-        let (all, bun) = pieces(Gesture::default(), &DRAWN);
-        assert!(bun.is_none());
+        let (all, hair) = pieces(Gesture::default(), &DRAWN);
+        assert!(hair.is_empty());
         let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
         let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
         assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");

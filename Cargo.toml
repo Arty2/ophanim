@@ -5,7 +5,7 @@ members = ["crates/ophanim-core", "crates/ophanim-win", "crates/ophanim-app"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -13,11 +13,13 @@ repository = "https://github.com/Arty2/ophanim"
 rust-version = "1.97"
 
 [workspace.dependencies]
-ophanim-core = { path = "crates/ophanim-core", version = "0.4.1" }
-ophanim-win = { path = "crates/ophanim-win", version = "0.4.1" }
+ophanim-core = { path = "crates/ophanim-core", version = "0.4.2" }
+ophanim-win = { path = "crates/ophanim-win", version = "0.4.2" }
 # `rc`: the paint on an object is shared between copies of it.
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+# `float_roundtrip`: a number read is the one that was written, to its last digit, so that a
+# drawing that's opened and saved again stays the same.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 tracing = "0.1"
 

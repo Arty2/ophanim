@@ -612,8 +612,8 @@ pub struct Board {
     selection: Vec<ObjectId>,
     /// The selection was made with [`Button::Select`], so it stays with any tool.
     is_picked: bool,
-    /// The last change was a nudge that may still be going on.
-    nudging: bool,
+    /// What the last change nudged, if that may still be going on.
+    nudged: Vec<ObjectId>,
     /// What the lift of was last sent halfway down, rather than up.
     lowers: Option<ObjectId>,
     /// What the next press does to it.
@@ -698,7 +698,7 @@ impl Board {
             selection: Vec::new(),
             is_picked: false,
             lowers: None,
-            nudging: false,
+            nudged: Vec::new(),
             way: None,
             picking: false,
             tool: Tool::Pen,
@@ -1154,6 +1154,13 @@ impl Board {
         (self.shown, self.versions.len())
     }
 
+    /// The version before the one shown, before the first the last, if there are several.
+    pub fn previous(&self) -> Option<(usize, &Drawing)> {
+        let n = self.versions.len();
+        let i = (self.shown + n - 1) % n;
+        (n > 1).then(|| (i, self.version(i)))
+    }
+
     /// Adds a version, a copy of the one shown, after the others, and shows it.
     pub fn add_version(&mut self) {
         self.cancel();
@@ -1250,19 +1257,19 @@ impl Board {
         self.keep(before);
     }
 
-    /// Whether something made by chance is selected, as a tree.
+    /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
-        selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().varies()))
+        selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().has_others()))
     }
 
-    /// Takes another shape for what's made by chance: same place, height and turn.
+    /// Takes another one of what there are others of: same place and turn.
     pub fn reroll_selection(&mut self) {
         self.cancel();
         let before = self.drawing.clone();
         for id in &self.selection {
             if let Some(o) = before.get(*id).filter(|o| !o.traits.locked)
-                && let Some(model) = o.shape.model().filter(|m| m.kind().varies())
+                && let Some(model) = o.shape.model().filter(|m| m.kind().has_others())
             {
                 self.drawing.reshape(*id, Shape::Model(model.another()));
             }
@@ -1580,13 +1587,17 @@ impl Board {
                 continue;
             };
             let mut about = about;
-            if way == Way::Pivot {
-                let Shape::Model(m) = &o.shape else {
-                    continue;
-                };
-                if m.view() == View::Front {
+            if let Shape::Model(m) = &o.shape {
+                // It tumbles only from the front and the back.
+                let is_spun = way == Way::Pivot || !matches!(m.view(), View::Front | View::Back);
+                if is_spun && m.view() != View::Above {
                     let spun = Shape::Model(turned_in_room(m, turn, None));
                     self.drawing.reshape(*id, spun);
+                    continue;
+                }
+            }
+            if way == Way::Pivot {
+                if o.shape.model().is_none() {
                     continue;
                 }
                 // Each where it stands.
@@ -1676,7 +1687,7 @@ impl Board {
             }
             _ => return,
         };
-        self.nudging = false;
+        self.nudged.clear();
         let (mut again, mut on_locked) = (false, false);
         match button {
             Button::Draw if self.picking => {
@@ -1772,10 +1783,10 @@ impl Board {
         if self.is_plan() || self.holds_model() {
             self.drawing.sort_by_nearness();
         }
-        if !self.nudging {
+        if self.nudged != self.selection {
             self.end_restyle();
             self.history.push(before);
-            self.nudging = true;
+            self.nudged.clone_from(&self.selection);
         }
         true
     }
@@ -2056,7 +2067,7 @@ impl Board {
                     for id in &self.selection {
                         if let Some(o) = before.get(*id).filter(|_| turn != 0.0) {
                             if let Shape::Model(m) = &o.shape
-                                && m.view().is_level()
+                                && m.view() != View::Above
                             {
                                 let spun = Shape::Model(turned_in_room(m, turn, axis));
                                 turned.reshape(*id, spun);
@@ -2112,7 +2123,8 @@ impl Board {
                     .drawing
                     .objects()
                     .iter()
-                    .filter(|o| !o.traits.locked && !keep.contains(&o.id))
+                    .filter(|o| !o.traits.locked && self.drawing.reaches(o))
+                    .filter(|o| !keep.contains(&o.id))
                     .filter(|o| area.contains(&o.shape.bounds()))
                     .map(|o| o.id);
                 let caught = keep.iter().copied().chain(caught).collect();
@@ -2406,7 +2418,7 @@ impl Board {
         let before = self.drawing.clone();
         self.drawing.set_shape(id, shape);
         if self.writing != Some(id) {
-            self.restyling = false;
+            self.end_restyle();
             self.history.push(before);
             self.writing = Some(id);
         }
@@ -2511,7 +2523,7 @@ impl Board {
     /// Until [`Self::end_restyle`], further changes are part of the same undo step.
     pub fn restyle(&mut self, change: impl Fn(&mut Style)) {
         self.cancel();
-        self.nudging = false;
+        self.nudged.clear();
         change(&mut self.style);
         let before = self.drawing.clone();
         for id in &self.selection {
@@ -2577,7 +2589,7 @@ impl Board {
 
     /// Ends a run of restyles: the next one is an undo step of its own.
     pub fn end_restyle(&mut self) {
-        self.nudging = false;
+        self.nudged.clear();
         self.restyling = false;
         self.writing = None;
     }
@@ -2587,6 +2599,13 @@ impl Board {
         if self.drawing == before {
             return;
         }
+        if !self.drawing.can_follow(&before) {
+            // A file with something that large couldn't be opened again.
+            self.drawing = before;
+            return;
+        }
+        let drawing = &self.drawing;
+        self.selection.retain(|id| drawing.get(*id).is_some());
         self.drawing.take_notes_along(&before, false);
         let objects = self.drawing.objects().iter();
         let is_changed = |o: &&Arc<Object>| before.get(o.id).is_none_or(|b| b.shape != o.shape);
@@ -2602,7 +2621,7 @@ impl Board {
     }
 
     fn forget_gone(&mut self) {
-        self.nudging = false;
+        self.nudged.clear();
         self.restyling = false;
         self.writing = None;
         let drawing = &self.drawing;
@@ -3125,7 +3144,7 @@ impl Board {
         let was = self.background.replace(new);
         self.drawing.remove(&self.selection);
         self.selection.clear();
-        self.restyling = false;
+        self.end_restyle();
         self.history.push_with(before, was, self.background);
     }
 
@@ -3133,7 +3152,7 @@ impl Board {
     pub fn remove_background(&mut self) {
         self.cancel();
         if let Some(was) = self.background.take() {
-            self.restyling = false;
+            self.end_restyle();
             self.history
                 .push_with(self.drawing.clone(), Some(was), None);
         }
@@ -3242,13 +3261,15 @@ impl Board {
             factor(size.x, to.x - fixed.x),
             factor(size.y, to.y - fixed.y),
         );
-        // Stretched one way, what's turned would no longer be its own shape, and pictures are
-        // only ever wanted in their proportions.
+        // Stretched one way, what's turned would no longer be its own shape, and pictures and
+        // things as a fan are only ever wanted in their proportions.
         let keeps = |id: &ObjectId| {
             before.get(*id).is_some_and(|o| {
                 o.shape.is_slanted()
                     || matches!(o.shape, Shape::Picture { .. } | Shape::Text { .. })
-                    || o.shape.model().is_some_and(|m| m.text().is_some())
+                    || o.shape
+                        .model()
+                        .is_some_and(|m| m.text().is_some() || m.kind().keeps_proportions())
             })
         };
         if p.constrain || self.selection.iter().any(keeps) {
@@ -3786,10 +3807,18 @@ mod tests {
         let mut b = with_rect();
         b.add_version();
         assert_eq!((b.shown(), b.drawing().objects().len()), ((1, 2), 1));
+        assert_eq!(
+            b.previous().map(|(i, d)| (i, d.objects().len())),
+            Some((0, 1))
+        );
         b.set_tool(Tool::Line);
         drag(&mut b, at(0.0, 0.0), at(300.0, 0.0));
         b.cycle_version(true);
         assert_eq!((b.shown(), b.drawing().objects().len()), ((0, 2), 1));
+        assert_eq!(
+            b.previous().map(|(i, d)| (i, d.objects().len())),
+            Some((1, 2))
+        );
         assert!(b.can_undo());
         b.cycle_version(false);
         assert_eq!((b.shown(), b.drawing().objects().len()), ((1, 2), 2));
@@ -4785,14 +4814,107 @@ mod tests {
                 let [old, new] = [&was, b.drawing()].map(|d| d.get(*id).unwrap());
                 let [a, z] = [old, new].map(|o| o.shape.model().unwrap());
                 assert_eq!(old.shape == new.shape, i == 2);
-                assert!((a.size()[2] - z.size()[2]).abs() < 1e-6);
+                assert!(i == 0 || (a.size()[2] - z.size()[2]).abs() < 1e-6);
+                assert_eq!(a.pot().is_some(), i == 0);
+                if let (Some(was), Some(is)) = (a.pot(), z.pot()) {
+                    // The pot is as it was, whatever the leaves are.
+                    assert!((was - is).abs() < 1e-6, "{was} {is}");
+                }
                 assert_eq!(a.yaw(), z.yaw());
-                let by = old.shape.bounds().center() - new.shape.bounds().center();
-                assert!(plan || by.y.abs() < 1.0, "{by:?}");
+                let by = old.shape.bounds().max.y - new.shape.bounds().max.y;
+                assert!(plan || by.abs() < 1.0, "{by}");
             }
             b.undo();
             assert_eq!(b.drawing().objects(), was.objects());
         }
+    }
+
+    #[test]
+    fn it_pivots_and_does_not_tumble_from_everywhere() {
+        for view in [
+            View::Front,
+            View::Left,
+            View::Back,
+            View::Right,
+            View::Above,
+            View::Isometric,
+        ] {
+            let (mut b, ids) = room(false, &[("chair", 0.0, 0.0)]);
+            b.look_from(view);
+            b.selection = vec![ids[0]];
+            let yaw_and_tilt = |b: &mut Board| {
+                b.look_from(View::Front);
+                let model = b.drawing().get(ids[0]).unwrap().shape.model().unwrap();
+                let is = (model.yaw(), model.tilt());
+                b.look_from(view);
+                is
+            };
+            b.pivot_selection(90.0);
+            assert_eq!(yaw_and_tilt(&mut b), (90.0, 0.0), "{view:?}");
+            b.face_front();
+            assert_eq!(yaw_and_tilt(&mut b), (0.0, 0.0), "{view:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_flat_is_not_caught_from_the_side() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0)]);
+        let flat = b.drawing.add(
+            b.style,
+            Shape::Line {
+                a: pt(-100.0, -300.0),
+                b: pt(100.0, -300.0),
+            },
+        );
+        for view in [View::Left, View::Back, View::Isometric] {
+            b.look_from(view);
+            b.set_tool(Tool::SelectRect);
+            drag(&mut b, at(-5000.0, -5000.0), at(5000.0, 5000.0));
+            assert_eq!(b.selection(), [ids[0]], "{view:?}");
+            assert!(!b.drawing().in_color_of(ids[0]).contains(&flat));
+        }
+    }
+
+    #[test]
+    fn what_no_file_could_hold_is_not_made() {
+        let (mut b, ids) = room(false, &[("ball", 0.0, 0.0)]);
+        // As good as flat, so that keeping its proportions takes it very far.
+        b.resize(ids[0], "0.001 x 100000");
+        let thin = b.drawing().clone();
+        b.resize(ids[0], "100000");
+        assert_eq!(*b.drawing(), thin);
+        let kept = crate::file::to_json(&b.document()).unwrap();
+        crate::file::from_json(&kept).unwrap();
+    }
+
+    #[test]
+    fn what_is_rubbed_out_is_not_selected_any_more() {
+        let mut b = with_rect();
+        b.select_all();
+        assert_eq!(b.selection().len(), 1);
+        b.button(Button::Erase, true, at(0.0, 0.0));
+        for (x, y) in [(100.0, 0.0), (100.0, 50.0), (0.0, 50.0), (0.0, 0.0)] {
+            b.moved(at(x, y));
+        }
+        b.button(Button::Erase, false, at(0.0, 0.0));
+        assert!(b.drawing().objects().is_empty());
+        assert!(b.selection().is_empty());
+    }
+
+    #[test]
+    fn nudges_of_something_else_are_another_step() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 4000.0, 0.0)]);
+        b.set_tool(Tool::Select);
+        let was = b.drawing().clone();
+        b.point_to(Some(ids[0]), false);
+        assert!(b.nudge(pt(10.0, 0.0)) && b.nudge(pt(10.0, 0.0)));
+        let one = b.drawing().clone();
+        b.point_to(Some(ids[1]), false);
+        assert!(b.nudge(pt(10.0, 0.0)));
+        b.undo();
+        assert_eq!(*b.drawing(), one);
+        b.undo();
+        assert_eq!(*b.drawing(), was);
     }
 
     #[test]

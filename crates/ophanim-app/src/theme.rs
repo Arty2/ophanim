@@ -22,8 +22,8 @@ pub const TEXT2: Color32 = Color32::from_rgb(0xa8, 0xa8, 0xa8);
 pub const EDGE: Color32 = Color32::from_rgb(0x8d, 0x8d, 0x8d);
 /// Selection, guides, what's switched on, and the button that Enter presses (Carbon Teal 30).
 pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xdb, 0xd9);
-/// The dark lines on what has a body, a little lighter than nothing at all.
-pub const OUTLINE: Rgb = ophanim_core::export::OUTLINE;
+/// What makes things move, among the forces: the opposite of the accent (Carbon Red 50).
+pub const OPPOSITE: Color32 = Color32::from_rgb(0xfa, 0x4d, 0x56);
 /// What to write on a note, and what's chosen of its text: on its yellow.
 pub const NOTE_HINT: Color32 = Color32::from_rgb(0x5e, 0x4a, 0x05);
 pub const NOTE_CHOSEN: Color32 = Color32::from_rgb(0xff, 0xf0, 0xb3);

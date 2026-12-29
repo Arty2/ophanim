@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::build;
 use crate::drawing::{REACH, Role, Shape, Use};
 use crate::eye::Eye;
 use crate::form::{Form, Placed, WAYS};
@@ -129,9 +130,35 @@ impl Kind {
             )
     }
 
+    /// Whether it's always as wide as it's high for one of its kind: whoever lives, what's
+    /// round, and what's made as one, as a fan or a car. What's built to measure, as a table
+    /// or a wall, isn't.
+    pub fn keeps_proportions(self) -> bool {
+        !matches!(
+            self,
+            Self::Table
+                | Self::CoffeeTable
+                | Self::Bed
+                | Self::Shelf
+                | Self::Door
+                | Self::Wall
+                | Self::MovableBoard
+                | Self::Riser
+                | Self::Form
+                | Self::Block
+                | Self::Cylinder
+                | Self::Roll
+        )
+    }
+
     /// Whether it's made by chance, so that no two are the same.
     pub fn varies(self) -> bool {
         matches!(self, Self::Tree | Self::Strelitzia | Self::Monstera)
+    }
+
+    /// Whether there are others of its kind to have in its place.
+    pub fn has_others(self) -> bool {
+        self.varies() || matches!(self, Self::Person | Self::Child)
     }
 
     /// Whether it's round, and rolls.
@@ -549,18 +576,52 @@ impl Model {
         self
     }
 
-    /// Another of its kind in its place, turned as it is and just as high.
+    /// Another of its kind in its place, turned as it is. A tree is just as high; whoever it
+    /// is and what's in a pot are as large as they are, and the pot stays as it stands.
     pub fn another(&self) -> Self {
-        let number = self.number.wrapping_add(1);
+        let number = match self.kind {
+            Kind::Person | Kind::Child => build::next(self.kind == Kind::Child, self.number),
+            _ => self.number.wrapping_add(1),
+        };
         let (was, is) = (self.natural(), natural(self.kind, number));
-        let scale = |i: usize| self.size[i] / was.size[i];
-        // Stretched as this one was, not to its width: a thin tree stays thin.
-        let k = self.size[2] / (is.size[2] * scale(2));
+        let scale: [f64; 3] = std::array::from_fn(|i| self.size[i] / was.size[i]);
+        let k = if self.kind == Kind::Tree {
+            // Stretched as this one was, not to its width: a thin tree stays thin.
+            self.size[2] / (is.size[2] * scale[2])
+        } else {
+            1.0
+        };
         let mut new = self.clone();
         new.number = number;
-        new.size = std::array::from_fn(|i| is.size[i] * scale(i) * k);
+        new.size = std::array::from_fn(|i| is.size[i] * scale[i] * k);
+        if self.pot().is_some() {
+            // The middle of the leaves is elsewhere now, but that of the pot isn't.
+            let by = |i: usize| (is.foot[i] - was.foot[i]) * scale[i];
+            let x = if self.mirrored { -by(0) } else { by(0) };
+            let (sin, cos) = self.yaw.to_radians().sin_cos();
+            new.at[0] += x * cos - by(1) * sin;
+            new.at[1] += x * sin + by(1) * cos;
+        }
         new.look = OnceLock::new();
+        if self.pot().is_some() && self.tilt != 0.0 {
+            // It's tilted about its middle, which is elsewhere too.
+            let by = self.potted() - new.potted();
+            new.at[0] += by.x;
+            new.at[2] -= by.y;
+        }
         new
+    }
+
+    /// The middle of its pot's foot as it's drawn from the front.
+    fn potted(&self) -> Pt {
+        let front = self.clone().eyed(None).aimed(View::Front);
+        let foot = front.place(&front.natural())([0.0; 3]);
+        (front.foot() + front.view.see(foot).0).turned(front.tilt, front.middle())
+    }
+
+    /// Which one of its kind it is.
+    pub(crate) fn number(&self) -> u64 {
+        self.number
     }
 
     /// How high the pot is that it grows in, millimetres, if it's a potted plant.
@@ -928,6 +989,43 @@ impl Model {
         })
     }
 
+    /// The lines that its own sides hide, from its foot; none of what's drawn by hand. See
+    /// [`Self::placed`].
+    pub(crate) fn hidden(&self) -> Vec<Vec<Pt>> {
+        // From above, a door is a sign on a plan.
+        if self.kind == Kind::Door && self.view == View::Above {
+            return Vec::new();
+        }
+        let mesh = self.mesh();
+        self.to_size(mesh.map_or(Vec::new(), |mesh| mesh.hidden(self.view)))
+    }
+
+    /// The edges of its sides that are seen, and their corners, from its foot. `None` for
+    /// what's drawn by hand.
+    pub(crate) fn net(&self) -> Option<(Vec<Vec<Pt>>, Vec<Pt>)> {
+        let is_sign = self.kind == Kind::Door && self.view == View::Above;
+        let (lines, corners) = self.mesh().filter(|_| !is_sign)?.net(self.view);
+        let corners = self.to_size(vec![corners]).concat();
+        Some((self.to_size(lines), corners))
+    }
+
+    /// Lines of its mesh in millimetres, and as large as it looks.
+    fn to_size(&self, mut lines: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
+        let shrunk = self.shrunk();
+        for p in lines.iter_mut().flatten() {
+            *p = *p * CM;
+            if let Some((eye, k)) = shrunk {
+                *p = eye + (*p - eye) * k;
+            }
+        }
+        lines
+    }
+
+    /// Lines from its foot, where it stands and tumbled over as it is.
+    pub(crate) fn placed(&self, lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
+        self.moved(lines)
+    }
+
     fn look(&self) -> &Look {
         self.look.get_or_init(|| Arc::new(self.seen()))
     }
@@ -1187,8 +1285,9 @@ impl Model {
             return None;
         }
         let (sin, cos) = turn.to_radians().sin_cos();
-        // A tree is another one from behind, and all others are the other way round.
-        let is_drawn = sin.abs() < SQUARE_ON && (self.kind != Kind::Tree || cos > 0.0);
+        // A tree and who sits are others from behind, and the rest are the other way round.
+        let is_other = matches!(self.kind, Kind::Tree | Kind::Sitting);
+        let is_drawn = sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
         if self.view.is_level() && is_drawn {
             return None;
         }
@@ -1199,27 +1298,56 @@ impl Model {
         let of = |size: [f64; 3]| (size[0] * cos).hypot(size[1] * sin);
         let wide = of(self.size) / of(natural.size);
         let high = self.size[2] / natural.size[2];
-        let layers = still.layers.iter_mut();
-        let pieces = layers.flat_map(|layer| {
+        let place = |p: &mut Pt| *p = pt(p.x * wide * side, p.y * high);
+        still.lines.iter_mut().flatten().for_each(place);
+        for layer in &mut still.layers {
             layer.near *= wide;
             layer.deep *= wide;
-            &mut layer.pieces
-        });
-        for line in still.lines.iter_mut().chain(pieces) {
-            for p in line.iter_mut() {
-                *p = pt(p.x * wide * side, p.y * high);
-            }
-            if self.mirrored {
-                line.reverse();
-            }
+            layer.pieces.iter_mut().flatten().for_each(place);
+        }
+        if self.mirrored {
+            let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
+            let lines = still.lines.iter_mut().chain(pieces);
+            lines.for_each(|line| line.reverse());
         }
         if let Some((eye, k)) = self.shrunk() {
-            let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
-            for p in still.lines.iter_mut().chain(pieces).flatten() {
+            let points = still
+                .layers
+                .iter_mut()
+                .flat_map(|l| &mut l.pieces)
+                .flatten();
+            for p in still.lines.iter_mut().flatten().chain(points) {
                 *p = eye + (*p - eye) * k;
             }
         }
         Some(still)
+    }
+
+    /// Where a corner of a person or the child is seen from its foot, and which way
+    /// it faces there. `None` for all else, and from above.
+    pub(crate) fn figure(&self) -> Option<impl Fn(crate::flesh::Corner) -> (Spot, Spot)> {
+        if !matches!(self.kind, Kind::Person | Kind::Sitting | Kind::Child)
+            || self.view == View::Above
+        {
+            return None;
+        }
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let sight = Sight::of(self.view, self.seen_yaw() * side);
+        let natural = self.natural();
+        // Wide, up and deep, as it's made.
+        let k = [0, 2, 1].map(|i| self.size[i] / natural.size[i]);
+        let shrunk = self.shrunk();
+        Some(move |(at, faces): crate::flesh::Corner| {
+            let [x, up, before] = std::array::from_fn(|i| at[i] * k[i] * sight.scale());
+            let (p, near) = sight.see(x, up, before);
+            let mut p = pt(p.x * side, -p.y);
+            if let Some((eye, k)) = shrunk {
+                p = eye + (p - eye) * k;
+            }
+            let [x, up, before] = std::array::from_fn(|i| faces[i] / k[i]);
+            let (to, toward) = sight.see(x, up, before);
+            ([p.x, p.y, near], [to.x * side, -to.y, toward])
+        })
     }
 
     /// The parts of what's seen from a side it isn't drawn from by hand, the farthest first, from
@@ -1769,5 +1897,57 @@ mod tests {
         assert_eq!(monitor.aimed(View::Above).glass(), None);
         let sofa = Model::new(Kind::Sofa, View::Front, pt(0.0, 0.0), 0);
         assert_eq!(sofa.glass(), None);
+    }
+
+    #[test]
+    fn a_pot_stays_where_it_stands_while_its_leaves_change() {
+        for kind in [Kind::Strelitzia, Kind::Monstera] {
+            let new = Model::new(kind, View::Above, pt(500.0, 300.0), 7).spun(35.0);
+            for model in [new.clone(), new.flipped(false, Pt::default())] {
+                // Its middle is that of what it's made about.
+                let pot = |m: &Model| {
+                    let to = m.place(&m.natural())([0.0, 0.0, 0.0]);
+                    [m.at[0] + to[0], m.at[1] + to[1]]
+                };
+                let (mut now, was) = (model.clone(), pot(&model));
+                for _ in 0..5 {
+                    now = now.another();
+                    let is = pot(&now);
+                    assert!((is[0] - was[0]).hypot(is[1] - was[1]) < 1e-6, "{kind:?}");
+                    assert!((now.pot().unwrap() - model.pot().unwrap()).abs() < 1e-6);
+                }
+                assert_ne!(now.size(), model.size());
+            }
+            let mut tilted = new.aimed(View::Front);
+            tilted.tilt = 40.0;
+            for view in [View::Front, View::Back, View::Left] {
+                let now = tilted.clone().aimed(view).another().another();
+                assert!(now.potted().dist(tilted.potted()) < 1e-6, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_person_becomes_everyone_else_and_themselves_again() {
+        for (kind, many) in [(Kind::Person, 6), (Kind::Child, 4)] {
+            // Files have any number for people who are the usual one.
+            for number in [0, 123_456] {
+                let usual = Model::new(kind, View::Front, Pt::default(), number);
+                let lines = |m: &Model| Shape::Model(m.clone()).lines();
+                assert_eq!(
+                    lines(&usual),
+                    lines(&Model::new(kind, View::Front, Pt::default(), 0))
+                );
+                let mut all = vec![lines(&usual)];
+                let mut now = usual.another();
+                while lines(&now) != all[0] && all.len() < 20 {
+                    assert!(!all.contains(&lines(&now)));
+                    all.push(lines(&now));
+                    now = now.another();
+                }
+                assert_eq!(all.len(), many, "{kind:?}");
+                assert!((now.size()[2] - usual.size()[2]).abs() < 1e-6);
+            }
+        }
     }
 }

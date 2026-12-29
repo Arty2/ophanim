@@ -20,6 +20,7 @@ use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::tipping::Tipping;
+use ophanim_core::topology::Topology;
 use ophanim_core::view::{Cameras, UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -161,6 +162,10 @@ pub enum Command {
     AddVersion,
     NextVersion,
     PreviousVersion,
+    /// Shows the previous version, darker, under this one, or no more.
+    Onionskin,
+    /// The same, once that was shown.
+    Peek,
     /// Open the puck at the pointer, or close it.
     Puck,
     FullScreen,
@@ -199,6 +204,10 @@ pub enum Command {
     Isometric,
     /// What's farther is darker.
     Depth,
+    /// Show or hide the edges and corners things in the room are made of, and their hidden
+    /// lines.
+    Topology,
+    HiddenLines,
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
@@ -287,6 +296,8 @@ pub struct App {
     pub forces: bool,
     /// Where the menu of an object was opened, while it is.
     pub menu: Option<menu::Open>,
+    /// How that looked last.
+    pub menu_shown: menu::Shown,
     pub palette: Palette,
     /// A size being typed.
     pub editing: Option<Editing>,
@@ -345,6 +356,10 @@ pub struct App {
     /// it was in a drawing that's closed.
     replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
+    /// Whether the previous version is shown under this one; `None` until it first was.
+    pub onionskin: Option<bool>,
+    pub under: canvas::Under,
+    pub topology: Topology,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
     /// What's drawn, in perspective.
@@ -428,6 +443,7 @@ impl App {
             forces: false,
             puck: puck::Puck::parked(settings.puck),
             menu: None,
+            menu_shown: menu::Shown::default(),
             palette: settings.palette.clone(),
             editing: None,
             window: ctx.content_rect(),
@@ -465,6 +481,9 @@ impl App {
             liven: None,
             replacing: None,
             scene: canvas::Scene::default(),
+            onionskin: None,
+            under: canvas::Under::default(),
+            topology: Topology::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
             eyed: Eyed::default(),
@@ -601,7 +620,7 @@ impl App {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
-        let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
+        let high = self.screen.height_mm();
         let floor = self.settings.floor.min(high);
         [floor, self.settings.ceiling.min(high - floor)]
     }
@@ -889,6 +908,11 @@ impl App {
                 (is_on, self.board.can_take(Tool::Pen))
             }
             Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
+            Command::Onionskin => (self.onionskin == Some(true), self.board.shown().1 > 1),
+            Command::Peek => (
+                self.onionskin == Some(true),
+                self.onionskin.is_some() && self.board.shown().1 > 1,
+            ),
             Command::Paper => (self.real.has_paper, true),
             Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
@@ -908,6 +932,8 @@ impl App {
             Command::Look(side) => (self.side() == *side, true),
             Command::Isometric => (self.settings.isometric, true),
             Command::Depth => (self.settings.depth, true),
+            Command::Topology => (self.settings.topology, true),
+            Command::HiddenLines => (self.settings.hidden_lines, true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
             Command::Perspective => match self.side() {
@@ -1028,6 +1054,8 @@ impl App {
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
+            Command::Onionskin => self.onionskin = Some(self.onionskin != Some(true)),
+            Command::Peek => self.onionskin = self.onionskin.map(|is_on| !is_on),
             Command::Puck => puck::toggle(self, self.window),
             Command::FullScreen if is_spread(ctx) => screen::toggle_spread(&self.screen, ctx),
             Command::AllDisplays => screen::toggle_spread(&self.screen, ctx),
@@ -1087,6 +1115,14 @@ impl App {
             }
             Command::Depth => {
                 self.settings.depth = !self.settings.depth;
+                self.save_settings();
+            }
+            Command::Topology => {
+                self.settings.topology = !self.settings.topology;
+                self.save_settings();
+            }
+            Command::HiddenLines => {
+                self.settings.hidden_lines = !self.settings.hidden_lines;
                 self.save_settings();
             }
             Command::Shader(shader) => self.board.shader = shader,
@@ -1438,7 +1474,13 @@ impl App {
         let after_save = self.after_save.take();
         match done {
             Done::Cancelled => {}
-            Done::Opened(path, document) => self.show(Some(path), document),
+            Done::Opened(path, document) => {
+                self.show(Some(path), document);
+                // Closing was asked for meanwhile.
+                if let Some(to) = after_save {
+                    self.leave(ctx, to);
+                }
+            }
             Done::Import(files) => self.take_files(ctx, files, None),
             Done::Replace(path, id) => {
                 self.pictures.read([path.clone()]);
@@ -1597,8 +1639,10 @@ impl App {
         self.nudge_keys(ctx);
         for (shortcut, command) in shortcuts() {
             // Those are the figure's while it's played.
-            // Ctrl with W is one who crouches and goes up.
-            let is_free = self.playing.is_none() || plays_on(&command) && command != Command::Quit;
+            // Ctrl with W is one who crouches and goes up. None of what only looks otherwise is.
+            let is_free = self.playing.is_none()
+                || is_look(&command)
+                || plays_on(&command) && command != Command::Quit;
             // Only the way out.
             let is_free = is_free && (!self.is_busy() || command == Command::Escape);
             if !is_free {
@@ -1632,6 +1676,8 @@ fn plays_on(command: &Command) -> bool {
             | Command::Controls
             | Command::Map
             | Command::Depth
+            | Command::Topology
+            | Command::HiddenLines
             | Command::Isometric
             | Command::Forces
             | Command::Sounds
@@ -1643,8 +1689,7 @@ fn plays_on(command: &Command) -> bool {
     )
 }
 
-/// Whether it only changes how the drawing looks: from the dial or by a word it can be done
-/// while it plays too, but the keys are the players' then.
+/// Whether it only changes how the drawing looks, which can be done while it plays too.
 fn is_look(command: &Command) -> bool {
     matches!(
         command,
@@ -1780,6 +1825,9 @@ pub fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
+        key(Key::PageUp, Command::PreviousVersion),
+        key(Key::PageDown, Command::NextVersion),
+        key(Key::Space, Command::Peek),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
         key(Key::I, Command::Tool(Tool::Text)),
@@ -1942,6 +1990,9 @@ impl eframe::App for App {
             menu::show(self, ui, window);
         }
         sizes::field(self, &ctx, &map, ui.painter());
+        if self.controls && !is_full_screen(&ctx) {
+            chrome::timer(self, &ctx);
+        }
         labels::playing(self, &ctx);
         notes::show(self, &ctx, window);
         panels::show(self, &ctx);

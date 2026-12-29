@@ -109,6 +109,20 @@ impl Eye {
         self.far / (self.far + plane - near).max(self.far * 0.5)
     }
 
+    /// This one if from there the whole room gets smaller towards its back.
+    pub fn recedes(self, view: View) -> Option<Self> {
+        (self.plane.is_some() && view.is_level()).then_some(self)
+    }
+
+    /// Where a place that's so near is seen, and back.
+    pub fn sees(&self, p: Pt, near: f64) -> Pt {
+        self.at + (p - self.at) * self.shrinks(near)
+    }
+
+    pub fn unsees(&self, p: Pt, near: f64) -> Pt {
+        self.at + (p - self.at) * (1.0 / self.shrinks(near))
+    }
+
     fn in_steps(self) -> Self {
         let step = |v: f64| (v / STEP).round() * STEP;
         Self {

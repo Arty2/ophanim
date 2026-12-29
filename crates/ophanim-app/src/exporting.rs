@@ -130,6 +130,8 @@ pub fn start(app: &mut App, ctx: &Context) {
     let part = Part {
         area,
         has_floor: app.board.view().is_level(),
+        has_topology: app.settings.topology,
+        has_hidden: app.settings.hidden_lines,
         hand: app.board.hand,
     };
     let choice = app.exporting.choice;
@@ -180,7 +182,7 @@ fn with_bodies(
     const MOST: f64 = 16e6;
     let render = app.lit.render()?;
     let area = part.area;
-    let drawn = app.lit.drawn();
+    let (drawn, lit) = app.lit.whole();
     if drawn.is_empty() {
         return None;
     }
@@ -196,9 +198,8 @@ fn with_bodies(
         back,
         size: [w, h].map(|v| ((v * k).round() as u32).max(1)),
         is_clay: app.board.shader == Shader::Clay,
-        pose: 0,
     };
-    let pixels = graphics::picture(render, &app.lit.bodies(), sight);
+    let pixels = graphics::picture(render, &lit, sight);
     let (device, ctx) = (render.device.clone(), ctx.clone());
     let (drawing, pictures) = (drawing.clone(), app.board.pictures().clone());
     let unit = app.board.unit;

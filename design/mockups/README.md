@@ -7,3 +7,4 @@ Working sketches of what isn't built yet, one self-contained page each. Remove o
 - [`cameras.html`](cameras.html): the round map after a sketch on paper, and one scene seen by six cameras, with the front kept still. Its [plan](../../docs/proposals/cameras.md).
 - [`object-menu.html`](object-menu.html): the menu of an object with rows that open beside it, in place of under themselves. Built once, until the ring below. Its [plan](../../docs/proposals/next-session.md).
 - [`object-dial.html`](object-dial.html): the same menu as a ring, with each command always in the same direction. Built. Its [plan](../../docs/proposals/dial.md#4-the-menu-of-an-object).
+- [`screen-size.html`](screen-size.html): the calibration box with the picture's width and height typed in, linked to the screen's shape or apart. Built.

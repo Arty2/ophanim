@@ -41,6 +41,8 @@ pub struct Buttons<T> {
     answer: Option<T>,
     left: Vec<Button<T>>,
     right: Vec<Button<T>>,
+    /// Their row's room is kept though there are none.
+    keeps_row: bool,
 }
 
 struct Button<T> {
@@ -61,6 +63,7 @@ impl<T> Buttons<T> {
             answer: None,
             left: Vec::new(),
             right: Vec::new(),
+            keeps_row: false,
         }
     }
 
@@ -95,6 +98,13 @@ impl<T> Buttons<T> {
             button.is_on = is_on;
         }
         all
+    }
+
+    /// Room for the row of buttons though there are none, for a box that had some a step
+    /// before: nothing in it moves.
+    pub fn keep_row(mut self) -> Self {
+        self.keeps_row = true;
+        self
     }
 
     /// Something in the box itself was pressed, which is the answer.
@@ -264,11 +274,17 @@ pub fn inside<T>(
         mut answer,
         left,
         right,
+        keeps_row,
     } = body(ui);
     if cross(ui, title, &close.0) {
         answer = Some(close.1);
     }
     if left.is_empty() && right.is_empty() {
+        if keeps_row {
+            ui.add_space(2.0 * GAP);
+            // As high as a button, in a row as the buttons' own.
+            ui.horizontal(|ui| ui.allocate_space(vec2(0.0, button_height(ui))));
+        }
         return answer;
     }
     ui.add_space(2.0 * GAP);
@@ -326,12 +342,17 @@ pub fn tip(ui: &mut Ui, lines: u8, add: impl FnOnce(&mut Ui)) {
 
 /// A row as high as a button from its start: text before one would stand too high otherwise.
 pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let high = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&TextStyle::Button);
+    let high = button_height(ui);
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = high;
         ui.horizontal(add).inner
     })
     .inner
+}
+
+fn button_height(ui: &Ui) -> f32 {
+    let text = 2.0 * ui.spacing().button_padding.y + ui.text_style_height(&TextStyle::Button);
+    text.max(ui.spacing().interact_size.y)
 }
 
 /// A row for a choice, with its name before it, as wide as the others' names.

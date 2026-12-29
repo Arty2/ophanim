@@ -6,7 +6,7 @@
 //! Distances are in the dial's units, and directions as there: degrees clockwise from straight
 //! up.
 
-use crate::dial::{self, apart, is_within, turn_of};
+use crate::dial::{self, HEADING, RESTS, apart, heads_for, turn_of};
 use crate::geom::{Bounds, Pt};
 
 /// How many places there are, and how far apart.
@@ -35,10 +35,6 @@ const PAIRED: [f64; 2] = [315.0, 135.0];
 const ROOM: f64 = 24.0;
 /// How far apart the directions are that are tried for a fan or a name, degrees.
 const TRIED: f64 = 3.0;
-/// How far the pointer goes before it's told where it's heading, and how long it rests on
-/// another icon before that takes over, seconds.
-const HEADING: f64 = 6.0;
-const RESTS: f64 = 0.25;
 
 /// Something to point at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,11 +243,8 @@ impl Ring {
             return;
         }
         let is_toward = || {
-            (0..turns.count).any(|i| {
-                let half = turns.step / 2.0;
-                let ends = [-half, half].map(|by| dial::place(turns.at(i) + by, FAN));
-                is_within([from, ends[0], ends[1]], p)
-            })
+            let mut choices = (0..turns.count).map(|i| dial::place(turns.at(i), FAN));
+            choices.any(|at| heads_for([from, p], at, dial::ICON / 2.0))
         };
         let has_rested = self.rests.is_some_and(|until| time >= until);
         if has_rested || is_far && !is_toward() {

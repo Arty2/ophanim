@@ -225,6 +225,16 @@ pub fn object(
             points.extend(points.first().copied());
         }
         let width = (width * line.weight as f32).max(THINNEST);
+        // Pieces that look the same are one line: where two meet, one that's seen through would
+        // be darker.
+        let mut run: Vec<Pos2> = Vec::new();
+        let mut was = Color32::TRANSPARENT;
+        let end = |run: &mut Vec<Pos2>, shade: Color32| {
+            let run = std::mem::take(run);
+            if run.len() > 1 && shade != Color32::TRANSPARENT {
+                painter.line(run, Stroke::new(width, shade));
+            }
+        };
         for ends in points.windows(2) {
             let [from, to] = [ends[0], ends[1]];
             let many = (from.distance(to) / PIECE).ceil().clamp(1.0, 2000.0) as u32;
@@ -234,15 +244,22 @@ pub fn object(
                 let middle = a.lerp(b, 0.5) - canvas.min;
                 let left = burned.at(pt(middle.x.into(), middle.y.into()));
                 let (part, glows) = (left.part as f32, left.glows as f32);
-                if part <= 0.0 && glows <= 0.0 {
-                    continue;
+                let shade = if part <= 0.0 && glows <= 0.0 {
+                    Color32::TRANSPARENT
+                } else {
+                    color
+                        .gamma_multiply(part)
+                        .lerp_to_gamma(theme::EMBER, glows)
+                };
+                if shade != was || run.is_empty() {
+                    end(&mut run, was);
+                    run.push(a);
+                    was = shade;
                 }
-                let shade = color
-                    .gamma_multiply(part)
-                    .lerp_to_gamma(theme::EMBER, glows);
-                painter.line_segment([a, b], Stroke::new(width, shade));
+                run.push(b);
             }
         }
+        end(&mut run, was);
     }
 }
 

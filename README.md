@@ -20,7 +20,7 @@ shows black as nothing.
 
 | Line | Cell | Clay |
 | --- | --- | --- |
-| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as if made of clay, in soft light"></a> |
+| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as an architect's white model, rough as plaster, with soft light and fine gray lines"></a> |
 
 | Action Ring | Contextual Options | Minimap |
 | --- | --- | --- |
@@ -41,10 +41,11 @@ left.
 Before calibration, sizes on the wall are not real. The calibrate button at the top left shows a grid and an L-shaped square
 over the whole display.
 
-1. **Square the grid.** Drag its corners until the grid is square on the wall. This also corrects a projector that stands at
+1. **Square the grid.** Its corners start at those of the screen. Drag them until the grid is square on the wall. This also corrects a projector that stands at
    an angle.
-2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
-   screen says. Either arm changes both, as pixels are square.
+2. **Set the size.** Type the width or height of the picture, or hold a tape measure against the lit arm of the square and
+   drag the arm's end until it is as long as the screen says. Width and height keep the shape of the screen. The link
+   button beside them sets them apart, for a picture whose pixels are not square.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
    tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
 

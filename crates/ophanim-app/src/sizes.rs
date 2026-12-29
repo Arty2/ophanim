@@ -214,7 +214,14 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
         return;
     };
     let at = app.board.drawing().get(e.of).and_then(|o| {
-        let at = place(painter, map, &o.shape, &size::of(&o.shape, app.board.unit)?)?;
+        // Where its label is, which the perspective moves.
+        let map = canvas::map_of(app, map, o);
+        let at = place(
+            painter,
+            &map,
+            &o.shape,
+            &size::of(&o.shape, app.board.unit)?,
+        )?;
         let size = vec2(at.width().max(FIELD_MIN), at.height() + 4.0);
         Some(Rect::from_center_size(at.center(), size))
     });

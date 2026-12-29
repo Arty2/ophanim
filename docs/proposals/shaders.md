@@ -7,7 +7,7 @@ things in the room look; the background stays black in all three.
 |---|---|
 | **Line** | As now, and what a drawing begins with |
 | **Cell** | Like a Japanese anime. Flat tones: lit, half lit and in shade, with hard shadows and dark lines. The tones are shades of each thing's ink |
-| **Clay** | Everything in one matte, light material without lines: soft light, and darker where things meet or are close (ambient occlusion). It moves like clay animation |
+| **Clay** | An architect's model, white or in the color of each thing: matte and rough as plaster put on by hand, with soft light, darker where things meet or are close (ambient occlusion), and fine lines on everything, that let through what they're on, so each is a darker shade of just what's there and never black. At first it was warm and uneven and moved like clay animation; changed on 2026-12-28 and 29 |
 
 - One light for all, from the top left and the viewer's side, on the wall and from above.
 - Nothing falls on the background: no floor, no wall, no shadow there. Things do cast shadows on each other.
@@ -24,7 +24,7 @@ things in the room look; the background stays black in all three.
 |---|---|---|
 | Line | As many as the display shows | As now |
 | Cell | 12, held in between | Quick moves may use 24. Poses snap rather than glide |
-| Clay | 12, held in between | Each pose a touch uneven, as if moved by hand, and the clay with it. |
+| Clay | 24, held in between | The roughness is on the things: it moves, turns and sways with them |
 
 Only the things in the room step. The pointer, moving the view and the controls stay smooth, and Play works out where
 things are as finely as now, so that nothing is harder to steer.
