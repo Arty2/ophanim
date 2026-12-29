@@ -186,13 +186,19 @@ impl Lit {
             let Some([far, near]) = solid.reach() else {
                 continue;
             };
-            let light = self.lights.get(i).copied().unwrap_or(1.0);
+            let mut light = self.lights.get(i).copied().unwrap_or(1.0);
+            if now.shader == Shader::Clay {
+                // It's told by its own shades, so what's far is only a little darker.
+                light = 0.6 + 0.4 * light;
+            }
             let [r, g, b] = o
                 .style
                 .color
                 .0
                 .map(|v| (f32::from(v) * light).round() as u8);
             let ink = [r, g, b, 255];
+            // No two are of the same piece.
+            let from = [o.id.0 % 89, o.id.0 % 97].map(|v| v as f32 * 311.0);
             let long = (near - far).max(1.0);
             // What comes later in the drawing is in front of all that comes before.
             let order = |at: f32| (i as f32 + 0.05 + 0.9 * (at - far) / long) / many;
@@ -203,10 +209,10 @@ impl Lit {
                 } else {
                     &mut bodies.solid
                 };
-                Bodies::add(to, c, ink, order(c.at[2]));
+                Bodies::add(to, c, from, ink, order(c.at[2]));
             }
             for c in &solid.glass {
-                Bodies::add(&mut bodies.glass, c, ink, order(c.at[2]));
+                Bodies::add(&mut bodies.glass, c, from, ink, order(c.at[2]));
             }
             let mut pieces = Vec::new();
             if !o.traits.faded {
@@ -224,6 +230,11 @@ impl Lit {
             let beside = (!solid.beside.is_empty()).then_some(solid.beside);
             let made = Drawn {
                 lines: Shape::Figure { lines },
+                ink: if o.traits.faded {
+                    o.style.color
+                } else {
+                    now.shader.ink(o.style.color)
+                },
                 wide,
                 beside: beside.map(|lines| Shape::Figure { lines }),
                 pieces,

@@ -104,9 +104,6 @@ impl From<Bounds> for Part {
 pub const FLOOR: Rgb = Rgb([0x44, 0x44, 0x44]);
 const FLOOR_THICK: f64 = 0.0008;
 
-/// The dark lines on what has a body, as the canvas has them.
-pub const OUTLINE: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
-
 /// The drawing as an SVG's text, with something behind it.
 pub fn svg(
     drawing: &Drawing,
@@ -214,11 +211,7 @@ pub fn svg_with(
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
         if let Some(body) = drawn.get(&o.id) {
-            let color = if o.traits.faded {
-                o.style.color
-            } else {
-                OUTLINE
-            };
+            let color = body.ink;
             let left = covered.get(&o.id);
             let shown = left.map_or(&body.lines, |c| &c.shown);
             let look = Look { hand, seed: 0 };
@@ -240,8 +233,7 @@ pub fn svg_with(
         } else {
             object(&mut out, o, covered.get(&o.id), pictures, (unit, hand));
         }
-        let is_dark = drawn.contains_key(&o.id) && !o.traits.faded;
-        let color = if is_dark { OUTLINE } else { o.style.color };
+        let color = drawn.get(&o.id).map_or(o.style.color, |body| body.ink);
         if let Some(behind) = made.hidden(o).filter(|_| has_hidden) {
             hidden(&mut out, &behind, o, color);
         }
@@ -712,6 +704,7 @@ mod tests {
         d.add(style, model(3000.0));
         let body = Drawn {
             lines: Shape::Figure { lines: Vec::new() },
+            ink: Rgb([0; 3]),
             wide: 1.0,
             beside: None,
             pieces: Vec::new(),
