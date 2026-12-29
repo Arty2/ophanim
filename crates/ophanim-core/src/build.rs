@@ -15,6 +15,16 @@ pub struct Build {
     pub limbs: f64,
     /// How thick the thighs are, besides that.
     pub thighs: f64,
+    /// From 0 to 1: a breast under a blouse, as one shape.
+    pub breast: f64,
+    /// How large the head is, besides being larger on who's shorter.
+    pub head: f64,
+    /// From 0 to 1: a head like a wedge, flat above and widest at the jaw.
+    pub wedge: f64,
+    /// From 0 to 1: a child's round head.
+    pub round: f64,
+    /// From 0 to 1: hair in two tails, at the sides.
+    pub tails: f64,
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
@@ -28,18 +38,25 @@ pub const DRAWN: Build = Build {
     hips: 1.0,
     limbs: 1.0,
     thighs: 1.0,
+    breast: 0.0,
+    head: 1.0,
+    wedge: 0.0,
+    round: 0.0,
+    tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
 };
 
-/// A child of about seven.
+/// A child of about seven: as straight, sturdy and large of head as the one that's drawn.
 pub(crate) const CHILD: Build = Build {
     tall: 0.667,
-    shoulders: 0.92,
-    waist: 1.1,
-    hips: 0.96,
-    limbs: 1.05,
-    thighs: 0.84,
+    shoulders: 0.88,
+    waist: 1.28,
+    hips: 0.92,
+    limbs: 1.25,
+    thighs: 0.8,
+    head: 1.25,
+    round: 1.0,
     ..DRAWN
 };
 
@@ -53,6 +70,7 @@ pub const BUILDS: [Build; 6] = [
         waist: 0.94,
         hips: 1.04,
         limbs: 0.9,
+        breast: 1.0,
         long_hair: 1.0,
         ..DRAWN
     },
@@ -69,28 +87,32 @@ pub const BUILDS: [Build; 6] = [
     Build {
         tall: 0.98,
         shoulders: 1.14,
-        waist: 2.15,
+        waist: 2.0,
         hips: 1.3,
         limbs: 1.28,
+        wedge: 1.0,
         ..DRAWN
     },
     // A shorter, rounder woman with a bun.
     Build {
         tall: 0.87,
         shoulders: 0.98,
-        waist: 1.75,
+        waist: 1.6,
         hips: 1.3,
         limbs: 1.15,
+        breast: 1.0,
         bun: 1.0,
         ..DRAWN
     },
-    // A short man.
+    // A short person, with hair over the ears.
     Build {
         tall: 0.86,
-        shoulders: 0.98,
-        waist: 1.15,
-        hips: 0.98,
-        limbs: 1.02,
+        shoulders: 0.9,
+        waist: 1.05,
+        hips: 1.02,
+        limbs: 0.95,
+        breast: 0.4,
+        long_hair: 0.5,
         ..DRAWN
     },
 ];
@@ -98,27 +120,28 @@ pub const BUILDS: [Build; 6] = [
 /// Whom a child can be, in the same way: all are as tall.
 pub(crate) const KIDS: [Build; 4] = [
     CHILD,
-    // With long hair.
+    // With tails.
     Build {
-        shoulders: 0.85,
-        limbs: 0.98,
-        long_hair: 1.0,
+        shoulders: 0.81,
+        limbs: 1.17,
+        tails: 1.0,
         ..CHILD
     },
     // Rounder.
     Build {
-        shoulders: 0.98,
-        waist: 1.45,
-        hips: 1.12,
-        limbs: 1.2,
+        shoulders: 1.02,
+        waist: 2.1,
+        hips: 1.25,
+        limbs: 1.6,
+        wedge: 1.0,
         ..CHILD
     },
     // Thinner, with a bun.
     Build {
-        shoulders: 0.86,
-        waist: 1.0,
-        hips: 0.9,
-        limbs: 0.92,
+        shoulders: 0.82,
+        waist: 1.16,
+        hips: 0.86,
+        limbs: 1.1,
         bun: 1.0,
         ..CHILD
     },
@@ -157,6 +180,11 @@ impl Build {
             hips: mix(self.hips, other.hips, part),
             limbs: mix(self.limbs, other.limbs, part),
             thighs: mix(self.thighs, other.thighs, part),
+            breast: mix(self.breast, other.breast, part),
+            head: mix(self.head, other.head, part),
+            wedge: mix(self.wedge, other.wedge, part),
+            round: mix(self.round, other.round, part),
+            tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
         }
@@ -164,6 +192,6 @@ impl Build {
 
     /// How large the head is, of someone this tall: heads differ less than people do.
     pub(crate) fn head(&self) -> f64 {
-        1.0 / self.tall.sqrt()
+        self.head / self.tall.sqrt()
     }
 }

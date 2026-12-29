@@ -24,13 +24,18 @@ const HIP: f64 = THIGH + CALF + 0.038;
 /// How far someone goes in two steps: as far as the feet do.
 const STRIDE: f64 = 0.84;
 const RUN_STRIDE: f64 = 1.35;
-/// How far apart the hips and the shoulders are from the middle.
 /// How far around the shoulder the nearer arm runs into the body, without a line.
 const OPENING: f64 = 0.042;
-const HIPS: f64 = 0.075;
-const SHOULDERS: f64 = 0.148;
+/// How far apart the hips and the shoulders are from the middle.
+const HIPS: f64 = 0.071;
+const SHOULDERS: f64 = 0.122;
+/// How wide a shoulder is.
+const ROUND: f64 = 0.062;
+/// How far out the arms hang by themselves, degrees, above and below the elbow: off the hips,
+/// and farther on who's wider.
+const HANG: [f64; 2] = [10.0, 4.0];
 /// How high up the back the arms are, and how much of its leaning they go against.
-const SHOULDER: f64 = 0.27;
+const SHOULDER: f64 = 0.252;
 const ALONG: f64 = 0.4;
 /// How long someone who stopped still looks where they went, seconds.
 const HOLD: f64 = 1.2;
@@ -50,15 +55,18 @@ const SHORT: f64 = 0.6;
 /// how far to each side.
 const PELVIS: [[f64; 4]; 3] = [
     [-0.045, -0.035, 0.035, 0.07],
-    [0.02, -0.066, 0.052, 0.115],
-    [0.12, -0.044, 0.044, 0.06],
+    [0.02, -0.066, 0.052, 0.11],
+    [0.12, -0.044, 0.044, 0.068],
 ];
 const CHEST: [[f64; 4]; 4] = [
-    [0.1, -0.044, 0.046, 0.06],
-    [0.22, -0.06, 0.066, 0.108],
-    [0.29, -0.056, 0.046, 0.14],
-    [0.325, -0.028, 0.022, 0.03],
+    [0.1, -0.044, 0.046, 0.068],
+    [0.2, -0.06, 0.066, 0.104],
+    [0.27, -0.05, 0.042, 0.105],
+    // Under the neck: from here it slopes to the shoulders.
+    [0.304, -0.03, 0.024, 0.034],
 ];
+/// How far forward a breast is, at the second slice of the chest.
+const BREAST: f64 = 0.03;
 const HEAD: [[f64; 4]; 4] = [
     [0.004, -0.022, 0.036, 0.022],
     [0.034, -0.045, 0.05, 0.044],
@@ -66,12 +74,16 @@ const HEAD: [[f64; 4]; 4] = [
     [0.124, -0.022, 0.018, 0.022],
 ];
 
+/// How much wider those of the head are that's a wedge.
+const WEDGE: [f64; 4] = [0.6, 0.2, -0.05, 0.55];
+/// And those of a child's.
+const ROUND_HEAD: [f64; 4] = [0.45, 0.15, 0.18, 0.3];
 /// Hair down to the neck, as the head's slices, and how large a bun is.
 const LONG_HAIR: [[f64; 4]; 4] = [
-    [-0.004, -0.064, 0.012, 0.06],
-    [0.05, -0.066, 0.03, 0.062],
-    [0.1, -0.06, 0.044, 0.056],
-    [0.138, -0.028, 0.018, 0.028],
+    [-0.004, -0.06, 0.004, 0.042],
+    [0.05, -0.062, 0.03, 0.053],
+    [0.1, -0.057, 0.044, 0.053],
+    [0.134, -0.026, 0.018, 0.026],
 ];
 const BUN: f64 = 0.036;
 
@@ -91,6 +103,8 @@ pub(crate) struct Limbs {
     pub(crate) legs: [Vec<Vec<Pt>>; 2],
     pub(crate) arms: [Vec<Vec<Pt>>; 2],
     pub(crate) shoulders: [Pt; 2],
+    /// How thick the limbs are, of the usual person's.
+    pub(crate) thick: f64,
 }
 
 /// A length of 1 that goes so many degrees forward of straight down, and so many out to the
@@ -99,6 +113,49 @@ fn toward(sight: Sight, ahead: f64, aside: f64, way: f64) -> Pt {
     let (sin, cos) = ahead.to_radians().sin_cos();
     let (out, down) = aside.to_radians().sin_cos();
     sight.at(cos * out * way, -cos * down, sin)
+}
+
+/// A limb from `a` to `b`, so wide at its start, where its muscle is, and at its end: with a
+/// corner at that, as the standing person has them.
+fn swelling(a: Pt, b: Pt, [start, muscle, end]: [f64; 3]) -> Vec<Pt> {
+    /// Where that is, of its length.
+    const AT: f64 = 0.3;
+    // Blunt where it begins, so that no corner sticks out of the shoulder or the knee.
+    let mut points: Vec<Pt> = round_about(a, start).collect();
+    points.extend(across(a, b, AT, muscle));
+    points.extend(limb(a.lerp(b, 0.9), b, [end; 2]).into_iter().filter(|p| {
+        // Only its far end.
+        (*p - b).dot(b - a) > -1e-9
+    }));
+    hull(&points)
+}
+
+/// A hand from the wrist to its tip: widest between them, with straight edges.
+fn hand(wrist: Pt, tip: Pt, wide: f64) -> Vec<Pt> {
+    const WRIST: f64 = 0.032;
+    const TIP: f64 = 0.45;
+    let points = [(0.0, WRIST), (0.45, wide), (1.0, wide * TIP)];
+    let points = points.map(|(at, wide)| across(wrist, tip, at, wide));
+    hull(&points.concat())
+}
+
+/// Both sides of what's so wide, at a part of the way from `a` to `b`.
+fn across(a: Pt, b: Pt, at: f64, wide: f64) -> [Pt; 2] {
+    let along = (b - a) * (1.0 / (b - a).len().max(1e-9));
+    let aside = pt(-along.y, along.x) * (wide / 2.0);
+    let middle = a.lerp(b, at);
+    [middle - aside, middle + aside]
+}
+
+/// The corners of what's so wide there: few, with straight edges between them, as the standing
+/// person is drawn.
+fn round_about(at: Pt, wide: f64) -> impl Iterator<Item = Pt> {
+    const CORNERS: u8 = 8;
+    (0..CORNERS).map(move |i| {
+        let turn = (f64::from(i) + 0.5) / f64::from(CORNERS) * std::f64::consts::TAU;
+        let (sin, cos) = turn.sin_cos();
+        at + pt(cos, sin) * (wide / 2.0)
+    })
 }
 
 /// How someone holds themselves.
@@ -524,6 +581,7 @@ impl Pose {
             legs: [right_leg, left_leg],
             arms: [right_arm, left_arm],
             shoulders,
+            ..
         } = limbs;
         let side = angle.to_radians().sin();
         // Looking to the right, their right side is the nearer one.
@@ -551,7 +609,7 @@ impl Pose {
         let way = WAYS[i];
         let seen = |ahead: f64, up: f64, left: f64| sight.at(left, up, ahead);
         let toward = |ahead: f64, aside: f64| toward(sight, ahead, aside, way);
-        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
+        let thick = |wide: [f64; 3]| wide.map(|w| w * build.limbs);
         let ([forward, bent, toes], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
         let hip = seen(0.0, 0.0, HIPS * build.hips * way);
         let knee = hip + toward(forward, thigh) * THIGH;
@@ -570,14 +628,21 @@ impl Pose {
             let (x, y) = (x - heel.0, y - heel.1);
             (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
         });
+        /// How far, for each part ahead: no more, or a foot is longer from there than from the
+        /// side.
+        const OUTWARDS: f64 = 0.4;
         // The feet point outwards.
         let foot: Vec<Pt> = foot
             .iter()
-            .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + seen(*x, *y, x * way * 0.8 + w)))
+            .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + seen(*x, *y, x * way * OUTWARDS + w)))
             .collect();
         vec![
-            limb(hip, knee, thick([0.1 * build.thighs, 0.062])),
-            limb(knee, ankle, thick([0.062, 0.036])),
+            swelling(
+                hip,
+                knee,
+                thick([0.1, 0.108, 0.062]).map(|w| w * build.thighs),
+            ),
+            swelling(knee, ankle, thick([0.058, 0.072, 0.036])),
             hull(&foot),
         ]
     }
@@ -635,24 +700,27 @@ impl Pose {
             };
             [up, back * back_by, ahead * ahead_by, wide * sides]
         };
-        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
+        let thick = |wide: [f64; 3]| wide.map(|w| w * build.limbs);
         let hip = pt(0.0, 0.0);
         // Who sits lifts their toes with the heel on the floor.
         let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
         let sits = sits.map_or(0.0, |(_, part)| part);
         let legs = [0, 1].map(|i| self.leg(i, sight, sits, build));
         let grown = |slices: [[f64; 4]; 4]| {
-            slices.map(|[up, back, ahead, wide]| {
+            let mut slices = slices.map(|[up, back, ahead, wide]| {
                 let by = if up > 0.2 { self.breath } else { 0.0 };
                 round([up + by, back, ahead + by, wide])
-            })
+            });
+            slices[1][2] += BREAST * build.breast;
+            slices
         };
         let spine = toward(180.0 - self.lean, 0.0, 1.0);
         let neck = hip + spine * (SPINE + self.breath);
         let tilt = (self.lean + self.nod) * 0.6;
         let head_up = toward(180.0 - tilt, 0.0, 1.0);
         let base = neck + head_up * 0.022;
-        let throat = limb(neck - spine * 0.02, base + head_up * 0.02, [0.05, 0.047]);
+        let throat = [0.05, 0.047].map(|w| w * (1.0 + 0.35 * build.wedge));
+        let throat = limb(neck - spine * 0.02, base + head_up * 0.02, throat);
         let shoulder = |i: usize| {
             hip + spine * (SHOULDER + self.breath)
                 + seen(0.0, 0.0, SHOULDERS * build.shoulders * WAYS[i])
@@ -660,18 +728,19 @@ impl Pose {
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * ALONG;
+            let [upper, lower] = [upper + HANG[0] * build.waist, lower + HANG[1]];
             let shoulder = shoulder(i);
             let elbow = shoulder + toward(forward, upper, WAYS[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, WAYS[i]);
             let wrist = elbow + along * FOREARM;
-            let hand = mix(0.04, 0.075, front.abs());
+            let long = mix(0.05, 0.075, front.abs());
             vec![
-                limb(shoulder, elbow, thick([0.056, 0.043])),
-                limb(elbow, wrist, thick([0.043, 0.028])),
-                limb(
+                swelling(shoulder, elbow, thick([ROUND, 0.066, 0.044])),
+                swelling(elbow, wrist, thick([0.044, 0.05, 0.03])),
+                hand(
                     wrist,
-                    wrist + along * hand,
-                    [0.034, mix(0.026, 0.05, front.abs())],
+                    wrist + along * long,
+                    mix(0.036, 0.062, front.abs()) * build.limbs.sqrt(),
                 ),
             ]
         });
@@ -688,26 +757,33 @@ impl Pose {
                 lift = lift.max(-lowest);
             }
         }
+        let skull: [[f64; 4]; 4] = std::array::from_fn(|i| {
+            let [up, back, ahead, wide] = HEAD[i].map(|v| v * build.head());
+            let by = 1.0 + WEDGE[i] * build.wedge + ROUND_HEAD[i] * build.round;
+            [up, back * by, ahead * by, wide * by]
+        });
+        // The shoulders are a part of it, so that it goes over into the arms without a notch.
+        let mut chest = piece(hip, self.lean, &grown(CHEST));
+        chest.extend(
+            [0, 1]
+                .into_iter()
+                .flat_map(|i| round_about(shoulder(i), ROUND * build.limbs)),
+        );
+        let chest = hull(&chest);
         let mut limbs = Limbs {
-            trunk: vec![
-                piece(hip, self.lean, &PELVIS.map(round)),
-                piece(hip, self.lean, &grown(CHEST)),
-                throat,
-            ],
-            head: vec![piece(
-                base,
-                tilt,
-                &HEAD.map(|s| s.map(|v| v * build.head())),
-            )],
+            trunk: vec![piece(hip, self.lean, &PELVIS.map(round)), chest, throat],
+            head: vec![piece(base, tilt, &skull)],
             legs,
             arms,
             shoulders: [0, 1].map(shoulder),
+            thick: build.limbs,
         };
         if build.long_hair > 0.02 {
             // Out of the head, as far as it's grown.
             let hair: [[f64; 4]; 4] = std::array::from_fn(|i| {
                 std::array::from_fn(|k| {
-                    mix(HEAD[i][k], LONG_HAIR[i][k], build.long_hair) * build.head()
+                    // As thick on a large head as on a small one.
+                    HEAD[i][k] * build.head() + (LONG_HAIR[i][k] - HEAD[i][k]) * build.long_hair
                 })
             });
             limbs.head.push(piece(base, tilt, &hair));
@@ -721,6 +797,21 @@ impl Pose {
             });
             limbs.head.push(piece(base, tilt, &slices));
         }
+        if build.tails > 0.02 {
+            for way in [WAYS[1], WAYS[0]] {
+                let at = |up: f64, back: f64, left: f64| {
+                    let k = build.head();
+                    base + head_up * (up * k) + seen(-back * k, 0.0, left * way * k)
+                };
+                let root = at(0.106, 0.036, 0.044);
+                let tip = root.lerp(at(0.036, 0.098, 0.074), build.tails);
+                limbs.head.push(swelling(
+                    root,
+                    tip,
+                    [0.026, 0.056, 0.022].map(|w| w * build.head()),
+                ));
+            }
+        }
         let lift = room.at(0.0, lift, 0.0);
         let placed = |p: Pt| p.turned(lies, hip) + lift;
         let Limbs {
@@ -729,6 +820,7 @@ impl Pose {
             legs,
             arms,
             shoulders,
+            ..
         } = &mut limbs;
         let parts = [trunk, head].into_iter().chain(legs).chain(arms);
         for p in parts.flatten().flatten().chain(shoulders) {
@@ -856,14 +948,14 @@ pub struct Rest {
 
 /// The pieces of someone this tall, in parts of that.
 fn scaled(
-    (mut drawn, mut bun): (Vec<Numbered>, Option<Vec<Pt>>),
+    (mut drawn, mut hair): (Vec<Numbered>, Vec<Vec<Pt>>),
     tall: f64,
-) -> (Vec<Numbered>, Option<Vec<Pt>>) {
+) -> (Vec<Numbered>, Vec<Vec<Pt>>) {
     let pieces = drawn.iter_mut().map(|(_, piece)| piece);
-    for p in pieces.chain(&mut bun).flatten() {
+    for p in pieces.chain(&mut hair).flatten() {
         *p = *p * (1.0 / tall);
     }
-    (drawn, bun)
+    (drawn, hair)
 }
 
 /// The lines of someone this tall without those around the shoulder that's nearer.
@@ -1142,33 +1234,30 @@ const LIMBS: usize = 12;
 const TRUNK: usize = 4;
 
 /// The pieces of someone who looks at us, a part of the way to the person as it's drawn: those
-/// of the drawing, each with the number of the one it's made of, and a bun.
+/// of the drawing, each with the number of the one it's made of, and a bun or tails.
 fn nearly_drawn(
     body: &[Vec<Pt>],
-    (drawn, bun): (Vec<Numbered>, Option<Vec<Pt>>),
+    (drawn, tied): (Vec<Numbered>, Vec<Vec<Pt>>),
     part: f64,
 ) -> Vec<Vec<Pt>> {
     /// All but there, what's lost in rounding would open the seams between the pieces.
     const MOST: f64 = 0.995;
     let part = part.min(MOST);
-    // Hair and a bun come between the head and the legs.
+    // Hair, and then a bun or tails, come between the head and the legs.
     let more = body.len().saturating_sub(TRUNK + LIMBS);
+    let loose = more.saturating_sub(tied.len());
     let mut pieces = Vec::with_capacity(drawn.len() + more);
     for (own, to) in drawn {
         let from = body.get(if own < TRUNK { own } else { own + more });
         pieces.extend(from.map(|from| between(from, &to, part)));
         if own == TRUNK - 1 {
             // The hair goes where the head does.
-            let hair = body
-                .iter()
-                .skip(TRUNK)
-                .take(more - usize::from(bun.is_some() && more > 0));
+            let hair = body.iter().skip(TRUNK).take(loose);
             pieces.extend(hair.map(|from| between(from, &to, part)));
         }
     }
-    if let (Some(from), Some(to)) = (body.get(TRUNK + more.saturating_sub(1)), bun) {
-        pieces.push(between(from, &to, part));
-    }
+    let own = body.iter().skip(TRUNK + loose).take(more - loose);
+    pieces.extend(own.zip(&tied).map(|(from, to)| between(from, to, part)));
     pieces
 }
 
@@ -1825,10 +1914,10 @@ impl Body {
         let Some(Layers { parts, .. }) = self.layers() else {
             // The same pieces however they move: with a hand on the hip the outline crosses
             // itself.
-            let (drawn, bun) = front::pieces(self.gesture(), &self.build);
+            let (drawn, hair) = front::pieces(self.gesture(), &self.build);
             let mirror = self.mirror();
             let place = |p: &Pt| pt(p.x * mirror, p.y) * (1.0 / front::TALL);
-            let pieces = drawn.iter().map(|(_, piece)| piece).chain(&bun);
+            let pieces = drawn.iter().map(|(_, piece)| piece).chain(&hair);
             return pieces
                 .map(|piece| hull(&piece.iter().map(place).collect::<Vec<_>>()))
                 .filter(|piece| piece.len() > 2)

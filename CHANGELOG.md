@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.2 · unreleased
+## v0.4.2 · 2026-12-29
 
 ### New
 - Versions has Onionskin: the previous version, darker, under this one. Space then switches it, and Page Up and Page Down go through the versions
@@ -10,7 +10,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - What's fixed stays in the air in Play, while people and animals drawn there still come down
 - Forces shows in red what makes things swing, turn and float. Gravity's Space Station is now Zero G
 - Stencil has alike things side by side, by size. Fans, chairs, cars and the like keep their proportions when scaled
-- Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People seen from other sides look as they do from the front
+- Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People and children are one body from every side: nothing changes as they turn, and whoever sits has their hands on their knees. Those who move have a neck, sloping shoulders, calves and smaller feet, and children look like children
 - Jittery lines are finer and cross at the corners. The receding perspective shows where the floor ends from every side
 - The menu's ring opens and closes as the dial does, and the way to what fans out is easier
 - Clay looks like an architect's model, rough as plaster put on by hand. What's white is white clay, and what has a color is clay of that color, with soft light, and fine lines that are a darker shade of just what they're on. It moves in 24 poses a second. In Cell too, what burns chars, glows and crumbles, and whoever comes or goes does so in bits, rather than turning into lines
@@ -23,7 +23,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Turning things seen from the back or the sides no longer tips them over, and undo takes back one nudged thing at a time
 - An OBJ file with a remark that ends in a backslash opens whole
 
-## v0.4.1 · unreleased
+## v0.4.1 · 2026-12-28
 
 ### New
 - One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. A fan stays open while the pointer heads for it. Select, Shape, Text and Pen show the tool used last and take it again. New are Select rectangle, Select by color, Color picker (the next click takes a color from the drawing), Import (pictures, plans and 3D models) and the shapes Circle, Hexagon and Triangle; hold Shift for equal sides. The middle has two colors that swap, 13 more, the line (click it for dashes, drag it for width) and the last tool. Drag the corner on the ring to size the dial. Canvas has the Minimap's switch and Play the sound's. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines, now one choice for the whole canvas, whose jittery ones are rougher. Thrown, the dial glides on and slows down. In the Dictionary every word is listed by kind with its key (Ctrl+Shift+P, or All words in its fan), and it works while playing
