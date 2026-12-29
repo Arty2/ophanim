@@ -8,8 +8,6 @@ struct View {
     back: mat3x3f,
     size: vec2f,
     is_clay: f32,
-    // Which time clay is touched: a little elsewhere at each.
-    touch: f32,
     // Whether the window's colors are written as light and not as they're seen.
     is_linear: f32,
     // What the light meets: left, top, and one by the width and height of its picture.
@@ -136,9 +134,44 @@ fn waves(p: vec2f) -> f32 {
     return mix(a, b, f.y) * 2.0 - 1.0;
 }
 
-// How high clay is where fingers pressed it: large dents with smaller ones in them.
-fn lumps(p: vec2f) -> f32 {
-    return waves(p / 38.0) + 0.45 * waves(p / 13.0);
+// The same with finer ones in them.
+fn rough(p: vec2f) -> f32 {
+    return waves(p) + 0.5 * waves(p * 2.1 + 17.0) + 0.25 * waves(p * 4.3 + 41.0);
+}
+
+// How much the relief of clay shows, and how dark its cracks are.
+const RELIEF: f32 = 0.27;
+const CRACKS: f32 = 0.22;
+
+// How high clay is at a place, as plaster that's put on by hand: it swells, a trowel left the
+// lips of its strokes here and there, and it's of fine sand. `grain` is how large that is.
+fn plaster(p: vec2f, grain: f32) -> f32 {
+    let bent = p + vec2f(rough(p / 170.0), rough(p / 170.0 + 9.0)) * 45.0;
+    let swells = rough(bent / vec2f(210.0, 130.0)) * 16.0;
+    // Steep on one side only, and none for the most part.
+    let stroke = waves(bent / vec2f(120.0, 55.0) + 31.0);
+    let some = smoothstep(0.05, 0.6, waves(p / 95.0 + 57.0));
+    let lips = smoothstep(0.2, 0.32, stroke) * (1.0 - smoothstep(0.32, 1.0, stroke)) * some * 6.0;
+    let sand = (waves(p / grain) + 0.7 * waves(p / grain / 2.3 + 5.0)) * grain * 0.17;
+    return swells + lips + sand;
+}
+
+// Whether there's a crack, from 0 to 1: few, and as fine as a pixel of so many millimetres.
+fn crack(p: vec2f, mm: f32) -> f32 {
+    let bent = p + vec2f(rough(p / 60.0 + 3.0), rough(p / 60.0 + 23.0)) * 22.0;
+    let off = abs(waves(bent / 330.0 + 71.0)) * 200.0;
+    let some = smoothstep(0.1, 0.5, waves(p / 240.0 + 83.0));
+    return (1.0 - smoothstep(0.5, 1.5, off / max(mm, 1.5))) * some;
+}
+
+// How light clay is made by its relief, for pixels this large, millimetres.
+fn relief(at: vec3f, mm: f32) -> f32 {
+    let p = at.xy + at.z * 0.37;
+    // From farther off the sand is coarser, or it couldn't be told apart.
+    let grain = 6.0 * exp2(max(ceil(log2(mm / 3.0)), 0.0));
+    let step = max(mm, 2.0);
+    let rise = plaster(p, grain) - plaster(p + normalize(LIGHT.xy) * step, grain);
+    return 1.0 + clamp(rise / step, -0.8, 0.8) * RELIEF - crack(p, mm) * CRACKS;
 }
 
 // How much of the light something nearer to it takes.
@@ -192,20 +225,9 @@ fn anime(ink: vec4f, n: vec3f, at: vec3f) -> vec3f {
     return min(ink.rgb * tone * cold, vec3f(1.0));
 }
 
-// How deep fingers press clay.
-const PRESSED: f32 = 0.24;
-// How much that shows, whichever way the clay faces.
-const SHOWN: f32 = 0.4;
-
-// An architect's model, of white clay pressed by hand and without colors: what faces up is
+// An architect's model, of white clay and without colors: what faces up is
 // lightest, then what faces who looks, and shade is only a little darker.
-fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
-    let touch = at.xy + vec2f(view.touch * 17.0, view.touch * 29.0) + at.z * 0.37;
-    let e = 5.0;
-    let high = lumps(touch);
-    let slope = vec2f(lumps(touch + vec2f(e, 0.0)), lumps(touch + vec2f(0.0, e))) - high;
-    let n = normalize(faces - vec3f(slope, 0.0) * PRESSED);
-
+fn clay(ink: vec4f, n: vec3f, at: vec3f, px: vec2f) -> vec3f {
     // Each of 16 pixels looks elsewhere; they're smoothed together afterwards.
     let cell = vec2f(vec2i(px) % 4);
     let turn = (cell.x * 4.0 + cell.y) / 16.0;
@@ -222,19 +244,18 @@ fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
             let far = length(v);
             // What's far before it is something else, and keeps less light away.
             let much = max(1.0 - far / (around * 1.6), 0.0);
-            hidden += max(dot(v / far, faces) - 0.08, 0.0) * much;
+            hidden += max(dot(v / far, n) - 0.08, 0.0) * much;
         }
     }
     let open = clamp(1.0 - hidden / f32(taps) * 3.6, 0.0, 1.0);
 
-    let taken = soft_shadow(at + faces * 9.0, turn);
+    let taken = soft_shadow(at + n * 9.0, turn);
     let direct = smoothstep(-0.5, 1.0, dot(n, LIGHT)) * (1.0 - 0.75 * smoothstep(0.0, 0.8, taken));
     let sky = 0.5 - 0.5 * n.y;
     let tone = (0.62 + 0.25 * direct + 0.12 * sky) * mix(0.62, 1.0, open);
-    let dent = 1.0 + SHOWN * (dot(n, LIGHT) - dot(faces, LIGHT));
     // White ink is white clay; other inks are a gray as light as they are.
     let gray = dot(ink.rgb, vec3f(0.3, 0.59, 0.11));
-    return vec3f(min(tone * dent, 1.0) * mix(0.6, 1.0, gray));
+    return vec3f(tone * mix(0.6, 1.0, gray));
 }
 
 @fragment
@@ -338,7 +359,11 @@ fn blur(@builtin(position) place: vec4f) -> @location(0) vec4f {
             }
         }
     }
-    return select(own, sum / many, many > 0.0);
+    let soft = select(own, sum / many, many > 0.0);
+    // After that, or its grain would be smoothed away.
+    let mm = length(view.back[0].xy) / abs((view.back * vec3f(place.xy, 1.0)).z);
+    let shows = relief(vec3f(drawing_at(place.xy), near), mm);
+    return vec4f(min(soft.rgb * shows, vec3f(soft.a)), soft.a);
 }
 
 // ---- Onto the canvas, with smooth edges

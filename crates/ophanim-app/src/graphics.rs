@@ -15,7 +15,7 @@ const DEPTH: Format = Format::Depth32Float;
 /// Where a corner is, what it faces, its ink and its place among all things.
 const CORNER: u64 = 32;
 /// Two matrices of three columns, then the rest, each four bytes and in rows of 16.
-const VIEW: usize = 144;
+const VIEW: usize = 128;
 /// How far aside and down light goes on its way to the viewer's side, for each millimetre:
 /// `LIGHT` in `lit.wgsl` the other way round, by its last part.
 const SLANT: [f64; 2] = [-0.485 / 0.63, -0.606 / 0.63];
@@ -51,8 +51,6 @@ pub struct Sight {
     pub back: [f64; 9],
     pub size: [u32; 2],
     pub is_clay: bool,
-    /// Which time clay is touched by hand.
-    pub touch: u64,
 }
 
 impl Sight {
@@ -107,9 +105,8 @@ impl Sight {
         all[24] = self.size[0] as f32;
         all[25] = self.size[1] as f32;
         all[26] = f32::from(u8::from(self.is_clay));
-        all[27] = (self.touch % 61) as f32;
-        all[28] = f32::from(u8::from(is_linear));
-        for (to, v) in all[32..].iter_mut().zip(casts) {
+        all[27] = f32::from(u8::from(is_linear));
+        for (to, v) in all[28..].iter_mut().zip(casts) {
             *to = v as f32;
         }
         let mut bytes = [0; VIEW];
@@ -922,7 +919,6 @@ mod tests {
             back,
             size: [800, 600],
             is_clay: false,
-            touch: 0,
         };
         let ends = Ends {
             near: [0.0, 500.0],
