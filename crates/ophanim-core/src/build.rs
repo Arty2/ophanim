@@ -28,6 +28,9 @@ pub struct Build {
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
+    /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
+    /// a narrower raised hand.
+    pub ease: f64,
 }
 
 /// As the person is drawn.
@@ -45,6 +48,7 @@ pub const DRAWN: Build = Build {
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
+    ease: 0.0,
 };
 
 /// A child of about seven: as straight, sturdy and large of head as the one that's drawn.
@@ -91,6 +95,7 @@ pub const BUILDS: [Build; 6] = [
         hips: 1.3,
         limbs: 1.28,
         wedge: 1.0,
+        ease: 1.0,
         ..DRAWN
     },
     // A shorter, rounder woman with a bun.
@@ -187,6 +192,7 @@ impl Build {
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
+            ease: mix(self.ease, other.ease, part),
         }
     }
 

@@ -19,6 +19,8 @@ const INSIDE: f64 = 8.0;
 const THICKER: f64 = 3.0;
 /// What differs by less isn't fitted: a grid is no finer, and corners would get spikes.
 const NEARLY: f64 = 0.4;
+/// How high the toes are.
+const TOES: f64 = 4.5;
 
 /// Something without hollows: which way each of its sides faces, and how far out that is.
 pub(crate) struct Block {
@@ -159,7 +161,8 @@ impl Field {
                     continue;
                 }
                 // Both measured alike, or the skin would be uneven where they don't differ.
-                let more = if to < CELL {
+                // The toes are thin: made longer, they'd be a spike from aside.
+                let more = if to < CELL && self.flat(x, y).y > TOES {
                     (outside(&own, self.flat(x, y)) - to - NEARLY).max(0.0)
                 } else {
                     0.0
