@@ -610,10 +610,9 @@ impl Figure {
         Some(own.get_or_init(|| {
             let mut new = match kind {
                 Kind::Sitting => SITTING.clone(),
-                _ if build == Build::drawn(is_child, 0) => Self {
-                    more: all_hair(is_child, &build),
-                    ..if is_child { &CHILD } else { &STANDING }.clone()
-                },
+                _ if build == Build::drawn(is_child, 0) => {
+                    if is_child { &CHILD } else { &STANDING }.clone()
+                }
                 _ => Self::drawn(kind, number, &build),
             };
             // A child has one slice more at the top.

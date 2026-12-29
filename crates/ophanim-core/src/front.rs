@@ -883,9 +883,7 @@ mod tests {
         ] {
             let lines = lines(gesture, &DRAWN);
             assert_eq!(lines.len(), 1);
-            // Their hair is over the top of the head.
-            let bare = STANDING.iter().enumerate();
-            for (_, (x, y)) in bare.filter(|(i, _)| !CROPPED.contains(i)) {
+            for (x, y) in STANDING {
                 let there = lines[0].iter().any(|p| (*p - pt(*x, *y)).len() < 1e-6);
                 assert!(there, "{x} {y}");
             }
@@ -911,7 +909,7 @@ mod tests {
         let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
         assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
         // Someone's hair grows out of the bald head.
-        for cropped in [0.1, 0.5] {
+        for cropped in [0.1, 0.5, 1.0] {
             let build = Build { cropped, ..DRAWN };
             let (all, _) = pieces(Gesture::default(), &build);
             let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();

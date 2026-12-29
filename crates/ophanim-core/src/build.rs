@@ -73,8 +73,8 @@ pub struct Build {
     pub face: Face,
 }
 
-/// As the person is drawn, without their hair: what everyone differs from.
-const PLAIN: Build = Build {
+/// As the person is drawn: what everyone differs from.
+pub const DRAWN: Build = Build {
     tall: 1.0,
     shoulders: 1.0,
     waist: 1.0,
@@ -91,22 +91,17 @@ const PLAIN: Build = Build {
     cropped: 0.0,
     ease: 0.0,
     skull: [[0.0; 2]; 6],
-    // An even face, and a chin that's just there.
+    // An even face, and a chin that's just there. The head ends low
+    // behind, so that they have a neck from the side.
     face: Face {
         flat: 0.65,
         slices: [
             [0.8, 1.1, 0.05],
-            [1.1, 0.65, 0.18],
+            [1.1, 0.92, 0.18],
             [0.98, 1.1, 0.05],
             [0.9, 1.3, 0.0],
         ],
     },
-};
-
-/// As the person is drawn, with cropped hair.
-pub const DRAWN: Build = Build {
-    cropped: 1.0,
-    ..PLAIN
 };
 
 /// A child of about seven: as straight, sturdy and large of head as the one that's drawn.
@@ -129,7 +124,7 @@ pub(crate) const CHILD: Build = Build {
             [0.95, 1.15, 0.0],
         ],
     },
-    ..PLAIN
+    ..DRAWN
 };
 
 /// Whom one can be, in the order in which they're gone through.
@@ -163,7 +158,7 @@ pub const BUILDS: [Build; 6] = [
                 [1.0, 1.2, 0.0],
             ],
         },
-        ..PLAIN
+        ..DRAWN
     },
     // A tall and thin man.
     Build {
@@ -172,14 +167,14 @@ pub const BUILDS: [Build; 6] = [
         waist: 0.9,
         hips: 0.86,
         limbs: 0.82,
-        // Long, with a narrow chin and crown.
+        // Long, up to a dome.
         skull: [
-            [1.0, -1.5],
-            [0.2, 1.0],
-            [1.2, 0.8],
-            [-0.3, 0.6],
-            [-0.2, 1.6],
-            [-0.9, -1.5],
+            [0.6, -1.8],
+            [-0.2, -3.0],
+            [1.6, 1.0],
+            [-0.2, 0.8],
+            [-0.2, -3.5],
+            [-0.6, -1.8],
         ],
         // A long chin, and a forehead that goes back.
         face: Face {
@@ -191,7 +186,7 @@ pub const BUILDS: [Build; 6] = [
                 [0.65, 1.5, 0.0],
             ],
         },
-        ..PLAIN
+        ..DRAWN
     },
     // A heavy man.
     Build {
@@ -212,7 +207,7 @@ pub const BUILDS: [Build; 6] = [
                 [0.9, 1.1, 0.0],
             ],
         },
-        ..PLAIN
+        ..DRAWN
     },
     // A shorter, rounder woman with a bun.
     Build {
@@ -242,9 +237,9 @@ pub const BUILDS: [Build; 6] = [
                 [1.0, 1.1, 0.0],
             ],
         },
-        ..PLAIN
+        ..DRAWN
     },
-    // A short person, with hair over the ears.
+    // A short person with cropped hair.
     Build {
         tall: 0.86,
         shoulders: 0.9,
@@ -252,15 +247,15 @@ pub const BUILDS: [Build; 6] = [
         hips: 1.02,
         limbs: 0.95,
         breast: 0.4,
-        long_hair: 0.5,
-        // Round above, and straight below.
+        cropped: 1.0,
+        // Narrower at the jaw.
         skull: [
-            [0.3, -1.5],
-            [-1.6, -1.0],
-            [-1.8, -1.0],
-            [1.5, -0.5],
-            [2.0, 0.0],
-            [-0.2, -1.5],
+            [0.7, 0.0],
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [-0.7, 0.0],
         ],
         // A small chin under a high forehead.
         face: Face {
@@ -272,7 +267,7 @@ pub const BUILDS: [Build; 6] = [
                 [1.1, 1.1, 0.0],
             ],
         },
-        ..PLAIN
+        ..DRAWN
     },
 ];
 

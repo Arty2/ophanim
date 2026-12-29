@@ -25,7 +25,7 @@ pub enum Symbol {
     Sitting,
 }
 
-/// The standing person without their hair: weight on one leg, the other stepping out.
+/// The standing person: weight on one leg, the other stepping out.
 pub(crate) const STANDING: &[(f64, f64)] = &[
     (4.0, 87.0),
     (1.0, 64.0),

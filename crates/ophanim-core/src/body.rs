@@ -2086,8 +2086,6 @@ mod tests {
         };
         for looks_left in [false, true] {
             let mut body = Body::default();
-            // It's about how high the head is, not the hair on it.
-            body.build.cropped = 0.0;
             for how in [Stoop::Kneels, Stoop::Leans, Stoop::Kneels] {
                 let mut run = |to, seconds: f64| {
                     let mut high = 0.0;
@@ -2340,12 +2338,16 @@ mod tests {
             for (i, (head, tied)) in heads.iter().enumerate() {
                 assert!(head.len() <= 13, "{i}: {}", head.len());
                 for (other, others_tied) in &heads[..i] {
-                    let far = |p: &Pt| {
-                        let sides = other.windows(2);
-                        let far = sides.map(|s| segment_distance(*p, s[0], s[1]));
-                        far.fold(f64::MAX, f64::min)
+                    // The corner of either that's the farthest from the other one.
+                    let away = |from: &[Pt], to: &[Pt]| {
+                        let far = |p: &Pt| {
+                            let sides = to.windows(2);
+                            let far = sides.map(|s| segment_distance(*p, s[0], s[1]));
+                            far.fold(f64::MAX, f64::min)
+                        };
+                        from.iter().map(far).fold(0.0, f64::max)
                     };
-                    let most = head.iter().map(far).fold(0.0, f64::max);
+                    let most = away(head, other).max(away(other, head));
                     assert!(most > LEAST, "{i}: {most}, {tied} {others_tied}");
                 }
             }
