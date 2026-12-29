@@ -2,6 +2,16 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.3 · unreleased
+
+### New
+- The two colors in the middle of the dial are as large as its buttons, and the line and colors around them are closer in. The handles that size the dial and the map stay white
+- An object's menu is now called the Context Ring. In its Motion, Slides comes after Swings
+
+### Fixed
+- The map's edge goes through the middle of its handle
+- After a crash the Debug button has a dot, as Calibrate does, and keeps its color
+
 ## v0.4.2 · 2026-12-29
 
 ### New

@@ -1309,8 +1309,8 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
     }
     let way = dial::size_turn();
     let size = Look {
-        is_hot: dial.hot == Some(Spot::Size),
-        is_on: matches!(app.puck.held, Some(Held::Size { .. })),
+        is_hot: dial.hot == Some(Spot::Size) || matches!(app.puck.held, Some(Held::Size { .. })),
+        is_on: false,
         is_enabled: true,
         is_dim,
     };
@@ -1319,7 +1319,7 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
         side: on.len(dial::ICON),
         turn: (way + on.turned).to_radians() as f32,
         ground: theme::CANVAS,
-        arrows: f32::from(u8::from(size.is_hot || size.is_on)),
+        arrows: f32::from(u8::from(size.is_hot)),
     };
     if let Some(fan) = dial.fan {
         let turn = |i| fans[fan].turn(fan, i);

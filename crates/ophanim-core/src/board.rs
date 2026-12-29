@@ -3022,11 +3022,11 @@ impl Board {
         let at = Pt::default();
         let mut all = vec![
             Motion::Hinge(at),
+            Motion::Slider,
             Motion::Motor(at),
             Motion::Fixed,
             Motion::Loose,
             Motion::Propeller,
-            Motion::Slider,
         ];
         if is_line(&first.shape) {
             all.extend([Motion::Spring, Motion::Rope]);

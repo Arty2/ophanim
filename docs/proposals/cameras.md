@@ -87,7 +87,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   edge and what's in the room behind it. It's wide enough that no crumbs of the edge stay between an icon's lines: about a
   sixth of the icon's size to each side. It fades in and out with the icon.
 - **Resizing:** the icon at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
-  is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
+  is. It's white when it's pointed at, never in the accent color, with the pointer for resizing. A double click goes back to 100 %. It's the
   same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
 - Render and Lines turn about their middle by 120° each time, always onward, so that after all three they're as they were. With *Reduce
   motion* they're there at once.
