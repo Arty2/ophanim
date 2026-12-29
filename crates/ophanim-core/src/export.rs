@@ -6,11 +6,12 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 
+use crate::dash::Dash;
 use crate::drawing::{Drawing, FADED, Object, ObjectId, Rgb, Shape, Style};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::Hand;
-use crate::heads;
+use crate::heads::{self, Heads};
 use crate::notes::{self, Written};
 use crate::paint::Dot;
 use crate::pen::{self, Look};
@@ -30,6 +31,11 @@ const FONT: f64 = 0.84;
 /// The height of a measurement's number, of its length, and at most, millimetres.
 const NUMBER: f64 = 0.08;
 const NUMBER_MOST: f64 = 120.0;
+/// The height of a size beside what it's of, of the drawing's longer side, how far away it is,
+/// of that height, and its color: as on the canvas.
+const SIZE: f64 = 0.014;
+const AWAY: f64 = 0.4;
+const SIZE_COLOR: Rgb = Rgb([0xa8, 0xa8, 0xa8]);
 /// How thick a screen's test pattern is, of its frame.
 pub const PATTERN: f64 = 0.4;
 
@@ -56,6 +62,59 @@ pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
         min: all.min - pt(room, room),
         max: all.max + pt(room, room),
     })
+}
+
+/// Writes the sizes of `drawing` into it as text, as Dimensions does on the canvas. They're those
+/// of `real`, the same drawing without perspective. Measurements have their own number.
+pub fn write_sizes(drawing: &mut Drawing, real: &Drawing, unit: Unit) {
+    let all = drawing.objects().iter().map(|o| o.shape.drawn());
+    let Some(all) = all.reduce(Bounds::union) else {
+        return;
+    };
+    let high = all.width().max(all.height()) * SIZE;
+    let written = drawing.objects().iter().filter_map(|o| {
+        let is = &real.get(o.id).filter(|_| real.is_within_reach(o.id))?.shape;
+        if !size::is_told(is) || matches!(is, Shape::Measure { .. }) {
+            return None;
+        }
+        let text = size::of(is, unit)?;
+        let size = pt(high * 0.5 * text.chars().count() as f64, high);
+        let from = beside(&o.shape, size, o.style.width / 2.0 + high * AWAY);
+        Some(Shape::Text {
+            text,
+            a: from,
+            b: from + size,
+            turn: 0.0,
+        })
+    });
+    let written: Vec<_> = written.collect();
+    let style = Style {
+        color: SIZE_COLOR,
+        width: 1.0,
+        dash: Dash::Solid,
+        heads: Heads::None,
+    };
+    for text in written {
+        drawing.add(style, text);
+    }
+}
+
+/// The top left of a text this large that's `away` from a shape: next to a line's middle, above
+/// it or at its right, or else under the bottom left corner.
+fn beside(shape: &Shape, size: Pt, away: f64) -> Pt {
+    let Shape::Line { a, b } = shape else {
+        let around = shape.bounds();
+        return pt(around.min.x, around.max.y + away);
+    };
+    let along = *b - *a;
+    let long = along.len().max(1e-9);
+    let mut out = pt(along.y, -along.x) * (1.0 / long);
+    // Up, and to the right where it's upright.
+    if out.y > 1e-6 || (out.y.abs() <= 1e-6 && out.x < 0.0) {
+        out = out * -1.0;
+    }
+    let reach = (out.x.abs() * size.x + out.y.abs() * size.y) / 2.0 + away;
+    a.lerp(*b, 0.5) + out * reach - size * 0.5
 }
 
 /// What's behind an exported drawing.
@@ -638,6 +697,56 @@ mod tests {
         assert!(on(Fit::Fit).contains(&format!("height=\"{:.2}\" pres", at.width() / 2.0)));
         assert!(on(Fit::Cover).contains(&format!("width=\"{:.2}\" h", at.height() * 2.0)));
         assert!(on(Fit::Tile).contains("width=\"300.00\" height=\"150.00\"><image"));
+    }
+
+    #[test]
+    fn sizes_are_written_beside_what_they_are_of() {
+        let mut real = Drawing::default();
+        let line = |a, b| Shape::Line { a, b };
+        real.add(STYLE, line(pt(0.0, 0.0), pt(2400.0, 0.0)));
+        real.add(STYLE, line(pt(3000.0, 0.0), pt(3000.0, -1000.0)));
+        real.add(STYLE, line(pt(5000.0, 0.0), pt(4000.0, -1000.0)));
+        let (a, b) = (pt(0.0, -2100.0), pt(900.0, -100.0));
+        real.add(STYLE, Shape::Rect { a, b, turn: 0.0 });
+        let (a, b) = (pt(0.0, -3000.0), pt(700.0, -3000.0));
+        real.add(STYLE, Shape::Measure { a, b });
+        for kind in [crate::model::Kind::Person, crate::model::Kind::Cat] {
+            let view = crate::mesh::View::Front;
+            let model = crate::model::Model::new(kind, view, pt(1500.0, 0.0), 0);
+            real.add(STYLE, Shape::Model(model));
+        }
+        // Seen from farther away, it's still as large.
+        let mut seen = real.clone();
+        let ids: Vec<_> = real.objects().iter().map(|o| o.id).collect();
+        for id in &ids {
+            let small = seen.get(*id).unwrap().shape.map(|p| p * 0.5);
+            seen.set_shape(*id, small);
+        }
+        write_sizes(&mut seen, &real, Unit::Mm);
+        let texts: Vec<_> = seen
+            .objects()
+            .iter()
+            .filter_map(|o| match &o.shape {
+                Shape::Text { text, .. } => Some((text.as_str(), o.shape.frame())),
+                _ => None,
+            })
+            .collect();
+        let written: Vec<_> = texts.iter().map(|(text, _)| *text).collect();
+        assert_eq!(written, ["2400", "1000", "1414", "900 × 2000"]);
+        for (i, (text, at)) in texts.iter().enumerate() {
+            let shape = &seen.get(ids[i]).unwrap().shape;
+            for p in at.corners() {
+                assert!(shape.distance(p) > STYLE.width / 2.0, "{text}");
+            }
+        }
+        assert!(texts[0].1.max.y < 0.0, "above a level line");
+        assert!(texts[1].1.min.x > 1500.0, "at the right of an upright one");
+        let all = area(&seen, Unit::Mm).unwrap();
+        assert!(texts.iter().all(|(_, at)| all.union(*at) == all));
+        // Nothing to write on is no trouble.
+        let mut none = Drawing::default();
+        write_sizes(&mut none, &Drawing::default(), Unit::Mm);
+        assert!(none.objects().is_empty());
     }
 
     #[test]

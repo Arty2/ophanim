@@ -47,6 +47,16 @@ fn straight(shape: &Shape) -> Option<Shape> {
     Some(Shape::Model(model.clone().aimed(View::Front)))
 }
 
+/// Whether its size is written beside it with all others: notes are all as large, and what
+/// lives shows none.
+pub fn is_told(shape: &Shape) -> bool {
+    let is_alive = match shape.model() {
+        Some(model) => model.kind().is_known_by_height(),
+        None => shape.person().is_some(),
+    };
+    !is_alive && !matches!(shape, Shape::Note { .. })
+}
+
 /// A shape's size as written; `None` if it has none worth giving, as a pen stroke.
 pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
     if let Some(front) = straight(shape) {

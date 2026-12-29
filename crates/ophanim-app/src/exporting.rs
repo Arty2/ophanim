@@ -123,7 +123,10 @@ impl Exporting {
 }
 
 pub fn start(app: &mut App, ctx: &Context) {
-    let drawing = canvas::seen(app, ctx);
+    let mut drawing = canvas::seen(app, ctx);
+    if app.board.sizes {
+        export::write_sizes(&mut drawing, app.board.drawing(), app.board.unit);
+    }
     let Some(area) = export::area(&drawing, app.board.unit) else {
         return;
     };

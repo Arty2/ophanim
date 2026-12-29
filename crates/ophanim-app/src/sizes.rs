@@ -45,15 +45,7 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
         if !app.board.drawing().is_within_reach(o.id) {
             return false;
         }
-        // Notes are all as large, and what lives shows none.
-        if let Shape::Note { .. } = o.shape {
-            return false;
-        }
-        let is_alive = match o.shape.model() {
-            Some(model) => model.kind().is_known_by_height(),
-            None => o.shape.person().is_some(),
-        };
-        !is_alive
+        size::is_told(&o.shape)
             && (app.board.sizes
                 || matches!(o.shape, Shape::Measure { .. })
                 || app.board.selection() == [o.id])

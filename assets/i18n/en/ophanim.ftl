@@ -248,6 +248,9 @@ link-paused = Paused
 
 # The Dictionary
 words-hint = 3 red balls, rain
+words-select-first = Select something first.
+words-select-several = Select several things first.
+words-one-version = There is only one version.
 keys-english = English
 keys-greek = Ελληνικά
 voice = Speak

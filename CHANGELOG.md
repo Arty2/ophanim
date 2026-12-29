@@ -2,6 +2,12 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.5 · unreleased
+
+### New
+- Exports show the size of each thing beside it while Dimensions is on, in SVG and PNG
+- The Dictionary knows next version, previous version, duplicate, group, ungroup, lock and unlock, typed in English and Greek or spoken in English
+
 ## v0.4.4 · 2026-12-29
 
 ### New
