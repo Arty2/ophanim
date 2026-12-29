@@ -41,6 +41,9 @@ pub struct Playing {
     touched: Option<ObjectId>,
     /// Time stands still.
     is_paused: bool,
+    /// Seconds of it that have passed.
+    clock: f64,
+    tracked: Option<ObjectId>,
     /// The first player was moved with the keys last, and not with a gamepad.
     by_keys: bool,
 }
@@ -126,6 +129,34 @@ impl Playing {
         }
     }
 
+    /// Where rockets that are off throw their gas out, and where to, as they're seen.
+    pub fn tails(&self) -> Vec<[Pt; 2]> {
+        if self.is_own() && self.recedes().is_none() {
+            self.play.tails()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The easel that what's shown as `id` is painted on.
+    pub fn painting_on(&self, id: ObjectId) -> Option<ObjectId> {
+        self.play.painting_on(id)
+    }
+
+    /// What was picked to go along with, instead of the first player.
+    pub fn tracked(&self) -> Option<ObjectId> {
+        self.tracked
+    }
+
+    /// Goes along with `id`, or with the player again if it's that already or nothing.
+    pub fn track(&mut self, id: Option<ObjectId>) {
+        self.tracked = id.filter(|id| self.tracked != Some(*id));
+    }
+
+    pub fn clock(&self) -> f64 {
+        self.clock
+    }
+
     pub fn is_paused(&self) -> bool {
         self.is_paused
     }
@@ -199,9 +230,11 @@ impl Playing {
         std::array::from_fn(|player| self.play.spot_of(player))
     }
 
-    /// Where the first who's there is in the room.
+    /// Where what's gone along with is in the room: what was picked, or the first who's
+    /// there.
     pub fn spot(&self) -> Option<[f64; 3]> {
-        self.spots().into_iter().flatten().next()
+        let picked = self.tracked.and_then(|id| self.play.spot_of_thing(id));
+        picked.or_else(|| self.spots().into_iter().flatten().next())
     }
 
     /// And where they're seen.
@@ -366,6 +399,8 @@ pub fn start(app: &mut App, ctx: &Context, walker: Option<ObjectId>) {
         mouse: None,
         touched: None,
         is_paused: false,
+        clock: 0.0,
+        tracked: None,
         by_keys: false,
     });
     if is_slanted {
@@ -428,6 +463,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
         return;
     };
     let dt = f64::from(ctx.input(|i| i.stable_dt));
+    playing.clock += dt;
     for (player, came) in playing.came.iter_mut().enumerate() {
         let is_here = playing.play.has_figure(player);
         *came = is_here.then(|| came.map_or(0.0, |ago| ago + dt));
@@ -505,6 +541,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
         let held = there(playing.play.holds(), to);
         playing.play.push_at(at, at - was, dt);
         playing.play.drag(held);
+        playing.play.drag_deep(playing.view, from, to);
         let touched = playing.drawing().seen_at(to, 0.0);
         if let Some(id) = touched.filter(|_| touched != playing.touched) {
             playing.play.brush(id);

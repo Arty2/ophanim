@@ -27,7 +27,7 @@ use crate::panels::Press;
 use crate::pictures::{Read, is_drawing};
 use crate::{theme, wordbox};
 
-const FOLDER: &str = "stencils";
+pub const FOLDER: &str = "stencils";
 /// How often the folders are looked into while the tray is open.
 const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
@@ -353,16 +353,21 @@ pub fn open_folder(app: &mut App) {
     let Some(folder) = app.folder().map(|d| d.join(FOLDER)) else {
         return;
     };
-    let shown = std::fs::create_dir_all(&folder).and_then(|()| {
-        // By its full path: nothing else of that name is started.
-        let program = match std::env::var_os("SystemRoot") {
-            Some(windows) if cfg!(windows) => PathBuf::from(windows).join("explorer.exe"),
-            _ => PathBuf::from("xdg-open"),
-        };
-        std::process::Command::new(program).arg(&folder).spawn()
-    });
-    if let Err(e) = shown {
-        tracing::warn!("showing the objects' folder: {e}");
+    match std::fs::create_dir_all(&folder) {
+        Ok(()) => show(&folder),
+        Err(e) => tracing::warn!("making the objects' folder: {e}"),
+    }
+}
+
+/// Has Windows show a folder, or a web page in the browser.
+pub fn show(what: &Path) {
+    // By its full path: nothing else of that name is started.
+    let program = match std::env::var_os("SystemRoot") {
+        Some(windows) if cfg!(windows) => PathBuf::from(windows).join("explorer.exe"),
+        _ => PathBuf::from("xdg-open"),
+    };
+    if let Err(e) = std::process::Command::new(program).arg(what).spawn() {
+        tracing::warn!("showing {}: {e}", what.display());
     }
 }
 

@@ -1242,8 +1242,17 @@ pub(crate) const HALF_CANVAS: f64 = 30.0;
 
 /// On castors: two posts and a taller one between them, on which a clamp comes down to hold the
 /// canvas on its tray. It all leans back.
+/// How far to the front the canvas's face is at this height, of the easel as it's made.
+pub(crate) fn canvas_face(z: f64) -> f64 {
+    lean(z) + 2.5
+}
+
+/// The easel's posts lean back.
+fn lean(z: f64) -> f64 {
+    8.0 - (z - 10.0) * 0.1
+}
+
 fn easel(m: &mut Mesh) {
-    let lean = |z: f64| 8.0 - (z - 10.0) * 0.1;
     for x in [-23.0, 23.0] {
         m.block([x - 2.5, x + 2.5], [-36.0, 30.0], [6.0, 11.0]);
         m.bar([x, lean(11.0), 11.0], [x, lean(148.0), 148.0], [4.0, 4.0]);
@@ -1375,10 +1384,10 @@ fn steps(m: &mut Mesh) {
     }
     for side in [-1.0, 1.0] {
         let y = side * half;
+        // Bent of one piece, and welded where they meet: no lines across them there.
         let mut bent = |points: &[(f64, f64)]| {
-            for w in points.windows(2) {
-                m.tube([w[0].0, y, w[0].1], [w[1].0, y, w[1].1], TUBE);
-            }
+            let path: Vec<Spot> = points.iter().map(|(x, z)| [*x, y, *z]).collect();
+            m.welded(&path, TUBE, [End::Inside; 2]);
         };
         // Along the floor and up the slope under the steps.
         bent(&[
@@ -1402,7 +1411,7 @@ fn steps(m: &mut Mesh) {
         bent(&[(43.5, 70.0), (76.5, 70.0)]);
     }
     for z in [70.0, 118.0, 162.0] {
-        m.tube([76.5, -half, z], [76.5, half, z], TUBE);
+        m.welded(&[[76.5, -half, z], [76.5, half, z]], TUBE, [End::Inside; 2]);
     }
     let r = 4.0;
     for x in [r, 78.0 - r] {
@@ -1641,7 +1650,6 @@ fn rocket(m: &mut Mesh) {
             vec![at(15.0, 10.0), at(30.0, 0.0)],
         ]);
     }
-    m.wire(arc(0.0, 15.3, 78.0, 8.0, [0.0, 360.0]));
 }
 
 /// A door from above is drawn open between the two sides of its frame, with its swing.
