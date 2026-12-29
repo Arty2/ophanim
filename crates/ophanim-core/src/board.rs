@@ -939,6 +939,16 @@ impl Board {
 
     /// Notes that this is now in the file. The board may have changed again since.
     pub fn mark_saved(&mut self, document: Document) {
+        if !self.view.is_drawn_on() {
+            // The file is as from the front, where points are rounded: so are these then, or
+            // what was just saved would count as changed.
+            let view = self.view;
+            let others = self.versions.iter_mut().map(|(drawing, _)| drawing);
+            for drawing in others.chain([&mut self.drawing]) {
+                drawing.aim(View::Front);
+                drawing.aim(view);
+            }
+        }
         self.saved = Saved {
             versions: document.versions,
             background: document.background,
@@ -1040,7 +1050,7 @@ impl Board {
         self.selection.clear();
         self.keep(before);
         self.view = View::Above;
-        self.aim();
+        self.aim_all();
         if !is_known {
             self.set_tool(Tool::Known(id));
         }
@@ -4379,6 +4389,42 @@ mod tests {
         b.undo();
         b.undo();
         assert_eq!(b.drawing().objects().len(), 1);
+    }
+
+    #[test]
+    fn a_plan_that_is_undone_leaves_nothing_to_save() {
+        let mut b = Board::default();
+        let car = crate::catalog::THINGS
+            .iter()
+            .find(|t| t.id == "thing-car")
+            .unwrap();
+        let stamp = Stamp::of_thing(car, None, None, 0, View::Front);
+        b.insert(stamp, &[pt(0.0, 0.0)]);
+        b.add_version();
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
+        let around = Bounds::of(pt(0.0, -1000.0), pt(2000.0, 0.0));
+        b.add_plan(b"p".as_slice().into(), around, false, true);
+        assert!(b.is_unsaved());
+        b.undo();
+        assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn what_turns_is_saved_from_the_side_too() {
+        let mut b = Board::default();
+        b.look_from(View::Left);
+        let car = crate::catalog::THINGS
+            .iter()
+            .find(|t| t.id == "thing-car")
+            .unwrap();
+        let stamp = Stamp::of_thing(car, None, None, 0, View::Left);
+        b.insert(stamp, &[pt(1000.0 / 7.0, 0.0)]);
+        b.select_all();
+        b.set_motion(Motion::Hinge(Pt::default()), None);
+        assert!(b.is_unsaved());
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
     }
 
     #[test]

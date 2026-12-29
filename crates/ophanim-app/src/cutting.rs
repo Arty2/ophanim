@@ -44,6 +44,10 @@ pub fn start(app: &mut App) {
 
 /// Goes on with it. Call it each frame.
 pub fn poll(app: &mut App, ctx: &Context) {
+    // Not in the middle of a stroke, which would be lost.
+    if app.board.is_dragging() {
+        return;
+    }
     if let Some(now) = app.cutting.now.take() {
         match now.reading.poll(ctx) {
             None => app.cutting.now = Some(now),

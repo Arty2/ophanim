@@ -2,6 +2,13 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.3 · unreleased
+
+### Fixed
+- Opening or beginning another drawing while the Save dialog is still open no longer gives it the first one's file, which the next save then wrote over. Save in the question about unsaved changes waits until that dialog is closed
+- A drawing just saved while looking from a side no longer counts as unsaved if something in it turns about a point, and neither does one whose plan was undone
+- A stroke is no longer lost when Remove background finishes while it's being drawn
+
 ## v0.4.2 · 2026-12-29
 
 ### New

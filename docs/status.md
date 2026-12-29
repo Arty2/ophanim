@@ -100,6 +100,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   were tried on Linux, as were the arrows for swinging, turning, floating and sliding.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
   core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
+- Another drawing opened while the Save dialog is open, and a background removed during a stroke: only read and compiled, never tried
+  in the app. That what's saved from a side counts as saved is unit tested, and was tried on random drawings.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No
   real photograph was tried.
 - The six views and the round map: every view, its icons, resizing, folding up and opening, selecting on it, the three perspectives and the
