@@ -1,7 +1,7 @@
 //! 1. Generates `icons.rs` in OUT_DIR: an `Icon` enum with one variant per SVG in
 //!    `assets/icons/carbon/`, each made white so it can be tinted at draw time.
 //! 2. On Windows, embeds the icon, the manifest (per-monitor-v2 DPI) and version
-//!    info.
+//!    info, and has the exe load Windows' libraries from Windows' own folder only.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,16 @@ fn main() {
     let assets = manifest_dir.join("../../assets");
     generate_icons(&assets);
     embed_windows_resources(&manifest_dir, &assets);
+    load_from_windows_only();
+}
+
+/// Windows looks beside an exe first for the libraries it needs, but for a few. Ophanim is run
+/// from wherever it was unpacked, as in Downloads, where a web page may have put a file with
+/// such a name: 0x800 is `LOAD_LIBRARY_SEARCH_SYSTEM32`, for all that the exe names itself.
+fn load_from_windows_only() {
+    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|v| v == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
 }
 
 fn generate_icons(assets: &Path) {

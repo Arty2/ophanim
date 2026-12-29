@@ -567,6 +567,19 @@ mod tests {
     }
 
     #[test]
+    fn every_greek_word_means_what_its_english_one_does() {
+        let mut seen = std::collections::HashSet::new();
+        for (english, words) in greek::WORDS {
+            let meant = wish(english, &[]);
+            assert!(meant.is_some(), "{english}");
+            for word in *words {
+                assert_eq!(wish(word, &[]), meant, "{word}");
+                assert!(seen.insert(plain(word)), "{word} is there twice");
+            }
+        }
+    }
+
+    #[test]
     fn a_word_can_have_a_number_a_color_and_a_size() {
         let of = |text| thing(wish(text, &[]));
         assert_eq!(of("3 balls"), ("ball".into(), 3, None, None));

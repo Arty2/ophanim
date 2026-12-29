@@ -10,6 +10,8 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - A stroke is no longer lost when Remove background finishes while it's being drawn
 - L-shape always fits in the window, where before it could lie mostly below it, as on a laptop at real size. Drag the dot at the end of either arm for a larger or smaller one
 - A newer version that was found stays on offer when a later check gets no answer
+- Ophanim loads the Windows libraries it needs only from Windows' own folder, never one with the same name beside it, as in Downloads
+- Debug's report no longer has the name of the user's folder, where that's another than the user's name
 
 ## v0.4.2 · 2026-12-29
 

@@ -98,7 +98,6 @@ pub(crate) const WORDS: &[(&str, &[&str])] = &[
     ("annotate", &["σημείωση"]),
     ("notes", &["σημειώσεις"]),
     ("calibrate", &["βαθμονόμηση"]),
-    ("check card", &["χάρακας"]),
     ("remote", &["χειριστήριο"]),
     ("background", &["φόντο"]),
     ("plan", &["κάτοψη"]),
