@@ -518,7 +518,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
-            painter.add(lit(app.lit.bodies(), rect, &map, shake, shader));
+            let touch = if playing.is_some() {
+                pose / HELD_TOUCH
+            } else {
+                0
+            };
+            painter.add(lit(app.lit.bodies(), rect, &map, shake, (shader, touch)));
             continue;
         };
         let hidden = covered.get(&o.id);
@@ -901,7 +906,7 @@ fn lit(
     rect: Rect,
     map: &Map,
     shake: egui::Vec2,
-    shader: Shader,
+    (shader, touch): (Shader, u64),
 ) -> Shape {
     let size = [rect.width(), rect.height()].map(|v| f64::from(v) * map.ppp);
     let shake = [shake.x, shake.y].map(|v| f64::from(v) * map.ppp);
@@ -912,6 +917,7 @@ fn lit(
         back,
         size: size.map(|v| (v.round() as u32).max(1)),
         is_clay: shader == Shader::Clay,
+        touch,
     };
     // Clay is soft, so it can be worked out a little coarser where there's a lot of it.
     let most = if sight.is_clay { CLAY_MOST } else { CELL_MOST };
@@ -1327,6 +1333,8 @@ fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
 /// The smallest dot of paint, and the smallest that's round, points.
 const FINEST: f32 = 0.5;
 const ROUND: f32 = 1.5;
+/// For how many poses clay stays as it was touched.
+const HELD_TOUCH: u64 = 2;
 /// The smallest dot at a corner of what something is made of, points.
 const SMALLEST_CORNER: f32 = 1.8;
 /// Edges are fainter if they're shorter than this, points, and how faint they get, of 1.

@@ -5,7 +5,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.2 · unreleased
 
 ### New
-- Clay looks like an architect's white model: smooth, in grays only, with soft light and fine black lines on furniture. It moves in 24 poses a second
+- Clay looks like an architect's model in white clay pressed by hand: in grays only, with soft light and fine black lines on furniture. It moves in 24 poses a second
 - Topology and Hidden lines, two switches in the dial's Canvas, both off at first. Topology shows the edges and corners things are made of, and Hidden lines the edges at their back, dashed. They work in Line, Cell and Clay, and in exports
 
 ## v0.4.1 · unreleased

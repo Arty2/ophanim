@@ -198,6 +198,7 @@ fn with_bodies(
         back,
         size: [w, h].map(|v| ((v * k).round() as u32).max(1)),
         is_clay: app.board.shader == Shader::Clay,
+        touch: 0,
     };
     let pixels = graphics::picture(render, &app.lit.bodies(), sight);
     let (device, ctx) = (render.device.clone(), ctx.clone());
