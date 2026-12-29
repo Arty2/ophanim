@@ -77,6 +77,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
+- The Wall monitor, and turning monitors to portrait: the trolley's was turned from its ring with a scripted mouse on Linux,
+  and the wall one's ring looked at. Seraphim on an upright screen, and both in Play, the other views and the other styles,
+  weren't tried.
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
