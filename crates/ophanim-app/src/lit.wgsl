@@ -111,12 +111,16 @@ struct Seen {
     @location(3) skin: vec2f,
 }
 
-fn seen_of(s: Spot) -> Seen {
+// Which way it faces, of length 1.
+fn normal_of(s: Spot) -> vec3f {
     // Between corners that face away from each other there may be nothing left.
-    var n = select(vec3f(0.0, 0.0, 1.0), normalize(s.faces), dot(s.faces, s.faces) > 1e-4);
+    let n = select(vec3f(0.0, 0.0, 1.0), normalize(s.faces), dot(s.faces, s.faces) > 1e-4);
     // A sheet is seen from behind too.
-    n = select(n, -n, n.z < 0.0);
-    return Seen(s.ink, n.xy, s.near, s.skin);
+    return select(n, -n, n.z < 0.0);
+}
+
+fn seen_of(s: Spot) -> Seen {
+    return Seen(s.ink, normal_of(s).xy, s.near, s.skin);
 }
 
 @fragment
@@ -336,7 +340,7 @@ fn light(@builtin(position) place: vec4f) -> @location(0) vec4f {
 // Glass is only a little lighter than what's behind it.
 @fragment
 fn glass(s: Spot) -> @location(0) vec4f {
-    let n = normalize(select(s.faces, -s.faces, s.faces.z < 0.0));
+    let n = normal_of(s);
     let shines = 0.1 + 0.16 * pow(max(dot(n, normalize(LIGHT + vec3f(0.0, 0.0, 1.0))), 0.0), 8.0);
     return vec4f(vec3f(0.85, 0.95, 1.0) * shines, shines) * s.ink.a;
 }

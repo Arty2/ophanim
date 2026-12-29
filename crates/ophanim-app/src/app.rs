@@ -244,10 +244,10 @@ pub enum Command {
     Escape,
 }
 
-/// What waits for an answer about unsaved changes, or for the save that answer started.
 /// How far an arrow moves what's selected, mm: a small step on a wall.
 const NUDGE: f64 = 10.0;
 
+/// What waits for an answer about unsaved changes, or for the save that answer started.
 #[derive(Debug, Clone, PartialEq)]
 enum Leaving {
     New,
@@ -313,6 +313,10 @@ pub struct App {
     /// The middle button was clicked there, which opens a menu.
     clicked_middle: Option<Pos2>,
     files: Files,
+    /// Counts the drawings that were opened or begun, and which of them the file job is about:
+    /// its dialog may outlast it.
+    drawing_number: u64,
+    file_job_of: u64,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
     /// The answer was not to save, so that the session isn't kept either.
@@ -453,6 +457,8 @@ impl App {
             middle: None,
             clicked_middle: None,
             files: Files::default(),
+            drawing_number: 0,
+            file_job_of: 0,
             asking: None,
             is_dropped: false,
             after_save: None,
@@ -1023,6 +1029,7 @@ impl App {
             Command::SelectSimilar => self.board.select_similar(),
             Command::Replace(id) => {
                 let kind = self.i18n.t("replace-kind");
+                self.note_file_job();
                 self.files.replace(ctx, kind, id);
             }
             Command::Solid { is_ball } => self.board.make_solid(is_ball),
@@ -1207,7 +1214,15 @@ impl App {
     fn save(&mut self, ctx: &Context, path: Option<PathBuf>) {
         let kind = self.i18n.t("file-kind");
         let document = self.board.document();
+        self.note_file_job();
         self.files.save(ctx, document, path, kind, self.name());
+    }
+
+    /// Notes which drawing the next file job is about. One under way goes on, and no other starts.
+    fn note_file_job(&mut self) {
+        if !self.files.is_busy() {
+            self.file_job_of = self.drawing_number;
+        }
     }
 
     /// Leaves this drawing, asking first if it has unsaved changes.
@@ -1455,6 +1470,7 @@ impl App {
         if let Some((id, _)) = &mut self.replacing {
             *id = None;
         }
+        self.drawing_number += 1;
         self.board.replace(document);
         self.view = self.fresh_view();
         self.cameras = Cameras::default();
@@ -1472,6 +1488,7 @@ impl App {
             return;
         };
         let after_save = self.after_save.take();
+        let is_of_this = self.file_job_of == self.drawing_number;
         match done {
             Done::Cancelled => {}
             Done::Opened(path, document) => {
@@ -1482,6 +1499,8 @@ impl App {
                 }
             }
             Done::Import(files) => self.take_files(ctx, files, None),
+            // The picture it was for went with its drawing.
+            Done::Replace(..) if !is_of_this => {}
             Done::Replace(path, id) => {
                 self.pictures.read([path.clone()]);
                 self.replacing = Some((Some(id), path));
@@ -1499,8 +1518,11 @@ impl App {
                 }
             }
             Done::Saved(path, document) => {
-                self.board.mark_saved(document);
-                self.path = Some(path);
+                // Another drawing that's shown by now isn't in that file.
+                if is_of_this {
+                    self.board.mark_saved(document);
+                    self.path = Some(path);
+                }
                 self.message = None;
                 if let Some(to) = after_save {
                     self.leave(ctx, to);
@@ -1547,7 +1569,8 @@ impl App {
         let modal = modal.show(ctx, |ui| {
             dialog::inside(ui, &title, dialog::SMALL, |_| {
                 Buttons::new(t("close"), Answer::Cancel)
-                    .main(t("save"), Answer::Save, true)
+                    // Another file dialog may still be open: only one job at a time.
+                    .main(t("save"), Answer::Save, !self.files.is_busy())
                     .then(t("dont-save"), Answer::Discard)
                     .then(t("cancel"), Answer::Cancel)
             })

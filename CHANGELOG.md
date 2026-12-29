@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.3 · unreleased
+## v0.4.3 · 2026-12-29
 
 ### New
 - The two colors in the middle of the dial are as large as its buttons, and the line and colors around them are closer in. The handles that size the dial and the map stay white
@@ -11,6 +11,13 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ### Fixed
 - The map's edge goes through the middle of its handle
 - After a crash the Debug button has a dot, as Calibrate does, and keeps its color
+- Opening or beginning another drawing while the Save dialog is still open no longer gives it the first one's file, which the next save then wrote over. Save in the question about unsaved changes waits until that dialog is closed
+- A drawing just saved while looking from a side no longer counts as unsaved if something in it turns about a point, and neither does one whose plan was undone
+- A stroke is no longer lost when Remove background finishes while it's being drawn
+- L-shape always fits in the window, where before it could lie mostly below it, as on a laptop at real size. Drag the dot at the end of either arm for a larger or smaller one
+- A newer version that was found stays on offer when a later check gets no answer
+- Ophanim loads the Windows libraries it needs only from Windows' own folder, never one with the same name beside it, as in Downloads
+- Debug's report no longer has the name of the user's folder, where that's another than the user's name
 
 ## v0.4.2 · 2026-12-29
 

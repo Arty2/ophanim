@@ -26,8 +26,9 @@ type Found = Result<Option<Release>, String>;
 enum State {
     #[default]
     Idle,
-    /// Asking GitHub, and whether to say so when there's nothing newer.
-    Checking(Receiver<Found>, bool),
+    /// Asking GitHub, whether to say so when there's nothing newer, and the newer release
+    /// already known, for when there's no answer.
+    Checking(Receiver<Found>, bool, Option<Release>),
     Newer(Release),
     Downloading {
         job: Receiver<Downloading>,
@@ -169,7 +170,7 @@ impl Updates {
         match &mut self.state {
             State::Idle | State::Newer(_) => self.ask(ctx, true),
             // The one at the start is under way: its answer is wanted now.
-            State::Checking(_, aloud) => *aloud = true,
+            State::Checking(_, aloud, _) => *aloud = true,
             _ => {}
         }
         None
@@ -189,7 +190,11 @@ impl Updates {
             let _ = tx.send(found);
             ctx.request_repaint();
         });
-        self.state = State::Checking(rx, aloud);
+        let known = match std::mem::take(&mut self.state) {
+            State::Newer(release) => Some(release),
+            _ => None,
+        };
+        self.state = State::Checking(rx, aloud, known);
     }
 
     /// Downloads the newer release, checks it and unpacks it beside this copy.
@@ -288,13 +293,15 @@ impl Updates {
             }
         }
         match std::mem::take(&mut self.state) {
-            State::Checking(answer, aloud) => match answer.try_recv() {
+            State::Checking(answer, aloud, known) => match answer.try_recv() {
                 Err(TryRecvError::Empty) => {
-                    self.state = State::Checking(answer, aloud);
+                    self.state = State::Checking(answer, aloud, known);
                     None
                 }
-                Err(TryRecvError::Disconnected) => self.found(Err("no answer".to_owned()), aloud),
-                Ok(found) => self.found(found, aloud),
+                Err(TryRecvError::Disconnected) => {
+                    self.found(Err("no answer".to_owned()), aloud, known)
+                }
+                Ok(found) => self.found(found, aloud, known),
             },
             State::Downloading {
                 job,
@@ -337,12 +344,15 @@ impl Updates {
         }
     }
 
-    fn found(&mut self, found: Found, aloud: bool) -> Option<News> {
+    fn found(&mut self, found: Found, aloud: bool, known: Option<Release>) -> Option<News> {
         let current = update::current();
         let (last, say) = match found {
             Err(e) => {
                 // Without a connection, as on many a building site, that's no news.
                 tracing::info!("checking for updates: {e}");
+                if let Some(release) = known {
+                    self.state = State::Newer(release);
+                }
                 (format!("failed: {e}"), "update-check-failed")
             }
             Ok(Some(release)) if update::is_newer(&release.tag, &current) => {

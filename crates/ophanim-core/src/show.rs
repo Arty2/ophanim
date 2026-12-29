@@ -805,7 +805,7 @@ impl Media {
             let last = ((size + tile / 2.0 - middle) / tile).floor();
             (
                 first as i64,
-                (last as i64).min(first as i64 + MOST_TILES as i64),
+                (last as i64).min((first as i64).saturating_add(MOST_TILES as i64)),
             )
         };
         let (x0, x1) = range(middle.x, tile.x, size.x);
