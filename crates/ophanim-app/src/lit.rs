@@ -18,7 +18,7 @@ use crate::graphics::{self, Bodies};
 /// How thick something is that has no body of its own while it's bent, of its height.
 const FLAT: f64 = 0.06;
 
-/// How wide the lines of what's built are in Clay, of its own: fine, as on an architect's
+/// How wide the lines of things are in Clay, of their own: fine, as on an architect's
 /// drawing.
 const FINE: f64 = 0.35;
 
@@ -215,16 +215,11 @@ impl Lit {
                     pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
                 }
             }
-            let is_built = o
-                .shape
-                .model()
-                .is_some_and(|m| !m.kind().is_known_by_height());
             let (lines, wide) = match now.shader {
                 // What's faint has hardly a body, so its lines tell what it is.
                 _ if o.traits.faded => (solid.lines, 1.0),
                 Shader::Line | Shader::Cell => (solid.lines, 1.0),
-                Shader::Clay if is_built => (solid.lines, FINE),
-                Shader::Clay => (Vec::new(), 1.0),
+                Shader::Clay => (solid.lines, FINE),
             };
             let beside = (!solid.beside.is_empty()).then_some(solid.beside);
             let made = Drawn {

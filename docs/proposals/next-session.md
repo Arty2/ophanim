@@ -61,7 +61,7 @@ Built.
 
 - Fire starts on an object, not at a random place. Nothing invisible is left after it or any other effect.
 - Rain and snow land on outlines, not on bounding boxes (`Scene::tops` in `core/events.rs`).
-- Built: **Clay** is an architect's white model: grayscale, pressed by hand, and only its surface moves as clay's does.
+- Built: **Clay** is an architect's white model: grayscale, with fingerprints, which move in Play, and fine outlines on everything.
 
 ## 7. Hen
 

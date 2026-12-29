@@ -141,6 +141,63 @@ fn lumps(p: vec2f) -> f32 {
     return waves(p / 38.0) + 0.45 * waves(p / 13.0);
 }
 
+// Fingerprints are in cells this large, millimetres, their lines this far apart and this dark.
+// They're those of who makes a small model of the room, so they're large beside what's in it.
+const PRINT: f32 = 210.0;
+const RIDGE: f32 = 14.0;
+const LINES: f32 = 0.2;
+
+// Where on clay a place is, a little elsewhere each time it's touched.
+fn touched(at: vec3f) -> vec2f {
+    return at.xy + vec2f(view.touch * 17.0, view.touch * 29.0) + at.z * 0.37;
+}
+
+// How deep the lines of fingerprints are at a place, from 0 to 1.
+fn prints(p: vec2f) -> f32 {
+    let i = floor(p / PRINT);
+    var best = 0.0;
+    var on = vec2f(0.0);
+    var kind = 0.0;
+    // Only the print that's pressed most there, or their lines would cross.
+    for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1; y++) {
+            let c = i + vec2f(f32(x), f32(y));
+            let off = vec2f(chance(c + 3.1), chance(c + 7.7)) - 0.5;
+            let turn = (chance(c + 5.3) - 0.5) * 2.6;
+            let v = p - (c + 0.5 + off * 0.7) * PRINT;
+            let q = vec2f(v.x * cos(turn) + v.y * sin(turn), v.y * cos(turn) - v.x * sin(turn));
+            // A finger's tip: higher than it's wide.
+            let much = 1.0 - length(q / (vec2f(0.46, 0.64) * PRINT));
+            if much > best {
+                best = much;
+                on = q;
+                kind = chance(c + 9.1);
+            }
+        }
+    }
+    // A whorl goes round its middle, and a loop comes back to where it's from.
+    let long = select(0.0, PRINT, kind > 0.4);
+    let core = vec2f(on.x, on.y - clamp(on.y, 0.0, long));
+    let around = length(core * vec2f(1.0, 0.75)) + waves(on / 50.0) * 9.0;
+    let line = 0.5 - 0.5 * cos(around / RIDGE * 6.28318);
+    // Here and there a finger touched less.
+    let worn = 0.75 + 0.25 * waves(on / 38.0 + kind * 50.0);
+    return line * smoothstep(0.0, 0.22, best) * worn;
+}
+
+// The same for pixels this large, millimetres: from farther off prints twice as large take over,
+// and again, as the lines of the others couldn't be told apart.
+fn prints_from(p: vec2f, mm: f32) -> f32 {
+    let far = clamp(log2(mm / RIDGE * 6.0), 0.0, 4.0);
+    let size = exp2(floor(far));
+    let next = smoothstep(0.7, 1.0, fract(far));
+    let these = prints(p / size);
+    if next == 0.0 {
+        return these;
+    }
+    return mix(these, prints(p / (size * 2.0)), next);
+}
+
 // How much of the light something nearer to it takes.
 fn shadow(at: vec3f) -> f32 {
     let q = cast_at(at);
@@ -200,7 +257,7 @@ const SHOWN: f32 = 0.4;
 // An architect's model, of white clay pressed by hand and without colors: what faces up is
 // lightest, then what faces who looks, and shade is only a little darker.
 fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
-    let touch = at.xy + vec2f(view.touch * 17.0, view.touch * 29.0) + at.z * 0.37;
+    let touch = touched(at);
     let e = 5.0;
     let high = lumps(touch);
     let slope = vec2f(lumps(touch + vec2f(e, 0.0)), lumps(touch + vec2f(0.0, e))) - high;
@@ -338,7 +395,11 @@ fn blur(@builtin(position) place: vec4f) -> @location(0) vec4f {
             }
         }
     }
-    return select(own, sum / many, many > 0.0);
+    let soft = select(own, sum / many, many > 0.0);
+    // After that, or their fine lines would be smoothed away.
+    let mm = length(view.back[0].xy) / abs((view.back * vec3f(place.xy, 1.0)).z);
+    let dark = LINES * prints_from(touched(vec3f(drawing_at(place.xy), near)), mm);
+    return vec4f(soft.rgb * (1.0 - dark), soft.a);
 }
 
 // ---- Onto the canvas, with smooth edges

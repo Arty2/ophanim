@@ -13,7 +13,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People seen from other sides look as they do from the front
 - Jittery lines are finer and cross at the corners. The receding perspective shows where the floor ends from every side
 - The menu's ring opens and closes as the dial does, and the way to what fans out is easier
-- Clay looks like an architect's model in white clay pressed by hand: in grays only, with soft light and fine black lines on furniture. It moves in 24 poses a second
+- Clay looks like an architect's model in white clay, with the fingerprints of who made it: in grays only, with soft light and fine black outlines on everything. It moves in 24 poses a second
 - Topology and Hidden lines, two switches in the dial's Canvas, both off at first. Topology shows the edges and corners things are made of, and Hidden lines the edges at their back, dashed. They work in Line, Cell and Clay, and in exports
 - Calibration: the corners start at those of the screen, and the picture's width and height can be typed, linked to the screen's shape or set apart
 

@@ -1395,7 +1395,7 @@ fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
 const FINEST: f32 = 0.5;
 const ROUND: f32 = 1.5;
 /// For how many poses clay stays as it was touched.
-const HELD_TOUCH: u64 = 2;
+const HELD_TOUCH: u64 = 6;
 /// The smallest dot at a corner of what something is made of, points.
 const SMALLEST_CORNER: f32 = 1.8;
 /// Edges are fainter if they're shorter than this, points, and how faint they get, of 1.
