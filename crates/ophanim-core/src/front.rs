@@ -244,22 +244,21 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
 }
 
 /// The corners of cropped hair, the way `STANDING` goes round: each where it is on the bald
-/// head, and with the hair, which is full above the ears and ends in tufts.
-const CROP: [[Pt; 2]; 13] = [
+/// head, and with the hair, which is full above the ears.
+const CROP: [[Pt; 2]; 8] = [
     [pt(-8.5, 170.0), pt(-8.5, 170.0)],
-    [pt(-8.7, 172.0), pt(-11.2, 171.5)],
-    [pt(-9.0, 175.0), pt(-11.0, 177.0)],
-    [pt(-6.7, 179.0), pt(-9.0, 181.0)],
-    [pt(-5.0, 182.0), pt(-5.0, 183.0)],
-    [pt(-2.0, 182.4), pt(-1.5, 183.9)],
-    [pt(0.5, 182.8), pt(0.5, 182.4)],
-    [pt(2.0, 183.0), pt(5.0, 183.9)],
-    [pt(4.5, 180.9), pt(5.2, 182.3)],
-    [pt(6.0, 179.6), pt(10.0, 181.8)],
-    [pt(8.0, 178.0), pt(9.6, 179.0)],
-    [pt(8.0, 174.0), pt(11.0, 174.5)],
-    [pt(8.0, 171.0), pt(8.0, 171.0)],
+    [pt(-8.7, 172.0), pt(-10.8, 171.4)],
+    [pt(-9.0, 175.0), pt(-10.6, 178.0)],
+    [pt(-5.0, 182.0), pt(-5.2, 183.0)],
+    [pt(2.0, 183.0), pt(4.6, 183.8)],
+    [pt(8.0, 178.0), pt(9.8, 179.4)],
+    [pt(8.0, 174.0), pt(10.2, 173.0)],
+    [pt(8.0, 171.5), pt(8.0, 171.5)],
 ];
+/// The thumb of the hand that hangs, after [`KNUCKLE`]: its tip, and where it's back at the hand.
+const THUMB: [Pt; 3] = [pt(-23.4, 86.2), pt(-26.6, 82.6), pt(-29.3, 86.0)];
+const KNUCKLE: usize = 18;
+
 /// The corners of `STANDING` that are under it.
 const CROPPED: std::ops::RangeInclusive<usize> = 29..=32;
 
@@ -306,6 +305,21 @@ fn tails(is_child: bool, build: &Build) -> Vec<Vec<Pt>> {
     vec![tail(1.0), tail(-1.0)]
 }
 
+/// How far a corner of the head is from the drawn one, by its place in [`Build::skull`].
+pub(crate) fn skull(corner: usize, build: &Build) -> Pt {
+    let [x, y] = build.skull[corner];
+    pt(x, y)
+}
+
+/// The same for a corner of the child's head, which has one more at the top.
+fn child_skull(corner: usize, build: &Build) -> Pt {
+    match corner {
+        0..=3 => skull(corner, build),
+        4 => skull(3, build).lerp(skull(4, build), 0.5),
+        _ => skull(corner - 1, build),
+    }
+}
+
 /// The drawn person's corner number `i` for someone of another build.
 fn built(i: usize, p: Pt, build: &Build) -> Pt {
     let round = |axis: f64, thick: f64| axis + (p.x - axis) * thick;
@@ -346,7 +360,8 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
         let (to_x, to_y) = round[i - HEAD.start()];
         let p = p.lerp(pt(to_x, to_y), build.round);
         let p = wedge(false, p, build).lerp(pt(x, y), build.long_hair);
-        return (p - THROAT) * build.head() + THROAT;
+        let own = i - HEAD.start();
+        return on_head(p + skull(own, build), build);
     }
     if NECK.contains(&i) {
         // Long hair hides the neck, down to just over the shoulders.
@@ -402,22 +417,24 @@ pub(crate) enum Region {
 /// Where a point of the drawn person, or of the child, is for one of another build: as the
 /// corners beside it. Without their hair.
 pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt {
+    // Under long hair the head is as it's drawn.
     let bald = Build {
         long_hair: 0.0,
+        skull: build.skull.map(|p| p.map(|v| v * (1.0 - build.long_hair))),
         ..*build
     };
     // A corner of the drawing in that part, and how low the body goes over into the legs.
     let (corner, low) = match (is_child, region) {
         (false, Region::Hanging) => (*HANGING.start(), 0.0),
         (false, Region::Lifted) => (*LIFTED.start(), 0.0),
-        (false, Region::Body) if p.y > 164.0 => (head_corner(p), 0.0),
+        (false, Region::Body) if p.y > 164.0 => (nearest(STANDING, HEAD, p), 0.0),
         (false, Region::Body) if p.y > 155.0 => (*NECK.start(), 0.0),
         (false, Region::Body) => (0, HIPS),
         (false, Region::LeftLeg) => (1, 0.0),
         (false, Region::RightLeg) => (0, 0.0),
         (true, Region::Hanging) => (*CHILD_HANGING.start(), 0.0),
         (true, Region::Lifted) => (*CHILD_LIFTED.start(), 0.0),
-        (true, Region::Body) if p.y > 101.0 => (*CHILD_HEAD.start(), 0.0),
+        (true, Region::Body) if p.y > 101.0 => (nearest(DRAWN_CHILD, CHILD_HEAD, p), 0.0),
         // With the neck, which is the same for all.
         (true, Region::Body) => (0, CHILD_HIPS),
         (true, Region::LeftLeg) => (1, 0.0),
@@ -434,15 +451,16 @@ pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt 
     at
 }
 
-/// The corner of the drawn person's head that's the nearest: a child's round one goes to
-/// other places from each.
-fn head_corner(p: Pt) -> usize {
+/// The corner among those of a drawing that's the nearest: those of a head go each their own way.
+fn nearest(drawing: &[(f64, f64)], among: std::ops::RangeInclusive<usize>, p: Pt) -> usize {
+    let first = *among.start();
     let far = |i: &usize| {
-        let (x, y) = STANDING[*i];
-        pt(x, y).dist(p)
+        drawing
+            .get(*i)
+            .map_or(f64::MAX, |(x, y)| pt(*x, *y).dist(p))
     };
-    let nearest = HEAD.min_by(|a, b| far(a).total_cmp(&far(b)));
-    nearest.unwrap_or(*HEAD.start())
+    let nearest = among.min_by(|a, b| far(a).total_cmp(&far(b)));
+    nearest.unwrap_or(first)
 }
 
 /// How far out an arm hangs, around a belly, and how far its forearm is out from that, degrees.
@@ -500,12 +518,16 @@ fn out(at: Pt, build: &Build) -> f64 {
 pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     let Corners {
         mut around,
+        thumb,
         crop,
         tied,
     } = corners(gesture, build);
     if !crop.is_empty() {
         around.splice(CROPPED, crop);
     }
+    // Before the head, so its corners are where they were.
+    let next = KNUCKLE + 1;
+    around.splice(next..next, thumb);
     std::iter::once(around).chain(tied).collect()
 }
 
@@ -513,6 +535,8 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
 struct Corners {
     /// Those of `STANDING`, with one more at the raised shoulder.
     around: Vec<Pt>,
+    /// [`THUMB`].
+    thumb: [Pt; 3],
     /// Their cropped hair, in the place of [`CROPPED`]; none if they haven't any.
     crop: Vec<Pt>,
     /// A bun and tails, each closed.
@@ -573,6 +597,10 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
             points.push(toward(there, on_shoulder(32.0, 144.0), down));
         }
     }
+    let mut thumb = THUMB.map(|p| {
+        let p = built(KNUCKLE, p, build);
+        arm(p, hanging_from(build), hanging, -1.0)
+    });
     let mut crop = Vec::new();
     if is_cropped(build) {
         let place =
@@ -596,7 +624,7 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
         tail.push(tail[0]);
         tied.push(tail);
     }
-    let all = points.iter_mut().chain(&mut crop);
+    let all = points.iter_mut().chain(&mut thumb).chain(&mut crop);
     for p in all.chain(tied.iter_mut().flatten()) {
         let above = (p.y - WAIST).max(0.0);
         p.x += sway * eased(p.y / 145.0);
@@ -604,6 +632,7 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
     }
     Corners {
         around: points,
+        thumb,
         crop,
         tied,
     }
@@ -748,7 +777,8 @@ fn child_built(i: usize, p: Pt, build: &Build) -> Pt {
             (8.5, 95.0),
         ];
         let (x, y) = hair[i - CHILD_HEAD.start()];
-        return wedge(true, p, build).lerp(pt(x, y), build.long_hair);
+        let p = wedge(true, p, build).lerp(pt(x, y), build.long_hair);
+        return p + child_skull(i - CHILD_HEAD.start(), build);
     }
     if p.y > 95.0 {
         return wedge(true, p, build);
@@ -800,6 +830,8 @@ pub(crate) fn drawn_pieces(is_child: bool, build: &Build) -> Vec<Numbered> {
     all
 }
 
+/// The number of the hand that hangs in [`PARTS`].
+const HANGING_HAND: usize = 15;
 /// The number of the head in [`PARTS`].
 pub(crate) const HEAD_PART: usize = 3;
 
@@ -809,7 +841,12 @@ pub(crate) type Numbered = (usize, Vec<Pt>);
 /// What [`lines`] go around, in pieces without hollows that are always the same ones, with
 /// their number in [`PARTS`]; and the bun and the tails, if there are any.
 pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec<Pt>>) {
-    let Corners { around, crop, tied } = corners(gesture, build);
+    let Corners {
+        around,
+        thumb,
+        crop,
+        tied,
+    } = corners(gesture, build);
     let corner = |i: usize| around.get(i).copied().unwrap_or_default();
     let is_cropped = !crop.is_empty();
     let pieces = TRIANGLES
@@ -817,6 +854,8 @@ pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec
         .filter(|(part, _)| !is_cropped || *part != HEAD_PART)
         .map(|(part, t)| (*part, t.map(corner).to_vec()));
     let mut pieces: Vec<Numbered> = pieces.collect();
+    let [tip, side, back] = thumb;
+    pieces.push((HANGING_HAND, vec![corner(KNUCKLE), tip, side, back]));
     if is_cropped {
         let head = cropped_head(corner, &crop);
         let head = CROPPED_TRIANGLES

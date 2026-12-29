@@ -67,6 +67,9 @@ pub struct Build {
     /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
     /// a narrower raised hand.
     pub ease: f64,
+    /// How far the corners of their head are from the drawn ones, hair and all, centimetres: the
+    /// jaw, the temple and the top at the left of the drawing, and those at its right back down.
+    pub skull: [[f64; 2]; 6],
     pub face: Face,
 }
 
@@ -87,6 +90,7 @@ const PLAIN: Build = Build {
     bun: 0.0,
     cropped: 0.0,
     ease: 0.0,
+    skull: [[0.0; 2]; 6],
     // An even face, and a chin that's just there.
     face: Face {
         flat: 0.65,
@@ -120,8 +124,8 @@ pub(crate) const CHILD: Build = Build {
         flat: 0.5,
         slices: [
             [0.9, 1.1, 0.05],
-            [1.05, 0.7, 0.12],
-            [0.98, 1.1, 0.05],
+            [1.05, 0.9, 0.12],
+            [0.98, 1.02, 0.05],
             [0.95, 1.15, 0.0],
         ],
     },
@@ -140,6 +144,15 @@ pub const BUILDS: [Build; 6] = [
         limbs: 0.9,
         breast: 1.0,
         long_hair: 1.0,
+        // It falls wide.
+        skull: [
+            [-0.8, 0.0],
+            [-0.4, 0.0],
+            [-1.2, -1.0],
+            [0.0, 0.3],
+            [0.4, 0.5],
+            [0.3, 0.0],
+        ],
         // A softer one.
         face: Face {
             flat: 0.8,
@@ -159,12 +172,21 @@ pub const BUILDS: [Build; 6] = [
         waist: 0.9,
         hips: 0.86,
         limbs: 0.82,
+        // Long, with a narrow chin and crown.
+        skull: [
+            [1.0, -1.5],
+            [0.2, 1.0],
+            [1.2, 0.8],
+            [-0.3, 0.6],
+            [-0.2, 1.6],
+            [-0.9, -1.5],
+        ],
         // A long chin, and a forehead that goes back.
         face: Face {
             flat: 0.6,
             slices: [
                 [0.75, 1.1, 0.05],
-                [1.2, 0.6, 0.3],
+                [1.2, 0.8, 0.3],
                 [0.96, 1.15, 0.05],
                 [0.65, 1.5, 0.0],
             ],
@@ -201,6 +223,15 @@ pub const BUILDS: [Build; 6] = [
         limbs: 1.15,
         breast: 1.0,
         bun: 1.0,
+        // Widest at the cheeks.
+        skull: [
+            [-1.4, 0.4],
+            [-0.8, -3.0],
+            [-1.2, -0.2],
+            [1.0, -0.2],
+            [1.2, -3.5],
+            [1.4, 0.2],
+        ],
         // Round cheeks.
         face: Face {
             flat: 0.75,
@@ -222,6 +253,15 @@ pub const BUILDS: [Build; 6] = [
         limbs: 0.95,
         breast: 0.4,
         long_hair: 0.5,
+        // Round above, and straight below.
+        skull: [
+            [0.3, -1.5],
+            [-1.6, -1.0],
+            [-1.8, -1.0],
+            [1.5, -0.5],
+            [2.0, 0.0],
+            [-0.2, -1.5],
+        ],
         // A small chin under a high forehead.
         face: Face {
             flat: 0.7,
@@ -244,13 +284,22 @@ pub(crate) const KIDS: [Build; 4] = [
         shoulders: 0.81,
         limbs: 1.17,
         tails: 1.0,
+        // Full cheeks.
+        skull: [
+            [-0.8, -0.2],
+            [-0.3, -1.5],
+            [-0.6, -0.6],
+            [0.6, -0.3],
+            [0.3, -1.2],
+            [0.8, -0.2],
+        ],
         // Smaller still.
         face: Face {
             flat: 0.8,
             slices: [
                 [0.9, 1.05, 0.05],
-                [0.9, 0.6, 0.14],
-                [0.98, 1.02, 0.05],
+                [0.9, 0.8, 0.14],
+                [0.98, 1.0, 0.05],
                 [1.0, 1.05, 0.0],
             ],
         },
@@ -282,13 +331,22 @@ pub(crate) const KIDS: [Build; 4] = [
         hips: 0.86,
         limbs: 1.1,
         bun: 1.0,
+        // A small chin.
+        skull: [
+            [1.6, -0.4],
+            [0.4, 1.0],
+            [0.5, 0.0],
+            [0.0, 0.0],
+            [-0.5, 1.0],
+            [-1.6, -0.4],
+        ],
         // A narrower face with a chin.
         face: Face {
             flat: 0.65,
             slices: [
                 [0.85, 1.05, 0.05],
-                [1.06, 0.6, 0.18],
-                [0.9, 1.05, 0.05],
+                [1.06, 0.82, 0.18],
+                [0.9, 1.0, 0.05],
                 [0.85, 1.1, 0.0],
             ],
         },
@@ -322,6 +380,10 @@ impl Build {
 
     /// Between this and another, by a part from 0 to 1.
     pub(crate) fn mixed(self, other: Self, part: f64) -> Self {
+        if part >= 1.0 {
+            // Rounding would leave someone nobody else is equal to.
+            return other;
+        }
         Self {
             tall: mix(self.tall, other.tall, part),
             shoulders: mix(self.shoulders, other.shoulders, part),
@@ -338,6 +400,9 @@ impl Build {
             bun: mix(self.bun, other.bun, part),
             cropped: mix(self.cropped, other.cropped, part),
             ease: mix(self.ease, other.ease, part),
+            skull: std::array::from_fn(|i| {
+                std::array::from_fn(|k| mix(self.skull[i][k], other.skull[i][k], part))
+            }),
             face: self.face.mixed(other.face, part),
         }
     }

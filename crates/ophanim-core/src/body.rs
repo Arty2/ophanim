@@ -86,7 +86,7 @@ const STANDING: Pose = Pose {
     legs: [[-3.0, 2.0, 0.0], [6.0, 5.0, 0.0]],
     arms: [[-4.0, 14.0], [6.0, 16.0]],
     aside: [[[0.0; 2]; 2]; 2],
-    palms: 0.0,
+    palms: 1.0,
     drawn: 0.0,
 };
 
@@ -274,8 +274,6 @@ impl Pose {
             nod: mix(0.0, -7.0, runs) - (2.0 * turn).cos(),
             legs,
             arms,
-            // Flat hands cut through the air.
-            palms: runs,
             ..STANDING
         }
     }
@@ -1783,7 +1781,6 @@ impl Body {
         pose = pose.mixed(LANDED, during(1.0 - self.landed, 0.0, 0.25, 0.3, 1.0));
         let flying = RISING.mixed(FALLING, self.falls);
         pose = pose.mixed(flying, self.in_air);
-        pose.palms *= (1.0 - self.pushes) * (1.0 - self.carries);
         for i in 0..2 {
             for k in 0..2 {
                 let arm = &mut pose.arms[i][k];
@@ -2304,21 +2301,53 @@ mod tests {
     }
 
     #[test]
-    fn who_runs_has_their_palms_along_their_way() {
-        // From the front one sees only how thick a hand is, and from the side a thumb.
-        let wide = |parts: &[Part], arm: usize| {
+    fn palms_and_thumbs_show_from_the_side_however_they_move() {
+        // How far a hand goes along the way they go and across it, from above.
+        let wide = |pose: &Pose, arm: usize, turn: f64| {
+            let parts = pose.seen(Sight::level(turn), 0.0, None, &BUILDS[0]);
             let hand = parts[arm].flat().skip(5).flatten().map(|p| p.x);
             let [least, most] = hand.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
             most - least
         };
         for step in 0..20 {
             let at = f64::from(step) / 20.0;
-            let seen =
-                |runs: f64| Pose::walking(at, runs).seen(Sight::level(0.0), 0.0, None, &BUILDS[0]);
-            let (walks, runs) = (seen(0.0), seen(1.0));
-            for arm in [3, 4] {
-                let (walks, runs) = (wide(&walks, arm), wide(&runs, arm));
-                assert!(runs < 9.0 && walks > 14.0, "{at} {arm}: {runs} {walks}");
+            for pose in [
+                STANDING,
+                Pose::walking(at, 0.0),
+                Pose::walking(at, 1.0),
+                Pose::crouching(at, 1.0),
+            ] {
+                for arm in [3, 4] {
+                    let (across, along) = (wide(&pose, arm, 0.0), wide(&pose, arm, 90.0));
+                    assert!(across < 9.0 && along > 13.0, "{at}: {across} {along}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn everyone_has_a_simple_head_of_their_own() {
+        /// Centimetres: less than this isn't seen.
+        const LEAST: f64 = 1.0;
+        for all in [&BUILDS[..], &KIDS] {
+            let heads = all.iter().map(|build| {
+                let (pieces, tied) = front::pieces(Gesture::default(), build);
+                let head = pieces.into_iter().filter(|(n, _)| *n == front::HEAD_PART);
+                let around = outline(&[head.map(|(_, piece)| piece).collect()]).concat();
+                (around, tied.len())
+            });
+            let heads: Vec<_> = heads.collect();
+            for (i, (head, tied)) in heads.iter().enumerate() {
+                assert!(head.len() <= 13, "{i}: {}", head.len());
+                for (other, others_tied) in &heads[..i] {
+                    let far = |p: &Pt| {
+                        let sides = other.windows(2);
+                        let far = sides.map(|s| segment_distance(*p, s[0], s[1]));
+                        far.fold(f64::MAX, f64::min)
+                    };
+                    let most = head.iter().map(far).fold(0.0, f64::max);
+                    assert!(most > LEAST, "{i}: {most}, {tied} {others_tied}");
+                }
             }
         }
     }

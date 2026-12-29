@@ -4,9 +4,8 @@
 //!
 //! Centimetres of the drawing: to their left, up, and before them.
 
-use crate::body::mix;
 use crate::build::Build;
-use crate::figure::{Figure, Part, Seen, Slice, around};
+use crate::figure::{Figure, Limb, Part, Seen};
 use crate::flesh::Spot;
 use crate::front::{self, Region};
 use crate::geom::{Pt, pt};
@@ -25,11 +24,6 @@ const OUTWARDS: f64 = 22.0;
 /// The first slices of an arm and of a leg that are in the body, and those at the joints.
 const IN_BODY: [usize; 2] = [2, 1];
 const BENDS: [usize; 2] = [4, 6];
-/// The thumb of the arm that hangs, from within its hand to its tip.
-const THUMB: [Slice; 2] = [
-    [-36.0, 95.0, -29.0, 89.0, 3.0, 2.6],
-    [-27.0, 82.8, -23.4, 86.2, 3.5, 1.8],
-];
 /// The slice at the wrist: half as far turned as the hand beyond it.
 const WRIST: usize = 5;
 /// How far above the hip the slice is that stays with the body, for a leg that goes back to have
@@ -220,17 +214,9 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         rings.iter().map(|r| on_head(r, stance.tilt)).collect()
     });
     let more = more.collect();
-    let [mut leg, mut arm] = made.leg_and_arm().map(|limb| limb.chains()[0].clone());
+    let [[mut leg, _], [mut arm, thumb]] = made.leg_and_arm().map(Limb::chains);
     // The thumb goes on from the fingers, through the hand.
-    let [palm, tip] = THUMB.map(|[ax, ay, bx, by, before, half]| {
-        let to = |x: f64, y: f64| front::moved(false, Region::Hanging, pt(x, y), build);
-        let (a, b) = (to(ax, ay), to(bx, by));
-        let k = a.dist(b) / pt(ax, ay).dist(pt(bx, by));
-        [a.x, a.y, b.x, b.y, before, half * k]
-    });
-    // The drawing has none there.
-    let tip = std::array::from_fn(|i| mix(tip[i], palm[i], stance.drawn));
-    arm.extend([palm, tip].map(around));
+    arm.extend(thumb);
     // The hip once more, which stays with the body: so it's round when the leg goes up.
     leg.insert(IN_BODY[1], leg[IN_BODY[1]].clone());
     let sides = [-1.0, 1.0];
