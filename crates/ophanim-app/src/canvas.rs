@@ -38,6 +38,7 @@ use ophanim_core::view::{View, grid_step};
 use crate::app::{App, Command};
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
+use crate::playing::Playing;
 use crate::screen::is_full_screen;
 use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
@@ -57,9 +58,14 @@ const TURN_SCROLL: f32 = 50.0;
 const PLACED: f64 = 0.5;
 /// The least side of a numbered square, pixels.
 const SQUARE_MIN_PX: f64 = 200.0;
+/// How near to something a right click picks it to go along with, pixels.
+const TRACKS_PX: f64 = 8.0;
 /// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
 /// would make it look wider than its line.
 const CAP_INSET: f32 = 0.35;
+/// The smallest radius of a dotted line's dot, points: a thinner one's would hardly be seen
+/// beside the gaps, which are as wide as three lines.
+const DOT_LEAST: f32 = 0.75;
 /// The most a text is laid out at, points; larger ones are that one magnified, as egui keeps
 /// every letter of every size.
 const LARGEST_FONT: f32 = 128.0;
@@ -181,6 +187,18 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
+    if app.playing.is_some()
+        && !is_covered
+        && !is_aiming
+        && resp.secondary_clicked()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let at = pointer_at(&map, pos, egui::Modifiers::NONE);
+        if let Some(playing) = app.playing.as_mut() {
+            let picked = playing.drawing().seen_at(at.at, at.mm(TRACKS_PX));
+            playing.track(picked);
+        }
+    }
     if let Some(playing) = app.playing.as_ref().filter(|_| !is_covered && !is_aiming) {
         let at = resp.hover_pos().map(|p| map.world(p));
         if playing.holds() {
@@ -252,9 +270,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.lit.let_go();
     }
     let hand = app.board.hand;
-    let frame = if playing.is_some() {
-        let time = ui.input(|i| i.time);
-        (time * hand::PER_SECOND) as u64
+    let frame = if let Some(playing) = &app.playing {
+        (playing.clock() * hand::PER_SECOND) as u64
     } else {
         0
     };
@@ -262,6 +279,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if let Some(tipping) = &app.tipping {
         seen = tipping.tipped(&seen);
     }
+    // What's pointed at is looked for where it's seen.
+    let is_off = eye.is_some() && app.playing.is_none() && app.tipping.is_none();
+    app.board.see(is_off.then(|| seen.clone()));
     let drawing = playing.as_ref().unwrap_or(&seen);
     let shows_under = shows_under(app);
     let depth = shows_depth(app).then(|| Depth::of(app.board.drawing()));
@@ -277,7 +297,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             .get(o.id)
             .map_or(1.0, |o| depth.light(Depth::near_of(o, side)) as f32)
     };
-    let shade = |o: &Object| dimmed(o, o.style.color, light(o));
+    let tracked = app.playing.as_ref().and_then(Playing::tracked);
+    let shade = |o: &Object| {
+        if tracked == Some(o.id) {
+            theme::ACCENT
+        } else {
+            dimmed(o, o.style.color, light(o))
+        }
+    };
     let time = ui.input(|i| i.time);
     let sleepy = app.yawn.sleepy(
         drawing,
@@ -285,7 +312,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Only who was there when it opened.
         playing.is_some() || app.board.can_undo(),
     );
-    let dt = ui.input(|i| i.stable_dt).into();
+    let dt = app.passing(ui.ctx()).into();
     if let Some(liven) = &mut app.liven {
         liven.look_from(eye);
         liven.advance(dt);
@@ -314,7 +341,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         canvas: rect,
         map: &map,
         around,
-        dt: ui.input(|i| i.stable_dt).into(),
+        dt,
     };
     burning::advance(&mut app.burning, &mut app.events, &now);
     let place = (&map, rect);
@@ -563,7 +590,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let seen = there * burned.map_or(1.0, |b| b.whole().part as f32);
             let own = shade(o).gamma_multiply(seen);
             // What's faint has hardly a body: its lines are as they are without.
-            let dark = if o.traits.faded {
+            let dark = if tracked == Some(o.id) {
+                theme::ACCENT
+            } else if o.traits.faded {
                 dimmed(o, body.ink, light(o))
             } else {
                 theme::color(body.ink)
@@ -628,6 +657,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             app.sprays.show(&painter, &map, o, hidden, (seen, light(o)));
         } else {
             let mut color = shade(o);
+            // On a canvas that's filled, a painting takes the ink the easel is drawn with.
+            let easel = app.playing.as_ref().and_then(|p| p.painting_on(o.id));
+            if let Some(body) = easel.and_then(|id| bodies.get(&id))
+                && shader != Shader::Line
+            {
+                color = theme::color(body.ink);
+            }
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
             if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
                 seen = (time - since) / RETURNS;
@@ -725,6 +761,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let color = drawing.get(id).map_or(theme::TEXT, shade);
         said(&painter, &map, &word, color);
     }
+    let tails = app.playing.as_ref().map(Playing::tails).unwrap_or_default();
+    let passed = app.passing(ui.ctx()).into();
+    burning::exhaust(&mut app.exhaust, &painter, (&map, rect), &tails, passed);
     if let Some(burning) = &mut app.burning {
         burning.show(&painter, rect);
     }
@@ -780,6 +819,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         return map;
     }
     if taken {
+        // The open ring takes the pointer, but beside it the pen still shows its size.
+        let beside = resp
+            .hover_pos()
+            .filter(|p| app.puck.is_beside(*p, app.window));
+        if let Some(at) = beside.filter(|_| app.board.tool() == Tool::Pen) {
+            pen_ring(app, &painter, &map, at);
+        }
         return map;
     }
     let Some(pointer) = resp.hover_pos().or_else(|| {
@@ -817,9 +863,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Over a size it was set already.
         Tool::Select => return map,
         Tool::Pen => {
-            let around = (map.length(app.board.style.width) / 2.0).max(PEN_RING);
-            let color = theme::color(app.board.style.color);
-            painter.circle_stroke(pointer, around, Stroke::new(1.0, color));
+            pen_ring(app, &painter, &map, pointer);
             CursorIcon::Crosshair
         }
         _ => CursorIcon::Crosshair,
@@ -888,7 +932,7 @@ fn follow_depth(app: &mut App, map: &Map, pos: Pos2) {
         let held = held_map(app, map);
         let slack = held.view.to_mm(f64::from(HANDLE) * map.ppp);
         let at = held.world(pos);
-        let is_held = app.board.selection_bounds();
+        let is_held = app.board.selection_frame();
         if is_held.is_some_and(|b| b.meets(&Bounds::of(at, at), slack)) {
             return held_near(app).unwrap_or(on_wall);
         }
@@ -2166,10 +2210,21 @@ fn text_at(
 
 /// A line with round ends, which also make a single point a dot.
 pub fn open_line(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke) {
+    let mut radius = stroke.width / 2.0 - CAP_INSET;
+    if points.windows(2).all(|w| w[0] == w[1]) {
+        radius = radius.max(DOT_LEAST);
+    }
     for end in [points.first(), points.last()].into_iter().flatten() {
-        painter.circle_filled(*end, stroke.width / 2.0 - CAP_INSET, stroke.color);
+        painter.circle_filled(*end, radius, stroke.color);
     }
     painter.add(Shape::line(points, stroke));
+}
+
+/// A ring as large as the pen's line at the pointer.
+fn pen_ring(app: &App, painter: &egui::Painter, map: &Map, at: Pos2) {
+    let around = (map.length(app.board.style.width) / 2.0).max(PEN_RING);
+    let color = theme::color(app.board.style.color);
+    painter.circle_stroke(at, around, Stroke::new(1.0, color));
 }
 
 fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
@@ -2186,12 +2241,12 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
         // Only what was drawn: it closes by itself when it's let go.
         painter.add(Shape::line(points, thin));
     }
-    let Some(b) = app.board.selection_bounds() else {
+    let Some(b) = app.board.selection_frame() else {
         return;
     };
     outline(held, b);
     if let Some((_, at)) = app.board.pivot() {
-        let at = held.pos(at);
+        let at = held.pos(at + app.board.seen_off());
         painter.circle(at, PIVOT, theme::ACCENT, Stroke::new(2.0, theme::CANVAS));
     }
     if !app.board.can_scale() || app.board.tool() == Tool::SelectRect {
@@ -2223,7 +2278,8 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
             let long = app.board.unit.text(a.dist(b));
             format!("{long} @ {:.0}°", size::angle(a, b))
         }
-        Some(drawing::Shape::Stroke { .. }) => return,
+        // Words have no size to tell.
+        Some(drawing::Shape::Stroke { .. } | drawing::Shape::Text { .. }) => return,
         Some(s) => size_of(s.bounds(), size::is_round(&s), app.board.unit),
         None if app.board.held_turn().is_some() => {
             let turn = app.board.held_turn().unwrap_or_default();
@@ -2232,6 +2288,12 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
         }
         None => match app.board.selection_bounds() {
             Some(b) if app.board.marquee().is_none() && app.board.can_scale() => {
+                if let [id] = app.board.selection() {
+                    let o = app.board.drawing().get(*id);
+                    if o.is_some_and(|o| matches!(o.shape, drawing::Shape::Text { .. })) {
+                        return;
+                    }
+                }
                 let is_round = match app.board.selection() {
                     [id] => {
                         let o = app.board.drawing().get(*id);

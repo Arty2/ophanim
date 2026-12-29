@@ -69,7 +69,8 @@ impl Usage {
 }
 
 /// The version shown, at the top left, and in the middle whether it's calibrated, and what
-/// Ophanim takes of the PC. In full screen only the version, if there are several.
+/// Ophanim takes of the PC. In full screen only the version, if there are several, and that
+/// last if it's asked for.
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
     let top = if is_full { MARGIN } else { UNDER_TOOLBAR };
@@ -105,10 +106,11 @@ pub fn show(app: &mut App, ctx: &Context) {
                 ui.colored_label(theme::TEXT2, app.i18n.t("removing-background"));
             }
         });
-    if is_full {
+    // Under the drawing's name, how busy the PC is with it: in full screen and while it plays
+    // only if that's asked for.
+    if (is_full || app.playing.is_some()) && !app.settings.stats {
         return;
     }
-    // Under the drawing's name, how busy the PC is with it.
     app.usage.look();
     app.usage.count(ctx.cumulative_frame_nr());
     let shown = Area::new(Id::unique("usage"))
@@ -128,7 +130,9 @@ pub fn show(app: &mut App, ctx: &Context) {
         });
     // It's looked at again even if nothing else changes.
     ctx.request_repaint_after(LOOKS);
-    app.top = shown.response.rect.bottom() + BETWEEN;
+    if !is_full {
+        app.top = shown.response.rect.bottom() + BETWEEN;
+    }
 }
 
 /// How long who came is named, and the end of it in which that fades, seconds.

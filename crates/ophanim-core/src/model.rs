@@ -57,7 +57,10 @@ pub enum Kind {
     Riser,
     /// Three on castors, with rails.
     Steps,
+    /// On its trolley, with a lift.
     Monitor,
+    /// A video wall's, which hangs on the wall.
+    WallMonitor,
     Easel,
     /// A tripod stand with a tilted plate.
     Stand,
@@ -81,7 +84,7 @@ pub enum Kind {
 impl Kind {
     /// All of them but [`Self::Form`] and [`Self::Text`], which can be anything, and what's
     /// made of flat shapes.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::Person,
         Self::Sitting,
         Self::Child,
@@ -107,6 +110,7 @@ impl Kind {
         Self::Riser,
         Self::Steps,
         Self::Monitor,
+        Self::WallMonitor,
         Self::Easel,
         Self::Stand,
         Self::Lounge,
@@ -161,6 +165,11 @@ impl Kind {
         self.varies() || matches!(self, Self::Person | Self::Child)
     }
 
+    /// Whether it has a screen, which can show something and stand either way up.
+    pub fn is_monitor(self) -> bool {
+        matches!(self, Self::Monitor | Self::WallMonitor)
+    }
+
     /// Whether it's round, and rolls.
     pub fn is_round(self) -> bool {
         self == Self::Ball
@@ -205,6 +214,9 @@ pub struct Model {
     /// How far up its lift is, from 0 to 1.
     #[serde(default, skip_serializing_if = "is_zero")]
     lift: f64,
+    /// Whether a monitor's screen stands upright, rather than on its long side.
+    #[serde(default, skip_serializing_if = "is_false")]
+    portrait: bool,
     /// How many of a movable wall's ends have no board.
     #[serde(default, skip_serializing_if = "is_none_open")]
     open_ends: u8,
@@ -276,6 +288,7 @@ impl PartialEq for Model {
             && self.mirrored == other.mirrored
             && self.tilt == other.tilt
             && self.lift == other.lift
+            && self.portrait == other.portrait
             && self.open_ends == other.open_ends
             && self.raised == other.raised
             && self.number == other.number
@@ -371,6 +384,7 @@ impl Model {
             mirrored: false,
             tilt: 0.0,
             lift: 0.0,
+            portrait: false,
             open_ends: 0,
             raised: 0.0,
             number,
@@ -498,7 +512,12 @@ impl Model {
 
     fn natural(&self) -> Natural {
         let Some((form, way)) = self.solid() else {
-            return natural(self.kind, self.number);
+            if !self.portrait {
+                return natural(self.kind, self.number);
+            }
+            let mut mesh = Mesh::new(0.0);
+            furniture::upright(&mut mesh, self.kind, 0.0);
+            return Natural::between(mesh.extent());
         };
         let mut ends = [[f64::MAX; 3], [f64::MIN; 3]];
         for spot in form.spots(way) {
@@ -546,6 +565,29 @@ impl Model {
     /// Whether it has a lift, and how far up that is, of 1.
     pub fn lift(&self) -> Option<f64> {
         matches!(self.kind, Kind::Monitor | Kind::Stand).then_some(self.lift)
+    }
+
+    /// Whether its screen stands upright, if it's a monitor.
+    pub fn portrait(&self) -> Option<bool> {
+        self.kind.is_monitor().then_some(self.portrait)
+    }
+
+    /// The same one with its screen upright or not, as large as it was. A trolley stays as it
+    /// is, and what hangs on the wall turns about its middle.
+    #[must_use]
+    pub fn with_portrait(&self, portrait: bool) -> Self {
+        let mut new = self.clone();
+        if self.portrait().is_none_or(|was| was == portrait) {
+            return new;
+        }
+        new.portrait = portrait;
+        let (was, is) = (self.natural(), new.natural());
+        new.size = std::array::from_fn(|i| is.size[i] * (self.size[i] / was.size[i]));
+        if self.kind == Kind::WallMonitor {
+            new.at[2] += (self.size[2] - new.size[2]) / 2.0;
+        }
+        new.look = OnceLock::new();
+        new
     }
 
     /// How many of its ends are open, if it's a movable wall: from none to both.
@@ -1061,6 +1103,7 @@ impl Model {
         match self.solid() {
             Some((form, way)) => mesh.read(form, way),
             // A form that isn't read yet makes nothing.
+            None if self.portrait => furniture::upright(&mut mesh, self.kind, state),
             None => furniture::build(&mut mesh, self.kind, state, self.number),
         }
         let place = self.place(&natural);
@@ -1096,7 +1139,7 @@ impl Model {
     /// Whether it's drawn as a picture of itself, all as large as at its foot: what's a cutout,
     /// and a monitor, which what it shows must fit.
     fn is_billboard(&self) -> bool {
-        furniture::is_cutout(self.kind) || self.kind == Kind::Monitor
+        furniture::is_cutout(self.kind) || self.kind.is_monitor()
     }
 
     /// Of a billboard in perspective: where the eye is from its foot, and how large it looks.
@@ -1128,6 +1171,52 @@ impl Model {
             self.look = OnceLock::new();
         }
         self
+    }
+
+    /// Where a place on an easel's canvas, as it's drawn without, is seen in perspective; and
+    /// how near the canvas is there. `None` for what's no easel, or seen without.
+    pub(crate) fn onto_canvas(&self) -> Option<impl Fn(Pt) -> (Pt, f64) + use<>> {
+        if self.kind != Kind::Easel {
+            return None;
+        }
+        let eye = self.eye;
+        let natural = self.natural();
+        let place = self.place(&natural);
+        let (view, foot, high) = (self.view, self.foot(), self.size[2] / natural.size[2]);
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        // Its front, as far as the eye needs it.
+        let front = eye.and_then(|_| {
+            let bare = self.clone().eyed(None);
+            Some(bare.mesh()?.stands_at(view) * CM)
+        });
+        let base = place(natural.foot);
+        let along = self.size[1] / natural.size[1];
+        let made = natural.foot;
+        Some(move |p: Pt| {
+            let r = p - foot;
+            let z = -r.y;
+            let y = (furniture::canvas_face(made[2] + z / high) - made[1]) * along;
+            let x = if cos.abs() > SQUARE_ON {
+                (r.x + y * sin) / cos
+            } else {
+                r.x
+            };
+            let spot = [base[0] + r.x, base[1] + x * sin + y * cos, base[2] + z];
+            let near = view.see(spot).1;
+            let Some((eye, front)) = eye.zip(front) else {
+                return (p, near);
+            };
+            let [across, up, far] = eye.at;
+            let at = pt(across, -up);
+            let plane = eye.plane.unwrap_or(front);
+            let k = far / (far + plane - near).max(far * NEAREST);
+            (foot + at + (r - at) * k, near)
+        })
+    }
+
+    /// Whether it's drawn in perspective: its lines may then go beyond its frame.
+    pub fn is_eyed(&self) -> bool {
+        self.eye.is_some()
     }
 
     /// Whether both are seen the same way: that doesn't make them different ones.
@@ -1426,14 +1515,15 @@ impl Model {
         // It faces the viewer of the wall before it's turned.
         let (sin, cos) = self.yaw.to_radians().sin_cos();
         let is_seen = self.view != View::Above && self.view.see([-sin, cos, 0.0]).1 > NARROWEST;
-        if self.kind != Kind::Monitor || !is_seen {
+        if !self.kind.is_monitor() || !is_seen {
             return None;
         }
         let natural = self.natural();
         let place = self.place(&natural);
         let (foot, middle) = (self.foot(), self.frame().center());
         let (eye, k) = self.shrunk().unwrap_or((Pt::default(), 1.0));
-        let mut corners = furniture::glass(self.lift).map(|spot| {
+        let glass = furniture::glass(self.kind, self.portrait, self.lift);
+        let mut corners = glass.map(|spot| {
             let p = eye + (self.view.see(place(spot)).0 - eye) * k;
             (foot + p).turned(self.tilt(), middle)
         });
@@ -1442,7 +1532,7 @@ impl Model {
             corners = [corners[1], corners[0], corners[3], corners[2]];
         }
         let [corner, right, _, low] = corners;
-        let wide = self.size[0] / natural.size[0] * (furniture::glass(0.0)[1][0] * 2.0);
+        let wide = self.size[0] / natural.size[0] * (glass[1][0] - glass[0][0]);
         let size = pt(wide, corner.dist(low) / k);
         Some(Glass {
             corner,
@@ -1503,7 +1593,7 @@ impl Model {
             Kind::Easel => whole(Use::Behind),
             Kind::Monitor | Kind::Stand => whole(Use::Lift),
             Kind::Strelitzia | Kind::Monstera => whole(Use::Pet),
-            Kind::Sitting | Kind::Child | Kind::Shelf => whole(Use::Behind),
+            Kind::Sitting | Kind::Child | Kind::Shelf | Kind::WallMonitor => whole(Use::Behind),
             Kind::Cat | Kind::Dog => whole(Use::Stroke),
             Kind::Door => {
                 let [hinge, lock] = [furniture::DOOR_FRAME, 90.0 - furniture::DOOR_FRAME];
@@ -1867,6 +1957,25 @@ mod tests {
         let text = serde_json::to_string(&m).unwrap();
         assert!(!text.contains("look") && !text.contains("tilt"));
         assert_eq!(serde_json::from_str::<Model>(&text).unwrap(), m);
+    }
+
+    #[test]
+    fn a_monitor_stands_either_way_up() {
+        for kind in [Kind::Monitor, Kind::WallMonitor] {
+            let wide = model(kind, View::Front);
+            let tall = wide.with_portrait(true);
+            let [a, b] = [&wide, &tall].map(|m| m.glass().unwrap().size);
+            assert!((a.x - b.y).abs() < 1.0 && (a.y - b.x).abs() < 1.0);
+            assert_eq!(tall.with_portrait(false), wide);
+        }
+        // The screen on the wall turns about its middle.
+        let hung = model(Kind::WallMonitor, View::Front);
+        let middle = |m: &Model| m.frame().center();
+        assert!(middle(&hung).dist(middle(&hung.with_portrait(true))) < 1.0);
+        // The one on the trolley stays clear of the floor.
+        let tall = model(Kind::Monitor, View::Front).with_portrait(true);
+        assert!((tall.frame().max.y - model(Kind::Monitor, View::Front).frame().max.y).abs() < 1.0);
+        assert_eq!(model(Kind::Chair, View::Front).portrait(), None);
     }
 
     #[test]

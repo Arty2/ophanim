@@ -1,7 +1,5 @@
 //! The things that come with Ophanim, at their real size.
 
-use std::f64::consts::TAU;
-
 use crate::drawing::{Motion, Shape, Traits};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::View;
@@ -42,11 +40,9 @@ enum Part {
     Line(&'static [(f64, f64)]),
     /// Left, bottom, width, height.
     Frame(f64, f64, f64, f64),
-    /// Middle and radius.
-    Round(f64, f64, f64),
 }
 
-use Part::{Frame, Line, Round};
+use Part::{Frame, Line};
 
 /// The text id of what things of this kind are called; `None` for one from a file.
 pub fn name_of(kind: Kind) -> Option<&'static str> {
@@ -167,6 +163,11 @@ pub const THINGS: &[Thing] = &[
         Kind::Monitor,
     ),
     room(
+        "thing-wall-monitor",
+        &["wall monitor", "video wall", "videowall"],
+        Kind::WallMonitor,
+    ),
+    room(
         "thing-easel",
         &["easel", "flip chart", "flipchart"],
         Kind::Easel,
@@ -238,24 +239,6 @@ pub const THINGS: &[Thing] = &[
         Kind::Balloon,
         Motion::Propeller,
     ),
-    flat(
-        "thing-spring",
-        &["spring"],
-        Group::Play,
-        Made::Parts(&[Line(&[
-            (0.0, 0.0),
-            (0.0, 10.0),
-            (12.0, 16.0),
-            (-12.0, 28.0),
-            (12.0, 40.0),
-            (-12.0, 52.0),
-            (12.0, 64.0),
-            (-12.0, 76.0),
-            (0.0, 84.0),
-            (0.0, 100.0),
-        ])]),
-        Motion::Spring,
-    ),
     toy("thing-rocket", &["rocket"], Kind::Rocket, Motion::Propeller),
     flat(
         "thing-seesaw-plan",
@@ -268,17 +251,7 @@ pub const THINGS: &[Thing] = &[
         ]),
         Motion::Fixed,
     ),
-    flat(
-        "thing-spring-plan",
-        &["spring from above"],
-        Group::Above,
-        Made::Parts(&[Round(12.0, 12.0, 12.0), Round(12.0, 12.0, 9.0)]),
-        Motion::Fixed,
-    ),
 ];
-
-/// Straight pieces a full circle is drawn with.
-const SIDES: u32 = 48;
 
 impl Part {
     fn line(self) -> Vec<Pt> {
@@ -291,13 +264,6 @@ impl Part {
                 pt(x, y + h),
                 pt(x, y),
             ],
-            Round(x, y, r) => {
-                let corner = |i: u32| {
-                    let (sin, cos) = (f64::from(i % SIDES) / f64::from(SIDES) * TAU).sin_cos();
-                    pt(x + r * cos, y + r * sin)
-                };
-                (0..=SIDES).map(corner).collect()
-            }
         }
     }
 }
@@ -443,7 +409,9 @@ impl Thing {
             | Kind::Stool
             | Kind::Sofa => Alike::Seats,
             Kind::Table | Kind::CoffeeTable | Kind::Bed | Kind::Shelf => Alike::Tables,
-            Kind::Monitor | Kind::Easel | Kind::Stand | Kind::Fan => Alike::Stands,
+            Kind::Monitor | Kind::WallMonitor | Kind::Easel | Kind::Stand | Kind::Fan => {
+                Alike::Stands
+            }
             Kind::Strelitzia | Kind::Monstera | Kind::Tree => Alike::Plants,
             Kind::Riser | Kind::Steps | Kind::Door | Kind::Wall | Kind::MovableBoard => {
                 Alike::Built

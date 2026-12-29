@@ -33,6 +33,8 @@ use crate::view::grid_step;
 
 /// How far from an outline a press still picks it, pixels.
 const PICK_PX: f64 = 8.0;
+/// How far off the floor something may be and still stand on it, millimetres.
+const ON_FLOOR: f64 = 30.0;
 /// How near a point must come to snap, pixels.
 const SNAP_PX: f64 = 10.0;
 /// The same for things in the room, which are large and wanted side by side.
@@ -560,6 +562,8 @@ enum Drag {
     Scale {
         fixed: Pt,
         corner: Pt,
+        /// From where the corner is seen to where it is.
+        off: Pt,
     },
     /// The point that what's selected turns about in Play.
     Pivot,
@@ -602,6 +606,9 @@ struct Saved {
 pub struct Board {
     /// The version shown.
     drawing: Drawing,
+    /// The same as it's drawn, where perspective has that otherwise: what's pointed at is
+    /// looked for there.
+    seen: Option<Drawing>,
     history: History,
     /// Every version with its own history; the one shown is out, and its place is empty.
     versions: Vec<(Drawing, History)>,
@@ -683,6 +690,7 @@ impl Board {
         let mut saved = versions.clone();
         saved[0] = drawing.clone();
         Self {
+            seen: None,
             saved: Saved {
                 versions: saved,
                 ..Saved::default()
@@ -1267,6 +1275,29 @@ impl Board {
         self.keep(before);
     }
 
+    /// Whether the one selected monitor's screen stands upright, if one is selected.
+    pub fn selected_portrait(&self) -> Option<bool> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
+        o.shape.model()?.portrait()
+    }
+
+    /// Turns the selected monitor's screen upright, or back on its long side.
+    pub fn turn_screen(&mut self) {
+        self.cancel();
+        let (Some(portrait), [id]) = (self.selected_portrait(), &*self.selection) else {
+            return;
+        };
+        let (id, before) = (*id, self.drawing.clone());
+        if let Some(model) = before.get(id).and_then(|o| o.shape.model()) {
+            let shape = Shape::Model(model.with_portrait(!portrait));
+            self.drawing.reshape(id, shape);
+        }
+        self.keep(before);
+    }
+
     /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
@@ -1502,6 +1533,45 @@ impl Board {
         self.drawing.bounds_of(&self.selection)
     }
 
+    /// Takes the drawing as it's drawn now, for what's pointed at to be looked for where
+    /// it's seen. `None` where that's where it is.
+    pub fn see(&mut self, seen: Option<Drawing>) {
+        self.seen = seen;
+    }
+
+    /// The drawing as it's drawn.
+    fn as_seen(&self) -> &Drawing {
+        self.seen.as_ref().unwrap_or(&self.drawing)
+    }
+
+    /// The rectangle around an object as it's drawn.
+    fn seen_bounds(&self, o: &Object) -> Bounds {
+        let seen = self.seen.as_ref().and_then(|s| s.get(o.id));
+        // Two that are only seen differently are equal, so that's asked too.
+        let differs =
+            |s: &&Object| s.shape != o.shape || s.shape.model().is_some_and(Model::is_eyed);
+        seen.filter(differs)
+            .and_then(|seen| Bounds::around(seen.shape.lines().into_iter().flatten()))
+            .unwrap_or_else(|| o.shape.bounds())
+    }
+
+    /// The rectangle around the selection as it's drawn: its frame and handles go there.
+    pub fn selection_frame(&self) -> Option<Bounds> {
+        let selected = self.drawing.objects().iter();
+        selected
+            .filter(|o| self.selection.contains(&o.id))
+            .map(|o| self.seen_bounds(o))
+            .reduce(Bounds::union)
+    }
+
+    /// How far what's selected is drawn from where it is.
+    pub fn seen_off(&self) -> Pt {
+        match (self.selection_frame(), self.selection_bounds()) {
+            (Some(seen), Some(is)) => seen.center() - is.center(),
+            _ => Pt::default(),
+        }
+    }
+
     /// Whether a drag button is down: moving something, or about to.
     pub fn is_drag_held(&self) -> bool {
         self.press.is_some_and(|p| p.button == Button::Drag)
@@ -1626,7 +1696,7 @@ impl Board {
     pub fn scale_by_step(&mut self, larger: bool, p: Option<Pointer>) {
         self.cancel();
         if self.selection.is_empty() {
-            let hit = p.and_then(|p| self.drawing.hit(p.at, p.mm(PICK_PX)));
+            let hit = p.and_then(|p| self.as_seen().hit(p.at, p.mm(PICK_PX)));
             self.selection = self.drawing.with_groups(hit.into_iter().collect());
         }
         let Some(b) = self.selection_bounds().filter(|_| self.can_scale()) else {
@@ -1734,8 +1804,8 @@ impl Board {
     fn press_right(&mut self, p: Pointer) -> (bool, bool) {
         self.cancel();
         let slack = p.mm(PICK_PX);
-        let free = self.drawing.hit(p.at, slack);
-        let hit = free.or_else(|| self.drawing.hit_locked(p.at, slack));
+        let free = self.as_seen().hit(p.at, slack);
+        let hit = free.or_else(|| self.as_seen().hit_locked(p.at, slack));
         let on_locked = free.is_none() && hit.is_some();
         let again = hit.is_some_and(|id| self.selection.contains(&id)) && !p.add;
         self.is_picked = true;
@@ -1765,14 +1835,14 @@ impl Board {
     /// none to give.
     pub fn color_at(&self, p: Pointer) -> Option<Rgb> {
         let slack = p.mm(PICK_PX);
-        let hit = self.drawing.hit(p.at, slack);
-        let id = hit.or_else(|| self.drawing.hit_locked(p.at, slack))?;
+        let hit = self.as_seen().hit(p.at, slack);
+        let id = hit.or_else(|| self.as_seen().hit_locked(p.at, slack))?;
         self.drawing.get(id)?.own_color()
     }
 
     /// Selects what's at `p` to open its menu, whatever the tool; `false` if there's nothing.
     pub fn select_at(&mut self, p: Pointer) -> bool {
-        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+        let Some(id) = self.as_seen().hit(p.at, p.mm(PICK_PX)) else {
             return false;
         };
         self.is_picked = true;
@@ -1847,7 +1917,7 @@ impl Board {
     /// Takes hold of the object at `p`, with the rest of the selection if it's part of it.
     fn press_drag(&mut self, p: Pointer) {
         self.cancel();
-        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+        let Some(id) = self.as_seen().hit(p.at, p.mm(PICK_PX)) else {
             return;
         };
         if !self.selection.contains(&id) {
@@ -1943,26 +2013,30 @@ impl Board {
     }
 
     fn press_select(&mut self, p: Pointer) -> Drag {
-        let is_on = |(_, at): (_, Pt)| at.dist(p.at) <= p.mm(PICK_PX);
+        let off = self.seen_off();
+        let is_on = |(_, at): (_, Pt)| (at + off).dist(p.at) <= p.mm(PICK_PX);
         if self.pivot().is_some_and(is_on) {
             return Drag::Pivot;
         }
         if self.tool == Tool::SelectRect {
             return self.press_marquee(p);
         }
-        if let Some(b) = self
-            .selection_bounds()
+        if let Some((frame, b)) = self
+            .selection_frame()
+            .zip(self.selection_bounds())
             .filter(|_| self.can_scale() && self.has_free_selected())
         {
-            let c = b.corners();
-            if let Some(i) = (0..4).find(|i| c[*i].dist(p.at) <= p.mm(PICK_PX)) {
+            // Taken where it's seen, and scaled from where it is.
+            let (seen, c) = (frame.corners(), b.corners());
+            if let Some(i) = (0..4).find(|i| seen[*i].dist(p.at) <= p.mm(PICK_PX)) {
                 return Drag::Scale {
                     fixed: c[(i + 2) % 4],
                     corner: c[i],
+                    off: c[i] - seen[i],
                 };
             }
         }
-        let hit = self.drawing.hit(p.at, p.mm(PICK_PX));
+        let hit = self.as_seen().hit(p.at, p.mm(PICK_PX));
         if self.tool == Tool::Lasso && !hit.is_some_and(|id| self.selection.contains(&id)) {
             if !p.add {
                 self.selection.clear();
@@ -2027,7 +2101,7 @@ impl Board {
         };
         self.guides.clear();
         match &mut drag {
-            Drag::Pivot => self.put_pivot(p.at),
+            Drag::Pivot => self.put_pivot(p.at - self.seen_off()),
             Drag::Stroke(points) => {
                 if points.last() != Some(&p.at) {
                     points.push(p.at);
@@ -2100,8 +2174,9 @@ impl Board {
                     self.drawing = before.clone();
                 }
             }
-            Drag::Scale { fixed, corner } => {
-                self.scale_selection(&before, *fixed, *corner, p);
+            Drag::Scale { fixed, corner, off } => {
+                let at = p.at + *off;
+                self.scale_selection(&before, *fixed, *corner, Pointer { at, ..p });
             }
             Drag::Handle {
                 way,
@@ -2135,7 +2210,7 @@ impl Board {
                     .iter()
                     .filter(|o| !o.traits.locked && self.drawing.reaches(o))
                     .filter(|o| !keep.contains(&o.id))
-                    .filter(|o| area.contains(&o.shape.bounds()))
+                    .filter(|o| area.contains(&self.seen_bounds(o)))
                     .map(|o| o.id);
                 let caught = keep.iter().copied().chain(caught).collect();
                 self.selection = self.drawing.with_groups(caught);
@@ -2161,10 +2236,13 @@ impl Board {
             Drag::Lasso { around, keep } => {
                 self.selection = keep;
                 let caught = if around.len() > 2 {
-                    self.drawing.caught(&around)
+                    self.as_seen().caught(&around)
                 } else {
                     // A click picks what's there.
-                    self.drawing.hit(p.at, p.mm(PICK_PX)).into_iter().collect()
+                    self.as_seen()
+                        .hit(p.at, p.mm(PICK_PX))
+                        .into_iter()
+                        .collect()
                 };
                 let caught = self.drawing.with_groups(caught);
                 self.pick(caught, true);
@@ -2172,8 +2250,8 @@ impl Board {
             Drag::Marquee { from, .. } if from.dist(p.at) <= p.mm(CLICK_PX) => {
                 // A click picks what's there, also what's locked, to unlock it.
                 let slack = p.mm(PICK_PX);
-                let hit = self.drawing.hit(p.at, slack);
-                let locked = || self.drawing.hit_locked(p.at, slack).filter(|_| !p.add);
+                let hit = self.as_seen().hit(p.at, slack);
+                let locked = || self.as_seen().hit_locked(p.at, slack).filter(|_| !p.add);
                 let hit = hit.or_else(locked).into_iter().collect();
                 let hit = self.drawing.with_groups(hit);
                 self.pick(hit, true);
@@ -2233,7 +2311,7 @@ impl Board {
 
     /// Has the video at `p` pause, or go on.
     fn tap(&mut self, p: Pointer) {
-        let Some(id) = self.drawing.hit(p.at, p.mm(PICK_PX)) else {
+        let Some(id) = self.as_seen().hit(p.at, p.mm(PICK_PX)) else {
             return;
         };
         let video = self.drawing.get(id).and_then(|o| match o.shape {
@@ -2394,7 +2472,7 @@ impl Board {
 
     /// Puts a note here, or takes the one that's here, to be written.
     fn put_note(&mut self, p: Pointer) {
-        let there = self.drawing.hit(p.at, 0.0).filter(|id| {
+        let there = self.as_seen().hit(p.at, 0.0).filter(|id| {
             let o = self.drawing.get(*id);
             o.is_some_and(|o| matches!(o.shape, Shape::Note { .. }))
         });
@@ -2831,9 +2909,31 @@ impl Board {
             // Several keep how they stand among themselves.
             self.settle(id);
         }
+        // What's from the catalog and stands on the floor falls, when there's nothing else
+        // it's for.
+        if self.stamp.another.is_some() && !self.is_plan() {
+            for id in &ids {
+                self.let_fall(*id);
+            }
+        }
         self.pictures.join(&self.stamp.pictures);
         self.selection = ids;
         self.stamp.change();
+    }
+
+    fn let_fall(&mut self, id: ObjectId) {
+        let Some(o) = self.drawing.get(id) else {
+            return;
+        };
+        let stands = o.traits.motion == Motion::Fixed
+            && o.traits.role.is_none()
+            && o.shape.model().is_some()
+            && o.shape.bounds().max.y.abs() < ON_FLOOR;
+        if stands {
+            let mut traits = o.traits;
+            traits.motion = Motion::Loose;
+            self.drawing.set_traits(id, traits);
+        }
     }
 
     /// Puts ready-made objects with their foot at each of these points, as one step, and
@@ -3072,7 +3172,7 @@ impl Board {
     /// Takes hold of a locked object at `p`, for its menu; `false` if there's none.
     pub fn select_locked(&mut self, p: Pointer) -> bool {
         self.cancel();
-        let hit = self.drawing.hit_locked(p.at, p.mm(PICK_PX));
+        let hit = self.as_seen().hit_locked(p.at, p.mm(PICK_PX));
         if let Some(id) = hit {
             self.selection = self.drawing.with_groups(vec![id]);
         }
@@ -3385,7 +3485,7 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 
 /// Whether it can show something, however it's turned now.
 fn is_monitor(shape: &Shape) -> bool {
-    shape.model().is_some_and(|m| m.kind() == Kind::Monitor)
+    shape.model().is_some_and(|m| m.kind().is_monitor())
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
@@ -3479,6 +3579,8 @@ fn constrained(tool: Tool, from: Pt, to: Pt) -> Pt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::THINGS;
+    use crate::eye::{Eye, Eyed};
 
     /// One pixel to the millimetre.
     fn at(x: f64, y: f64) -> Pointer {
@@ -4984,6 +5086,13 @@ mod tests {
     }
 
     #[test]
+    fn a_wall_monitor_is_placed_fixed_to_the_wall() {
+        let (b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
+        let wall = b.drawing().get(ids[0]).unwrap();
+        assert_eq!(wall.traits.motion, Motion::Fixed);
+    }
+
+    #[test]
     fn a_monitor_joins_and_stays_a_monitor() {
         let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0), ("table", 5000.0, 0.0)]);
         b.join_screen(ids[0], 7);
@@ -5541,5 +5650,32 @@ mod tests {
         assert_eq!(b.fans(), Some(true));
         b.selection = ids;
         assert_eq!(b.fans(), None);
+    }
+
+    #[test]
+    fn the_frame_of_everything_goes_around_what_is_drawn_of_it() {
+        let eyes = [
+            Eye {
+                at: pt(1500.0, 0.0),
+                far: 5000.0,
+                plane: None,
+            },
+            Eye {
+                at: pt(1500.0, -1600.0),
+                far: 5000.0,
+                plane: Some(800.0),
+            },
+        ];
+        let kinds = THINGS.iter().filter_map(Thing::kind);
+        for (kind, eye) in kinds.flat_map(|k| eyes.map(|e| (k, e))) {
+            let mut b = Board::default();
+            let model = Model::new(kind, View::Front, pt(0.0, 0.0), 0).put_from_wall(900.0);
+            let id = b.drawing.add(b.style, Shape::Model(model));
+            b.selection = vec![id];
+            let seen = Eyed::default().see(&b.drawing, Some(eye));
+            let lines = Bounds::around(seen.objects()[0].shape.lines().into_iter().flatten());
+            b.see(Some(seen));
+            assert_eq!(b.selection_frame(), lines, "{kind:?} {eye:?}");
+        }
     }
 }

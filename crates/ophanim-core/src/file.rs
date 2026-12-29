@@ -352,7 +352,7 @@ mod tests {
         let style = Style {
             color: Rgb([1, 2, 3]),
             width: 0.1,
-            dash: Dash::DashDot,
+            dash: Dash::Dotted,
             heads: crate::heads::Heads::None,
         };
         let (a, b) = (pt(0.1, -7.25), pt(1.0 / 3.0, 11_130.0));

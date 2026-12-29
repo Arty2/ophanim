@@ -576,7 +576,15 @@ impl Animal {
         let kind = self.kind;
         let drawn = beast::standing(kind)?;
         let whole = Bounds::around(drawn.lines.into_iter().flatten())?;
-        let (across, up) = (b.width() / whole.width(), b.height() / whole.height());
+        // How large it is, not how much of it shows once it's pivoted.
+        let square = match shape.model() {
+            Some(m) if m.yaw() != 0.0 => Shape::Model(m.clone().spun(-m.yaw())).bounds(),
+            _ => b,
+        };
+        let (across, up) = (
+            square.width() / whole.width(),
+            square.height() / whole.height(),
+        );
         let leaps = match &self.leap {
             Some(jump) => Some((jump.part().min(1.0), Leap::Away)),
             None => (self.hops < GLAD).then(|| (self.hops / GLAD, Leap::Here)),

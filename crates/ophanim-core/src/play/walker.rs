@@ -1980,8 +1980,8 @@ impl Play {
         // What they dropped through.
         passed.extend(figure.through);
         // What's loose is only in the way of who's in a hurry, or drives. Who comes from above
-        // stands on it.
-        if !figure.is_running && on.is_none() && !self.is_plan {
+        // stands on it. Seen from above there's no height to come from, and they go past.
+        if !figure.is_running && on.is_none() {
             let loose = self.movers.iter().filter(|m| {
                 matches!(m.motion, Motion::Loose | Motion::Propeller) && !self.is_animal(m.body)
             });
@@ -1994,7 +1994,8 @@ impl Play {
                     .colliders
                     .get(*c)
                     .map(|c| c.compute_aabb().maxs.y);
-                if figure.rising > 0.0 || top.is_some_and(|top| foot.y < top - real(ON_TOP)) {
+                let is_under = top.is_some_and(|top| foot.y < top - real(ON_TOP));
+                if self.is_plan || figure.rising > 0.0 || is_under {
                     passed.push(*c);
                 }
             }
@@ -2903,6 +2904,24 @@ mod tests {
         }
         assert!(wide.is_sorted(), "{wide:?}");
         assert!(wide[4] > 0.99);
+    }
+
+    #[test]
+    fn who_only_walks_goes_through_what_is_loose() {
+        for word in ["ball", "box"] {
+            let (mut play, thing) = beside(word, 1500.0);
+            let middle = |play: &Play| play.posed().get(thing).unwrap().shape.bounds().center();
+            run(&mut play, 1.0, NONE);
+            let was = middle(&play);
+            run(&mut play, 4.0, RIGHT);
+            assert!(foot(&play).x > 3000.0, "{word}: {:?}", foot(&play));
+            assert!(foot(&play).y.abs() < 40.0, "{word}: {:?}", foot(&play));
+            assert!(
+                middle(&play).dist(was) < 30.0,
+                "{word}: {was:?} {:?}",
+                middle(&play)
+            );
+        }
     }
 
     #[test]

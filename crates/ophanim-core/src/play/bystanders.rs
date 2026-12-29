@@ -15,8 +15,8 @@ const LEVEL: f64 = 0.6;
 const TALKS: f64 = 1.8;
 const BEGINS: f64 = 1.0;
 /// How often two begin to talk who aren't both players, and for how long they do, seconds.
-const EVERY: f64 = 26.0;
-const FOR: f64 = 12.0;
+const EVERY: f64 = 90.0;
+const FOR: f64 = 6.0;
 /// Who's shorter than this is a child, metres: the shortest of the others is 1.57.
 const CHILD: f64 = 1.4;
 /// Two whose heights differ by less than this part look straight at each other.

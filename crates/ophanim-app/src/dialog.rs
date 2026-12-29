@@ -365,21 +365,6 @@ pub fn choice(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The columns what's beside the names stands in, and what's between two of them, points.
-const COLUMNS: f32 = 8.0;
-const GUTTER: f32 = 6.0;
-
-/// A row for a choice whose parts stand in columns: with it comes how wide one that takes so
-/// many of them is.
-pub fn cells(ui: &mut Ui, name: String, add: impl FnOnce(&mut Ui, &dyn Fn(f32) -> f32)) {
-    choice(ui, name, |ui| {
-        ui.spacing_mut().item_spacing.x = GUTTER;
-        ui.spacing_mut().button_padding.x = 4.0;
-        let one = (ui.available_width() + GUTTER) / COLUMNS;
-        add(ui, &|many| (many * one - GUTTER).floor());
-    });
-}
-
 /// One of several to pick from, as [`pick`], so wide.
 pub fn pick_in<T: PartialEq>(
     ui: &mut Ui,

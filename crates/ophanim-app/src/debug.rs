@@ -1,4 +1,4 @@
-//! Debug: what's useful for finding out what's wrong, as text to copy into a bug report.
+//! Debug, in the settings: what's useful for finding out what's wrong, as text to copy into a bug report.
 //!
 //! Nothing personal goes in: no names of people, computers or drawings, no serial numbers or
 //! device paths. The finished text is searched once more for the user's name and folders.
@@ -7,26 +7,23 @@ use std::fmt::Write as _;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use egui::{Context, FontId, ScrollArea};
+use egui::Context;
 use ophanim_core::devices::{self, Device, Display};
 
-use crate::app::{App, Command};
-use crate::dialog::{self, Buttons};
-use crate::{errors, theme};
+use crate::app::App;
+use crate::errors;
 
-/// How often what's connected is read again while the panel is open.
+/// How often what's connected is read again while it's shown.
 const EVERY: Duration = Duration::from_secs(2);
-const TEXT: f32 = 12.0;
 
 struct Connected {
     devices: Vec<(Device, usize)>,
     displays: Vec<Display>,
 }
 
-/// The panel.
+/// The report, as it was last written.
 #[derive(Default)]
 pub struct Debug {
-    pub open: bool,
     connected: Option<Connected>,
     job: Option<Receiver<Connected>>,
     text: String,
@@ -66,49 +63,12 @@ impl Debug {
     }
 }
 
-pub fn show(app: &mut App, ctx: &Context) {
-    if !app.debug.open {
-        return;
-    }
+/// The report, written again when what's connected was read.
+pub fn text(app: &mut App, ctx: &Context) -> String {
     if app.debug.poll(ctx) || app.debug.text.is_empty() {
         app.debug.text = report(app, ctx);
     }
-    let mut asked = Vec::new();
-    let high = ctx.content_rect().height() * 0.5;
-    let t = |id| app.i18n.t(id);
-    let copy = dialog::show(ctx, "debug", &t("debug"), dialog::LARGE, |ui| {
-        if app.updates.is_release() {
-            ui.horizontal(|ui| {
-                if ui.button(t("check-for-updates")).clicked() {
-                    asked.push(Command::CheckUpdates);
-                }
-                if let Some(was) = &app.updates.previous {
-                    let args = [("version", was.clone().into())];
-                    if ui.button(app.i18n.t_args("go-back", &args)).clicked() {
-                        asked.push(Command::GoBack);
-                    }
-                }
-            });
-        }
-        ScrollArea::vertical()
-            .max_height(high)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                let text = egui::RichText::new(&app.debug.text)
-                    .font(FontId::monospace(TEXT))
-                    .color(theme::TEXT2);
-                ui.add(egui::Label::new(text).selectable(true).wrap());
-            });
-        Buttons::new(t("close"), Some(Command::Debug)).then(t("copy"), None)
-    });
-    match copy {
-        Some(None) => ctx.copy_text(app.debug.text.clone()),
-        Some(Some(command)) => asked.push(command),
-        None => {}
-    }
-    for command in asked {
-        app.run(ctx, command);
-    }
+    app.debug.text.clone()
 }
 
 fn report(app: &App, ctx: &Context) -> String {
