@@ -19,6 +19,7 @@ use io::Read as _;
 use ophanim_core::drawing::{Object, ObjectId};
 use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::link::{self, Ask, Event, Events, Frame, Frames, Print, Refused, Token};
+use ophanim_core::model::Glass;
 use ophanim_core::picture::{MAX_BYTES, PictureId};
 use ophanim_core::show::{self, Now, Piece, Set, Source, Told};
 
@@ -448,6 +449,23 @@ impl Links {
         o.traits.joined.is_some_and(|id| self.frame(id).is_some())
     }
 
+    /// What's heard for the frame `id`, from now on if it wasn't; `None` if it didn't join here.
+    fn live(&mut self, ctx: &Context, id: u64) -> Option<&mut Live> {
+        if !self.live.contains_key(&id) {
+            let live = Live::start(ctx, self.frame(id)?);
+            self.live.insert(id, live);
+        }
+        let live = self.live.get_mut(&id)?;
+        live.used = Instant::now();
+        Some(live)
+    }
+
+    /// Whether Seraphim is there and tells `o` what to show. Listens for it from now on.
+    pub fn is_shown(&mut self, ctx: &Context, o: &Object) -> bool {
+        let live = o.traits.joined.and_then(|id| self.live(ctx, id));
+        live.is_some_and(|live| live.shared.seen().stands == Stands::Shown)
+    }
+
     fn frame(&self, id: u64) -> Option<&Frame> {
         self.frames.0.iter().find(|f| f.id == id)
     }
@@ -680,16 +698,16 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
         if let Some(pin) = pin.filter(|_| ui.memory(|m| m.focused().is_none())) {
             pin.request_focus();
         }
-        dialog::tip(ui, 1, |ui| {
-            let (color, text) = match joining.wrong {
-                Some((why, n)) => {
-                    let args = [("n", n.into())];
-                    (theme::WARNING, i18n.t_args(why, &args))
-                }
-                None if !is_idle => (theme::TEXT2, t("link-connecting")),
-                None => (theme::TEXT2, t("link-tip")),
-            };
-            ui.colored_label(color, text);
+        // Room for it is kept, so the box doesn't grow.
+        dialog::tip(ui, 1, |ui| match joining.wrong {
+            Some((why, n)) => {
+                let args = [("n", n.into())];
+                ui.colored_label(theme::WARNING, i18n.t_args(why, &args));
+            }
+            None if !is_idle => {
+                ui.colored_label(theme::TEXT2, t("link-connecting"));
+            }
+            None => {}
         });
         let has_pin = !links.pin.trim().is_empty();
         Buttons::new(t("close"), Answer::Cancel)
@@ -698,31 +716,21 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
     })
 }
 
-/// Paints what Seraphim shows in the screen `o`; `false` if it didn't join here.
+/// Paints what Seraphim shows in the screen `o`, on its `glass`; `false` if it didn't join here.
 pub fn paint(
     (links, pictures, i18n): (&mut Links, &mut Pictures, &I18n),
     painter: &egui::Painter,
     map: &Map,
     o: &Object,
+    glass: Glass,
 ) -> bool {
     let Some(id) = o.traits.joined else {
         return false;
     };
-    let Some(glass) = o.shape.glass() else {
-        return false;
-    };
     let ctx = painter.ctx();
-    if !links.live.contains_key(&id) {
-        let Some(frame) = links.frame(id) else {
-            return false;
-        };
-        let live = Live::start(ctx, frame);
-        links.live.insert(id, live);
-    }
-    let Some(live) = links.live.get_mut(&id) else {
+    let Some(live) = links.live(ctx, id) else {
         return false;
     };
-    live.used = Instant::now();
     let size = glass.size;
     let brush = Brush::new(painter, map, o, glass);
     let all = Bounds::of(pt(0.0, 0.0), size);
@@ -737,6 +745,8 @@ pub fn paint(
     let Some(screen) = screen else {
         let words = if show.version > show::VERSION {
             "link-newer"
+        } else if seen.stands == Stands::Shown && is_known {
+            "link-nothing"
         } else {
             seen.stands.words()
         };

@@ -126,6 +126,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
   dial, the laser, playing, joining, walking. Two at once only in unit tests.
 - Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
+- Seraphim in Cell and Clay: a joined monitor's picture is painted before the bodies and seen through a hole in its body (`lit.rs`, `glasses`); while Seraphim isn't there it's an ordinary monitor. Seen on Linux with the `demo` server.
 - Plans: made-up PDFs were placed by scale and by a real length on Linux, and 400 damaged and 15 hostile ones ended within the helper's limits.
   No architect's PDF was tried yet.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media

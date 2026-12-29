@@ -2,15 +2,14 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.6 · unreleased
+## v0.4.7 · 2026-12-29
 
 ### New
 - Distances to the nearest thing on each side, the floor and the ceiling show beside what's selected or being moved. Click one to type another, and the thing moves
 - Exports can be inverted, to print: dark lines on white, with each color in its own hue. Colors in the Export box has it, and so does the fan of File in the dial, with a switch for a transparent background. Pictures stay as they came, and so do bodies in Cell and Clay
 - Exports show the size of each thing beside it while Dimensions is on, in SVG and PNG
 - The Dictionary knows next version, previous version, duplicate, group, ungroup, lock and unlock, typed in English and Greek or spoken in English
-- A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim
-- Both monitors turn between landscape and portrait from the Context Ring
+- A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim. Both monitors turn between landscape and portrait from the Context Ring
 - Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back
 - Updates are checked from About, where you can also take pre-releases. After a crash, Settings has a dot and opens at Debug
 - In full screen and in Play, the CPU, RAM and FPS can be shown from Settings
@@ -22,6 +21,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - What is behind something is picked where it shows, and selection frames fit what is drawn
 - People walk past loose things, and dragging in side and top views of Play moves objects
 - Pivoted animals are no longer stretched, and paintings stay on their easel in perspective
+- Monitors joined to Seraphim show its picture in Cell and Clay too, and a joined screen that's given nothing to show says so
 
 ## v0.4.4 · 2026-12-29
 
