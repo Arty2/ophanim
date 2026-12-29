@@ -278,14 +278,15 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
         return pt(round(26.0, build.limbs * slim) + out(RIGHT, build), p.y);
     }
     if HEAD.contains(&i) {
-        // Down to the neck, with the crown a little higher.
+        // Wider down to the shoulders, with the crown a little higher.
         let hair = [
-            (-7.5, 155.0),
-            (-10.3, 172.0),
-            (-5.5, 183.5),
-            (2.5, 184.5),
-            (9.6, 176.0),
-            (7.5, 155.5),
+            (-13.0, 156.0),
+            (-11.6, 171.0),
+            (-6.0, 183.5),
+            (3.0, 184.5),
+            (10.8, 174.0),
+            // Over the shoulder of the raised arm.
+            (12.0, 160.0),
         ];
         let (x, y) = hair[i - HEAD.start()];
         // As wide at the jaw and as round as the drawn child's.
@@ -303,7 +304,9 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
         return (p - THROAT) * build.head() + THROAT;
     }
     if NECK.contains(&i) {
-        return wedge(false, p, build);
+        // Long hair hides the neck, down to just over the shoulders.
+        let hidden = pt(p.x, p.y.min(157.5));
+        return wedge(false, p, build).lerp(hidden, build.long_hair);
     }
     if p.y >= WAIST {
         let part = (p.y - WAIST) / (139.0 - WAIST);

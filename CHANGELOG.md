@@ -2,6 +2,13 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.4 · 2026-12-29
+
+### New
+- People and children each have a head of their own, with a face, a chin and a back, and keep it while they walk. Long hair has a fringe and frames the face, and a child's tails are ponytails
+- In Clay, people end where their lines do: armpits, raised shoulders, hips, ankles and toes have no bumps, steps or notches left, and the arms of whoever sits go over into the chest
+- The heavy man stands at ease, with straighter legs, a bent arm and a narrower hand
+
 ## v0.4.3 · 2026-12-29
 
 ### New
