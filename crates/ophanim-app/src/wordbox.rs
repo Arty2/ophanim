@@ -475,7 +475,29 @@ fn say(app: &mut App, ctx: &Context, mut b: WordBox, text: &str, own: &[String])
         }
         Wish::Scale(scale) => app.set_scale(ctx, scale),
         Wish::Color(color) => puck::paint_with(app, color),
-        Wish::Do(deed) => app.run(ctx, command(deed)),
+        Wish::Do(deed) => match idle(app, deed) {
+            Some(why) => app.message = why.map(|id| app.i18n.t(id)),
+            None => app.run(ctx, command(deed)),
+        },
+    }
+}
+
+/// Why a word would do nothing now, by its text's id. `Some(None)` if it's already so: its
+/// command would do the opposite.
+fn idle(app: &App, deed: Deed) -> Option<Option<&'static str>> {
+    let (is_on, _) = app.state(&command(deed));
+    let selected = app.board.selection().len();
+    match deed {
+        Deed::NextVersion | Deed::PreviousVersion => {
+            (app.board.shown().1 < 2).then_some(Some("words-one-version"))
+        }
+        Deed::Duplicate | Deed::Lock | Deed::Unlock if selected == 0 => {
+            Some(Some("words-select-first"))
+        }
+        Deed::Group | Deed::Ungroup if selected < 2 => Some(Some("words-select-several")),
+        Deed::Group | Deed::Lock => is_on.then_some(None),
+        Deed::Ungroup | Deed::Unlock => (!is_on).then_some(None),
+        _ => None,
     }
 }
 
@@ -495,6 +517,11 @@ fn command(deed: Deed) -> Command {
         Deed::Undo => Command::Undo,
         Deed::Redo => Command::Redo,
         Deed::NewVersion => Command::AddVersion,
+        Deed::NextVersion => Command::NextVersion,
+        Deed::PreviousVersion => Command::PreviousVersion,
+        Deed::Duplicate => Command::Duplicate,
+        Deed::Group | Deed::Ungroup => Command::Group,
+        Deed::Lock | Deed::Unlock => Command::Lock,
         Deed::FullScreen => Command::FullScreen,
         Deed::AllDisplays => Command::AllDisplays,
         Deed::Play => Command::Play,
