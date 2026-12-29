@@ -11,6 +11,7 @@ use crate::geom::{Bounds, Pt, nearest_on, polyline_distance, pt};
 use crate::heads::{self, Heads};
 use crate::mesh::View;
 use crate::model::{Glass, Model};
+use crate::monitors;
 use crate::notes::{self, Side};
 use crate::outline::is_in;
 use crate::paint::{self, Paint};
@@ -320,6 +321,9 @@ pub struct Object {
     /// What was sprayed on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<Paint>,
+    /// What a monitor is called ([`crate::monitors`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 
 /// Half the length of the strokes across a measurement's ends, millimetres, and at most this
@@ -884,7 +888,14 @@ impl Object {
     /// Whether a file may have it: one that has another isn't opened.
     fn is_valid(&self) -> bool {
         let is_paint = self.paint.as_ref().is_none_or(Paint::is_valid);
-        self.shape.is_valid() && self.traits.is_valid() && self.style.is_valid() && is_paint
+        // A little room, should Seraphim allow longer ones some day.
+        let is_named = |n: &String| n.chars().count() <= 4 * monitors::LONGEST;
+        let is_name = self.nickname.as_ref().is_none_or(is_named);
+        self.shape.is_valid()
+            && self.traits.is_valid()
+            && self.style.is_valid()
+            && is_paint
+            && is_name
     }
 
     /// Whether the rectangles around both, with their lines, overlap.
@@ -1248,6 +1259,7 @@ impl Drawing {
             traits: Traits::default().of(&shape),
             shape,
             paint: None,
+            nickname: None,
         }));
         self.notes_last();
     }
@@ -1275,6 +1287,7 @@ impl Drawing {
             shape,
             traits,
             paint: None,
+            nickname: None,
         }));
         self.notes_last();
         id
@@ -1406,6 +1419,15 @@ impl Drawing {
         if let Some(o) = self.objects.iter_mut().find(|o| o.id == id) {
             let o = Arc::make_mut(o);
             o.traits = traits.of(&o.shape);
+        }
+    }
+
+    /// Changes what a monitor is called, if it's there.
+    pub fn set_nickname(&mut self, id: ObjectId, name: Option<String>) {
+        if let Some(o) = self.objects.iter_mut().find(|o| o.id == id)
+            && o.nickname != name
+        {
+            Arc::make_mut(o).nickname = name;
         }
     }
 

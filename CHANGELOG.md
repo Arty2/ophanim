@@ -2,6 +2,17 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.8 · unreleased
+
+### New
+- Monitors, a panel at the right from the icon under the logo or the dial's fan of Stencil, lists every monitor in the scene. Each has its own nickname, proportions and connection to Seraphim
+- Identify there shows each monitor's nickname on it, facing you from any side, until it's pressed again
+- A monitor's nickname is what Seraphim lists it as. A nickname given in Seraphim shows here at once, and then can't be changed here. Needs Seraphim 0.6.7
+
+### Fixed
+- The scale no longer changes between a window, maximized and full screen on a calibrated display: a larger window only shows more
+- A copy of a joined monitor is a monitor of its own, no longer the same one in Seraphim
+
 ## v0.4.7 · 2026-12-29
 
 ### New

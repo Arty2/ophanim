@@ -105,6 +105,8 @@ pub enum Ask<'a> {
         name: &'a str,
     },
     Leave,
+    /// To be listed as this from now on.
+    Name(&'a str),
     /// Whether the token is still good.
     Me,
     /// The PC's clock.
@@ -133,6 +135,10 @@ impl Ask<'_> {
                 ("/join".to_owned(), Some(body.to_string()))
             }
             Self::Leave => ("/leave".to_owned(), Some("{}".to_owned())),
+            Self::Name(name) => {
+                let body = serde_json::json!({ "name": name });
+                ("/name".to_owned(), Some(body.to_string()))
+            }
             Self::Me => ("/me".to_owned(), None),
             Self::Time => ("/time".to_owned(), None),
             Self::Events => ("/events".to_owned(), None),
@@ -552,7 +558,7 @@ mod tests {
 
     #[test]
     fn events_come_in_parts() {
-        let text = "event: state\ndata: {\"me\":{\"flash\":3},\"show\":{\"version\":1}}\n\n\
+        let text = "event: state\ndata: {\"me\":{\"flash\":3,\"name\":\"Wall\"},\"show\":{\"version\":1}}\n\n\
                     event: ping\ndata: {}\n\nevent: gone\ndata: {\"blocked\":true}\n\nevent: x";
         let mut events = Events::default();
         let mut seen = Vec::new();
@@ -563,6 +569,8 @@ mod tests {
             }
         }
         assert!(matches!(&seen[0], Event::State(t) if t.me.flash == 3 && t.show.version == 1));
+        // A Seraphim that says nothing of it knows no way to change the name.
+        assert!(matches!(&seen[0], Event::State(t) if t.me.name == "Wall" && !t.me.may_rename));
         assert_eq!(seen[1..], [Event::Ping, Event::Gone { blocked: true }]);
         events.add(&vec![b'a'; MOST_EVENT + 1]);
         events.take().unwrap_err();

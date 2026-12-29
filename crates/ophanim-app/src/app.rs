@@ -48,7 +48,7 @@ use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
     aiming, beyond, calibrate, canvas, chrome, cutting, exporting, happening, labels, laser, link,
-    minimap, notes,
+    minimap, monitors, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -382,6 +382,7 @@ pub struct App {
     pub aiming: Option<Aiming>,
     pub real: real::Real,
     pub notes: notes::Notes,
+    pub monitors: monitors::Monitors,
     pub cutting: cutting::Cutting,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
@@ -505,6 +506,7 @@ impl App {
             aiming: None,
             real: real::Real::default(),
             notes: notes::Notes::default(),
+            monitors: monitors::Monitors::default(),
             cutting: cutting::Cutting::default(),
             panel: None,
             prefs: Default::default(),
@@ -1996,7 +1998,10 @@ impl eframe::App for App {
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
             || minimap::input(self, ui, window)
             || real::input(self, ui, window);
+        monitors::follow_names(self);
+        monitors::follow_panel(self);
         let map = canvas::show(self, ui, taken);
+        monitors::identify(self, &ctx, ui.painter());
         match self.board.take_ask() {
             Some(Ask::Text { at, is_3d }) => {
                 typing::start(self, TypedWhat::Text { at, is_3d });

@@ -46,6 +46,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
+| The Monitors panel, nicknames and who may change them, Identify | `core/monitors.rs`, `app/monitors.rs`; `Links::rename` in `app/link.rs` |
 | How far things are from their neighbors | `core/gaps.rs`, `app/sizes.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
@@ -62,6 +63,11 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
+- Monitors: on Linux against Seraphim's `demo` server, with a scripted mouse and keys: three monitors joined at once, nicknames given
+  before and after joining, one given in Seraphim that then can't be changed here, disconnecting one, turning one to portrait,
+  a restart, and Identify from the front, a side and behind. Not with Seraphim itself.
+- The scale in a window, maximized and full screen: a window that's resized without a calibration was seen on Linux to keep it. With
+  one, only unit tests (`a_window_shows_its_part_of_the_squared_up_display`), as displays are only told apart on Windows.
 - The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors and some of its fans were used with a mouse,
   and so were its size, the last tool, the tool each icon remembers, Select rectangle, Select by color and the color picker. Import's
   dialog, and Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.

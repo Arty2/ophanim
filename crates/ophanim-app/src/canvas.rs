@@ -1069,13 +1069,21 @@ pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
 /// Where the middle of what a screen shows is in the window: a monitor's glass is only a part
 /// of it, which goes up and down.
 pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
-    let Some(glass) = o.shape.glass() else {
-        return of_object(app, ctx, o).center();
+    screen_place(app, ctx, o).center()
+}
+
+/// Where what a screen shows is in the window, or all of it where that isn't seen.
+pub fn screen_place(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
+    // What's flat isn't where it's drawn, from the sides.
+    let on_wall = o.shape.on_wall(app.board.view());
+    let Some(glass) = on_wall.as_ref().unwrap_or(&o.shape).glass() else {
+        return of_object(app, ctx, o);
     };
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    let middle =
-        glass.corner + glass.across * (glass.size.x / 2.0) + glass.down * (glass.size.y / 2.0);
-    map_of(app, &map, o).pos(middle)
+    let map = map_of(app, &map, o);
+    let (across, down) = (glass.across * glass.size.x, glass.down * glass.size.y);
+    let far = [Pt::default(), across, across + down, down];
+    Rect::from_points(&far.map(|p| map.pos(glass.corner + p)))
 }
 
 /// All of the drawing that shows in the window.

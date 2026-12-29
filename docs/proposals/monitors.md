@@ -17,6 +17,18 @@ Seraphim, and it works from another PC.
   and squared up, and the figure walks in front of it.
 - The drawing only keeps a number for the frame. What lets it in stays on the PC (`core/link.rs`, `win/link.rs`, `app/link.rs`).
 
+## The Monitors panel (0.4.8)
+
+Asked for on 2026-12-29, after a [sketch](../../design/mockups/monitors.html): every monitor in the scene in one list at the right.
+
+- **A nickname** for each, kept in the drawing. It's what Seraphim lists the monitor as. Ophanim may change it (`POST /name`,
+  Seraphim 0.6.7) until someone names the device in Seraphim: that name wins, comes back at once, and is greyed out here.
+  An older Seraphim never lets it change.
+- **Proportions**: landscape or portrait for the ready-made monitors, more for a screen, which keeps its diagonal.
+- **Connect and Disconnect** for each. Every monitor is a device of its own, also a copy of a joined one. Disconnecting forgets
+  the connection, so joining again asks for the PIN.
+- **Identify** shows the nicknames on the monitors, upright from any side, until it's pressed again or the panel closes.
+
 ## Left out
 
 - **Videos** show as their still, and a **live desktop** as a picture of 320 pixels, twice a second. Devices get both as

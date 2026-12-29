@@ -20,17 +20,17 @@ use crate::history::History;
 use crate::letters;
 use crate::mesh::View;
 use crate::model::{Kind, Model};
-use crate::notes;
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
 use crate::settings::GRID;
-use crate::size;
+use crate::size::{self, Ratio};
 use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
 use crate::solid::Shader;
 use crate::symbol::Symbol;
 use crate::units::Unit;
 use crate::view::grid_step;
+use crate::{monitors, notes};
 
 /// How far from an outline a press still picks it, pixels.
 const PICK_PX: f64 = 8.0;
@@ -2439,7 +2439,12 @@ impl Board {
             .filter(|o| self.selection.contains(&o.id) || before.is_on(o, &self.selection))
             .map(|o| {
                 let f = |p| p + by;
-                (o.id, o.style, o.shape.map(f), o.traits.map(f), o.painted(f))
+                // Each that joins Seraphim does so by itself, to be given its own screen.
+                let traits = Traits {
+                    joined: None,
+                    ..o.traits.map(f)
+                };
+                (o.id, o.style, o.shape.map(f), traits, o.painted(f))
             })
             .collect();
         let copied: Vec<_> = copies
@@ -2914,6 +2919,10 @@ impl Board {
             .at(at)
             .map(|(shape, traits, style, paint)| {
                 let style = style.unwrap_or(self.style);
+                let traits = Traits {
+                    joined: None,
+                    ..traits
+                };
                 let id = self.drawing.add_with(style, shape, traits);
                 self.drawing.set_paint(id, paint);
                 id
@@ -3215,21 +3224,48 @@ impl Board {
                 },
                 Some(Shape::Screen { a, b, turn }) => {
                     let frame = Bounds::of(*a, *b);
-                    let size = pt(frame.width(), frame.height());
-                    let ratio = size::next_aspect(size);
-                    let high = size.len() / ratio.hypot(1.0);
-                    let half = pt(high * ratio, high) * 0.5;
-                    Shape::Screen {
-                        a: frame.center() - half,
-                        b: frame.center() + half,
-                        turn: *turn,
-                    }
+                    let now = Ratio::of(pt(frame.width(), frame.height()));
+                    let next = now.map_or(size::LANDSCAPE, Ratio::next);
+                    screen_like(frame, *turn, next)
                 }
                 _ => continue,
             };
             self.drawing.reshape(*id, shape);
         }
         self.keep(before);
+    }
+
+    /// Gives one monitor these proportions, whatever is selected: a screen keeps its diagonal,
+    /// and a real monitor is turned. A locked one stays as it is.
+    pub fn set_ratio(&mut self, id: ObjectId, ratio: Ratio) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let Some(o) = before.get(id).filter(|o| !o.traits.locked) else {
+            return;
+        };
+        let shape = match &o.shape {
+            Shape::Screen { a, b, turn } => screen_like(Bounds::of(*a, *b), *turn, ratio),
+            Shape::Model(model) if model.kind().is_monitor() => {
+                Shape::Model(model.with_portrait(ratio == size::PORTRAIT))
+            }
+            _ => return,
+        };
+        self.drawing.reshape(id, shape);
+        self.keep(before);
+    }
+
+    /// Gives a monitor a nickname, or none.
+    pub fn name_monitor(&mut self, id: ObjectId, name: &str) {
+        self.cancel();
+        let before = self.drawing.clone();
+        self.drawing.set_nickname(id, monitors::tidy(name));
+        self.keep(before);
+    }
+
+    /// A monitor is called what Seraphim says. That's no step to undo: it would only be said
+    /// again.
+    pub fn follow_name(&mut self, id: ObjectId, name: &str) {
+        self.drawing.set_nickname(id, monitors::tidy(name));
     }
 
     /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
@@ -3242,7 +3278,7 @@ impl Board {
         };
         if let Shape::Rect { a, b, turn } = o.shape {
             self.drawing.reshape(id, Shape::Screen { a, b, turn });
-        } else if !matches!(o.shape, Shape::Screen { .. }) && !is_monitor(&o.shape) {
+        } else if !monitors::is_one(&o.shape) {
             return;
         }
         let traits = Traits {
@@ -3506,8 +3542,14 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 }
 
 /// Whether it can show something, however it's turned now.
-fn is_monitor(shape: &Shape) -> bool {
-    shape.model().is_some_and(|m| m.kind().is_monitor())
+/// A screen in the middle of `frame`, with its diagonal and these proportions.
+fn screen_like(frame: Bounds, turn: f64, ratio: Ratio) -> Shape {
+    let half = ratio.sized(pt(frame.width(), frame.height())) * 0.5;
+    Shape::Screen {
+        a: frame.center() - half,
+        b: frame.center() + half,
+        turn,
+    }
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
@@ -5150,6 +5192,71 @@ mod tests {
         b.selection = vec![ids[0]];
         b.lift_selection();
         assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
+    }
+
+    #[test]
+    fn each_monitor_is_its_own() {
+        let (mut b, ids) = room(
+            false,
+            &[("monitor", 0.0, 0.0), ("wall monitor", 5000.0, 0.0)],
+        );
+        let named = |b: &Board| -> Vec<Option<String>> {
+            let all = monitors::all(b.drawing()).into_iter();
+            all.map(|o| o.nickname.clone()).collect()
+        };
+        b.join_screen(ids[0], 7);
+        b.join_screen(ids[1], 8);
+        b.name_monitor(ids[0], " Lectern ");
+        // A copy joins for itself, under a name of its own.
+        b.selection = vec![ids[0]];
+        b.duplicate_selection(pt(2000.0, 0.0));
+        let all = monitors::all(b.drawing());
+        let joined: Vec<_> = all.iter().map(|o| o.traits.joined).collect();
+        assert_eq!(joined, [Some(7), Some(8), None]);
+        assert_eq!(named(&b), [Some("Lectern".to_owned()), None, None]);
+        assert_eq!(monitors::free_name(b.drawing(), "Lectern"), "Lectern 2");
+        assert_eq!(monitors::free_name(b.drawing(), "Ophanim"), "Ophanim");
+        // One is turned, and the others stay as they were.
+        b.set_ratio(ids[1], size::PORTRAIT);
+        let ratios: Vec<_> = monitors::all(b.drawing())
+            .iter()
+            .map(|o| monitors::ratio(&o.shape))
+            .collect();
+        let (wide, high) = (Some(size::LANDSCAPE), Some(size::PORTRAIT));
+        assert_eq!(ratios, [wide, high, wide]);
+        // What Seraphim says isn't undone, and is kept in the file.
+        b.follow_name(ids[1], "Stage left");
+        b.undo();
+        assert_eq!(
+            monitors::ratio(&b.drawing().get(ids[1]).unwrap().shape),
+            wide
+        );
+        b.follow_name(ids[1], "Stage left");
+        let saved = serde_json::to_string(b.drawing().get(ids[1]).unwrap()).unwrap();
+        let read: Object = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.nickname.as_deref(), Some("Stage left"));
+    }
+
+    #[test]
+    fn a_screen_keeps_its_diagonal_in_other_proportions() {
+        let mut b = Board::default();
+        let id = b.drawing.add(
+            b.style,
+            Shape::Screen {
+                a: pt(0.0, 0.0),
+                b: pt(1600.0, 900.0),
+                turn: 0.0,
+            },
+        );
+        let long = pt(1600.0, 900.0).len();
+        for ratio in size::RATIOS {
+            b.set_ratio(id, ratio);
+            let shape = &b.drawing.get(id).unwrap().shape;
+            assert_eq!(monitors::ratio(shape), Some(ratio));
+            let frame = shape.frame();
+            assert!((pt(frame.width(), frame.height()).len() - long).abs() < 1e-6);
+            assert!(frame.center().dist(pt(800.0, 450.0)) < 1e-6);
+        }
     }
 
     fn note(b: &Board, id: ObjectId) -> (Pt, Option<ObjectId>, String) {

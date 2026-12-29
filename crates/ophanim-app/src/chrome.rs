@@ -191,10 +191,12 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
         "not-calibrated"
     };
     let settings = Command::Panel(Panel::Settings);
+    let monitors = Command::Panel(Panel::Monitors);
     for (icon, color, tip, command) in [
         (list, theme::TEXT2, hides, Command::Notes),
         (Icon::Settings, theme::TEXT2, settings_tip, settings),
         (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
+        (Icon::Screen, theme::TEXT2, "monitors", monitors),
         (
             Icon::Help,
             theme::TEXT2,

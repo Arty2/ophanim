@@ -1,5 +1,5 @@
-//! The panels, one at a time: the tray, the remote, exporting, the background, the settings and
-//! the controls.
+//! The panels, one at a time: the tray, the remote, exporting, the background, the settings, the
+//! monitors and the controls.
 
 use egui::{Context, Slider, Ui};
 use ophanim_core::file::{Fit, TILES};
@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::dialog::{self, Buttons};
 use crate::i18n::I18n;
 use crate::remote::{self, State};
-use crate::{aiming, controls, exporting, preferences, theme, tray};
+use crate::{aiming, controls, exporting, monitors, preferences, theme, tray};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -19,6 +19,7 @@ pub enum Panel {
     Export,
     Background,
     Settings,
+    Monitors,
     /// The controls.
     Keys,
 }
@@ -41,6 +42,8 @@ pub enum Press {
     Record,
     Export,
     RemoveBackground,
+    /// Shows on each monitor what it's called, or no more.
+    Identify,
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
@@ -62,21 +65,24 @@ pub fn show(app: &mut App, ctx: &Context) {
         Panel::Export => "export",
         Panel::Background => "background",
         Panel::Settings => "settings",
+        Panel::Monitors => "monitors",
         Panel::Keys => "shortcuts",
     };
     let width = match panel {
         Panel::Tray => dialog::WIDE,
         Panel::Settings => preferences::WIDTH,
+        Panel::Monitors => monitors::WIDTH,
         Panel::Keys => dialog::WIDEST,
         _ => dialog::MEDIUM,
     };
     let title = app.i18n.t(title);
-    let answer = dialog::show(ctx, "panel", &title, width, |ui| match panel {
+    let body = |ui: &mut Ui| match panel {
         Panel::Tray => tray::panel(app, ui),
         Panel::Remote => remote_panel(app, ui),
         Panel::Export => exporting::panel(app, ui),
         Panel::Background => background(app, ui),
         Panel::Settings => preferences::panel(app, ui),
+        Panel::Monitors => monitors::panel(app, ui),
         Panel::Keys => {
             let held = controls::Held {
                 remote: app.remote.held_now(),
@@ -85,7 +91,12 @@ pub fn show(app: &mut App, ctx: &Context) {
             controls::panel(&app.i18n, &held, ui);
             Buttons::new(app.i18n.t("close"), Press::Close)
         }
-    });
+    };
+    let answer = if panel == Panel::Monitors {
+        dialog::show_right(ctx, "monitors", &title, width, body)
+    } else {
+        dialog::show(ctx, "panel", &title, width, body)
+    };
     match answer {
         None => {}
         Some(Press::Close) => close(app),
@@ -99,6 +110,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Some(Press::Export) => exporting::start(app, ctx),
         Some(Press::RemoveBackground) => app.board.remove_background(),
+        Some(Press::Identify) => app.monitors.identifies = !app.monitors.identifies,
     }
 }
 

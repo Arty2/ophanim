@@ -20,6 +20,7 @@ use ophanim_core::drawing::{Object, ObjectId};
 use ophanim_core::geom::{Bounds, pt};
 use ophanim_core::link::{self, Ask, Event, Events, Frame, Frames, Print, Refused, Token};
 use ophanim_core::model::Glass;
+use ophanim_core::monitors;
 use ophanim_core::picture::{MAX_BYTES, PictureId};
 use ophanim_core::show::{self, Now, Piece, Set, Source, Told};
 
@@ -46,7 +47,7 @@ const REVEALS: Duration = Duration::from_secs(4);
 const MOST_WORDS: usize = 8 << 10;
 /// What's written in a frame that shows nothing, for its height.
 const WORDS: f64 = 0.08;
-/// The device's name in Seraphim, with a number from the second on.
+/// The name in Seraphim of a monitor that has none, with a number from the second on.
 const NAME: &str = "Ophanim";
 
 /// How it stands with a frame.
@@ -394,6 +395,17 @@ struct Joining {
     wrong: Option<Failed>,
 }
 
+/// How a monitor's connection stands, for the list of them.
+#[derive(Debug, Clone, Copy)]
+pub struct Standing {
+    pub address: SocketAddrV4,
+    /// What's wrong, unless it `is_shown`.
+    pub words: &'static str,
+    pub is_shown: bool,
+    /// Its name may be changed here: Seraphim is there, and nobody named it there.
+    pub may_rename: bool,
+}
+
 /// The frames that joined, and those that are listened for.
 pub struct Links {
     file: Option<PathBuf>,
@@ -466,6 +478,46 @@ impl Links {
         live.is_some_and(|live| live.shared.seen().stands == Stands::Shown)
     }
 
+    /// How it stands with this monitor's connection, which is listened for from now on; `None`
+    /// if it didn't join here.
+    pub fn stands(&mut self, ctx: &Context, o: &Object) -> Option<Standing> {
+        let live = self.live(ctx, o.traits.joined?)?;
+        let seen = live.shared.seen();
+        let is_shown = seen.stands == Stands::Shown;
+        Some(Standing {
+            address: live.shared.frame.address,
+            words: seen.stands.words(),
+            is_shown,
+            may_rename: is_shown && seen.told.me.may_rename,
+        })
+    }
+
+    /// What Seraphim says this monitor is called, while it's there.
+    pub fn name(&self, o: &Object) -> Option<String> {
+        let seen = self.live.get(&o.traits.joined?)?.shared.seen();
+        let is_told = seen.stands == Stands::Shown;
+        monitors::tidy(&seen.told.me.name).filter(|_| is_told)
+    }
+
+    /// Asks Seraphim to call this monitor so. It says what it's called then.
+    pub fn rename(&mut self, ctx: &Context, o: &Object, name: String) {
+        let Some(live) = o.traits.joined.and_then(|id| self.live(ctx, id)) else {
+            return;
+        };
+        let shared = Arc::clone(&live.shared);
+        let work = move || {
+            let token = shared.token()?;
+            let (head, _) = shared.fetch(&token, Ask::Name(&name))?;
+            if head.status != 200 {
+                tracing::warn!(status = head.status, "Seraphim keeps the name it has");
+            }
+            Some(())
+        };
+        if let Err(e) = std::thread::Builder::new().spawn(work) {
+            tracing::warn!("a thread for Seraphim: {e}");
+        }
+    }
+
     fn frame(&self, id: u64) -> Option<&Frame> {
         self.frames.0.iter().find(|f| f.id == id)
     }
@@ -478,7 +530,14 @@ impl Links {
 
 /// Joins with the selected rectangle, screen or monitor, or leaves.
 pub fn toggle(app: &mut App, ctx: &Context) {
-    let Some(o) = app.board.only_selected() else {
+    if let Some(id) = app.board.only_selected().map(|o| o.id) {
+        toggle_for(app, ctx, id);
+    }
+}
+
+/// Joins with this one, whatever is selected, or leaves.
+pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
+    let Some(o) = app.board.drawing().get(id) else {
         return;
     };
     if app.links.has(o) {
@@ -625,7 +684,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         // On this PC, or met before: nobody is in between.
         let knows = |f: &Frame| f.address == address && f.print == print;
         if address.ip().is_loopback() || app.links.frames.0.iter().any(knows) {
-            joining.step = joins(app, ctx, address, print);
+            joining.step = joins(app, ctx, joining.object, address, print);
         } else {
             joining.step = Step::Compares(print);
         }
@@ -640,7 +699,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         (Answer::Cancel, _) => return,
         (Answer::Same, Step::Compares(print)) => {
             if let Some(address) = joining.address {
-                joining.step = joins(app, ctx, address, *print);
+                joining.step = joins(app, ctx, joining.object, address, *print);
             }
         }
         _ => {
@@ -658,12 +717,11 @@ pub fn show(app: &mut App, ctx: &Context) {
     app.links.joining = Some(joining);
 }
 
-fn joins(app: &App, ctx: &Context, address: SocketAddrV4, print: Print) -> Step {
+fn joins(app: &App, ctx: &Context, object: ObjectId, address: SocketAddrV4, print: Print) -> Step {
     let pin = app.links.pin.trim().to_owned();
-    let name = match app.links.frames.0.len() {
-        0 => NAME.to_owned(),
-        n => format!("{NAME} {}", n + 1),
-    };
+    let drawing = app.board.drawing();
+    let nickname = drawing.get(object).and_then(|o| o.nickname.clone());
+    let name = nickname.unwrap_or_else(|| monitors::free_name(drawing, NAME));
     Step::Joins(start(ctx, move || join(address, print, &pin, &name)))
 }
 

@@ -14,9 +14,10 @@ use ophanim_core::dial::{self, COLORS};
 use ophanim_core::drawing::{Motion, Object, Order, Rgb, Shape};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::heads::Heads;
+use ophanim_core::monitors;
 use ophanim_core::play::Liven;
 use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
-use ophanim_core::size;
+use ophanim_core::size::Ratio;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
@@ -206,7 +207,7 @@ fn own(app: &App) -> Option<Item> {
     let shape = &app.board.only_selected()?.shape;
     let b = shape.frame();
     matches!(shape, Shape::Screen { .. }).then(|| Item {
-        value: size::proportions(pt(b.width(), b.height())),
+        value: Ratio::of(pt(b.width(), b.height())).map(|r| r.to_string()),
         ..item(Icon::Screen, "next-proportions", Command::Screen)
     })
 }
@@ -372,7 +373,7 @@ fn deed(app: &App, o: &Object) -> Option<Item> {
                 ..item(icon, "animate", Command::Liven(o.id))
             })
         }
-        _ if is_screen(o) => {
+        _ if monitors::is_one(&o.shape) => {
             let is_linked = app.links.has(o);
             let (icon, text) = if is_linked {
                 (Icon::Unlink, "unlink")
@@ -791,15 +792,6 @@ fn name(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
     on.named(&text, (turn, far));
 }
 
-/// Whether it can show what Seraphim does.
-fn is_screen(o: &Object) -> bool {
-    match &o.shape {
-        Shape::Screen { .. } => true,
-        Shape::Model(model) => model.kind().is_monitor(),
-        _ => false,
-    }
-}
-
 /// Where the icon is that connects the selected screen, and which that is.
 fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
     let is_free = app.menu.is_none()
@@ -810,7 +802,7 @@ fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
     let o = app
         .board
         .only_selected()
-        .filter(|o| is_free && is_screen(o))?;
+        .filter(|o| is_free && monitors::is_one(&o.shape))?;
     Some((o, canvas::screen_middle(app, ctx, o)))
 }
 

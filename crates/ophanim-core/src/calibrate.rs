@@ -55,6 +55,15 @@ impl Warp {
         }
     }
 
+    /// Moves everything by so much.
+    fn moved_by(by: Pt) -> Self {
+        let move_by = |by: Pt| [1.0, 0.0, by.x, 0.0, 1.0, by.y, 0.0, 0.0, 1.0];
+        Self {
+            there: move_by(by),
+            back: move_by(by * -1.0),
+        }
+    }
+
     /// First `self`, then `next`.
     pub fn then(&self, next: &Self) -> Self {
         Self {
@@ -242,29 +251,35 @@ impl Calibration {
         PIXEL.contains(&self.mm)
             && PIXEL.contains(&self.down())
             && self.corners.iter().all(near)
-            && self.warp(self.canvas).is_some()
+            && self.warp(self.canvas, Pt::default()).is_some()
     }
 
-    /// How a canvas of this size is drawn so that a millimetre is as long across as down.
+    /// How a canvas of this size is drawn so that a millimetre is as long across as down, with
+    /// its bottom left corner `at` so many pixels from the display's.
+    ///
     /// What's drawn has square pixels, as wide as the display's are: where those aren't
-    /// square it's squashed or stretched from the bottom. The corners only count on the
-    /// canvas they were dragged on: elsewhere nothing else is bent.
-    pub fn warp(&self, canvas: [u32; 2]) -> Option<Warp> {
+    /// square it's squashed or stretched from the bottom. The corners bend all of the
+    /// display, so a window shows its part of that, and things are as large in it as in full
+    /// screen. Those dragged on only a part of the display only count on a canvas as large.
+    pub fn warp(&self, canvas: [u32; 2], at: Pt) -> Option<Warp> {
         let squash = Warp::down_by(self.mm / self.down());
-        if !self.is_for(canvas) {
+        let is_whole = is_alike(self.canvas, self.resolution);
+        if !is_whole && !is_alike(self.canvas, canvas) {
             return Some(squash);
         }
-        let [w, h] = canvas.map(f64::from);
-        Some(squash.then(&squaring(self.corners, pt(w, h))?))
+        let [w, h] = self.canvas.map(f64::from);
+        let all = squash.then(&squaring(self.corners, pt(w, h))?);
+        if !is_whole || at == Pt::default() {
+            return Some(all);
+        }
+        let into = Warp::moved_by(all.undo(at));
+        Some(into.then(&all).then(&Warp::moved_by(at * -1.0)))
     }
+}
 
-    /// Whether it was made on a canvas of this size.
-    pub fn is_for(&self, canvas: [u32; 2]) -> bool {
-        self.canvas
-            .iter()
-            .zip(canvas)
-            .all(|(a, b)| a.abs_diff(b) <= 1)
-    }
+/// Whether two canvases are as large, give or take a rounded pixel.
+fn is_alike(a: [u32; 2], b: [u32; 2]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1)
 }
 
 #[cfg(test)]
@@ -308,7 +323,7 @@ mod tests {
     fn a_square_of_a_metre_is_as_many_millimetres_each_way() {
         let c = calibration();
         assert!(c.is_valid());
-        let warp = c.warp([3782, 1200]).unwrap();
+        let warp = c.warp([3782, 1200], Pt::default()).unwrap();
         let metre = 1000.0 / c.mm;
         let corner = warp.apply(pt(metre, -metre));
         assert!((corner.x * c.mm - 1000.0).abs() < 1e-6);
@@ -321,7 +336,7 @@ mod tests {
         c.mm_down = Some(2.5);
         assert!(c.is_valid());
         for canvas in [[3782, 1200], [1280, 800]] {
-            let warp = c.warp(canvas).unwrap();
+            let warp = c.warp(canvas, Pt::default()).unwrap();
             let metre = 1000.0 / c.mm;
             // Where it's drawn, pixels of the display.
             let at = warp.apply(pt(metre, -metre));
@@ -345,13 +360,31 @@ mod tests {
     }
 
     #[test]
-    fn corners_go_where_they_were_dragged_only_on_their_canvas() {
+    fn a_window_shows_its_part_of_the_squared_up_display() {
         let mut c = calibration();
         c.corners[0] = pt(0.08, 0.02);
         let from = pt(INSET * 3782.0, -(1.0 - INSET) * 1200.0);
-        let to = c.warp([3782, 1200]).unwrap().apply(from);
+        let whole = c.warp([3782, 1200], Pt::default()).unwrap();
+        let to = whole.apply(from);
         assert!(to.dist(pt(0.08 * 3782.0, -0.98 * 1200.0)) < 1e-6, "{to:?}");
-        assert!(c.warp([1280, 800]).unwrap().is_straight());
+        // A window whose bottom left corner is there on the display.
+        let at = pt(700.0, -150.0);
+        let window = c.warp([1280, 800], at).unwrap();
+        assert!(
+            window.apply(Pt::default()).len() < 1e-6,
+            "from its own corner"
+        );
+        // What's drawn there is on the wall what it would be in full screen, so as large.
+        let start = whole.undo(at);
+        for p in [pt(300.0, -100.0), pt(1200.0, -700.0)] {
+            let on_display = at + window.apply(p);
+            assert!(on_display.dist(whole.apply(start + p)) < 1e-6);
+            assert!(window.undo(window.apply(p)).dist(p) < 1e-6);
+        }
+        // Corners dragged on a part of the display: nobody knows on which.
+        c.canvas = [1000, 700];
+        assert!(c.warp([1000, 700], at).is_some_and(|w| !w.is_straight()));
+        assert!(c.warp([1280, 800], at).is_some_and(|w| w.is_straight()));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub struct Told {
 #[serde(default)]
 pub struct Me {
     pub name: String,
+    /// Whether it may still change that itself: not once it's named in Seraphim.
+    pub may_rename: bool,
     /// Goes up when the PC asks which device this is.
     pub flash: u64,
 }

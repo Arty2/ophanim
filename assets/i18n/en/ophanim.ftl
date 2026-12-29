@@ -247,6 +247,17 @@ link-stranger = Another certificate answers. Connect again
 link-newer = Update Ophanim to show this
 link-paused = Paused
 
+# The list of monitors
+monitors = Monitors
+monitors-none = There are no monitors. Take one from the Stencil, or draw a rectangle and make it a screen.
+monitors-number = Monitor { $n }
+monitors-identify = Identify
+monitors-disconnect = Disconnect
+monitors-apart = Not connected
+monitors-connected = Connected to { $address }.
+monitors-named = Named in Seraphim.
+monitors-find = Select it
+
 # The Dictionary
 words-hint = 3 red balls, rain
 words-select-first = Select something first.

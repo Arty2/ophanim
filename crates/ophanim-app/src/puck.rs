@@ -828,7 +828,11 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Calibrate, "calibrate", Command::Calibrate),
             panel(Icon::Settings, "settings", Panel::Settings),
         ]),
-        panel(Icon::Person, "tray", Panel::Tray),
+        panel(Icon::Person, "tray", Panel::Tray).with(vec![panel(
+            Icon::Screen,
+            "monitors",
+            Panel::Monitors,
+        )]),
         take(Tool::Measure).with(vec![
             run(Icon::DocumentBlank, "paper", Command::Paper),
             run(Icon::YAxis, "l-square", Command::Square),
