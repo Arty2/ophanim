@@ -365,7 +365,7 @@ pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt 
     let (corner, low) = match (is_child, region) {
         (false, Region::Hanging) => (*HANGING.start(), 0.0),
         (false, Region::Lifted) => (*LIFTED.start(), 0.0),
-        (false, Region::Body) if p.y > 164.0 => (*HEAD.start(), 0.0),
+        (false, Region::Body) if p.y > 164.0 => (head_corner(p), 0.0),
         (false, Region::Body) if p.y > 155.0 => (*NECK.start(), 0.0),
         (false, Region::Body) => (0, HIPS),
         (false, Region::LeftLeg) => (1, 0.0),
@@ -387,6 +387,17 @@ pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt 
         return arm(at, hanging_from(build), hangs(build), -1.0);
     }
     at
+}
+
+/// The corner of the drawn person's head that's the nearest: a child's round one goes to
+/// other places from each.
+fn head_corner(p: Pt) -> usize {
+    let far = |i: &usize| {
+        let (x, y) = STANDING[*i];
+        pt(x, y).dist(p)
+    };
+    let nearest = HEAD.min_by(|a, b| far(a).total_cmp(&far(b)));
+    nearest.unwrap_or(*HEAD.start())
 }
 
 /// How far out an arm hangs, around a belly, and how far its forearm is out from that, degrees.

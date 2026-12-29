@@ -33,7 +33,7 @@ struct Foot {
 
 /// A limb, from where it's on the body.
 #[derive(Clone)]
-struct Limb {
+pub(crate) struct Limb {
     slices: Cow<'static, [Slice]>,
     foot: Option<Foot>,
     /// The thumb, which has a chain of its own.
@@ -45,7 +45,7 @@ struct Limb {
 }
 
 #[derive(Clone)]
-struct Figure {
+pub(crate) struct Figure {
     /// The pelvis up to the head.
     body: Limb,
     limbs: [Limb; 4],
@@ -454,7 +454,7 @@ impl Foot {
 }
 
 /// A corner as it's seen, and how near it is.
-type Seen = (Pt, f64);
+pub(crate) type Seen = (Pt, f64);
 
 /// Between two slices, without hollows.
 struct Piece {
@@ -493,10 +493,23 @@ impl Piece {
         at.then(|| reach(&self.sides, p)).flatten()
     }
 
+    /// Just past its outline from a point of that: where two have the same one, neither is
+    /// behind the other there.
+    fn beyond(&self, p: Pt) -> Pt {
+        /// Centimetres.
+        const PAST: f64 = 0.15;
+        let out = p - self.middle();
+        p + out * (PAST / out.len().max(1e-9))
+    }
+
+    fn middle(&self) -> Pt {
+        let sum = self.flat.iter().fold(Pt::default(), |a, b| a + *b);
+        sum * (1.0 / self.flat.len() as f64)
+    }
+
     /// How near its outline is at a point of that.
     fn edge(&self, p: Pt) -> f64 {
-        let sum = self.flat.iter().fold(Pt::default(), |a, b| a + *b);
-        let middle = sum * (1.0 / self.flat.len() as f64);
+        let middle = self.middle();
         // On the outline itself it may be beside every side.
         let near = [0.02, 0.1, 0.5].map(|by| self.reach(p.lerp(middle, by)));
         let near = near.into_iter().flatten().next();
@@ -527,7 +540,7 @@ fn reach(sides: &[[Seen; 3]], p: Pt) -> Option<[f64; 2]> {
 
 impl Limb {
     /// The slices of it, and those of its thumb.
-    fn chains(&self) -> [Vec<Vec<Spot>>; 2] {
+    pub(crate) fn chains(&self) -> [Vec<Vec<Spot>>; 2] {
         let [mut rings, thumb] = [&self.slices, &self.thumb]
             .map(|slices| slices.iter().map(|s| around(*s)).collect::<Vec<_>>());
         if let Some(face) = self.face {
@@ -596,7 +609,7 @@ impl Figure {
                 _ if build == Build::drawn(is_child, 0) => {
                     if is_child { &CHILD } else { &STANDING }.clone()
                 }
-                _ => Self::built(kind, number, &build),
+                _ => Self::drawn(kind, number, &build),
             };
             // A child has one slice more at the top.
             new.body.face = Some(match kind {
@@ -608,11 +621,21 @@ impl Figure {
         }))
     }
 
-    /// Someone of another build, as their drawing is made out of the usual one.
-    fn built(kind: Kind, number: u64, build: &Build) -> Self {
+    /// Someone of another build, as tall and in the place they're drawn.
+    fn drawn(kind: Kind, number: u64, build: &Build) -> Self {
+        let is_child = kind == Kind::Child;
+        let mut new = Self::built(is_child, build);
+        new.scale(if is_child { 1.0 } else { build.tall });
+        let drawn = furniture::front(kind, number);
+        let around = drawn.and_then(|d| Bounds::around(d.lines.into_iter().flatten()));
+        new.middle = around.map_or(new.middle, |b| b.center().x);
+        new
+    }
+
+    /// Someone of another build, as their drawing is made out of the usual one, and as high.
+    pub(crate) fn built(is_child: bool, build: &Build) -> Self {
         /// How much deeper a breast is, centimetres, and how high it is on the usual person.
         const BREAST: (f64, f64) = (2.7, 127.0);
-        let is_child = kind == Kind::Child;
         let mut new = if is_child { &CHILD } else { &STANDING }.clone();
         let regions = [
             Region::Body,
@@ -660,15 +683,26 @@ impl Figure {
         }
         let loose = [hair(is_child, build), bun(is_child, build)];
         new.more = loose.into_iter().flatten().collect();
-        if is_child && build.tails > 0.02 {
-            new.more.extend([1.0, -1.0].map(tail));
+        if build.tails > 0.02 {
+            new.more
+                .extend([1.0, -1.0].map(|way| tail(way, is_child, build)));
         }
-        let tall = if is_child { 1.0 } else { build.tall };
-        new.scale(tall);
-        let drawn = furniture::front(kind, number);
-        let around = drawn.and_then(|d| Bounds::around(d.lines.into_iter().flatten()));
-        new.middle = around.map_or(new.middle, |b| b.center().x);
+        // A child has one slice more at the top.
+        new.body.face = Some(Head::Ahead(build.face, if is_child { 5 } else { 4 }));
         new
+    }
+
+    pub(crate) fn body(&self) -> &Limb {
+        &self.body
+    }
+
+    /// The leg and the arm at the left of the drawing, which hang straight down.
+    pub(crate) fn leg_and_arm(&self) -> [&Limb; 2] {
+        [&self.limbs[0], &self.limbs[2]]
+    }
+
+    pub(crate) fn hair(&self) -> impl Iterator<Item = &Limb> {
+        self.more.iter()
     }
 
     fn scale(&mut self, k: f64) {
@@ -767,8 +801,8 @@ fn hair(is_child: bool, build: &Build) -> Option<Limb> {
     (build.long_hair > 0.02).then(|| on_head(slices.collect()))
 }
 
-/// A tail of a child's hair, at one side.
-fn tail(way: f64) -> Limb {
+/// A tail of someone's hair, at one side.
+fn tail(way: f64, is_child: bool, build: &Build) -> Limb {
     const TAIL: [Slice; 6] = [
         // Thin where it's tied, and a little to the back, so that it shows from the side too.
         [7.5, 112.5, 7.5, 115.8, -2.0, 1.8],
@@ -778,8 +812,18 @@ fn tail(way: f64) -> Limb {
         [14.2, 101.5, 22.0, 103.5, -6.2, 4.8],
         [17.4, 97.9, 19.4, 98.3, -7.0, 1.6],
     ];
-    let turned =
-        TAIL.map(|[ax, ay, bx, by, before, half]| [ax * way, ay, bx * way, by, before, half]);
+    /// Where it's tied on the child's head and on the drawn person's, and how large it is there.
+    const TIED: [Pt; 2] = [pt(8.5, 114.5), pt(8.5, 175.7)];
+    const LARGE: f64 = 0.94;
+    let turned = TAIL.map(|[ax, ay, bx, by, before, half]| {
+        if is_child {
+            return [ax * way, ay, bx * way, by, before, half];
+        }
+        let k = LARGE * build.tails;
+        let to = |x: f64, y: f64| front::on_head((pt(x, y) - TIED[0]) * k + TIED[1], build);
+        let (a, b, k) = (to(ax, ay), to(bx, by), k * build.head());
+        [a.x * way, a.y, b.x * way, b.y, before * k, half * k]
+    });
     on_head(turned.into())
 }
 
@@ -823,7 +867,7 @@ pub(crate) fn skin(kind: Kind, number: u64) -> Option<&'static [[Corner; 3]]> {
 }
 
 /// The body or a limb as it's seen.
-struct Part {
+pub(crate) struct Part {
     pieces: Vec<Piece>,
     /// How near its joint with the body is, if it's a limb.
     joint: Option<f64>,
@@ -840,6 +884,33 @@ impl Part {
             joint: (limb.joint > 0).then(|| near.sum::<f64>() / (limb.joint + 1) as f64),
             joined: limb.joint,
         }
+    }
+
+    /// What's around those slices, of which so many are one with the body.
+    pub(crate) fn around(rings: &[Vec<Spot>], joined: usize, see: &impl Fn(Spot) -> Seen) -> Self {
+        let inner = rings.iter().take(joined + 1);
+        let near: Vec<f64> = inner.flatten().map(|s| see(*s).1).collect();
+        let pairs = rings.windows(2);
+        Self {
+            pieces: pairs.map(|w| Piece::between(&w[0], &w[1], see)).collect(),
+            joint: (joined > 0).then(|| near.iter().sum::<f64>() / near.len() as f64),
+            joined,
+        }
+    }
+
+    /// A box, by a corner of it and the one across from that, each with 0 or 1 for the sides.
+    pub(crate) fn block(corner: impl Fn([usize; 3]) -> Spot, see: &impl Fn(Spot) -> Seen) -> Self {
+        let ring = |end: usize| -> Vec<Spot> {
+            let sides = [[0, 0], [1, 0], [1, 1], [0, 1]];
+            let corners = (0..ROUND).map(|i| sides[i * sides.len() / ROUND]);
+            corners.map(|[a, b]| corner([end, a, b])).collect()
+        };
+        Self::around(&[ring(0), ring(1)], 0, see)
+    }
+
+    /// Its pieces without hollows, as they're seen.
+    pub(crate) fn flat(&self) -> impl Iterator<Item = &Vec<Pt>> {
+        self.pieces.iter().map(|p| &p.flat)
     }
 
     /// Whether that's where it's one with the body.
@@ -859,7 +930,7 @@ impl Part {
 }
 
 /// The chair under who sits, as it's seen.
-struct Chair {
+pub(crate) struct Chair {
     lines: Vec<Vec<Pt>>,
     sides: Vec<[Seen; 3]>,
 }
@@ -958,60 +1029,9 @@ pub(crate) fn figure(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
 }
 
 fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
-    /// How much nearer something has to be to hide a line.
-    const HIDES: f64 = 0.4;
-    /// A line that's no longer than this isn't one.
-    const LEAST: f64 = 2.5;
-    /// How near a joint a line of the body is that it goes over.
-    const AT_JOINT: f64 = 20.0;
     let see = |[x, up, before]: Spot| sight.see(x - figure.middle, up, before);
     let parts: Vec<_> = figure.parts().map(|limb| Part::of(limb, &see)).collect();
-
-    let mut segments = Vec::new();
-    for (i, part) in parts.iter().enumerate() {
-        let flat: Vec<_> = part.pieces.iter().map(|p| p.flat.clone()).collect();
-        for (k, [a, b]) in contour(&flat) {
-            let is_shown = |p: Pt| {
-                // The limbs go over into the body without a line.
-                let goes_over = if i == 0 {
-                    let near = part.pieces[k].edge(p);
-                    let is_near = |at: f64| (near - at).abs() < AT_JOINT;
-                    let mut limbs = parts.iter();
-                    limbs.any(|limb| limb.joint.is_some_and(is_near) && limb.is_joint(p))
-                } else {
-                    k <= part.joined && parts[0].is_at(p)
-                };
-                if goes_over {
-                    return false;
-                }
-                let near = part.pieces[k].edge(p) + HIDES;
-                let others = parts.iter().enumerate().filter(|(n, _)| *n != i);
-                let mut fronts = others.filter_map(|(_, other)| other.front(p));
-                !fronts.any(|front| front > near)
-                    && chair
-                        .as_ref()
-                        .and_then(|c| c.front(p))
-                        .is_none_or(|f| f <= near)
-            };
-            segments.extend(shown(a, b, is_shown));
-        }
-    }
-    let mut lines = joined(segments);
-    // What's left of a line where one goes just beside another.
-    let long = |line: &[Pt]| line.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
-    lines.retain(|line| long(line) > LEAST);
-    if let Some(chair) = &chair {
-        let sides = chair.lines.iter().flat_map(|line| line.windows(2));
-        let is_shown = |p: Pt| {
-            let mut fronts = parts.iter().filter_map(|part| part.front(p)).peekable();
-            fronts.peek().is_none() || {
-                let near = chair.edge(p) + HIDES;
-                fronts.all(|front| front <= near)
-            }
-        };
-        let left = sides.flat_map(|w| shown(w[0], w[1], is_shown));
-        lines.extend(joined(left.collect()));
-    }
+    let lines = lines(&parts, chair.as_ref());
     let deep = figure.deep;
     let deep = [deep[0], deep[1], deep[1], deep[2], deep[2]]
         .into_iter()
@@ -1026,6 +1046,74 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
         lines,
         layers: layers.collect(),
     }
+}
+
+/// The lines of someone's parts, the body first, that nothing nearer hides; with the chair they
+/// sit on. Centimetres.
+pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
+    /// How much nearer something has to be to hide a line.
+    const HIDES: f64 = 0.4;
+    /// A line that's no longer than this isn't one.
+    const LEAST: f64 = 2.5;
+    /// How near the end of one line another goes on from it.
+    const BESIDE: f64 = 0.5;
+    /// How near a joint a line of the body is that it goes over.
+    const AT_JOINT: f64 = 20.0;
+    let mut segments = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let flat: Vec<_> = part.pieces.iter().map(|p| p.flat.clone()).collect();
+        for (k, [a, b]) in contour(&flat) {
+            let is_shown = |p: Pt| {
+                let mut others = parts.iter().enumerate().filter(|(n, _)| *n != i);
+                // Most of a line is at the very outside, which is quickly found.
+                if !others.any(|(_, other)| other.is_at(p)) && chair.is_none() {
+                    return true;
+                }
+                // The limbs go over into the body without a line.
+                let goes_over = if i == 0 {
+                    let near = part.pieces[k].edge(p);
+                    let is_near = |at: f64| (near - at).abs() < AT_JOINT;
+                    let mut limbs = parts.iter();
+                    limbs.any(|limb| limb.joint.is_some_and(is_near) && limb.is_joint(p))
+                } else {
+                    k <= part.joined && parts[0].is_at(part.pieces[k].beyond(p))
+                };
+                if goes_over {
+                    return false;
+                }
+                let near = part.pieces[k].edge(p) + HIDES;
+                let others = parts.iter().enumerate().filter(|(n, _)| *n != i);
+                let mut fronts = others.filter_map(|(_, other)| other.front(p));
+                !fronts.any(|front| front > near)
+                    && chair.and_then(|c| c.front(p)).is_none_or(|f| f <= near)
+            };
+            segments.extend(shown(a, b, is_shown));
+        }
+    }
+    let lines = joined(segments);
+    // What's left of a line where one goes just beside another.
+    let long = |line: &[Pt]| line.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+    let (mut lines, short): (Vec<_>, Vec<_>) = lines.into_iter().partition(|l| long(l) > LEAST);
+    // But not where it goes on from one line to the next, or the outline would have a gap.
+    let ends: Vec<Pt> = lines.iter().flat_map(|l| [l[0], l[l.len() - 1]]).collect();
+    let goes_on = |p: &Pt| ends.iter().any(|end| end.dist(*p) < BESIDE);
+    lines.extend(short.into_iter().filter(|line| {
+        let ends = [line[0], line[line.len() - 1]];
+        ends.iter().all(goes_on) && ends[0].dist(ends[1]) > BESIDE
+    }));
+    if let Some(chair) = chair {
+        let sides = chair.lines.iter().flat_map(|line| line.windows(2));
+        let is_shown = |p: Pt| {
+            let mut fronts = parts.iter().filter_map(|part| part.front(p)).peekable();
+            fronts.peek().is_none() || {
+                let near = chair.edge(p) + HIDES;
+                fronts.all(|front| front <= near)
+            }
+        };
+        let left = sides.flat_map(|w| shown(w[0], w[1], is_shown));
+        lines.extend(joined(left.collect()));
+    }
+    lines
 }
 
 #[cfg(test)]
