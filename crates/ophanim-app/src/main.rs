@@ -37,6 +37,7 @@ mod panels;
 mod pictures;
 mod plans;
 mod playing;
+mod preferences;
 mod puck;
 mod real;
 mod remote;

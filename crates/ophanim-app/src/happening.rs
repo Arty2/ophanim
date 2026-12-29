@@ -109,7 +109,7 @@ pub fn advance(app: &mut App, ctx: &Context) {
     if app.events.is_empty() {
         return;
     }
-    let dt = ctx.input(|i| i.stable_dt).min(0.1);
+    let dt = app.passing(ctx).min(0.1);
     for e in &mut app.events {
         e.age += f64::from(dt);
     }

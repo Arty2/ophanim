@@ -77,6 +77,8 @@ pub enum News {
 pub struct Updates {
     /// Whether pre-releases count; `None` for a build that isn't a release, which never looks.
     prereleases: Option<bool>,
+    /// Whether they count, where the person has picked it.
+    picked: Option<bool>,
     /// The folder of the running app.
     folder: Option<PathBuf>,
     state: State,
@@ -89,8 +91,9 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// `look`: whether to look for a newer release once by itself.
-    pub fn new(look: bool) -> Self {
+    /// `look`: whether to look for a newer release once by itself; `picked`: whether
+    /// pre-releases count, where the person has said.
+    pub fn new(look: bool, picked: Option<bool>) -> Self {
         let prereleases = BuildKind::current().looks_for_prereleases();
         let exe = std::env::current_exe().ok();
         // Under another name it's not the copy an update would replace.
@@ -102,6 +105,7 @@ impl Updates {
             .and_then(|e| e.parent().map(Path::to_owned));
         let mut updates = Self {
             prereleases,
+            picked,
             folder,
             state: State::Idle,
             look_at: None,
@@ -115,6 +119,23 @@ impl Updates {
     /// Whether this build is one that can be updated.
     pub fn is_release(&self) -> bool {
         self.prereleases.is_some()
+    }
+
+    /// Whether pre-releases are offered too.
+    pub fn takes_pre_releases(&self) -> bool {
+        self.picked.or(self.prereleases).unwrap_or(false)
+    }
+
+    /// Takes pre-releases too, or releases only, from the next check on. What was found under
+    /// the other is no longer offered.
+    pub fn pick_channel(&mut self, picked: Option<bool>) {
+        if self.picked == picked {
+            return;
+        }
+        self.picked = picked;
+        if matches!(self.state, State::Newer(_)) {
+            self.state = State::Idle;
+        }
     }
 
     /// Turns the check at start on or off, from now on.
@@ -178,9 +199,10 @@ impl Updates {
 
     fn ask(&mut self, ctx: &Context, aloud: bool) {
         self.look_at = None;
-        let Some(prereleases) = self.prereleases else {
+        if !self.is_release() {
             return;
-        };
+        }
+        let prereleases = self.takes_pre_releases();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {

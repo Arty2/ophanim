@@ -179,10 +179,10 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
         (Icon::LeftPanelOpen, "notes-show")
     };
     let has_crashed = app.last_run.crashed();
-    let debug = if has_crashed {
+    let settings_tip = if has_crashed {
         "debug-after-crash"
     } else {
-        "debug"
+        "settings"
     };
     let is_calibrated = app.screen.is_calibrated();
     let calibrate = if is_calibrated {
@@ -193,7 +193,7 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     let settings = Command::Panel(Panel::Settings);
     for (icon, color, tip, command) in [
         (list, theme::TEXT2, hides, Command::Notes),
-        (Icon::Settings, theme::TEXT2, "settings", settings),
+        (Icon::Settings, theme::TEXT2, settings_tip, settings),
         (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
         (
             Icon::Help,
@@ -201,7 +201,6 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
             "shortcuts",
             Command::Panel(Panel::Keys),
         ),
-        (Icon::Debug, theme::TEXT2, debug, Command::Debug),
     ] {
         let resp = button(ui, icon, color, &app.i18n.t(tip));
         if resp.clicked() {
@@ -209,13 +208,21 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
         }
         let has_dot = match icon {
             Icon::Calibrate => !is_calibrated,
-            Icon::Debug => has_crashed,
+            Icon::Settings => has_crashed,
             _ => false,
         };
         if has_dot {
             let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
             ui.painter().circle_filled(corner, DOT, theme::WARNING);
         }
+    }
+}
+
+/// ◎, so wide: `assets/icon/ophanim.svg`, 32 wide, two circles.
+pub fn logo(painter: &egui::Painter, at: Pos2, wide: f32) {
+    let unit = wide / 32.0;
+    for radius in [12.8, 6.2] {
+        painter.circle_stroke(at, radius * unit, Stroke::new(2.2 * unit, theme::TEXT));
     }
 }
 
@@ -243,12 +250,7 @@ fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
     let width = LOGO + texts.iter().map(|t| gap + t.size().x).sum::<f32>();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW), Sense::click_and_drag());
     let painter = ui.painter();
-    // assets/icon/ophanim.svg: 32 wide, two circles.
-    let unit = LOGO / 32.0;
-    let logo = rect.left_center() + vec2(LOGO / 2.0, 0.0);
-    for radius in [12.8, 6.2] {
-        painter.circle_stroke(logo, radius * unit, Stroke::new(2.2 * unit, theme::TEXT));
-    }
+    logo(painter, rect.left_center() + vec2(LOGO / 2.0, 0.0), LOGO);
     let mut left = rect.left() + LOGO + gap;
     for text in texts {
         let size = text.size();

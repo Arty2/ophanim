@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::body::Horn;
+use crate::mesh::View;
 
 /// How far a press may move and still be a click, millimetres.
 const CLICKS: f64 = 30.0;
@@ -60,9 +61,33 @@ impl Play {
         grab.to = at;
         if !grab.is_dragged && at.dist(grab.from) > CLICKS {
             grab.is_dragged = true;
+            self.set_off(grab.id);
             self.loosen(&grab);
         }
         self.grab = Some(grab);
+    }
+
+    /// The mouse went from `from` to `to` on a `view` it isn't played on: what's dragged also
+    /// comes nearer or goes farther, as it does while drawing.
+    pub fn drag_deep(&mut self, view: View, from: Pt, to: Pt) {
+        let own = self.view();
+        let Some(grab) = self.grab.filter(|g| g.is_dragged && g.body.is_some()) else {
+            return;
+        };
+        if own == view || !own.is_level() {
+            return;
+        }
+        let Some(Shape::Model(model)) = self.before.get(grab.id).map(|o| &o.shape) else {
+            return;
+        };
+        let level = view.see(model.at()).1;
+        let near = |p: Pt| own.see(view.unsee(p, level)).1;
+        let by = near(to) - near(from);
+        if by != 0.0 {
+            let there = model.stands()[2] + by;
+            let moved = model.clone().put_near(there);
+            self.before.set_shape(grab.id, Shape::Model(moved));
+        }
     }
 
     /// Lets go. What was only clicked is used.
@@ -163,6 +188,7 @@ impl Play {
 
     /// Uses something as someone beside it would.
     fn click(&mut self, id: ObjectId) {
+        self.set_off(id);
         if let Some(i) = self
             .figures
             .iter()

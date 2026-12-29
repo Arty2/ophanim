@@ -382,7 +382,12 @@ impl Play {
             id,
             is_up: now < 0.5,
             now,
-            speed: LIFTS / (travel * 10.0 * k),
+            // A stand is there at once.
+            speed: if model.kind() == Kind::Stand {
+                STEPS
+            } else {
+                LIFTS / (travel * 10.0 * k)
+            },
         });
     }
 

@@ -185,6 +185,25 @@ pub fn polyline_distance(p: Pt, points: &[Pt]) -> f64 {
     }
 }
 
+/// The place on the line that's nearest to `p`; `None` for a line with no points.
+pub fn nearest_on(p: Pt, points: &[Pt]) -> Option<Pt> {
+    if let [only] = points {
+        return Some(*only);
+    }
+    let on = points.windows(2).map(|w| {
+        let along = w[1] - w[0];
+        let long = along.x * along.x + along.y * along.y;
+        let to = p - w[0];
+        let part = if long > 0.0 {
+            ((to.x * along.x + to.y * along.y) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        w[0] + along * part
+    });
+    on.min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)))
+}
+
 /// Fewer points for the same line: none it drops was further than `tolerance` from the
 /// result (Ramer–Douglas–Peucker). The ends stay.
 pub fn simplify(points: &[Pt], tolerance: f64) -> Vec<Pt> {

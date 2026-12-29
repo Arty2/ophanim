@@ -47,8 +47,8 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
-    aiming, beyond, calibrate, canvas, chrome, cutting, debug, exporting, happening, labels, laser,
-    link, minimap, notes,
+    aiming, beyond, calibrate, canvas, chrome, cutting, exporting, happening, labels, laser, link,
+    minimap, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -238,7 +238,6 @@ pub enum Command {
     /// The next step to a newer release: download it, or restart into it.
     Update,
     CheckUpdates,
-    CheckAtStart(bool),
     /// Back to the version before the last update.
     GoBack,
     Escape,
@@ -344,6 +343,7 @@ pub struct App {
     pub events: Vec<Event>,
     pub heard: crate::happening::Heard,
     pub burning: Option<crate::burning::Burning>,
+    pub exhaust: Option<crate::burning::Exhaust>,
     pub sweeping: Option<crate::sweeping::Sweeping>,
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
@@ -379,7 +379,7 @@ pub struct App {
     pub cutting: cutting::Cutting,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
-    pub before: Option<panels::Before>,
+    pub prefs: crate::preferences::Prefs,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -469,7 +469,7 @@ impl App {
             plans: plans::Plans::default(),
             dropped: (None, 0),
             debug: Debug::default(),
-            updates: Updates::new(settings.check_updates),
+            updates: Updates::new(settings.check_updates, settings.pre_releases),
             screen: Screen::default(),
             remote: Remote::new(ctx),
             pads: Pads::new(ctx),
@@ -478,6 +478,7 @@ impl App {
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
             burning: None,
+            exhaust: None,
             sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
@@ -500,7 +501,7 @@ impl App {
             notes: notes::Notes::default(),
             cutting: cutting::Cutting::default(),
             panel: None,
-            before: None,
+            prefs: Default::default(),
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -685,11 +686,6 @@ impl App {
             return;
         }
         menu::close(self);
-        if self.before.is_some() {
-            // What the settings go back to is the view from here.
-            panels::close(self);
-            panels::revert(self);
-        }
         self.cameras.keep(from.0, &self.view);
         self.board.look_from(side);
         self.go_there(ctx);
@@ -1149,7 +1145,15 @@ impl App {
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.hand = self.board.hand.next(),
-            Command::Debug => self.debug.open = !self.debug.open,
+            Command::Debug => {
+                use crate::preferences::Section;
+                if self.panel == Some(Panel::Settings) && self.prefs.current == Section::Debug {
+                    panels::close(self);
+                } else {
+                    self.panel = Some(Panel::Settings);
+                    self.prefs.jump = Some(Section::Debug);
+                }
+            }
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
                 let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -1165,11 +1169,6 @@ impl App {
                 let news = self.updates.check(ctx);
                 self.hear(ctx, news);
             }
-            Command::CheckAtStart(on) => {
-                self.settings.check_updates = on;
-                self.updates.look_by_itself(on);
-                self.save_settings();
-            }
             Command::GoBack => self.leave(ctx, Leaving::GoBack),
             // One thing at a time, the most recent first.
             Command::Escape => {
@@ -1177,8 +1176,6 @@ impl App {
                     calibrate::close(self, ctx);
                 } else if self.aiming.is_some() {
                     aiming::close(self, ctx);
-                } else if self.debug.open {
-                    self.debug.open = false;
                 } else if self.panel.is_some() {
                     panels::close(self);
                 } else if self.real.is_on() {
@@ -1435,6 +1432,16 @@ impl App {
         self.message = Some(self.i18n.t_args(id, &args));
     }
 
+    /// How much time passes for what moves in this frame, seconds: none while it's frozen.
+    pub fn passing(&self, ctx: &Context) -> f32 {
+        let is_frozen = self.playing.as_ref().is_some_and(Playing::is_paused);
+        if is_frozen {
+            0.0
+        } else {
+            ctx.input(|i| i.stable_dt)
+        }
+    }
+
     /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
     /// and nothing over it waits for an answer.
     pub fn is_walking(&self) -> bool {
@@ -1463,8 +1470,6 @@ impl App {
         self.playing = None;
         self.typing = None;
         menu::close(self);
-        // They were about the drawing before.
-        panels::revert(self);
         self.tipping = None;
         self.liven = None;
         if let Some((id, _)) = &mut self.replacing {
@@ -1478,6 +1483,7 @@ impl App {
         self.has_new_texts = true;
         self.events.clear();
         self.burning = None;
+        self.exhaust = None;
         self.sweeping = None;
         self.path = path;
         self.message = None;
@@ -1599,7 +1605,6 @@ impl App {
     /// What shows over everything, and what the remote and the gamepads asked for.
     fn after(&mut self, ctx: &Context) {
         labels::message(self, ctx);
-        debug::show(self, ctx);
         self.ask(ctx);
         remote::act(self, ctx);
         laser::show(self, ctx);
@@ -2028,7 +2033,6 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        panels::revert(self);
         self.end_tipping();
         self.save_settings();
         if self.running.is_some() {
