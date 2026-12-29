@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use crate::build::{BUILDS, Build, KIDS};
+use crate::build::{BUILDS, Build, Face, KIDS};
 use crate::flesh::{self, Block, Corner, Spot};
 use crate::front::{self, Region};
 use crate::furniture::{self, ChairPart};
@@ -41,7 +41,7 @@ struct Limb {
     /// How many of its first slices are one with the body.
     joint: usize,
     /// What its last slices, a neck and a head, look like; without one all are round.
-    face: Option<&'static Face>,
+    face: Option<Head>,
 }
 
 #[derive(Clone)]
@@ -122,7 +122,9 @@ static STANDING: Figure = Figure {
         },
         Limb {
             slices: Cow::Borrowed(&[
-                [-25.0, 151.4, -15.0, 151.0, 0.0, 4.5],
+                // Along the shoulder into the body, or there'd be a step between them.
+                [-10.0, 154.6, -9.0, 146.0, 0.0, 6.0],
+                [-26.0, 151.0, -15.0, 149.0, 0.0, 5.5],
                 [-31.5, 146.0, -18.0, 143.0, 0.0, 6.2],
                 [-34.7, 137.0, -19.6, 137.0, -0.3, 5.8],
                 [-37.0, 119.0, -28.0, 117.0, -1.0, 4.6],
@@ -133,7 +135,7 @@ static STANDING: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
-            joint: 1,
+            joint: 2,
             face: None,
         },
         Limb {
@@ -171,8 +173,8 @@ static SITTING: Figure = Figure {
             [1.8, 75.0, 24.0, 75.0, 0.0, 13.5],
             [0.0, 84.0, 22.8, 84.0, 0.0, 15.0],
             [2.4, 96.0, 20.4, 96.0, 0.0, 17.0],
-            [7.0, 103.5, 18.8, 104.0, 0.0, 12.5],
-            [11.0, 108.0, 18.0, 108.0, 0.0, 7.2],
+            [7.6, 104.0, 18.8, 104.5, 0.0, 10.5],
+            [10.5, 107.4, 18.2, 107.4, 0.0, 5.6],
             [13.0, 113.0, 19.0, 112.0, 0.0, 4.6],
             [13.0, 113.2, 24.0, 113.0, 0.0, 4.8],
             [10.0, 118.0, 27.0, 118.0, 0.0, 7.6],
@@ -230,6 +232,8 @@ static SITTING: Figure = Figure {
         // The right hand hangs over its knee, and the left one lies across the other.
         Limb {
             slices: Cow::Borrowed(&[
+                // From the chest, so that there's no crease between them.
+                [9.0, 104.0, 20.4, 92.0, 8.0, 5.0],
                 [8.5, 99.5, 19.9, 102.0, 15.0, 3.2],
                 [10.5, 94.0, 22.4, 95.0, 18.0, 5.2],
                 [14.0, 86.0, 25.6, 86.7, 20.5, 5.0],
@@ -243,11 +247,13 @@ static SITTING: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
-            joint: 1,
+            joint: 2,
             face: None,
         },
         Limb {
             slices: Cow::Borrowed(&[
+                // From the chest, so that there's no crease between them.
+                [9.0, 104.0, 20.4, 92.0, -8.0, 5.0],
                 [8.5, 101.0, 19.2, 103.6, -14.6, 3.2],
                 [10.5, 96.0, 21.9, 96.2, -17.0, 5.2],
                 [14.0, 87.0, 25.0, 87.0, -21.0, 5.0],
@@ -259,7 +265,7 @@ static SITTING: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
-            joint: 1,
+            joint: 2,
             face: None,
         },
     ],
@@ -279,9 +285,9 @@ static CHILD: Figure = Figure {
             [-14.5, 93.4, 13.5, 94.5, 0.0, 5.0],
             [-4.0, 97.0, 4.0, 97.0, 0.0, 4.0],
             [-4.0, 100.0, 4.0, 100.0, 0.3, 4.0],
-            [-9.0, 104.0, 8.5, 103.5, 0.8, 8.5],
-            [-11.0, 113.0, 11.0, 110.5, 0.0, 10.5],
-            [-7.0, 120.0, 8.5, 118.0, -0.3, 7.5],
+            [-8.0, 103.5, 8.0, 103.0, 0.8, 8.0],
+            [-9.2, 112.0, 9.7, 109.5, 0.0, 9.8],
+            [-7.5, 119.5, 8.5, 118.0, -0.3, 7.8],
             [0.0, 121.5, 3.5, 121.3, 0.0, 2.0],
         ]),
         foot: None,
@@ -329,7 +335,9 @@ static CHILD: Figure = Figure {
         },
         Limb {
             slices: Cow::Borrowed(&[
-                [-15.5, 92.4, -9.0, 91.0, 0.0, 3.2],
+                // Along the shoulder into the body, or there'd be a step between them.
+                [-6.0, 96.2, -5.0, 90.0, 0.0, 3.8],
+                [-14.0, 93.8, -9.0, 91.0, 0.0, 4.0],
                 [-20.0, 89.0, -13.0, 84.0, 0.0, 4.3],
                 [-24.0, 76.0, -16.7, 75.0, 0.0, 4.0],
                 [-27.0, 60.0, -20.0, 58.0, 0.6, 3.2],
@@ -338,13 +346,14 @@ static CHILD: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
-            joint: 1,
+            joint: 2,
             face: None,
         },
         Limb {
             slices: Cow::Borrowed(&[
-                [9.0, 93.5, 10.0, 84.0, 0.0, 3.5],
-                [15.0, 93.7, 15.0, 80.3, 0.0, 4.5],
+                [5.0, 96.6, 6.0, 86.0, 0.0, 3.8],
+                [12.5, 95.0, 11.0, 82.0, 0.0, 4.6],
+                [15.0, 93.8, 15.0, 80.3, 0.0, 4.5],
                 [21.0, 90.0, 21.0, 76.0, 0.0, 4.1],
                 [28.0, 82.0, 28.0, 71.0, 0.0, 3.7],
                 [28.4, 82.8, 34.0, 75.0, 0.0, 3.5],
@@ -354,7 +363,7 @@ static CHILD: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
-            joint: 1,
+            joint: 2,
             face: None,
         },
     ],
@@ -382,175 +391,46 @@ fn around([ax, ay, bx, by, before, half]: Slice) -> Vec<Spot> {
     (0..ROUND).map(corner).collect()
 }
 
-/// How a head differs from one that's round about its middle. The neck, the jaw, the brow and
-/// the top: how far ahead and how far back it goes, and how much lower it is at the front than
-/// where it's widest, each of half of how thick it's drawn.
-struct Face {
-    /// How flat it is before it, from 1, which is round, to 0.
-    flat: f64,
-    slices: [[f64; 3]; 4],
-    /// How many of the body's slices those are.
-    many: usize,
-    /// Whether they look along the drawing, and not out of it.
-    is_aside: bool,
+/// How the head of who sits is shaped: they're drawn from their side, with their profile, so
+/// it's only flatter before it.
+const ASIDE: f64 = 0.6;
+
+/// What a neck and a head look like, for which of the body's last slices.
+#[derive(Clone, Copy)]
+enum Head {
+    /// Out of the drawing.
+    Ahead(Face, usize),
+    /// Along it.
+    Aside(usize),
 }
 
-/// Those of [`EVERYONE`], in that order: none is like another.
-static FACES: [Face; EVERYONE] = [
-    // The person: an even face, and a chin that's just there.
-    Face {
-        flat: 0.65,
-        slices: [
-            [0.8, 1.1, 0.05],
-            [1.1, 0.65, 0.18],
-            [0.98, 1.1, 0.05],
-            [0.9, 1.3, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The woman with long hair: a softer one.
-    Face {
-        flat: 0.8,
-        slices: [
-            [0.8, 1.0, 0.05],
-            [1.08, 0.6, 0.14],
-            [1.06, 1.05, 0.03],
-            [1.0, 1.2, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The tall man: a long chin, and a forehead that goes back.
-    Face {
-        flat: 0.6,
-        slices: [
-            [0.75, 1.1, 0.05],
-            [1.2, 0.6, 0.3],
-            [0.96, 1.15, 0.05],
-            [0.65, 1.5, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The heavy man: broad and square.
-    Face {
-        flat: 0.5,
-        slices: [
-            [0.85, 1.05, 0.05],
-            [1.05, 0.75, 0.12],
-            [0.95, 1.0, 0.0],
-            [0.9, 1.1, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The woman with a bun: round cheeks.
-    Face {
-        flat: 0.75,
-        slices: [
-            [0.85, 1.05, 0.05],
-            [1.0, 0.75, 0.08],
-            [1.0, 1.0, 0.05],
-            [1.0, 1.1, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The short person: a small chin under a high forehead.
-    Face {
-        flat: 0.7,
-        slices: [
-            [0.8, 1.05, 0.05],
-            [0.98, 0.6, 0.18],
-            [1.08, 1.05, 0.0],
-            [1.1, 1.1, 0.0],
-        ],
-        many: 4,
-        is_aside: false,
-    },
-    // The child: a small chin, and much head behind.
-    Face {
-        flat: 0.75,
-        slices: [
-            [0.9, 1.1, 0.05],
-            [0.98, 0.65, 0.1],
-            [0.95, 1.08, 0.05],
-            [0.9, 1.15, 0.0],
-        ],
-        many: 5,
-        is_aside: false,
-    },
-    // The one with tails: smaller still.
-    Face {
-        flat: 0.8,
-        slices: [
-            [0.9, 1.05, 0.05],
-            [0.9, 0.6, 0.14],
-            [0.98, 1.02, 0.05],
-            [1.0, 1.05, 0.0],
-        ],
-        many: 5,
-        is_aside: false,
-    },
-    // The rounder one: a flat face with a jaw, that goes up to the ears.
-    Face {
-        flat: 0.45,
-        slices: [
-            [0.69, 0.92, 0.06],
-            [0.96, 0.51, 0.19],
-            [0.95, 1.11, 0.06],
-            [0.8, 1.07, 0.0],
-        ],
-        many: 5,
-        is_aside: false,
-    },
-    // The thinner one: a narrower face with a chin.
-    Face {
-        flat: 0.65,
-        slices: [
-            [0.85, 1.05, 0.05],
-            [1.06, 0.6, 0.18],
-            [0.9, 1.05, 0.05],
-            [0.85, 1.1, 0.0],
-        ],
-        many: 5,
-        is_aside: false,
-    },
-    // Who sits is drawn from their side, with their profile: it's only flatter before it.
-    Face {
-        flat: 0.6,
-        slices: [[1.0, 1.0, 0.0]; 4],
-        many: 4,
-        is_aside: true,
-    },
-];
-
-impl Face {
+impl Head {
     /// The corners around a slice of that head, nearly flat before it and round behind: that
     /// with this number, from the neck up.
-    fn around(&self, slice: Slice, number: usize) -> Vec<Spot> {
+    fn around(self, slice: Slice, number: usize) -> Vec<Spot> {
         let mut ring = around(slice);
-        let [ax, _, bx, _, middle, half] = slice;
-        // A child has one more at the top.
-        let [ahead, behind, lower] = self.slices[number.min(self.slices.len() - 1)];
+        let [ax, _, bx, _, _, half] = slice;
         for (i, [x, y, before]) in ring.iter_mut().enumerate() {
             let (sin, cos) = (i as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos();
-            if self.is_aside {
-                let part = if cos > 0.0 { cos.powf(self.flat) } else { cos };
-                *x = (ax + bx) / 2.0 + (bx - ax) / 2.0 * part;
-                *before = middle + sin * half;
-                continue;
+            match self {
+                Self::Aside(_) => {
+                    let part = if cos > 0.0 { cos.powf(ASIDE) } else { cos };
+                    *x = (ax + bx) / 2.0 + (bx - ax) / 2.0 * part;
+                }
+                Self::Ahead(face, _) => {
+                    let [ahead, lower] = face.at(number, sin);
+                    *before = half * ahead;
+                    *y -= half * lower;
+                }
             }
-            *before = half
-                * if sin > 0.0 {
-                    ahead * sin.powf(self.flat)
-                } else {
-                    behind * sin
-                };
-            *y -= lower * half * sin;
         }
         ring
+    }
+
+    fn many(self) -> usize {
+        match self {
+            Self::Ahead(_, many) | Self::Aside(many) => many,
+        }
     }
 }
 
@@ -651,7 +531,7 @@ impl Limb {
         let [mut rings, thumb] = [&self.slices, &self.thumb]
             .map(|slices| slices.iter().map(|s| around(*s)).collect::<Vec<_>>());
         if let Some(face) = self.face {
-            let from = rings.len().saturating_sub(face.many);
+            let from = rings.len().saturating_sub(face.many());
             for (i, ring) in rings[from..].iter_mut().enumerate() {
                 *ring = face.around(self.slices[from + i], i);
             }
@@ -718,7 +598,12 @@ impl Figure {
                 }
                 _ => Self::built(kind, number, &build),
             };
-            new.body.face = FACES.get(place);
+            // A child has one slice more at the top.
+            new.body.face = Some(match kind {
+                Kind::Sitting => Head::Aside(4),
+                Kind::Child => Head::Ahead(build.face, 5),
+                _ => Head::Ahead(build.face, 4),
+            });
             new
         }))
     }
@@ -738,8 +623,17 @@ impl Figure {
         ];
         let limbs = std::iter::once(&mut new.body).chain(&mut new.limbs);
         for (limb, region) in limbs.zip(regions) {
-            let to = |x: f64, y: f64| front::moved(is_child, region, pt(x, y), build);
-            for slice in limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut()) {
+            // How many of an arm's first slices are in the shoulder, and move with the body as
+            // the drawing's corners do there.
+            let inner = match region {
+                Region::Hanging if !is_child => 3,
+                Region::Hanging | Region::Lifted if is_child => 2,
+                _ => 0,
+            };
+            let slices = limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut());
+            for (i, slice) in slices.enumerate() {
+                let region = if i < inner { Region::Body } else { region };
+                let to = |x: f64, y: f64| front::moved(is_child, region, pt(x, y), build);
                 let [ax, ay, bx, by, before, half] = *slice;
                 let (a, b) = (to(ax, ay), to(bx, by));
                 // As much thicker as it's wider.
@@ -753,6 +647,7 @@ impl Figure {
                 *slice = [a.x, a.y, b.x, b.y, before + more, half * k + more];
             }
             if let Some(foot) = &mut limb.foot {
+                let to = |x: f64, y: f64| front::moved(is_child, region, pt(x, y), build);
                 let was = foot.heel[0] - foot.toes[0];
                 for end in [&mut foot.heel, &mut foot.toes] {
                     end[0] = to(end[0], SOLE).x;
@@ -836,15 +731,15 @@ fn hair(is_child: bool, build: &Build) -> Option<Limb> {
             [-8.5, 95.0, 8.5, 95.0, -5.0, 4.5],
         ],
         [
-            [-9.0, 104.0, 9.0, 104.0, 0.8, 8.5],
+            [-8.0, 103.5, 8.0, 103.0, 0.8, 8.0],
             [-10.6, 104.0, 10.6, 104.0, -2.5, 8.5],
         ],
         [
-            [-11.0, 112.0, 11.0, 112.0, 0.0, 10.5],
+            [-9.2, 112.0, 9.7, 109.5, 0.0, 9.8],
             [-12.0, 111.0, 12.0, 111.0, -1.5, 10.5],
         ],
         [
-            [-7.0, 119.0, 8.0, 119.0, -0.3, 7.5],
+            [-7.5, 119.5, 8.5, 118.0, -0.3, 7.8],
             [-8.0, 119.8, 9.0, 119.8, -0.8, 8.0],
         ],
         [
@@ -868,13 +763,14 @@ fn hair(is_child: bool, build: &Build) -> Option<Limb> {
 
 /// A tail of a child's hair, at one side.
 fn tail(way: f64) -> Limb {
-    const TAIL: [Slice; 5] = [
-        // Out to the back, so that they show from the side too.
-        [9.5, 112.5, 9.5, 118.0, -6.0, 2.5],
-        [11.0, 110.5, 15.0, 118.5, -11.0, 3.5],
-        [12.7, 107.0, 20.5, 113.5, -16.0, 5.0],
-        [14.5, 104.0, 21.0, 105.0, -18.5, 4.0],
-        [17.0, 101.5, 19.5, 101.5, -19.0, 1.8],
+    const TAIL: [Slice; 6] = [
+        // Thin where it's tied, and a little to the back, so that it shows from the side too.
+        [7.5, 112.5, 7.5, 115.8, -2.0, 1.8],
+        [10.0, 110.0, 11.5, 117.2, -2.8, 3.4],
+        [11.2, 106.5, 18.0, 117.0, -4.0, 5.2],
+        [12.0, 104.0, 22.0, 110.0, -5.2, 5.8],
+        [14.2, 101.5, 22.0, 103.5, -6.2, 4.8],
+        [17.4, 97.9, 19.4, 98.3, -7.0, 1.6],
     ];
     let turned =
         TAIL.map(|[ax, ay, bx, by, before, half]| [ax * way, ay, bx * way, by, before, half]);
@@ -1129,6 +1025,7 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body::{Body, Doing};
     use crate::drawing::Shape;
     use crate::geom::segment_distance;
     use crate::model::Model;
@@ -1289,6 +1186,70 @@ mod tests {
             "{jaw} {brow} {jaw_back}"
         );
         assert!(-skull > brow, "{skull} {brow}");
+    }
+
+    #[test]
+    fn a_shoulder_goes_down_without_a_step() {
+        // Turned, the skin over the hanging arm's shoulder goes nowhere past the body and the
+        // arm it's around, centimetres.
+        const PAST: f64 = 0.7;
+        for (kind, many) in [(Kind::Person, BUILDS.len()), (Kind::Child, KIDS.len())] {
+            for number in 0..many as u64 {
+                let sight = Sight::of(View::Front, 50.0);
+                let made = Figure::of(kind, number).unwrap();
+                let [x, high, ..] = made.limbs[2].slices[1];
+                let shoulder = sight.at(x - made.middle, high, 0.0);
+                let pieces = figure(kind, number, sight).unwrap().layers;
+                let pieces = pieces.into_iter().flat_map(|layer| layer.pieces);
+                let closed = pieces.map(|mut piece| {
+                    piece.push(piece[0]);
+                    [piece]
+                });
+                let closed: Vec<_> = closed.collect();
+                let skin = skin(kind, number).unwrap().iter().flatten();
+                let at = skin.map(|([x, up, before], _)| sight.at(*x, *up, *before));
+                let over = at.filter(|p| p.dist(shoulder) < 6.0).map(|p| {
+                    let far = closed.iter().map(|piece| flesh::outside(piece, p));
+                    far.fold(f64::MAX, f64::min)
+                });
+                let over = over.fold(f64::MIN, f64::max);
+                assert!(over < PAST, "{kind:?} {number}: {over}");
+            }
+        }
+    }
+
+    #[test]
+    fn heads_have_their_face_when_they_move_too() {
+        // None is like another, nor as a head without one.
+        let seen: Vec<_> = BUILDS.iter().map(|build| build.face).collect();
+        for (i, face) in seen.iter().enumerate() {
+            assert!(!seen[..i].contains(face), "{i}");
+        }
+        let outline = |build: Build| {
+            let mut body = Body::new(false);
+            body.build = build;
+            let doing = Doing {
+                gone: 0.012,
+                is_moving: true,
+                is_grounded: true,
+                ..Doing::default()
+            };
+            (0..70).for_each(|_| body.advance(1.0 / 60.0, doing));
+            body.lines()
+        };
+        let round = Face {
+            flat: 1.0,
+            slices: [[1.0, 1.0, 0.0]; 4],
+        };
+        for build in BUILDS {
+            assert!(
+                outline(build)
+                    != outline(Build {
+                        face: round,
+                        ..build
+                    })
+            );
+        }
     }
 
     #[test]

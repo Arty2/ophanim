@@ -200,8 +200,8 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
     const SMALL: Rows = [
         [97.0, 0.0, 1.7, 0.0],
         [100.0, 0.0, 1.8, 0.0],
-        [104.0, 0.0, 1.25, -0.5],
-        [112.0, 0.0, 0.94, 0.0],
+        [104.0, 0.0, 1.36, -0.3],
+        [112.0, 0.2, 1.08, 0.0],
         [119.0, 0.5, 0.95, 0.3],
     ];
     const LARGE: Rows = [
@@ -225,24 +225,25 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
 
 /// The tails of someone's hair, the right one of the drawing first.
 fn tails(is_child: bool, build: &Build) -> Vec<Vec<Pt>> {
+    // Tied at the side of the head, and full before it falls to a tip.
     const CHILD: [(f64, f64); 7] = [
-        (9.5, 118.0),
-        (15.0, 118.5),
-        (20.5, 113.5),
-        (21.0, 105.0),
-        (18.5, 101.5),
-        (14.5, 104.0),
-        (10.5, 111.5),
+        (8.5, 114.5),
+        (12.5, 118.0),
+        (18.0, 117.0),
+        (22.0, 110.5),
+        (22.0, 103.5),
+        (18.5, 97.5),
+        (12.0, 104.5),
     ];
     // On the head of the person who's drawn.
     const PERSON: [(f64, f64); 7] = [
-        (8.5, 179.0),
-        (14.0, 179.5),
-        (19.2, 175.0),
-        (19.6, 167.5),
-        (17.3, 164.0),
-        (13.6, 166.5),
-        (10.0, 173.0),
+        (8.5, 175.7),
+        (12.3, 179.0),
+        (17.6, 178.1),
+        (21.5, 172.0),
+        (21.5, 165.5),
+        (18.1, 159.9),
+        (11.9, 166.4),
     ];
     if build.tails < 0.02 {
         return Vec::new();

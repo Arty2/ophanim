@@ -93,8 +93,14 @@ impl Block {
 
 /// The less of the two, but round where they meet, the more so the more they face apart: two
 /// that go on side by side get no thicker. Nor is it round where they face each other, as in an
-/// armpit, which would be filled up past the lines of the drawing.
-fn joined(a: f64, b: f64, slopes: impl Fn() -> [Spot; 2]) -> f64 {
+/// armpit, which would be filled up past the lines of the drawing. `hollow` is how much of a
+/// hollow there is between them, from 0 to 1.
+fn joined(
+    a: f64,
+    b: f64,
+    slopes: impl Fn() -> [Spot; 2],
+    hollow: impl Fn([Spot; 2]) -> f64,
+) -> f64 {
     let much = (OVER - (a - b).abs()).max(0.0) / OVER;
     if much == 0.0 {
         return a.min(b);
@@ -102,7 +108,11 @@ fn joined(a: f64, b: f64, slopes: impl Fn() -> [Spot; 2]) -> f64 {
     let [m, n] = slopes();
     let long = (dot(m, m) * dot(n, n)).sqrt().max(1e-9);
     let apart = (1.0 - dot(m, n) / long).clamp(0.0, 2.0);
-    a.min(b) - apart.min(2.0 - apart) * much * much * OVER / 4.0
+    let round = apart.min(2.0 - apart);
+    if round < 1e-6 {
+        return a.min(b);
+    }
+    a.min(b) - round * hollow([m, n]) * much * much * OVER / 4.0
 }
 
 /// A value at each spot of a grid.
@@ -216,6 +226,41 @@ impl Field {
         }
     }
 
+    /// The value anywhere, between those of the spots around it.
+    fn at(&self, spot: Spot) -> f64 {
+        let on: Spot = std::array::from_fn(|i| {
+            ((spot[i] - self.from[i]) / CELL).clamp(0.0, self.size[i] as f64 - 1.001)
+        });
+        let low = on.map(|v| v as usize);
+        (0..8)
+            .map(|n| {
+                let end: [usize; 3] = std::array::from_fn(|i| low[i] + (n >> i & 1));
+                let part = (0..3).map(|i| {
+                    let part = on[i] - low[i] as f64;
+                    if n >> i & 1 == 1 { part } else { 1.0 - part }
+                });
+                part.product::<f64>() * self.values[self.index(end)]
+            })
+            .sum()
+    }
+
+    /// How much deeper in it one gets from a spot, straight against its slope there, of how far
+    /// that is. All of it where one of its sides is, and little where that's only an edge just
+    /// under the side of something else, as the body's is in a shoulder.
+    fn deepens(&self, spot: Spot, slope: Spot) -> f64 {
+        /// Centimetres.
+        const IN: f64 = 3.0;
+        let long = dot(slope, slope).sqrt().max(1e-9);
+        let inside = std::array::from_fn(|i| spot[i] - slope[i] / long * IN);
+        ((self.at(spot) - self.at(inside)) / IN).clamp(0.0, 1.0)
+    }
+
+    /// Where in the grid a value is.
+    fn spot_of(&self, i: usize) -> Spot {
+        let [wide, high, _] = self.size;
+        self.spot([i % wide, i / wide % high, i / (wide * high)])
+    }
+
     /// Which way it grows most at a spot of the grid.
     fn slope(&self, i: usize) -> Spot {
         std::array::from_fn(|axis| {
@@ -273,7 +318,12 @@ pub(crate) fn skin(parts: &[Vec<Block>], drawn: &[Vec<Pt>]) -> Vec<[Corner; 3]> 
         let limb = of(limb);
         let pairs = body.values.iter().zip(&limb.values);
         for (i, (v, (a, b))) in whole.values.iter_mut().zip(pairs).enumerate() {
-            *v = v.min(joined(*a, *b, || [body.slope(i), limb.slope(i)]));
+            let slopes = || [body.slope(i), limb.slope(i)];
+            let hollow = |[m, n]: [Spot; 2]| {
+                let spot = body.spot_of(i);
+                body.deepens(spot, m).min(limb.deepens(spot, n))
+            };
+            *v = v.min(joined(*a, *b, slopes, hollow));
         }
     }
     if !drawn.is_empty() {
