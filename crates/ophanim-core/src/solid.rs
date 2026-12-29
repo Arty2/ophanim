@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drawing::{Object, ObjectId, Shape};
+use crate::drawing::{Object, ObjectId, Shape, Style};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::{Mesh, Spot, View, part_inside};
 use crate::model::{Kind, Model};
@@ -25,7 +25,7 @@ pub enum Shader {
     Line,
     /// Flat tones and hard shadows with dark lines, as in an anime.
     Cell,
-    /// Soft light on one matte material without lines, as in a clay animation.
+    /// Soft light on one white, matte material with fine lines, as an architect's model.
     Clay,
 }
 
@@ -51,7 +51,9 @@ impl Shader {
         match self {
             Self::Line => None,
             Self::Cell if is_quick => Some(24.0),
-            Self::Cell | Self::Clay => Some(12.0),
+            Self::Cell => Some(12.0),
+            // Smooth, but no more than bodies can be made anew in time.
+            Self::Clay => Some(24.0),
         }
     }
 }
@@ -59,8 +61,6 @@ impl Shader {
 const CM: f64 = 10.0;
 /// How thick a single line is as a tube.
 const TUBE: f64 = 8.0;
-/// How far a corner of clay is off at most, moved by hand.
-const UNEVEN: f64 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Corner {
@@ -175,12 +175,12 @@ impl Solid {
         solid
     }
 
-    /// The person who stands or sits, or the child: the same body from every side, with the lines it has from
-    /// there. `None` for all else, and from above.
+    /// The person who stands or sits, or the child: the same body from every side, with the lines
+    /// it has from there. `None` for all else, and from above.
     fn of_figure(model: &Model) -> Option<Self> {
         let place = model.figure()?;
         Some(Self {
-            corners: crate::figure::skin(model.kind())?
+            corners: crate::figure::skin(model.kind(), model.number())?
                 .iter()
                 .flatten()
                 .map(|c| {
@@ -527,22 +527,6 @@ impl Solid {
         }
     }
 
-    /// The same as if someone had just set it a little otherwise by hand: `pose` tells one
-    /// time from the next.
-    pub fn uneven(&mut self, pose: u64) {
-        for c in &mut self.corners {
-            // Waves far longer than the parts, so that nothing tears.
-            let seed = (pose % 97) as f64 * 2.4;
-            let [x, y] = [c.at[0], c.at[1]].map(|v| f64::from(v) / 130.0);
-            let by = [
-                (y * 1.3 + seed).sin() * (x * 0.7 + seed * 1.7).cos(),
-                (x * 1.1 - seed * 1.3).sin() * (y * 0.6 + seed).cos(),
-            ];
-            c.at[0] += (by[0] * UNEVEN) as f32;
-            c.at[1] += (by[1] * UNEVEN) as f32;
-        }
-    }
-
     /// From how far to how near it goes.
     pub fn reach(&self) -> Option<[f32; 2]> {
         let near = self.corners.iter().chain(&self.glass).map(|c| c.at[2]);
@@ -578,22 +562,30 @@ fn facing(spots: &[[f64; 3]]) -> [f64; 3] {
 pub struct Drawn {
     /// Its dark lines.
     pub lines: Shape,
-    /// How dark those are, from 0 to 1: in Clay they're only seams pressed into it.
-    pub dark: f32,
+    /// How wide those are, of the thing's own line: in Clay they're fine, as on a drawing.
+    pub wide: f64,
     /// What's beside it, in its own color.
     pub beside: Option<Shape>,
     pub pieces: Vec<Vec<Pt>>,
 }
 
 impl Drawn {
-    /// As what hides others and is hidden by them. While it's selected, what's hidden of it
-    /// shows.
-    pub fn seen<'a>(&'a self, o: &Object, is_selected: bool) -> Seen<'a> {
+    /// How its dark lines are drawn, of a thing with this style.
+    pub fn style(&self, style: Style) -> Style {
+        Style {
+            width: style.width * self.wide,
+            ..style
+        }
+    }
+
+    /// As what hides others and is hidden by them. What's hidden of it shows if it's a ghost,
+    /// as while it's selected.
+    pub fn seen<'a>(&'a self, o: &Object, is_ghost: bool) -> Seen<'a> {
         Seen {
             id: o.id,
             shape: &self.lines,
             pieces: self.pieces.clone(),
-            is_ghost: is_selected,
+            is_ghost,
             is_painted: o.paint.is_some() || o.traits.joined.is_some(),
         }
     }
@@ -919,7 +911,7 @@ mod tests {
                 assert!(!solid.corners.is_empty(), "{kind:?}");
                 assert_eq!(solid.corners.len() % 3, 0);
                 assert!(
-                    solid.corners.len() < 200_000,
+                    solid.corners.len() < 240_000,
                     "{kind:?} {}",
                     solid.corners.len()
                 );
@@ -1067,7 +1059,7 @@ mod tests {
         d.add(style, picture(a + far, b + far));
         let drawn = |_| Drawn {
             lines: Shape::Line { a, b },
-            dark: 1.0,
+            wide: 1.0,
             beside: Some(Shape::Line { a, b }),
             pieces: Vec::new(),
         };

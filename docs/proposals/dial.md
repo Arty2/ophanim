@@ -28,7 +28,7 @@ color is at a point), with tests; `app/puck.rs` draws it and acts.
   | Stencil (was Objects) | |
   | Measure | Paper, L-shape, Areas, Dimensions |
   | Play | Action sounds |
-  | Canvas (was Show) | Depth, Grid, Sectors, Snap grid, Snap objects, Forces, Minimap, Maximize, Full screen |
+  | Canvas (was Show) | Depth, Topology, Hidden lines, Grid, Sectors, Snap grid, Snap objects, Forces, Minimap, Maximize, Full screen |
   | Versions | Clear, New, Next, Previous |
   | File | New, Open…, Import, Export, Save, Save as… |
   | Eraser | Undo, Redo, Erase groups |

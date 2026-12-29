@@ -1,5 +1,5 @@
 // Things in the room, lit: how near they are and which way they face first, then the tones of
-// Cell or the soft light of Clay from that, then smooth edges. Lengths are millimetres of the
+// Cell or the soft, gray light of Clay from that, then smooth edges. Lengths are millimetres of the
 // drawing: right, down, near.
 
 struct View {
@@ -8,8 +8,6 @@ struct View {
     back: mat3x3f,
     size: vec2f,
     is_clay: f32,
-    // Which pose it is, so that clay is touched anew at each.
-    pose: f32,
     // Whether the window's colors are written as light and not as they're seen.
     is_linear: f32,
     // What the light meets: left, top, and one by the width and height of its picture.
@@ -123,19 +121,6 @@ fn facing(i: vec2i) -> vec3f {
     return vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0)));
 }
 
-fn chance(p: vec2f) -> f32 {
-    return fract(sin(dot(p, vec2f(12.9898, 78.233))) * 43758.5453);
-}
-
-// Waves without a pattern, from -1 to 1.
-fn lumps(p: vec2f) -> f32 {
-    let i = floor(p);
-    let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
-    let a = mix(chance(i), chance(i + vec2f(1.0, 0.0)), f.x);
-    let b = mix(chance(i + vec2f(0.0, 1.0)), chance(i + vec2f(1.0, 1.0)), f.x);
-    return mix(a, b, f.y) * 2.0 - 1.0;
-}
-
 // How much of the light something nearer to it takes.
 fn shadow(at: vec3f) -> f32 {
     let q = cast_at(at);
@@ -187,15 +172,9 @@ fn anime(ink: vec4f, n: vec3f, at: vec3f) -> vec3f {
     return min(ink.rgb * tone * cold, vec3f(1.0));
 }
 
-fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
-    // Pressed by fingers, a little elsewhere at each pose.
-    let touch = at.xy + vec2f(view.pose * 17.0, view.pose * 29.0) + at.z * 0.37;
-    let e = 5.0;
-    let l0 = lumps(touch / 38.0) + 0.45 * lumps(touch / 13.0);
-    let lx = lumps((touch + vec2f(e, 0.0)) / 38.0) + 0.45 * lumps((touch + vec2f(e, 0.0)) / 13.0);
-    let ly = lumps((touch + vec2f(0.0, e)) / 38.0) + 0.45 * lumps((touch + vec2f(0.0, e)) / 13.0);
-    let n = normalize(faces - vec3f(lx - l0, ly - l0, 0.0) * 0.24);
-
+// An architect's model, of white card and without colors: what faces up is lightest, then what
+// faces who looks, and shade is only a little darker.
+fn clay(ink: vec4f, n: vec3f, at: vec3f, px: vec2f) -> vec3f {
     // Each of 16 pixels looks elsewhere; they're smoothed together afterwards.
     let cell = vec2f(vec2i(px) % 4);
     let turn = (cell.x * 4.0 + cell.y) / 16.0;
@@ -212,22 +191,18 @@ fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
             let far = length(v);
             // What's far before it is something else, and keeps less light away.
             let much = max(1.0 - far / (around * 1.6), 0.0);
-            hidden += max(dot(v / far, faces) - 0.08, 0.0) * much;
+            hidden += max(dot(v / far, n) - 0.08, 0.0) * much;
         }
     }
-    let open = clamp(1.0 - hidden / f32(taps) * 4.4, 0.1, 1.0);
+    let open = clamp(1.0 - hidden / f32(taps) * 3.6, 0.0, 1.0);
 
-    let d = dot(n, LIGHT);
-    let taken = soft_shadow(at + faces * 9.0, turn);
-    let direct = smoothstep(-0.2, 1.12, d) * (1.0 - 0.8 * smoothstep(0.0, 0.7, taken));
-    let sky = 0.2 - 0.12 * n.y;
-    // White ink is light, warm clay; other inks are clay of that color.
-    let own = pow(ink.rgb, vec3f(2.2));
-    let gray = min(min(own.r, own.g), own.b);
-    let warm = own * mix(vec3f(0.9, 0.86, 0.83), vec3f(0.86, 0.72, 0.59), gray)
-        + 0.015;
-    let light = warm * (direct * vec3f(1.02, 0.98, 0.92) + sky * open * vec3f(0.92, 0.97, 1.08));
-    return pow(light * mix(0.6, 1.0, open), vec3f(1.0 / 2.2));
+    let taken = soft_shadow(at + n * 9.0, turn);
+    let direct = smoothstep(-0.5, 1.0, dot(n, LIGHT)) * (1.0 - 0.75 * smoothstep(0.0, 0.8, taken));
+    let sky = 0.5 - 0.5 * n.y;
+    let tone = (0.62 + 0.25 * direct + 0.12 * sky) * mix(0.62, 1.0, open);
+    // White ink is white card; other inks are a gray as light as they are.
+    let gray = dot(ink.rgb, vec3f(0.3, 0.59, 0.11));
+    return vec3f(tone * mix(0.6, 1.0, gray));
 }
 
 @fragment

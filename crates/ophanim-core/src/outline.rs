@@ -1,7 +1,7 @@
 //! Outlines of things put together from convex pieces, as if cut out of paper: only what
 //! isn't behind or inside another piece is drawn.
 
-use crate::geom::{Pt, pt};
+use crate::geom::{Bounds, Pt, pt};
 
 /// The convex polygon around `points`, counterclockwise with y up.
 pub fn hull(points: &[Pt]) -> Vec<Pt> {
@@ -283,6 +283,17 @@ pub fn limb(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
         }
     }
     hull(&points)
+}
+
+/// Lines of someone without the specks where a shoulder is open and under their hair, in what
+/// so much is a centimetre of.
+pub(crate) fn without_specks(mut lines: Vec<Vec<Pt>>, cm: f64) -> Vec<Vec<Pt>> {
+    const SPECK: f64 = 9.0;
+    lines.retain(|line| {
+        let around = Bounds::around(line.iter().copied());
+        around.is_some_and(|b| b.width().max(b.height()) > SPECK * cm)
+    });
+    lines
 }
 
 /// Whether `p` is in a piece without hollows that goes round as a [`hull`] does.

@@ -17,8 +17,9 @@ use crate::units::{LONGEST, Unit};
 pub const FILE: &str = "settings.json";
 /// Raise it when an older Ophanim would misread the file.
 ///
-/// 2 adds the calibrations, which 0.1 would leave out when it saves.
-const SCHEMA_VERSION: u32 = 2;
+/// 2 adds the calibrations, which 0.1 would leave out when it saves. 3 lets their pixels be
+/// other than square, which an older one would draw as square.
+const SCHEMA_VERSION: u32 = 3;
 /// The displays calibrations are kept for; the one made longest ago goes first.
 const MOST_DISPLAYS: usize = 32;
 
@@ -57,6 +58,10 @@ pub struct Settings {
     pub remote_eye: bool,
     /// Without perspective, what's farther is darker.
     pub depth: bool,
+    /// The edges and corners that things in the room are made of show.
+    pub topology: bool,
+    /// The lines that things in the room hide of themselves and of others show too, dashed.
+    pub hidden_lines: bool,
     /// Whether the room is looked down on at a slant, and not from above.
     pub isometric: bool,
     /// The keys on the screen are Greek.
@@ -108,6 +113,8 @@ impl Default for Settings {
             plan_perspective: false,
             remote_eye: false,
             depth: true,
+            topology: false,
+            hidden_lines: false,
             isometric: false,
             greek_keys: false,
             gravity: 1.0,
@@ -238,7 +245,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
+        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth topology hidden_lines isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,
@@ -309,6 +316,7 @@ mod tests {
             resolution: [1920, 1080],
             canvas: [1920, 1080],
             corners: crate::calibrate::square_corners(),
+            mm_down: None,
             mm,
         };
         calibrated.set_calibration(calibration(2.0));

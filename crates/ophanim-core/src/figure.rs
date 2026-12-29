@@ -1,11 +1,14 @@
-//! The standing and the sitting person and the child from every side but the one they're drawn from by hand:
-//! made of slices measured in those drawings, which are so what's seen of them from there.
+//! The standing and the sitting person and the child from every side but the one they're drawn
+//! from by hand: made of slices measured in those drawings, which are so what's seen of them from there.
 //!
 //! Centimetres: along the drawing, up, and before it, as it lies on the paper.
 
-use std::sync::LazyLock;
+use std::borrow::Cow;
+use std::sync::OnceLock;
 
+use crate::build::{BUILDS, Build, KIDS};
 use crate::flesh::{self, Block, Corner, Spot};
+use crate::front::{self, Region};
 use crate::furniture::{self, ChairPart};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::{Mesh, View};
@@ -21,6 +24,7 @@ type Slice = [f64; 6];
 
 /// A foot on the floor, seen from above: the middle of its heel and of its toes, and half of
 /// how wide it is.
+#[derive(Clone)]
 struct Foot {
     heel: [f64; 2],
     toes: [f64; 2],
@@ -28,19 +32,23 @@ struct Foot {
 }
 
 /// A limb, from where it's on the body.
+#[derive(Clone)]
 struct Limb {
-    slices: &'static [Slice],
+    slices: Cow<'static, [Slice]>,
     foot: Option<Foot>,
     /// The thumb, which has a chain of its own.
-    thumb: &'static [Slice],
+    thumb: Cow<'static, [Slice]>,
     /// How many of its first slices are one with the body.
     joint: usize,
 }
 
+#[derive(Clone)]
 struct Figure {
     /// The pelvis up to the head.
     body: Limb,
     limbs: [Limb; 4],
+    /// Hair and a bun.
+    more: Vec<Limb>,
     /// Where the middle of the drawing is, about which they're turned.
     middle: f64,
     /// Half of how thick the body, the legs and the arms are at most.
@@ -49,7 +57,7 @@ struct Figure {
 
 static STANDING: Figure = Figure {
     body: Limb {
-        slices: &[
+        slices: Cow::Borrowed(&[
             [-14.0, 88.5, 19.0, 88.0, -1.0, 9.5],
             [-20.0, 92.0, 22.3, 92.0, -1.0, 11.0],
             [-15.0, 103.0, 15.5, 103.0, 0.0, 9.5],
@@ -62,14 +70,14 @@ static STANDING: Figure = Figure {
             [-8.0, 165.0, 8.0, 166.0, 1.5, 8.0],
             [-9.0, 175.0, 8.0, 178.0, 0.5, 9.0],
             [-5.0, 182.0, 2.0, 183.0, 0.0, 4.5],
-        ],
+        ]),
         foot: None,
-        thumb: &[],
+        thumb: Cow::Borrowed(&[]),
         joint: 0,
     },
     limbs: [
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [-20.0, 92.0, 3.0, 90.0, -1.0, 9.5],
                 [-20.0, 82.0, 3.4, 82.0, -0.5, 9.5],
                 [-20.0, 74.0, 2.3, 74.0, 0.0, 9.0],
@@ -77,17 +85,17 @@ static STANDING: Figure = Figure {
                 [-13.0, 50.0, -3.0, 49.0, 1.0, 6.2],
                 [-17.0, 35.0, -2.0, 36.0, -1.0, 6.2],
                 [-15.0, 10.0, -8.0, 10.0, -1.5, 4.0],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [-8.0, -4.0],
                 toes: [-24.0, 11.0],
                 half: 4.0,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [4.5, 90.0, 21.5, 93.5, -1.0, 9.5],
                 [6.5, 82.0, 25.8, 82.0, -0.5, 9.5],
                 [11.5, 73.5, 28.0, 75.0, 0.0, 9.0],
@@ -95,17 +103,17 @@ static STANDING: Figure = Figure {
                 [18.0, 52.0, 28.0, 54.0, 1.0, 6.2],
                 [25.0, 38.0, 36.0, 37.0, -1.0, 6.2],
                 [30.0, 11.0, 37.0, 11.0, -1.5, 4.0],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [32.0, -4.0],
                 toes: [48.0, 11.0],
                 half: 4.0,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [-25.0, 151.4, -15.0, 151.0, 0.0, 4.5],
                 [-31.5, 146.0, -18.0, 143.0, 0.0, 6.2],
                 [-34.7, 137.0, -19.6, 137.0, -0.3, 5.8],
@@ -114,13 +122,13 @@ static STANDING: Figure = Figure {
                 [-40.8, 93.0, -28.6, 91.6, 3.0, 3.4],
                 [-42.0, 86.0, -29.4, 86.0, 3.6, 3.4],
                 [-38.0, 76.0, -31.0, 79.0, 4.0, 2.4],
-            ],
+            ]),
             foot: None,
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [9.0, 153.0, 21.0, 136.0, 0.0, 6.5],
                 [14.5, 157.4, 28.0, 147.6, 0.0, 6.5],
                 [17.6, 161.0, 31.0, 157.0, 0.0, 5.8],
@@ -129,15 +137,16 @@ static STANDING: Figure = Figure {
                 [20.0, 213.0, 35.0, 213.0, 0.0, 3.4],
                 [21.0, 223.0, 33.0, 224.0, 0.0, 3.0],
                 [24.0, 225.4, 28.5, 225.4, 0.0, 2.0],
-            ],
+            ]),
             foot: None,
-            thumb: &[
+            thumb: Cow::Borrowed(&[
                 [12.0, 207.0, 13.0, 212.0, 1.0, 1.8],
                 [21.0, 203.0, 21.0, 213.0, 0.0, 2.4],
-            ],
+            ]),
             joint: 1,
         },
     ],
+    more: Vec::new(),
     middle: 4.5,
     deep: [14.0, 9.0, 5.5],
 };
@@ -145,7 +154,7 @@ static STANDING: Figure = Figure {
 /// Facing along the drawing, so that their right side is before it.
 static SITTING: Figure = Figure {
     body: Limb {
-        slices: &[
+        slices: Cow::Borrowed(&[
             [6.0, 45.5, 26.0, 46.5, 0.0, 16.0],
             [3.0, 54.0, 28.0, 55.0, 0.0, 17.0],
             [4.0, 66.0, 26.5, 66.0, 0.0, 13.5],
@@ -159,15 +168,15 @@ static SITTING: Figure = Figure {
             [10.0, 118.0, 27.0, 118.0, 0.0, 7.6],
             [9.0, 128.0, 26.0, 129.0, 0.0, 7.8],
             [14.0, 134.0, 21.0, 135.0, 0.0, 4.2],
-        ],
+        ]),
         foot: None,
-        thumb: &[],
+        thumb: Cow::Borrowed(&[]),
         joint: 0,
     },
     limbs: [
         // The right leg is a step ahead of the left one.
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [9.0, 45.2, 11.0, 61.0, 8.5, 8.0],
                 [24.0, 46.2, 26.0, 67.5, 10.0, 8.0],
                 [39.6, 47.3, 42.0, 64.5, 12.0, 7.2],
@@ -177,17 +186,17 @@ static SITTING: Figure = Figure {
                 [55.5, 37.0, 65.9, 37.0, 14.0, 5.2],
                 [57.5, 24.0, 67.7, 25.0, 14.0, 4.8],
                 [64.3, 9.0, 70.5, 9.0, 14.0, 3.4],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [63.2, 13.6],
                 toes: [75.8, 19.4],
                 half: 3.9,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [9.0, 45.2, 11.0, 61.0, -8.5, 8.0],
                 [24.0, 46.2, 26.0, 67.5, -10.0, 8.0],
                 [36.0, 46.6, 40.0, 64.8, -11.8, 7.2],
@@ -196,18 +205,18 @@ static SITTING: Figure = Figure {
                 [45.7, 36.0, 55.3, 37.0, -13.6, 5.2],
                 [44.5, 28.0, 53.3, 28.0, -13.6, 4.9],
                 [47.3, 10.0, 52.5, 9.6, -13.6, 3.4],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [44.2, -13.2],
                 toes: [56.8, -19.0],
                 half: 3.9,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         // The right hand hangs over its knee, and the left one lies across the other.
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [8.5, 99.5, 19.9, 102.0, 15.0, 3.2],
                 [10.5, 94.0, 22.4, 95.0, 18.0, 5.2],
                 [14.0, 86.0, 25.6, 86.7, 20.5, 5.0],
@@ -218,13 +227,13 @@ static SITTING: Figure = Figure {
                 [59.5, 58.5, 61.7, 64.6, 13.8, 3.8],
                 [62.5, 55.5, 66.6, 59.8, 11.6, 3.1],
                 [63.3, 51.5, 67.0, 53.0, 10.0, 2.0],
-            ],
+            ]),
             foot: None,
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [8.5, 101.0, 19.2, 103.6, -14.6, 3.2],
                 [10.5, 96.0, 21.9, 96.2, -17.0, 5.2],
                 [14.0, 87.0, 25.0, 87.0, -21.0, 5.0],
@@ -233,12 +242,13 @@ static SITTING: Figure = Figure {
                 [50.0, 61.0, 49.5, 66.0, -14.5, 3.2],
                 [54.0, 60.0, 54.5, 65.2, -11.0, 4.0],
                 [58.0, 58.6, 59.0, 62.6, -7.0, 3.2],
-            ],
+            ]),
             foot: None,
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
     ],
+    more: Vec::new(),
     middle: 34.85,
     deep: [14.0, 8.0, 5.0],
 };
@@ -246,7 +256,7 @@ static SITTING: Figure = Figure {
 /// Standing with a hand up.
 static CHILD: Figure = Figure {
     body: Limb {
-        slices: &[
+        slices: Cow::Borrowed(&[
             [-10.0, 51.0, 12.0, 50.5, -0.5, 7.5],
             [-12.1, 56.0, 13.0, 56.0, -0.5, 8.0],
             [-10.0, 70.0, 11.0, 70.0, 0.8, 8.2],
@@ -258,59 +268,59 @@ static CHILD: Figure = Figure {
             [-11.0, 112.0, 11.0, 112.0, 0.0, 10.5],
             [-7.0, 119.0, 8.0, 119.0, -0.3, 7.5],
             [-1.0, 121.5, 3.0, 121.5, 0.0, 2.0],
-        ],
+        ]),
         foot: None,
-        thumb: &[],
+        thumb: Cow::Borrowed(&[]),
         joint: 0,
     },
     limbs: [
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [-12.1, 55.0, 0.5, 53.0, -0.5, 7.0],
                 [-12.4, 48.0, 0.2, 48.0, -0.3, 6.8],
                 [-12.2, 38.0, -1.0, 38.0, 0.0, 5.8],
                 [-12.0, 29.0, -2.1, 29.0, 0.0, 5.0],
                 [-11.0, 8.0, -5.0, 8.0, -1.0, 3.2],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [-5.2, -3.5],
                 toes: [-15.8, 8.2],
                 half: 3.0,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [1.0, 53.0, 13.4, 54.0, -0.5, 7.0],
                 [1.3, 48.0, 14.0, 48.0, -0.3, 6.8],
                 [5.1, 38.0, 15.4, 38.0, 0.0, 5.8],
                 [9.0, 28.0, 17.0, 27.0, 0.0, 5.0],
                 [11.0, 8.5, 17.0, 9.0, -1.0, 3.2],
-            ],
+            ]),
             foot: Some(Foot {
                 heel: [13.0, -3.3],
                 toes: [26.0, 8.0],
                 half: 3.0,
             }),
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [-15.5, 92.4, -9.0, 91.0, 0.0, 3.2],
                 [-20.0, 89.0, -13.0, 84.0, 0.0, 4.3],
                 [-24.0, 76.0, -16.7, 75.0, 0.0, 4.0],
                 [-27.0, 60.0, -20.0, 58.0, 0.6, 3.2],
                 [-27.0, 50.0, -18.0, 50.0, 1.6, 3.0],
                 [-22.6, 43.3, -21.0, 43.5, 2.0, 1.8],
-            ],
+            ]),
             foot: None,
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
         Limb {
-            slices: &[
+            slices: Cow::Borrowed(&[
                 [9.0, 93.5, 10.0, 84.0, 0.0, 3.5],
                 [15.0, 93.7, 15.0, 80.3, 0.0, 4.5],
                 [21.0, 90.0, 21.0, 76.0, 0.0, 4.1],
@@ -319,12 +329,13 @@ static CHILD: Figure = Figure {
                 [33.0, 93.0, 39.0, 92.0, 0.6, 3.0],
                 [31.0, 101.0, 40.0, 104.0, 0.6, 2.8],
                 [34.3, 107.4, 35.8, 107.4, 0.4, 1.6],
-            ],
+            ]),
             foot: None,
-            thumb: &[],
+            thumb: Cow::Borrowed(&[]),
             joint: 1,
         },
     ],
+    more: Vec::new(),
     middle: 6.5,
     deep: [9.0, 7.0, 4.0],
 };
@@ -442,7 +453,7 @@ fn reach(sides: &[[Seen; 3]], p: Pt) -> Option<[f64; 2]> {
 impl Limb {
     /// The slices of it, and those of its thumb.
     fn chains(&self) -> [Vec<Vec<Spot>>; 2] {
-        let [mut rings, thumb] = [self.slices, self.thumb]
+        let [mut rings, thumb] = [&self.slices, &self.thumb]
             .map(|slices| slices.iter().map(|s| around(*s)).collect::<Vec<_>>());
         if let Some(foot) = &self.foot {
             rings.extend([SOLE, 0.0].map(|up| foot.around(up)));
@@ -470,43 +481,224 @@ impl Limb {
     }
 }
 
+/// Everyone there's a drawing of: the people, the children and the one who sits.
+const EVERYONE: usize = BUILDS.len() + KIDS.len() + 1;
+
+/// Which of [`EVERYONE`] it is.
+fn place_of(kind: Kind, number: u64) -> Option<usize> {
+    let among = |many: usize| {
+        let own = usize::try_from(number).ok();
+        own.filter(|n| *n < many).unwrap_or(0)
+    };
+    match kind {
+        Kind::Person => Some(among(BUILDS.len())),
+        Kind::Child => Some(BUILDS.len() + among(KIDS.len())),
+        Kind::Sitting => Some(EVERYONE - 1),
+        _ => None,
+    }
+}
+
 impl Figure {
-    fn of(kind: Kind) -> Option<&'static Self> {
-        match kind {
-            Kind::Person => Some(&STANDING),
-            Kind::Sitting => Some(&SITTING),
-            Kind::Child => Some(&CHILD),
-            _ => None,
-        }
+    /// Made once for each.
+    fn of(kind: Kind, number: u64) -> Option<&'static Self> {
+        static MADE: [OnceLock<Figure>; EVERYONE] = [const { OnceLock::new() }; EVERYONE];
+        let own = MADE.get(place_of(kind, number)?)?;
+        let is_child = kind == Kind::Child;
+        let build = Build::drawn(is_child, number);
+        Some(own.get_or_init(|| match kind {
+            Kind::Sitting => SITTING.clone(),
+            _ if build == Build::drawn(is_child, 0) => {
+                if is_child { &CHILD } else { &STANDING }.clone()
+            }
+            _ => Self::built(kind, number, &build),
+        }))
     }
 
-    /// The body, and then the limbs.
-    fn parts(&self) -> impl Iterator<Item = &Limb> {
-        std::iter::once(&self.body).chain(&self.limbs)
+    /// Someone of another build, as their drawing is made out of the usual one.
+    fn built(kind: Kind, number: u64, build: &Build) -> Self {
+        /// How much deeper a breast is, centimetres, and how high it is on the usual person.
+        const BREAST: (f64, f64) = (2.7, 127.0);
+        let is_child = kind == Kind::Child;
+        let mut new = if is_child { &CHILD } else { &STANDING }.clone();
+        let regions = [
+            Region::Body,
+            Region::LeftLeg,
+            Region::RightLeg,
+            Region::Hanging,
+            Region::Lifted,
+        ];
+        let limbs = std::iter::once(&mut new.body).chain(&mut new.limbs);
+        for (limb, region) in limbs.zip(regions) {
+            let to = |x: f64, y: f64| front::moved(is_child, region, pt(x, y), build);
+            for slice in limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut()) {
+                let [ax, ay, bx, by, before, half] = *slice;
+                let (a, b) = (to(ax, ay), to(bx, by));
+                // As much thicker as it's wider.
+                let k = a.dist(b) / pt(ax, ay).dist(pt(bx, by));
+                let is_breast = !is_child && region == Region::Body && ay == BREAST.1;
+                let more = if is_breast {
+                    BREAST.0 * build.breast
+                } else {
+                    0.0
+                };
+                *slice = [a.x, a.y, b.x, b.y, before + more, half * k + more];
+            }
+            if let Some(foot) = &mut limb.foot {
+                let was = foot.heel[0] - foot.toes[0];
+                for end in [&mut foot.heel, &mut foot.toes] {
+                    end[0] = to(end[0], 0.0).x;
+                }
+                let k = (foot.heel[0] - foot.toes[0]) / was;
+                foot.heel[1] *= k;
+                foot.toes[1] *= k;
+                foot.half *= k;
+            }
+        }
+        let loose = [hair(is_child, build), bun(is_child, build)];
+        new.more = loose.into_iter().flatten().collect();
+        if is_child && build.tails > 0.02 {
+            new.more.extend([1.0, -1.0].map(tail));
+        }
+        let tall = if is_child { 1.0 } else { build.tall };
+        new.scale(tall);
+        let drawn = furniture::front(kind, number);
+        let around = drawn.and_then(|d| Bounds::around(d.lines.into_iter().flatten()));
+        new.middle = around.map_or(new.middle, |b| b.center().x);
+        new
     }
+
+    fn scale(&mut self, k: f64) {
+        let limbs = std::iter::once(&mut self.body).chain(&mut self.limbs);
+        for limb in limbs.chain(&mut self.more) {
+            let slices = limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut());
+            slices.flatten().for_each(|v| *v *= k);
+            if let Some(foot) = &mut limb.foot {
+                let ends = foot.heel.iter_mut().chain(&mut foot.toes);
+                ends.chain([&mut foot.half]).for_each(|v| *v *= k);
+            }
+        }
+        self.middle *= k;
+        self.deep = self.deep.map(|v| v * k);
+    }
+
+    /// The body, the limbs, and their hair.
+    fn parts(&self) -> impl Iterator<Item = &Limb> {
+        std::iter::once(&self.body)
+            .chain(&self.limbs)
+            .chain(&self.more)
+    }
+}
+
+/// What's on the head, and one with it.
+fn on_head(slices: Vec<Slice>) -> Limb {
+    Limb {
+        joint: slices.len(),
+        slices: Cow::Owned(slices),
+        foot: None,
+        thumb: Cow::Borrowed(&[]),
+    }
+}
+
+/// Hair down to the neck, as it's drawn, between that and the head.
+fn hair(is_child: bool, build: &Build) -> Option<Limb> {
+    /// Each slice on the head, and of the hair.
+    const PERSON: &[[Slice; 2]] = &[
+        [
+            [-4.0, 158.0, 4.0, 158.0, 0.0, 4.5],
+            [-7.5, 155.0, 7.5, 155.5, -4.0, 5.0],
+        ],
+        [
+            [-8.0, 165.0, 8.0, 166.0, 1.5, 8.0],
+            [-9.2, 165.0, 8.7, 166.0, -2.0, 8.3],
+        ],
+        [
+            [-9.0, 175.0, 8.0, 178.0, 0.5, 9.0],
+            [-10.3, 172.0, 9.6, 176.0, -1.0, 9.8],
+        ],
+        [
+            [-5.0, 182.0, 2.0, 183.0, 0.0, 4.5],
+            [-5.5, 183.5, 2.5, 184.5, -0.5, 5.0],
+        ],
+    ];
+    const KID: &[[Slice; 2]] = &[
+        [
+            [-4.0, 98.0, 4.0, 98.0, 0.0, 4.0],
+            [-8.5, 95.0, 8.5, 95.0, -5.0, 4.5],
+        ],
+        [
+            [-9.0, 104.0, 9.0, 104.0, 0.8, 8.5],
+            [-10.6, 104.0, 10.6, 104.0, -2.5, 8.5],
+        ],
+        [
+            [-11.0, 112.0, 11.0, 112.0, 0.0, 10.5],
+            [-12.0, 111.0, 12.0, 111.0, -1.5, 10.5],
+        ],
+        [
+            [-7.0, 119.0, 8.0, 119.0, -0.3, 7.5],
+            [-8.0, 119.8, 9.0, 119.8, -0.8, 8.0],
+        ],
+        [
+            [-1.0, 121.5, 3.0, 121.5, 0.0, 2.0],
+            [-1.0, 123.0, 3.0, 123.0, -0.5, 2.0],
+        ],
+    ];
+    let slices = if is_child { KID } else { PERSON };
+    let slices = slices.iter().map(|[head, hair]| {
+        let part = build.long_hair;
+        let [ax, ay, bx, by, before, half] =
+            std::array::from_fn(|i| head[i] + (hair[i] - head[i]) * part);
+        if is_child {
+            return [ax, ay, bx, by, before, half];
+        }
+        let [a, b] = [pt(ax, ay), pt(bx, by)].map(|p| front::on_head(p, build));
+        [a.x, a.y, b.x, b.y, before, half * build.head()]
+    });
+    (build.long_hair > 0.02).then(|| on_head(slices.collect()))
+}
+
+/// A tail of a child's hair, at one side.
+fn tail(way: f64) -> Limb {
+    const TAIL: [Slice; 5] = [
+        [10.0, 111.0, 10.0, 116.5, -2.0, 2.4],
+        [11.4, 107.5, 15.5, 116.0, -2.0, 3.8],
+        [12.0, 103.0, 20.0, 110.0, -2.0, 4.6],
+        [12.8, 97.0, 18.3, 96.5, -2.0, 3.0],
+        [15.0, 93.5, 17.0, 93.5, -2.0, 1.4],
+    ];
+    let turned =
+        TAIL.map(|[ax, ay, bx, by, before, half]| [ax * way, ay, bx * way, by, before, half]);
+    on_head(turned.into())
+}
+
+/// A bun at the back of the head.
+fn bun(is_child: bool, build: &Build) -> Option<Limb> {
+    /// How far behind the middle of the head it is, centimetres.
+    const BEHIND: [f64; 2] = [5.0, 7.5];
+    let behind = BEHIND[usize::from(is_child)];
+    let (middle, r) = front::bun(is_child, build)?;
+    let slices = [-0.95, -0.5, 0.0, 0.5, 0.95].map(|at: f64| {
+        let half = r * (1.0 - at * at).sqrt();
+        let y = middle.y + r * at;
+        [middle.x - half, y, middle.x + half, y, -behind, half]
+    });
+    Some(on_head(slices.into()))
 }
 
 /// The skin of the standing and of the sitting person and of the child, from the middle of
 /// their foot.
-pub(crate) fn skin(kind: Kind) -> Option<&'static [[Corner; 3]]> {
-    type Skin = LazyLock<Vec<[Corner; 3]>>;
-    fn of(figure: &Figure) -> Vec<[Corner; 3]> {
+pub(crate) fn skin(kind: Kind, number: u64) -> Option<&'static [[Corner; 3]]> {
+    type Skin = OnceLock<Vec<[Corner; 3]>>;
+    static MADE: [Skin; EVERYONE] = [const { OnceLock::new() }; EVERYONE];
+    let figure = Figure::of(kind, number)?;
+    let own = MADE.get(place_of(kind, number)?)?;
+    Some(own.get_or_init(|| {
         let parts = figure.parts().map(|limb| limb.blocks());
         let mut skin = flesh::skin(&parts.collect::<Vec<_>>());
         for (at, _) in skin.iter_mut().flatten() {
             at[0] -= figure.middle;
         }
         skin
-    }
-    static STANDS: Skin = LazyLock::new(|| of(&STANDING));
-    static SITS: Skin = LazyLock::new(|| of(&SITTING));
-    static PLAYS: Skin = LazyLock::new(|| of(&CHILD));
-    match kind {
-        Kind::Person => Some(&STANDS),
-        Kind::Sitting => Some(&SITS),
-        Kind::Child => Some(&PLAYS),
-        _ => None,
-    }
+    }))
 }
 
 /// The body or a limb as it's seen.
@@ -637,11 +829,11 @@ fn shown(a: Pt, b: Pt, is_shown: impl Fn(Pt) -> bool) -> Vec<[Pt; 2]> {
     parts
 }
 
-/// The standing or the sitting person or the child, up the page from the middle of their foot. `None` for
-/// everyone else.
-pub(crate) fn figure(kind: Kind, sight: Sight) -> Option<Still> {
+/// The standing or the sitting person or the child, up the page from the middle of their foot.
+/// `None` for all else.
+pub(crate) fn figure(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
     let chair = (kind == Kind::Sitting).then(|| Chair::seen(sight));
-    Some(someone(Figure::of(kind)?, sight, chair))
+    Some(someone(Figure::of(kind, number)?, sight, chair))
 }
 
 fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
@@ -700,7 +892,10 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
         lines.extend(joined(left.collect()));
     }
     let deep = figure.deep;
-    let deep = [deep[0], deep[1], deep[1], deep[2], deep[2]];
+    let deep = [deep[0], deep[1], deep[1], deep[2], deep[2]]
+        .into_iter()
+        // And their hair.
+        .chain(std::iter::repeat(deep[0]));
     let layers = parts.into_iter().zip(deep).map(|(part, deep)| Layer {
         pieces: part.pieces.into_iter().map(|p| p.flat).collect(),
         near: 0.0,
@@ -724,6 +919,20 @@ mod tests {
 
     fn turned(kind: Kind, view: View, yaw: f64) -> Model {
         Model::new(kind, view, Pt::default(), 0).spun(yaw)
+    }
+
+    #[test]
+    fn everyone_else_is_as_their_drawing_from_a_little_aside_and_one_body() {
+        for (kind, many) in [(Kind::Person, BUILDS.len()), (Kind::Child, KIDS.len())] {
+            for number in 0..many as u64 {
+                let of = |view, yaw| Model::new(kind, view, Pt::default(), number).spun(yaw);
+                let [drawn, made] = [0.0, 0.5].map(|yaw| of(View::Front, yaw).frame());
+                let off = drawn.min.dist(made.min).max(drawn.max.dist(made.max));
+                assert!(off < 30.0, "{kind:?} {number}: {off}");
+                let corners = |view, yaw| Solid::of(&of(view, yaw)).corners.len();
+                assert_eq!(corners(View::Front, 70.0), corners(View::Isometric, 200.0));
+            }
+        }
     }
 
     fn far(p: Pt, lines: &[Vec<Pt>]) -> f64 {
@@ -783,7 +992,7 @@ mod tests {
             for view in [View::Front, View::Isometric] {
                 let seen = |i: i32| {
                     let sight = Sight::of(view, f64::from(i * 2));
-                    someone(Figure::of(kind).unwrap(), sight, None).lines
+                    someone(Figure::of(kind, 0).unwrap(), sight, None).lines
                 };
                 let all: Vec<_> = (0..=180).map(seen).collect();
                 for (i, w) in all.windows(2).enumerate() {

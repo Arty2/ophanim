@@ -75,6 +75,9 @@ fn a_chair_has_its_size_whatever_its_unit_and_way_up() {
     assert_eq!(Form::read(long.as_bytes(), "obj").unwrap(), one);
     let said = format!("# File units = millimeters\n{}", chair(3000.0));
     assert!(is_near(size(&said, "obj"), [1500.0, 1500.0, 2700.0]));
+    // A remark that ends with a folder's name goes on in none.
+    let folder = format!("# C:\\chairs\\\n{}", chair(1.0));
+    assert_eq!(Form::read(folder.as_bytes(), "obj").unwrap(), one);
 }
 
 #[test]

@@ -1,25 +1,26 @@
 //! Calibrating the size of a projection: drag the corners of a grid until it's square, then
-//! make an arm of an L-shaped square as long as it says, by a tape. Pixels are square, so the
-//! other arm goes along.
+//! type how large the picture is, or make an arm of an L-shaped square as long as it says, by
+//! a tape. Width and height keep the screen's shape unless they're set apart.
 
 use egui::{Button, Context, Event, Key, Modifiers, Order, PointerButton, Pos2};
-use egui::{Rect, RichText, Stroke, Ui, vec2};
-use ophanim_core::calibrate::{Calibration, Warp, square_corners, squaring};
+use egui::{Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use ophanim_core::calibrate::{Calibration, Warp, corners_for, handles, square_corners, squaring};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::square::Measure;
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
-use crate::panels::{Panel, unit_name};
+use crate::icons::Icon;
+use crate::panels::{Panel, length};
 use crate::screen::{fill, unfill};
 use crate::{real, theme};
 
 /// How near a corner is taken, points.
 const REACH: f32 = 40.0;
-const HANDLE: f32 = 12.0;
+/// A corner's circle. It starts at the window's corner, where only a quarter of it shows.
+const HANDLE: f32 = 24.0;
 /// The grid's own lines, to see where it bends: as many each way.
 const CELLS: usize = 8;
-const TEXT: f32 = 16.0;
 
 /// The part of the canvas the square may take.
 const PART: f64 = 0.85;
@@ -34,13 +35,16 @@ const FASTER: f64 = 10.0;
 /// The calibration screen.
 #[derive(Debug)]
 pub struct Calibrating {
+    /// Where the window's corners were dragged to, as parts of it.
     corners: [Pt; 4],
     /// What's in hand, and from the pointer to it.
     held: Option<(Held, egui::Vec2)>,
     /// The corner the arrow keys move; without one they make the arm longer or shorter.
     chosen: Option<usize>,
-    /// Millimetres in a pixel.
-    mm: f64,
+    /// Millimetres in a pixel, across and down.
+    mm: [f64; 2],
+    /// Width and height keep the screen's shape, so pixels are square.
+    is_linked: bool,
     /// The upright arm is the one that's made longer or shorter.
     is_upright: bool,
     measure: Measure,
@@ -67,12 +71,13 @@ pub fn start(app: &mut App, ctx: &Context) {
         app.screen.resolution(),
         app.screen.canvas(),
     );
-    let mm = known.map_or_else(|| app.screen.mm_per_px(), |c| c.mm);
+    let mm = known.map_or_else(|| [app.screen.mm_per_px(); 2], |c| [c.mm, c.down()]);
     app.calibrating = Some(Calibrating {
-        corners: known.map_or_else(square_corners, |c| c.corners),
+        corners: handles(known.map_or_else(square_corners, |c| c.corners)).unwrap_or_else(whole),
         held: None,
         chosen: None,
         mm,
+        is_linked: known.is_none_or(|c| c.mm_down.is_none()),
         is_upright: false,
         measure: Measure::from(app.board.unit),
         was_full,
@@ -137,8 +142,9 @@ impl Calibrating {
             display: app.screen.key().to_owned(),
             resolution: app.screen.resolution(),
             canvas,
-            corners: self.corners,
-            mm: self.mm,
+            corners: corners_for(self.corners)?,
+            mm: self.mm[0],
+            mm_down: (!self.is_linked).then_some(self.mm[1]),
         };
         made.is_valid().then_some(made)
     }
@@ -147,32 +153,41 @@ impl Calibrating {
         let was = self.corners[i];
         self.corners[i] = pt(to.x.clamp(0.0, 1.0), to.y.clamp(0.0, 1.0));
         // Only where the four still make a rectangle's picture.
-        if squaring(self.corners, size(window)).is_none() {
+        if self.warp(window).is_none() {
             self.corners[i] = was;
         }
     }
 
     /// How the grid is drawn, points of the window up from its left bottom.
     fn warp(&self, window: Rect) -> Option<Warp> {
-        squaring(self.corners, size(window))
+        squaring(corners_for(self.corners)?, size(window))
     }
 
     /// Points in a millimetre across.
     fn per_mm(&self, ppp: f64) -> f64 {
-        1.0 / (self.mm * ppp)
+        1.0 / (self.mm[0] * ppp)
+    }
+
+    /// How much what's square is squashed or stretched to fit pixels that aren't.
+    fn squash(&self) -> f64 {
+        self.mm[0] / self.mm[1]
     }
 
     fn arms(&self, window: Rect, ppp: f64) -> Option<Arms> {
-        let warp = self.warp(window)?;
+        let squash = self.squash();
+        let warp = Warp::down_by(squash).then(&self.warp(window)?);
         let (all, scale) = (size(window), self.per_mm(ppp));
-        let room = pt(all.x * (PART - CORNER.x), all.y * (PART - CORNER.y));
+        let room = pt(
+            all.x * (PART - CORNER.x),
+            all.y * (PART - CORNER.y) / squash,
+        );
         let long = match self.held {
             Some((Held::Arm(_, long), _)) => long,
             _ => self.measure.longest(room * (1.0 / scale)),
         };
         Some(Arms {
             long,
-            corner: pt(all.x * CORNER.x, -all.y * CORNER.y),
+            corner: pt(all.x * CORNER.x, -all.y * CORNER.y / squash),
             scale,
             warp,
             window,
@@ -185,13 +200,24 @@ impl Calibrating {
             return;
         };
         let long = arms.length(self.is_upright);
-        self.set_length(long, long / self.mm + px);
+        let mm = self.mm[usize::from(self.is_upright)];
+        self.set_length(long, long / mm + px);
     }
 
-    /// Has the chosen arm, of `long` millimetres, be this many pixels long: the other one goes
-    /// along.
+    /// Has the chosen arm, of `long` millimetres, be this many pixels long. Linked, the other
+    /// one goes along.
     fn set_length(&mut self, long: f64, px: f64) {
-        self.mm = (long / px.max(SHORTEST)).clamp(PIXEL.0, PIXEL.1);
+        self.set_pixel(self.is_upright, long / px.max(SHORTEST));
+    }
+
+    /// Sets how large a pixel is, down or across, and both if they're linked.
+    fn set_pixel(&mut self, is_down: bool, mm: f64) {
+        let mm = mm.clamp(PIXEL.0, PIXEL.1);
+        if self.is_linked {
+            self.mm = [mm; 2];
+        } else {
+            self.mm[usize::from(is_down)] = mm;
+        }
     }
 
     fn drag_arm(&mut self, to: Pos2, window: Rect, ppp: f64) {
@@ -202,12 +228,18 @@ impl Calibrating {
         let at = arms.warp.undo(pt(to.x.into(), to.y.into()));
         // The corner stays where it is.
         let long = if self.is_upright {
-            arms.corner.y - at.y
+            // Pixels of the display, which may not be as high as they're wide.
+            (arms.corner.y - at.y) * self.squash()
         } else {
             at.x - arms.corner.x
         };
         self.set_length(arms.length(self.is_upright), long * ppp);
     }
+}
+
+/// The corners before any is dragged: the window's own.
+fn whole() -> [Pt; 4] {
+    [pt(0.0, 0.0), pt(1.0, 0.0), pt(1.0, 1.0), pt(0.0, 1.0)]
 }
 
 /// The finest and coarsest pixels, millimetres.
@@ -318,6 +350,10 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
 
 /// − and + make the arm shorter and longer, and so do the arrow keys until a corner is chosen.
 fn keys(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) {
+    // A size that's being typed has them.
+    if ctx.text_edit_focused() {
+        return;
+    }
     let ppp = f64::from(ctx.pixels_per_point());
     let [w, h] = app.screen.canvas().map(f64::from);
     let is_fast = ctx.input(|i| i.modifiers.shift);
@@ -350,17 +386,16 @@ fn keys(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) {
 /// The grid to square up, bent as its corners say.
 fn grid(painter: &egui::Painter, window: Rect, c: &Calibrating) {
     let size = size(window);
-    if let Some(warp) = squaring(c.corners, size) {
-        let [from, _, to, _] = square_corners();
+    if let Some(warp) = c.warp(window) {
         let at = |u: f64, v: f64| {
-            let part = pt(from.x + (to.x - from.x) * u, from.y + (to.y - from.y) * v);
-            let p = warp.apply(pt(part.x * size.x, (part.y - 1.0) * size.y));
+            let p = warp.apply(pt(u * size.x, (v - 1.0) * size.y));
             window.left_bottom() + vec2(p.x as f32, p.y as f32)
         };
         for i in 0..=CELLS {
             let part = i as f64 / CELLS as f64;
             let line = if i == 0 || i == CELLS {
-                Stroke::new(2.0, theme::DIAL)
+                // Half of it is off the window where it wasn't dragged in.
+                Stroke::new(4.0, theme::DIAL)
             } else {
                 Stroke::new(1.0, theme::LINE)
             };
@@ -403,44 +438,18 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
             ui.label(app.i18n.t_args("calibrate-bar", &[("long", long.into())]));
         });
         ui.add_space(4.0);
-        // Held down, it goes on.
-        ui.horizontal(|ui| {
-            let side = vec2(STEP_BUTTON, STEP_BUTTON * 0.7);
-            let wide = ui.available_width() - 2.0 * (side.x + ui.spacing().item_spacing.x);
-            let press = |ui: &mut Ui, sign: &str, by: f64, c: &mut Calibrating| {
-                let button = Button::new(RichText::new(sign).size(TEXT * 1.5)).min_size(side);
-                let button = ui.add(button);
-                let since = ui.input(|i| i.pointer.press_start_time().map(|t| i.time - t));
-                let is_long =
-                    button.is_pointer_button_down_on() && since.is_some_and(|t| t > HOLDS);
-                if button.is_pointer_button_down_on() {
-                    ui.ctx().request_repaint();
-                }
-                if is_long || button.clicked() && since.is_none_or(|t| t <= HOLDS) {
-                    c.chosen = None;
-                    c.lengthen(by, window, ppp);
-                }
-            };
-            press(ui, "−", -1.0, c);
-            let mm = c.mm;
-            let args = [("size", format!("{mm:.3}").into())];
-            let now = RichText::new(app.i18n.t_args("calibrate-pixel", &args)).size(TEXT * 1.2);
-            ui.add_sized(vec2(wide, side.y), egui::Label::new(now));
-            press(ui, "+", 1.0, c);
-        });
+        sizes(app, ui, c);
         ui.add_space(4.0);
-        let [w, h] = app.screen.canvas().map(f64::from);
-        let all = pt(w * c.mm, h * c.mm);
-        let unit = app.board.unit;
-        let args = [
-            ("width", unit.text(all.x).into()),
-            (
-                "height",
-                (unit.text(all.y) + &unit_name(unit, &app.i18n)).into(),
-            ),
-        ];
+        let [across, down] = c.mm.map(|mm| format!("{mm:.3}"));
+        let pixel = if c.is_linked {
+            app.i18n
+                .t_args("calibrate-pixel", &[("size", across.into())])
+        } else {
+            let args = [("across", across.into()), ("down", down.into())];
+            app.i18n.t_args("calibrate-pixel-two", &args)
+        };
         ui.vertical_centered(|ui| {
-            ui.colored_label(theme::TEXT2, app.i18n.t_args("calibrate-all", &args));
+            ui.colored_label(theme::TEXT2, pixel);
         });
         ui.add_space(8.0);
         dialog::halves(ui, |left, right| {
@@ -450,7 +459,7 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
                 ui.vertical_centered(press).inner
             };
             if press(left, "calibrate-reset", true) {
-                c.corners = square_corners();
+                c.corners = whole();
                 (c.chosen, c.is_upright) = (None, false);
             }
             if press(right, "calibrate-remove", app.screen.is_calibrated()) {
@@ -467,7 +476,56 @@ fn buttons(app: &App, ctx: &Context, c: &mut Calibrating, window: Rect) -> Optio
     done.or(answer.flatten())
 }
 
-/// The − and + buttons' width, points.
-const STEP_BUTTON: f32 = 56.0;
-/// How long one is pressed before it goes on by itself, seconds.
-const HOLDS: f64 = 0.4;
+/// The picture's width and height, to type, and whether they keep the screen's shape.
+fn sizes(app: &App, ui: &mut Ui, c: &mut Calibrating) {
+    let pixels = app.screen.canvas().map(f64::from);
+    let unit = app.board.unit;
+    let high = 2.0 * ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            for (i, name) in ["calibrate-width", "calibrate-height"].iter().enumerate() {
+                dialog::choice(ui, app.i18n.t(name), |ui| {
+                    let was = pixels[i] * c.mm[i];
+                    let mut typed = was;
+                    let field = length(&mut typed, unit, pixels[i] * PIXEL.1, &app.i18n);
+                    let size = vec2(FIELD, ui.spacing().interact_size.y);
+                    if ui.add_sized(size, field).changed() && typed > 0.0 {
+                        c.set_pixel(i == 1, typed / pixels[i]);
+                    }
+                });
+            }
+        });
+        let (icon, tip, color) = if c.is_linked {
+            (Icon::Link, "calibrate-linked", theme::ACCENT)
+        } else {
+            (Icon::Unlink, "calibrate-apart", theme::TEXT)
+        };
+        let room = ui.available_width();
+        ui.add_space(room - LINK);
+        let (at, resp) = ui.allocate_exact_size(vec2(LINK, high), Sense::click());
+        let edge = if resp.hovered() || c.is_linked {
+            theme::ACCENT
+        } else {
+            theme::EDGE
+        };
+        let painter = ui.painter();
+        let radius = f32::from(theme::RADIUS);
+        painter.rect_stroke(at, radius, Stroke::new(1.0, edge), StrokeKind::Inside);
+        icon.paint(
+            painter,
+            Rect::from_center_size(at.center(), egui::Vec2::splat(LINK * 0.56)),
+            color,
+        );
+        let name = app.i18n.t(tip);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if resp.on_hover_text(&name).clicked() {
+            c.is_linked = !c.is_linked;
+            // The width stays, and the height takes the screen's shape.
+            c.set_pixel(false, c.mm[0]);
+        }
+    });
+}
+
+/// How wide a field of the size is, and the link beside both, points.
+const FIELD: f32 = 120.0;
+const LINK: f32 = 36.0;

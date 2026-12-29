@@ -295,23 +295,38 @@ pub fn revert(app: &mut App) {
 /// Rows in groups: what's set up once, what's measured, how it looks, and what's switched on
 /// and off. All of it stands in the same columns.
 fn settings(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
-    set_up(app, ui);
-    group(ui);
-    units_row(app, ui);
-    scale_row(app, ui);
-    grid_row(app, ui);
-    edge_rows(app, ui);
-    group(ui);
-    looks(app, ui);
-    map_row(app, ui);
-    ui_row(app, ui);
-    group(ui);
-    gravity_row(app, ui);
-    switches(app, ui);
+    let high = (ui.ctx().content_rect().height() - AROUND_ROWS).max(ROWS_LEAST);
+    // Seen without pointing at it, or one wouldn't know there's more.
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .max_height(high)
+        // Else it grows a little with every frame.
+        .min_scrolled_height(high)
+        .show(ui, |ui| {
+            set_up(app, ui);
+            group(ui);
+            units_row(app, ui);
+            scale_row(app, ui);
+            grid_row(app, ui);
+            edge_rows(app, ui);
+            group(ui);
+            looks(app, ui);
+            map_row(app, ui);
+            ui_row(app, ui);
+            group(ui);
+            gravity_row(app, ui);
+            switches(app, ui);
+        });
     Buttons::new(app.i18n.t("close"), Press::Close)
         .main(app.i18n.t("ok"), Press::Keep, true)
         .then(app.i18n.t("cancel"), Press::Close)
 }
+
+/// What's above and below the rows of the settings: their title, the buttons and some of the
+/// window around the box, points. And the least that's left for them.
+const AROUND_ROWS: f32 = 160.0;
+const ROWS_LEAST: f32 = 96.0;
 
 /// Between two groups.
 fn group(ui: &mut Ui) {
@@ -384,7 +399,7 @@ fn units_row(app: &mut App, ui: &mut Ui) {
 
 /// How high the floor and the ceiling are.
 fn edge_rows(app: &mut App, ui: &mut Ui) {
-    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
+    let high = app.screen.height_mm();
     let unit = app.board.unit;
     for id in ["floor", "ceiling"] {
         let App { i18n, settings, .. } = app;
@@ -644,7 +659,7 @@ pub fn unit_name(unit: Unit, i18n: &I18n) -> String {
 }
 
 /// A length to click and type.
-fn length<'a>(mm: &'a mut f64, unit: Unit, most: f64, i18n: &I18n) -> egui::DragValue<'a> {
+pub fn length<'a>(mm: &'a mut f64, unit: Unit, most: f64, i18n: &I18n) -> egui::DragValue<'a> {
     let name = unit_name(unit, i18n);
     egui::DragValue::new(mm)
         .range(0.0..=most)

@@ -45,7 +45,7 @@ pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
     let front = furniture::front(kind, number)?;
     let front = Bounds::around(front.lines.iter().flatten().copied())?;
     let mut still = match kind {
-        Kind::Person | Kind::Sitting | Kind::Child => figure(kind, sight)?,
+        Kind::Person | Kind::Sitting | Kind::Child => figure(kind, number, sight)?,
         Kind::Tree => tree(number, sight),
         _ => animal(kind, sight)?,
     };
@@ -146,7 +146,7 @@ pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
         mut legs,
         mut arms,
         shoulders,
-        ..
+        thick,
     } = limbs;
     let placed = Placed {
         high,
@@ -179,7 +179,7 @@ pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
     let pieces: Vec<_> = layers.iter().map(|l| l.pieces.clone()).collect();
     let mut lines = outline(&pieces);
     if is_apart {
-        lines = body::opened_at(lines, shoulders[near] * placed.high, placed.high);
+        lines = body::opened_at(lines, shoulders[near] * placed.high, placed.high * thick);
     }
     Still { lines, layers }
 }

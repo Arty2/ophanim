@@ -24,11 +24,16 @@ pub enum Deed {
     Areas,
     Sectors,
     Forces,
+    /// The edges and corners things are made of.
+    Topology,
+    HiddenLines,
     Map,
     Clear,
     Undo,
     Redo,
     NewVersion,
+    /// The previous version under this one.
+    Onionskin,
     FullScreen,
     AllDisplays,
     Play,
@@ -64,11 +69,14 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Areas, &["areas", "area"]),
     (Deed::Sectors, &["sectors"]),
     (Deed::Forces, &["forces", "force field"]),
+    (Deed::Topology, &["topology", "mesh", "wireframe"]),
+    (Deed::HiddenLines, &["hidden lines"]),
     (Deed::Map, &["map", "minimap"]),
     (Deed::Clear, &["clear", "delete all"]),
     (Deed::Undo, &["undo"]),
     (Deed::Redo, &["redo"]),
     (Deed::NewVersion, &["new version", "version"]),
+    (Deed::Onionskin, &["onionskin", "onion skin"]),
     (Deed::FullScreen, &["full screen", "fullscreen"]),
     (Deed::AllDisplays, &["all displays"]),
     (Deed::Play, &["play"]),
@@ -464,9 +472,12 @@ impl Deed {
             Self::Grid
                 | Self::Snap
                 | Self::Sizes
+                | Self::Onionskin
                 | Self::Areas
                 | Self::Sectors
                 | Self::Forces
+                | Self::Topology
+                | Self::HiddenLines
                 | Self::Map
                 | Self::Background
                 | Self::Plan

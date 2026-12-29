@@ -130,6 +130,8 @@ pub fn start(app: &mut App, ctx: &Context) {
     let part = Part {
         area,
         has_floor: app.board.view().is_level(),
+        has_topology: app.settings.topology,
+        has_hidden: app.settings.hidden_lines,
         hand: app.board.hand,
     };
     let choice = app.exporting.choice;
@@ -196,7 +198,6 @@ fn with_bodies(
         back,
         size: [w, h].map(|v| ((v * k).round() as u32).max(1)),
         is_clay: app.board.shader == Shader::Clay,
-        pose: 0,
     };
     let pixels = graphics::picture(render, &app.lit.bodies(), sight);
     let (device, ctx) = (render.device.clone(), ctx.clone());
