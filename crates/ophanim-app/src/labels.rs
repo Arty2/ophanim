@@ -9,7 +9,7 @@ use crate::chrome::{self, MARGIN};
 use crate::icons::Icon;
 use crate::notes;
 use crate::screen::is_full_screen;
-use crate::{dialog, theme};
+use crate::{canvas, dialog, theme};
 
 /// Under the top row.
 pub const TOP: f32 = MARGIN + chrome::ROW + 4.0;
@@ -80,11 +80,17 @@ pub fn show(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             ui.set_width(400.0);
             let (shown, of) = app.board.shown();
+            let under = app.board.previous().map(|(i, _)| i);
+            let under = under.filter(|_| canvas::shows_under(app));
             if of > 1 {
                 ui.horizontal(|ui| {
                     for i in 0..of {
                         let name = char::from(b'A' + i as u8);
-                        let color = if i == shown { theme::TEXT } else { theme::LINE };
+                        let color = match i {
+                            _ if i == shown => theme::TEXT,
+                            _ if Some(i) == under => theme::TEXT2,
+                            _ => theme::LINE,
+                        };
                         ui.label(egui::RichText::new(name).size(VERSION).color(color));
                     }
                 });

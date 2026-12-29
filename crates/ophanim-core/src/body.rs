@@ -186,7 +186,7 @@ const STROKES: f64 = 1.5;
 /// is seen, seconds.
 const TALKS: f64 = 2.8;
 const SAID: [f64; 2] = [0.1, 1.0];
-const HEARD: f64 = 1.7;
+pub(crate) const HEARD: f64 = 1.4;
 /// Who lies this long sleeps, seconds.
 const SLEEPS: f64 = 3.0;
 /// How long someone takes to take out a brush and hold it to a canvas, and when it's in their
@@ -342,29 +342,6 @@ impl Pose {
                 ],
             ],
         }
-    }
-
-    /// The person as it's drawn, with the depth it has from the sides.
-    pub(crate) fn looking() -> Self {
-        Self {
-            arms: [[-4.0, 14.0], [12.0, -16.0]],
-            legs: STANDING.legs,
-            lean: STANDING.lean,
-            ..Self::front(Gesture::default())
-        }
-    }
-
-    /// The child as it's drawn, with a hand up.
-    pub(crate) fn looking_up() -> Self {
-        Self {
-            aside: [[[-3.0, 3.0], [5.0, 9.0]], [[12.0, 2.0], [52.0, 172.0]]],
-            nod: -5.0,
-            ..Self::looking()
-        }
-    }
-
-    pub(crate) fn sitting(rest: Rest) -> Self {
-        Self::resting(rest, 0.0)
     }
 
     /// Crouching at a part of a stride, going by a part from 0 to 1. The feet are put under
@@ -889,34 +866,6 @@ fn scaled(
     (drawn, bun)
 }
 
-/// The pieces of the person as it's drawn, as [`toward_drawn`] takes them.
-pub(crate) fn person_drawn() -> Vec<Numbered> {
-    front::pieces(Gesture::default(), &DRAWN).0
-}
-
-/// The pieces of someone this tall who stands as they're drawn by hand, a part of the way to
-/// that. From behind it's the same the other way round.
-pub(crate) fn toward_drawn(
-    body: &[Vec<Pt>],
-    drawn: Vec<Numbered>,
-    tall: f64,
-    part: f64,
-    is_behind: bool,
-) -> Vec<Vec<Pt>> {
-    let turned = |pieces: Vec<Vec<Pt>>| -> Vec<Vec<Pt>> {
-        if !is_behind {
-            return pieces;
-        }
-        let other = |p: &Pt| pt(-p.x, p.y);
-        let pieces = pieces.iter();
-        pieces
-            .map(|piece| hull(&piece.iter().map(other).collect::<Vec<_>>()))
-            .collect()
-    };
-    let body = turned(body.to_vec());
-    turned(nearly_drawn(&body, scaled((drawn, None), tall), part))
-}
-
 /// The lines of someone this tall without those around the shoulder that's nearer.
 pub(crate) fn opened_at(lines: Vec<Vec<Pt>>, shoulder: Pt, tall: f64) -> Vec<Vec<Pt>> {
     opened(lines, shoulder, OPENING * tall)
@@ -1068,23 +1017,60 @@ pub struct Said {
     pub size: f64,
 }
 
+/// A word on its way up from whoever says it. All of them go the same way, whoever that is:
+/// they come quickly, rise ever slower, and shrink all the while until they're gone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Rising {
+    pub text: &'static str,
+    /// Where it comes from, in parts of their height as they're drawn.
+    pub from: Pt,
+    /// How far it's on its way, from 0 to 1.
+    pub part: f64,
+    /// How far to a side, and how much higher than usual it starts, millimetres.
+    pub aside: f64,
+    pub over: f64,
+    /// How large it is, of the usual.
+    pub much: f64,
+}
+
+impl Rising {
+    /// How high the letters are at most, how far over the head they start, and how far they
+    /// rise from there, millimetres.
+    const HIGH: f64 = 85.0;
+    const OVER: f64 = 60.0;
+    const RISES: f64 = 330.0;
+
+    /// The word as it is now. `place` tells where a part of the one who says it is.
+    pub fn said(&self, place: impl Fn(Pt) -> Pt) -> Option<Said> {
+        /// The part of the way in which it comes.
+        const COMES: f64 = 0.1;
+        let left = 1.0 - self.part;
+        if self.part < 0.0 || left <= 0.0 {
+            return None;
+        }
+        let size = Self::HIGH * eased(self.part / COMES) * left.sqrt() * self.much;
+        let up = Self::OVER + self.over + Self::RISES * (1.0 - left * left);
+        (size > 1.0).then(|| Said {
+            text: self.text,
+            at: place(self.from) + pt(self.aside, -up),
+            size,
+        })
+    }
+}
+
 /// The letters that rise from someone who's slept so many seconds, with their head there.
-fn sleeping(seconds: f64, head: Pt) -> Vec<Said> {
+fn sleeping(seconds: f64, head: Pt) -> Vec<Rising> {
     const EVERY: f64 = 1.1;
     const RISES: f64 = 3.3;
     let letters = (0..3).filter_map(|i| {
         let since = seconds - f64::from(i) * EVERY;
-        if since < 0.0 {
-            return None;
-        }
-        let part = since.rem_euclid(RISES) / RISES;
-        let size = 0.115 * during(part, 0.0, 0.45, 0.8, 1.0);
-        let sways = 0.03 * (part * 9.0).sin();
-        let at = head + pt(sways + 0.05 * part, 0.02 + 0.32 * part);
-        (size > 0.001).then_some(Said {
+        (since >= 0.0).then(|| Rising {
             text: "Z",
-            at,
-            size,
+            from: head,
+            part: since.rem_euclid(RISES) / RISES,
+            aside: 0.0,
+            over: 0.0,
+            much: 1.0,
         })
     });
     letters.collect()
@@ -1101,55 +1087,34 @@ pub enum Horn {
 const SOBS: f64 = 0.55;
 const CRIES: f64 = 2.2;
 
-/// What a child cries, rising from its head: at a part of [`CRIES`], and how much of it.
-fn crying(at: f64, head: Pt, much: f64) -> Vec<Said> {
-    let words = [(0.0, "WAH", -0.07), (0.45, "WAH", 0.08)];
-    let words = words.into_iter().filter_map(|(from, text, aside)| {
-        let part = (at - from) / 0.55;
-        let size = 0.13 * during(part, 0.0, 0.2, 0.7, 1.0) * much;
-        let shakes = 0.01 * (at * 60.0).sin();
-        (size > 0.001).then_some(Said {
-            text,
-            at: head + pt(aside + shakes, 0.05 + 0.28 * part),
-            size,
-        })
-    });
-    words.collect()
-}
+/// How far to either side two words go that come one after the other, millimetres.
+const ASIDE: f64 = 90.0;
 
-/// How long that's seen, seconds.
-const HONKS: f64 = 1.1;
-
-/// What a horn says, rising above the head: twice, one after the other.
-fn honking(horn: Horn, since: f64, head: Pt) -> Vec<Said> {
-    let (text, up) = match horn {
-        // Above the car's roof.
-        Horn::Car => ("HONK", 0.13),
-        Horn::Bicycle => ("RING", 0.06),
+/// A word that's said twice, so many seconds after `since`, first to the left.
+fn twice(text: &'static str, since: f64, starts: [f64; 2], head: Pt) -> [Rising; 2] {
+    let word = |from: f64, aside: f64| Rising {
+        text,
+        from: head,
+        part: (since - from) / HEARD,
+        aside,
+        over: 0.0,
+        much: 1.0,
     };
-    let words = [(0.0, -0.09), (0.2, 0.09)].map(|(from, aside)| {
-        let part = (since - from) / (HONKS - 0.2);
-        let size = 0.14 * during(part, 0.0, 0.12, 0.7, 1.0);
-        // It shakes as it sounds.
-        let shakes = 0.012 * (since * 70.0).sin() * (1.0 - part).max(0.0);
-        let at = head + pt(aside + shakes, up + 0.3 * part + 0.6 * from);
-        (size > 0.001).then_some(Said { text, at, size })
-    });
-    words.into_iter().flatten().collect()
+    [word(starts[0], -ASIDE), word(starts[1], ASIDE)]
 }
 
-/// What someone says, rising from their head since some seconds.
-fn saying(since: f64, head: Pt, much: f64) -> Vec<Said> {
-    let words = SAID.iter().zip([-0.05, 0.05]).filter_map(|(from, aside)| {
-        let part = (since - from) / HEARD;
-        let size = 0.095 * during(part, 0.0, 0.2, 0.75, 1.0) * much;
-        (size > 0.001).then_some(Said {
-            text: "BLAH",
-            at: head + pt(aside, 0.05 + 0.24 * part),
-            size,
-        })
-    });
-    words.collect()
+/// When a horn is seen to sound, seconds, and how long that's seen in all.
+const HONKED: [f64; 2] = [0.0, 0.2];
+const HONKS: f64 = HONKED[1] + HEARD;
+
+/// What a horn says: twice, one after the other.
+fn honking(horn: Horn, since: f64, head: Pt) -> [Rising; 2] {
+    let (text, over) = match horn {
+        // Above the car's roof.
+        Horn::Car => ("HONK", 150.0),
+        Horn::Bicycle => ("RING", 0.0),
+    };
+    twice(text, since, HONKED, head).map(|word| Rising { over, ..word })
 }
 
 /// What the figure does at one moment.
@@ -1770,7 +1735,7 @@ impl Body {
     }
 
     /// What it says, asleep too, or its horn does: above its head.
-    pub(crate) fn says(&self) -> Vec<Said> {
+    pub(crate) fn says(&self) -> Vec<Rising> {
         let talks = self.talks().filter(|_| self.chats > 0.01);
         let sleeps = self.settled > SLEEPS && !self.fear.is_on();
         let cries = self.is_child && self.fear.much() > 0.01;
@@ -1798,18 +1763,30 @@ impl Body {
             said.extend(sleeping(since - NODS_OFF, head));
         }
         if snaps {
-            let part = (self.snapped - SNAPPED[0]) / (SNAPPED[1] - SNAPPED[0]);
-            said.push(Said {
+            said.push(Rising {
                 text: "CLICK",
-                at: head + pt(0.0, 0.03 + 0.03 * part),
-                size: 0.075 * during(part, 0.0, 0.2, 0.7, 1.0),
+                from: head,
+                part: (self.snapped - SNAPPED[0]) / (SNAPPED[1] - SNAPPED[0]),
+                aside: 0.0,
+                over: 0.0,
+                much: 1.0,
             });
         }
         if let Some(since) = talks {
-            said.extend(saying(since, head, self.chats));
+            let words = twice("BLAH", since, SAID, head);
+            said.extend(words.map(|word| Rising {
+                much: self.chats,
+                ..word
+            }));
         }
         if cries {
-            said.extend(crying(self.fear.sobs(CRIES), head, self.fear.much()));
+            // Twice in the time it takes to begin again.
+            let since = self.fear.sobs(CRIES) * CRIES;
+            let words = twice("WAH", since, [0.0, CRIES - HEARD], head);
+            said.extend(words.map(|word| Rising {
+                much: self.fear.much(),
+                ..word
+            }));
         }
         if let Some((horn, since)) = self.horn {
             said.extend(honking(horn, since, head));
@@ -1967,7 +1944,7 @@ impl Body {
         }
         let sight = to(-angle * self.mirror());
         let limbs = pose.limbs(sight, self.in_air, rest, &self.build);
-        let mut still = still::assembled(limbs, sight, 1.0, None);
+        let mut still = still::assembled(limbs, sight, 1.0);
         if self.shows_phone(self.rests()) {
             let up = rest.map_or(HIP, |(rest, _)| rest.up);
             if self.is_mirrored {

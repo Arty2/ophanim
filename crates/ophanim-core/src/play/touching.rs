@@ -142,6 +142,25 @@ impl Play {
         }
     }
 
+    /// Whether a click or a drag does something with it.
+    pub fn is_useful(&self, id: ObjectId) -> bool {
+        if self.is_someone(id) {
+            return true;
+        }
+        let mover = self.movers.iter().find(|m| m.id == id);
+        if let Some(mover) = mover.filter(|m| m.motion != Motion::Fixed) {
+            let body = self.world.bodies.get(mover.body);
+            return !self.is_held(mover.body) && body.is_some_and(|b| b.is_dynamic());
+        }
+        let role = self.before.get(id).filter(|o| !o.traits.locked);
+        let role = role.and_then(|o| o.traits.role).map(|r| r.what);
+        let is_used = matches!(
+            role,
+            Some(Use::Open | Use::Lift | Use::Blow | Use::Drive | Use::Ride | Use::Stroke)
+        );
+        is_used || self.is_furniture(id)
+    }
+
     /// Uses something as someone beside it would.
     fn click(&mut self, id: ObjectId) {
         if let Some(i) = self
@@ -279,5 +298,19 @@ mod tests {
         assert!((now.y - at.y).abs() < 60.0, "{at:?} {now:?}");
         let body = play.animals[0].body;
         assert!(!play.world.bodies.get(body).unwrap().is_dynamic());
+    }
+
+    #[test]
+    fn only_what_a_click_or_a_drag_does_something_with_is_useful() {
+        let things = [
+            ("door", 0.0),
+            ("fan", 3000.0),
+            ("cat", 6000.0),
+            ("person", 9000.0),
+            ("tree", 12000.0),
+        ];
+        let (play, ids) = scene(&things, None);
+        let useful = [0, 1, 2, 3, 4].map(|i: usize| play.is_useful(ids[i]));
+        assert_eq!(useful, [true, true, true, true, false]);
     }
 }

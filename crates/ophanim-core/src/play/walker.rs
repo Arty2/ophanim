@@ -18,7 +18,7 @@ use super::petting::{Pets, stop_petting};
 use super::toys::Kicked;
 use super::*;
 use crate::body::{Body, CLIMBS, Doing, How, Rest, during, eased, mix};
-use crate::build::{Build, CHILD, DRAWN};
+use crate::build::{Build, DRAWN};
 use crate::drawing::Style;
 use crate::mesh::View;
 use crate::outline::triangles;
@@ -98,6 +98,8 @@ const REACHES_SIDE: f64 = 1.0;
 const HOLDS: f64 = 0.3;
 /// Within this long, a second press of down drops through what's walked on, seconds.
 const DOUBLE: f64 = 0.4;
+/// How far the physics keep someone off what they stand on, in parts of their height.
+const OFF: f64 = 0.01;
 /// The steepest slope that's walked up as a stair is, and from where on one slides, degrees.
 const CLIMBED: f32 = 60.0;
 const SLIDES_FROM: f32 = 65.0;
@@ -433,6 +435,16 @@ impl Figure {
         self.tall() * 1000.0 * if self.above.is_some() { MIDDLE.y } else { 0.5 }
     }
 
+    /// How far down they're drawn from where they are, millimetres: the physics keep them a
+    /// little above the floor.
+    pub(super) fn sinks(&self) -> f64 {
+        if self.above.is_some() {
+            0.0
+        } else {
+            OFF * self.height * 1000.0
+        }
+    }
+
     /// Their shape for the physics, this much of it.
     fn shape(&self, part: f64) -> SharedShape {
         if self.above.is_some() {
@@ -577,6 +589,14 @@ impl Play {
             if let Some(above) = &mut f.above {
                 above.shown = 0.0;
             }
+        }
+    }
+
+    /// Has a player's figure become who that player is, unless it's drawn as someone else.
+    pub fn dress(&mut self, player: usize) {
+        let figure = self.figures.get(player).and_then(Option::as_ref);
+        if figure.is_some_and(|f| f.builds[1] == DRAWN) {
+            self.change(player, player);
         }
     }
 
@@ -875,10 +895,14 @@ impl Play {
             is_mirrored || is_child && o.shape.model().is_some_and(Model::is_other_way);
         let mut figure = self.figure_with(Some(o.id), o.style, middle, height, is_mirrored, None);
         if is_child {
-            figure.drawn = height / CHILD.tall;
-            figure.builds = [CHILD; 2];
-            figure.looks.build = CHILD;
             figure.looks.is_child = true;
+        }
+        if is_child || o.shape.model().is_some() {
+            let number = o.shape.model().map_or(0, Model::number);
+            let build = Build::drawn(is_child, number);
+            figure.drawn = height / build.tall;
+            figure.builds = [build; 2];
+            figure.looks.build = build;
         }
         Some(figure)
     }
@@ -1919,7 +1943,8 @@ impl Play {
         } else {
             part
         };
-        let foot = self.foot(figure)? + to_mm(figure.apart * real(left));
+        let sinks = figure.sinks() * (1.0 - part);
+        let foot = self.foot(figure)? + to_mm(figure.apart * real(left)) + pt(0.0, sinks);
         let size = figure.height * 1000.0;
         let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
         Some(move |p: Pt| {
@@ -2032,6 +2057,7 @@ impl Play {
                 .then(|| CharacterLength::Absolute(real(steps))),
             max_slope_climb_angle: climbs,
             min_slope_slide_angle: slides,
+            offset: CharacterLength::Absolute(real(OFF * figure.height)),
             ..KinematicCharacterController::default()
         };
         let passed = self.passed(figure, on);
@@ -3049,7 +3075,7 @@ mod tests {
             for (_, said) in words {
                 assert!(-said.at.y > head && said.size > 20.0, "{name}: {said:?}");
             }
-            run(&mut play, 1.0, NONE);
+            run(&mut play, 1.4, NONE);
             assert_eq!(play.words(), [], "{name}");
         }
     }

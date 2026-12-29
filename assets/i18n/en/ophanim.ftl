@@ -64,7 +64,7 @@ minimap = Minimap
 map-size = Map
 ui-scale = Menu size
 gravity = Gravity in Play
-gravity-station = Space Station
+gravity-station = Zero G
 gravity-moon = Moon
 gravity-earth = Earth
 gravity-jupiter = Jupiter
@@ -97,6 +97,7 @@ versions = Versions
 clear = Clear
 next = Next
 previous = Previous
+onionskin = Onionskin
 paper = Paper
 l-square = L-shape
 areas = Areas
@@ -257,6 +258,8 @@ voice-failed = Speech recognition failed.
 # Playing
 player = Player { $n }
 player-start = START
+play-pauses = Click to pause, double click to stop playing
+play-goes-on = Click to go on, double click to stop playing
 
 # Calibrating
 calibrate = Calibrate

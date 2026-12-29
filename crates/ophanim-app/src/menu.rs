@@ -21,7 +21,7 @@ use ophanim_core::size;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
-use crate::puck::{Drawn, Look, NAME, NAME_GAP, NAME_OFF, Placed, dash_name, rgb};
+use crate::puck::{Drawn, Look, NAME, NAME_GAP, NAME_OFF, Placed, Unfolding, dash_name, rgb};
 use crate::{canvas, theme};
 
 /// How far outside the icons a name begins, in the dial's units: they may have circles.
@@ -47,6 +47,18 @@ pub struct Open {
     pub at: Pos2,
     ring: Ring,
     press: Option<Press>,
+    unfolding: Unfolding,
+}
+
+/// How it looked last, to go in the way it came: what it was of may be gone.
+#[derive(Default)]
+pub struct Shown {
+    center: Pos2,
+    scale: f32,
+    lines: Vec<([f64; 2], f64, Color32)>,
+    placed: Vec<Placed>,
+    colors: Vec<(Color32, (f64, f64), Look)>,
+    unfolding: Option<Unfolding>,
 }
 
 /// A button that's down.
@@ -384,6 +396,7 @@ pub fn open(app: &mut App) {
         at,
         ring: Ring::default(),
         press: None,
+        unfolding: Unfolding::opens(),
     });
 }
 
@@ -400,7 +413,8 @@ pub fn open_held(app: &mut App) {
 }
 
 pub fn close(app: &mut App) {
-    if app.menu.take().is_some() {
+    if let Some(open) = app.menu.take() {
+        app.menu_shown.unfolding = Some(open.unfolding.closed());
         app.board.leave_selection();
     }
 }
@@ -601,9 +615,29 @@ fn stays(command: &Command) -> bool {
     )
 }
 
-pub fn show(app: &App, ui: &Ui, window: Rect) {
+pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     link_icon(app, ui, window);
+    let on = |shown: &Shown, unfolding: Unfolding| {
+        let mut on = Drawn {
+            painter: ui
+                .ctx()
+                .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu"))),
+            center: shown.center,
+            scale: shown.scale,
+            turned: 0.0,
+        };
+        if !app.settings.calm {
+            on.unfold(unfolding.part());
+        }
+        on
+    };
     let Some(open) = app.menu else {
+        let goes = app.menu_shown.unfolding;
+        match goes.filter(|u| !app.settings.calm && u.part() > 0.0) {
+            Some(unfolding) => app.menu_shown.paint(&on(&app.menu_shown, unfolding)),
+            None if goes.is_some() => app.menu_shown = Shown::default(),
+            None => {}
+        }
         return;
     };
     ui.ctx().set_cursor_icon(CursorIcon::Default);
@@ -611,19 +645,26 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         return;
     }
     let whole = Whole::of(app, &open, window);
-    let on = Drawn {
-        painter: ui
-            .ctx()
-            .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu"))),
-        center: whole.center,
-        scale: whole.scale,
-        turned: 0.0,
-    };
-    icons(app, &on, &whole, &open.ring);
+    let shown = look(app, &whole, &open.ring);
+    let on = on(&shown, open.unfolding);
+    shown.paint(&on);
     name(app, &on, &whole, &open.ring);
+    app.menu_shown = shown;
 }
 
-fn icons(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
+impl Shown {
+    fn paint(&self, on: &Drawn) {
+        on.lines(&self.lines);
+        // All of the black first: no icon's then cuts into the next one.
+        self.placed.iter().for_each(|p| on.clear(p));
+        for (color, at, look) in &self.colors {
+            swatch(on, *color, on.at(at.0, at.1), *look);
+        }
+        self.placed.iter().for_each(|p| on.icon(p));
+    }
+}
+
+fn look(app: &App, whole: &Whole, ring: &Ring) -> Shown {
     let is_dim = matches!(ring.hot, Some(Spot::Place(_))) || ring.fan.is_some();
     let mut placed = Vec::new();
     let mut colors = Vec::new();
@@ -680,13 +721,14 @@ fn icons(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
             is_dim,
         },
     }));
-    on.lines(&lines);
-    // All of the black first: no icon's then cuts into the next one.
-    placed.iter().for_each(|p| on.clear(p));
-    for (color, at, look) in colors {
-        swatch(on, color, on.at(at.0, at.1), look);
+    Shown {
+        center: whole.center,
+        scale: whole.scale,
+        lines,
+        placed,
+        colors,
+        unfolding: None,
     }
-    placed.iter().for_each(|p| on.icon(p));
 }
 
 /// One of the colors, with a line around the one that's in use.
