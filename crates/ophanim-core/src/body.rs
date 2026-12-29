@@ -80,10 +80,10 @@ const WEDGE: [f64; 4] = [0.6, 0.2, -0.05, 0.55];
 const ROUND_HEAD: [f64; 4] = [0.45, 0.15, 0.18, 0.3];
 /// Hair down to the neck, as the head's slices, and how large a bun is.
 const LONG_HAIR: [[f64; 4]; 4] = [
-    [-0.004, -0.06, 0.004, 0.042],
-    [0.05, -0.062, 0.03, 0.053],
-    [0.1, -0.057, 0.044, 0.053],
-    [0.134, -0.026, 0.018, 0.026],
+    [-0.022, -0.062, 0.0, 0.066],
+    [0.045, -0.064, 0.02, 0.063],
+    [0.092, -0.058, 0.054, 0.058],
+    [0.134, -0.03, 0.022, 0.032],
 ];
 const BUN: f64 = 0.036;
 
@@ -757,11 +757,24 @@ impl Pose {
                 lift = lift.max(-lowest);
             }
         }
-        let skull: [[f64; 4]; 4] = std::array::from_fn(|i| {
-            let [up, back, ahead, wide] = HEAD[i].map(|v| v * build.head());
-            let by = 1.0 + WEDGE[i] * build.wedge + ROUND_HEAD[i] * build.round;
-            [up, back * by, ahead * by, wide * by]
-        });
+        // With their face, as those have it who stand.
+        let skull: Vec<Pt> = (0..HEAD.len())
+            .flat_map(|i| {
+                let [up, _, _, wide] = HEAD[i].map(|v| v * build.head());
+                let wide = wide * (1.0 + WEDGE[i] * build.wedge + ROUND_HEAD[i] * build.round);
+                let (sin, cos) = tilt.to_radians().sin_cos();
+                (0..12).map(move |k| {
+                    let (across, along) = (f64::from(k) * std::f64::consts::TAU / 12.0).sin_cos();
+                    let [ahead, lower] = build.face.at(i, along).map(|v| v * wide);
+                    let up = up - lower;
+                    base + seen(
+                        sin * up + cos * ahead,
+                        cos * up - sin * ahead,
+                        wide * across,
+                    )
+                })
+            })
+            .collect();
         // The shoulders are a part of it, so that it goes over into the arms without a notch.
         let mut chest = piece(hip, self.lean, &grown(CHEST));
         chest.extend(
@@ -772,7 +785,7 @@ impl Pose {
         let chest = hull(&chest);
         let mut limbs = Limbs {
             trunk: vec![piece(hip, self.lean, &PELVIS.map(round)), chest, throat],
-            head: vec![piece(base, tilt, &skull)],
+            head: vec![hull(&skull)],
             legs,
             arms,
             shoulders: [0, 1].map(shoulder),
@@ -803,12 +816,12 @@ impl Pose {
                     let k = build.head();
                     base + head_up * (up * k) + seen(-back * k, 0.0, left * way * k)
                 };
-                let root = at(0.106, 0.036, 0.044);
-                let tip = root.lerp(at(0.036, 0.098, 0.074), build.tails);
+                let root = at(0.08, 0.034, 0.044);
+                let tip = root.lerp(at(0.0, 0.086, 0.088), build.tails);
                 limbs.head.push(swelling(
                     root,
                     tip,
-                    [0.026, 0.056, 0.022].map(|w| w * build.head()),
+                    [0.02, 0.062, 0.02].map(|w| w * build.head()),
                 ));
             }
         }

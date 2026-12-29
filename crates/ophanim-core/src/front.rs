@@ -200,9 +200,9 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
     const SMALL: Rows = [
         [97.0, 0.0, 1.7, 0.0],
         [100.0, 0.0, 1.8, 0.0],
-        [104.0, 0.0, 1.25, -0.5],
-        [112.0, 0.0, 0.94, 0.0],
-        [119.0, 0.5, 1.2, 1.7],
+        [104.0, 0.0, 1.36, -0.3],
+        [112.0, 0.2, 1.08, 0.0],
+        [119.0, 0.5, 0.95, 0.3],
     ];
     const LARGE: Rows = [
         [156.0, 0.0, 1.45, 0.0],
@@ -225,24 +225,25 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
 
 /// The tails of someone's hair, the right one of the drawing first.
 fn tails(is_child: bool, build: &Build) -> Vec<Vec<Pt>> {
+    // Tied at the side of the head, and full before it falls to a tip.
     const CHILD: [(f64, f64); 7] = [
-        (9.5, 118.0),
-        (15.0, 118.5),
-        (20.5, 113.5),
-        (21.0, 105.0),
-        (18.5, 101.5),
-        (14.5, 104.0),
-        (10.5, 111.5),
+        (8.5, 114.5),
+        (12.5, 118.0),
+        (18.0, 117.0),
+        (22.0, 110.5),
+        (22.0, 103.5),
+        (18.5, 97.5),
+        (12.0, 104.5),
     ];
     // On the head of the person who's drawn.
     const PERSON: [(f64, f64); 7] = [
-        (8.5, 179.0),
-        (14.0, 179.5),
-        (19.2, 175.0),
-        (19.6, 167.5),
-        (17.3, 164.0),
-        (13.6, 166.5),
-        (10.0, 173.0),
+        (8.5, 175.7),
+        (12.3, 179.0),
+        (17.6, 178.1),
+        (21.5, 172.0),
+        (21.5, 165.5),
+        (18.1, 159.9),
+        (11.9, 166.4),
     ];
     if build.tails < 0.02 {
         return Vec::new();
@@ -268,17 +269,24 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
         return pt(round(-34.0, build.limbs) + out(LEFT, build), p.y);
     }
     if LIFTED.contains(&i) {
-        return pt(round(26.0, build.limbs) + out(RIGHT, build), p.y);
+        // The edge of the hand beyond the thumb.
+        let slim = if p.x > 26.0 {
+            1.0 - 0.28 * build.ease * eased((p.y - 202.0) / 6.0)
+        } else {
+            1.0
+        };
+        return pt(round(26.0, build.limbs * slim) + out(RIGHT, build), p.y);
     }
     if HEAD.contains(&i) {
-        // Down to the neck, with the crown a little higher.
+        // Wider down to the shoulders, with the crown a little higher.
         let hair = [
-            (-7.5, 155.0),
-            (-10.3, 172.0),
-            (-5.5, 183.5),
-            (2.5, 184.5),
-            (9.6, 176.0),
-            (7.5, 155.5),
+            (-13.0, 156.0),
+            (-11.6, 171.0),
+            (-6.0, 183.5),
+            (3.0, 184.5),
+            (10.8, 174.0),
+            // Over the shoulder of the raised arm.
+            (12.0, 160.0),
         ];
         let (x, y) = hair[i - HEAD.start()];
         // As wide at the jaw and as round as the drawn child's.
@@ -296,7 +304,9 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
         return (p - THROAT) * build.head() + THROAT;
     }
     if NECK.contains(&i) {
-        return wedge(false, p, build);
+        // Long hair hides the neck, down to just over the shoulders.
+        let hidden = pt(p.x, p.y.min(157.5));
+        return wedge(false, p, build).lerp(hidden, build.long_hair);
     }
     if p.y >= WAIST {
         let part = (p.y - WAIST) / (139.0 - WAIST);
@@ -318,7 +328,19 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
     let x = mix(round(axis, build.limbs), thigh, part);
     // Thinner or thicker between the knees and the hips.
     let between = during(p.y, KNEES - 6.0, KNEES + 4.0, HIPS - 14.0, HIPS);
-    pt(axis + (x - axis) * mix(1.0, build.thighs, between), p.y)
+    let x = axis + (x - axis) * mix(1.0, build.thighs, between);
+    pt(x + knee(p.x - axis, axis < 0.0, p.y) * build.ease, p.y)
+}
+
+/// How much further out a leg is at the knee so high up for it to be straight from the thigh to
+/// the calf, centimetres: more at its outer side. `off` is how far right of its middle.
+fn knee(off: f64, is_left: bool, y: f64) -> f64 {
+    /// In the middle, and how much more or less at the sides.
+    const OUT: [[f64; 2]; 2] = [[2.25, 2.25], [3.25, 1.25]];
+    let way = if is_left { -1.0 } else { 1.0 };
+    let [middle, aside] = OUT[usize::from(is_left)];
+    let there = during(y, 37.0, 48.0, 56.0, 72.0);
+    way * there * (middle + aside * (off * way / 4.0).clamp(-1.0, 1.0))
 }
 
 /// A part of someone who's drawn: their body with the head, a leg or an arm, by the side of the
@@ -362,15 +384,29 @@ pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt 
     }
     let at = built(corner, from, &bald) + (p - from);
     if region == Region::Hanging {
-        // Around a belly it hangs further out.
-        return at.turned(-belly(build), LEFT + pt(out(LEFT, build), 0.0));
+        return arm(at, hanging_from(build), hangs(build), -1.0);
     }
     at
 }
 
-/// How far an arm hangs out around a belly, degrees.
-fn belly(build: &Build) -> f64 {
-    27.0 * (build.hips - 1.0).max(0.0)
+/// How far out an arm hangs, around a belly, and how far its forearm is out from that, degrees.
+fn hangs(build: &Build) -> [f64; 2] {
+    [27.0 * (build.hips - 1.0).max(0.0), -9.0 * build.ease]
+}
+
+/// The shoulder and the elbow of the arm that hangs.
+fn hanging_from(build: &Build) -> [Pt; 2] {
+    [LEFT, pt(-32.5, 118.0)].map(|p| p + pt(out(LEFT, build), 0.0))
+}
+
+/// A point of an arm that's turned out about its shoulder, and bent at its elbow. An arm turns
+/// as a whole. `way` is to which side out is.
+fn arm(p: Pt, [shoulder, elbow]: [Pt; 2], [turn, bend]: [f64; 2], way: f64) -> Pt {
+    let off = (p - elbow).len();
+    let is_below = (elbow - shoulder).len() * 1.03 < (p - shoulder).len();
+    let bend = if is_below || off < 9.0 { bend } else { 0.0 };
+    let bend = if off < 9.0 { bend / 2.0 } else { bend };
+    p.turned(bend * way, elbow).turned(turn * way, shoulder)
 }
 
 /// The middle of a bun of this build and how large it is.
@@ -413,18 +449,9 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         sway,
     } = gesture;
     let on_neck = |p: Pt| p.turned(-tilt, THROAT);
-    // Around a belly the arm hangs further out.
-    let hanging = [hanging[0] + belly(build), hanging[1]];
-    // An arm turns as a whole; the corners at the shoulder go between how they are around a
-    // hanging arm and a raised one.
-    let arm = |p: Pt, shoulder: Pt, elbow: Pt, [turn, bend]: [f64; 2], way: f64| {
-        let off = (p - elbow).len();
-        let is_below = (elbow - shoulder).len() * 1.03 < (p - shoulder).len();
-        let bend = if is_below || off < 9.0 { bend } else { 0.0 };
-        let bend = if off < 9.0 { bend / 2.0 } else { bend };
-        let p = p.turned(bend * way, elbow);
-        p.turned(turn * way, shoulder)
-    };
+    let own = hangs(build);
+    let hanging = [hanging[0] + own[0], hanging[1] + own[1]];
+    // The corners at the shoulder go between how they are around a hanging arm and a raised one.
     let drawn = |i: usize| {
         let (x, y) = STANDING[i];
         built(i, pt(x, y), build)
@@ -443,8 +470,7 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     };
     // A corner beside the shoulder, at its place on it.
     let on_shoulder = |x: f64, y: f64| pt(x * build.shoulders, y);
-    let by = [out(LEFT, build), out(RIGHT, build)].map(|x| pt(x, 0.0));
-    let (left, right) = (LEFT + by[0], RIGHT + by[1]);
+    let right = [RIGHT, pt(25.5, 180.5)].map(|p| p + pt(out(RIGHT, build), 0.0));
     let (up, down) = (hanging[0] / RAISED, -lifted[0] / RAISED);
     let toward = |a: Pt, b: Pt, part: f64| a.lerp(b, part.clamp(-0.1, 1.0));
     let mut points = Vec::with_capacity(STANDING.len() + 1);
@@ -456,8 +482,8 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
             25 => toward(p, pt(-13.0, 157.0), up),
             36 => toward(p, on_shoulder(25.0, 152.0), down),
             48 => toward(p, on_shoulder(25.0, 131.0), down),
-            _ if HANGING.contains(&i) => arm(p, left, pt(-32.5, 118.0) + by[0], hanging, -1.0),
-            _ if LIFTED.contains(&i) => arm(p, right, pt(25.5, 180.5) + by[1], lifted, 1.0),
+            _ if HANGING.contains(&i) => arm(p, hanging_from(build), hanging, -1.0),
+            _ if LIFTED.contains(&i) => arm(p, right, lifted, 1.0),
             _ if HEAD.contains(&i) => on_neck(p),
             _ if NECK.contains(&i) => p.lerp(on_neck(p), 0.5),
             _ => p,

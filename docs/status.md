@@ -2,7 +2,7 @@
 
 ## Now
 
-M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.3). **None of it has
+M0a to M5 of the [plan](../PLAN.md) and most of the [proposals](proposals/README.md) are built (0.4.4). **None of it has
 run on Windows, with a real Wii Remote or with a projector.**
 
 | Part | Where |
@@ -126,6 +126,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
   Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder. Each standing person and child and the one who sits is one body from every side, measured in their drawing, and in Cell and Clay from the drawn side too: looked at on Linux all the way round, level and isometrically, not on Windows. People who move were looked at in 20 poses and all builds, and everybody was taken through 34 things they do, frame by frame and in stills, but not in Play itself.
+  From the front that body ends where the lines do: measured for every person and child in a unit test, and compared as pictures made by the core, from the front, aside and isometrically. Who sits is still up to 2 cm off at the knee and the back. Each head has a face, a chin and a back of its own, looked at from four sides, and keeps it while they walk. Long hair has a fringe and falls beside the face.
 - Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people, white and in colors, and as they walk,
   sway, turn, burn down, come back and are swept away by a tsunami; jumping, cars and animals but for a cat weren't looked at closely. Topology in
   lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
