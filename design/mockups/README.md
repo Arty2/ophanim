@@ -10,3 +10,4 @@ Working sketches of what isn't built yet, one self-contained page each. Remove o
 - [`object-dial.html`](object-dial.html): the same menu as a ring, with each command always in the same direction. Built. Its [plan](../../docs/proposals/dial.md#4-the-menu-of-an-object).
 - [`screen-size.html`](screen-size.html): the calibration box with the picture's width and height typed in, linked to the screen's shape or apart. Built.
 - [`distances-and-inverted.html`](distances-and-inverted.html): distances to what's beside and below a thing, and exports in black on white. Built: distances also while selected, and both a row in the Export box and switches in the fan of File.
+- [`settings.html`](settings.html): Settings with sections at its side after Seraphim's: About with the folders and updates, and Debug inside, with a dot on Settings after a crash. Built in 0.4.5.

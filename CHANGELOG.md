@@ -9,6 +9,17 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Exports can be inverted, to print: dark lines on white, with each color in its own hue. Colors in the Export box has it, and so does the fan of File in the dial, with a switch for a transparent background. Pictures stay as they came, and so do bodies in Cell and Clay
 - Exports show the size of each thing beside it while Dimensions is on, in SVG and PNG
 - The Dictionary knows next version, previous version, duplicate, group, ungroup, lock and unlock, typed in English and Greek or spoken in English
+- Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back
+- Updates are checked from About, where you can also take pre-releases. After a crash, Settings has a dot and opens at Debug
+- In full screen and in Play, the CPU, RAM and FPS can be shown from Settings
+- A rocket takes off only once someone uses it. Right-click in Play keeps something in the middle of the map
+- Placed objects fall unless they are fixed to a wall, the spring and dash-dot line are gone, and plain text faces you in every view and has no size
+- Freeze also stops fire and other effects, and fire in Play is faster
+
+### Fixed
+- What is behind something is picked where it shows, and selection frames fit what is drawn
+- People walk past loose things, and dragging in side and top views of Play moves objects
+- Pivoted animals are no longer stretched, and paintings stay on their easel in perspective
 
 ## v0.4.4 · 2026-12-29
 

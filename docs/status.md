@@ -55,6 +55,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | SVG export | `core/export.rs`, `app/exporting.rs` |
 | Settings, the canvas kept over a restart | `core/settings.rs`, `app/keeper.rs` |
 | Updater, crash reports, Debug, all from Seraphim | `core/update/`, `core/crash.rs`, `app/updater.rs`, `app/data.rs`, `app/debug.rs` |
+| Settings: the window with its sections, About and the report inside it | `app/preferences.rs` |
 
 ## Verification
 
@@ -67,6 +68,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   What's at each point is tested for all of them. By touch only its rule for the first tap was tested, not a real screen.
 - The smaller colors in the dial's middle, the white handles, the map's edge through its handle, Slides after Swings and
   Debug's dot after a made-up crash report: looked at on Linux at 2×, with a scripted mouse.
+- 0.4.5: the settings window's About, Application, Canvas and Debug were looked at on Linux. Not looked at: paintings,
+  the rocket's gas, plain text from the sides, dotted lines, the fall of placed things, tracking and depth drags in
+  Play, and the readout in full screen. Updates can't be tried in a test build.
 - The row under the logo, the dial's opening, Minimap and Action sounds in its fans, the lasso, the extinguisher, Ctrl+W and what's asked
   before closing: looked at with a scripted mouse and keys on Linux. The two new choices weren't clicked, and the floor in
   an export, jittery lines and Reduce motion were only in unit tests or not checked at all.

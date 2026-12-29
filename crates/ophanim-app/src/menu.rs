@@ -243,7 +243,7 @@ fn draw(app: &App, is_spread: bool) -> Option<Item> {
     {
         all.push(Item {
             value: Some(app.i18n.t(dash_name(app.board.dash()))),
-            ..item(Icon::CircleDash, "line-style", Command::LineStyle)
+            ..item(Icon::Fade, "line-style", Command::LineStyle)
         });
     }
     all.push(Item {
@@ -610,7 +610,6 @@ fn stays(command: &Command) -> bool {
             | Command::NextHeads
             | Command::Color(_)
             | Command::Pause
-            | Command::Liven(_)
             | Command::Link
     )
 }

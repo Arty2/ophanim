@@ -101,6 +101,8 @@ const MOTOR: f64 = -std::f64::consts::FRAC_PI_2;
 const MOTOR_FACTOR: f64 = 100.0;
 /// How long a slider takes there and back, seconds.
 const SLIDES: f64 = 4.0;
+/// How near someone comes beside a rocket to set it off, metres.
+const REACHES: f64 = 0.3;
 /// A balloon's and a rocket's push, of its weight.
 const THRUST: f64 = 1.4;
 /// What slows it: how strongly the air holds on, a second.
@@ -191,6 +193,8 @@ struct Mover {
     size: Vector,
     /// It goes up by itself.
     rises: bool,
+    /// A rocket that nobody has set off yet.
+    waits: bool,
     /// It was turned round since, by who drives it.
     is_mirrored: bool,
     /// What's special about it, and how often someone took it.
@@ -502,14 +506,19 @@ impl Play {
         let moves = o.traits.motion != Motion::Fixed;
         let half = real((o.style.width / 2000.0).max(THIN));
         let shape = solid(o, home, half, moves, room)?;
-        let damping = match o.traits.motion {
+        // A rocket only stands there, or falls, until someone sets it off.
+        let motion = match o.traits.motion {
+            Motion::Propeller if is_rocket(o) => Motion::Loose,
+            motion => motion,
+        };
+        let damping = match motion {
             Motion::Propeller if rises(o) => (AIR, 4.0),
             Motion::Propeller => (FLOATS, FLOATS),
             _ if self.is_plan => (DRAG, DRAG),
             _ if is_round(&o.shape) => (0.0, ROLLS),
             _ => (0.0, 0.1),
         };
-        let kind = match o.traits.motion {
+        let kind = match motion {
             Motion::Fixed => RigidBodyType::Fixed,
             Motion::Slider => RigidBodyType::KinematicPositionBased,
             _ => RigidBodyType::Dynamic,
@@ -518,7 +527,7 @@ impl Play {
             .translation(to_metres(home))
             .linear_damping(real(damping.0))
             .angular_damping(real(damping.1))
-            .linvel(if o.traits.motion == Motion::Propeller && !self.is_plan {
+            .linvel(if motion == Motion::Propeller && !self.is_plan {
                 Vector::new(0.0, real(LEAVES))
             } else {
                 Vector::ZERO
@@ -579,9 +588,13 @@ impl Play {
                 id: o.id,
                 body,
                 home,
-                motion: o.traits.motion,
+                motion: match o.traits.motion {
+                    Motion::Propeller if is_rocket(o) => Motion::Loose,
+                    motion => motion,
+                },
+                waits: o.traits.motion == Motion::Propeller && is_rocket(o),
                 size: Vector::new(real(b.width() / 1000.0), real(b.height() / 1000.0)),
-                rises: rises(o),
+                rises: rises(o) && !is_rocket(o),
                 is_mirrored: false,
                 toy: Toy::of(o).filter(|_| o.traits.motion == Motion::Loose),
                 taken: 0,
@@ -755,6 +768,7 @@ impl Play {
             }
         }
         self.is_scary = forces.is_scary;
+        self.meet_rockets();
         self.push(gravity, forces);
         self.strike(forces.strike);
         for (i, controls) in controls.into_iter().enumerate() {
@@ -845,6 +859,68 @@ impl Play {
         if (forces.gravity - 1.0).abs() > f64::EPSILON {
             self.world.wake_up_all(false);
         }
+    }
+
+    /// A rocket that someone has used goes off.
+    fn set_off(&mut self, id: ObjectId) {
+        let Some(mover) = self.movers.iter_mut().find(|m| m.id == id && m.waits) else {
+            return;
+        };
+        (mover.waits, mover.rises, mover.motion) = (false, true, Motion::Propeller);
+        let is_plan = self.is_plan;
+        if let Some(body) = self.world.bodies.get_mut(mover.body) {
+            body.set_linear_damping(real(AIR));
+            body.set_angular_damping(real(4.0));
+            if !is_plan {
+                body.set_linvel(Vector::new(0.0, real(LEAVES)), true);
+            }
+            body.wake_up(true);
+        }
+    }
+
+    /// Whoever comes up to a rocket sets it off.
+    fn meet_rockets(&mut self) {
+        let figures = self.figures.iter().flatten();
+        let at: Vec<_> = figures
+            .filter_map(|f| {
+                let body = self.world.bodies.get(f.body)?;
+                Some((body.translation(), real(f.height / 2.0)))
+            })
+            .collect();
+        let met: Vec<_> = self
+            .movers
+            .iter()
+            .filter(|m| m.waits)
+            .filter(|m| {
+                let Some(body) = self.world.bodies.get(m.body) else {
+                    return false;
+                };
+                let there = body.translation();
+                at.iter().any(|(someone, half)| {
+                    let off = *someone - there;
+                    off.x.abs() <= m.size.x / 2.0 + real(REACHES)
+                        && off.y.abs() <= m.size.y / 2.0 + *half
+                })
+            })
+            .map(|m| m.id)
+            .collect();
+        for id in met {
+            self.set_off(id);
+        }
+    }
+
+    /// Where every rocket that's off throws its gas out, and where that goes, millimetres.
+    pub fn tails(&self) -> Vec<[Pt; 2]> {
+        let off = self.movers.iter().filter(|m| m.rises && !m.waits);
+        off.filter_map(|m| {
+            let o = self.before.get(m.id)?;
+            let body = self.world.bodies.get(m.body).filter(|_| is_rocket(o))?;
+            let down = body.position().rotation * -Vector::Y;
+            let tail = body.translation() + down * (m.size.y / 2.0);
+            let to = tail + down * m.size.y;
+            Some([to_mm(tail), to_mm(to)])
+        })
+        .collect()
     }
 
     /// The pointer goes to `at`, this far in `seconds`: what levitates there is pushed along.
@@ -1358,6 +1434,10 @@ fn rises(o: &Object) -> bool {
     matches!(kind, Some(Kind::Balloon | Kind::Rocket))
 }
 
+fn is_rocket(o: &Object) -> bool {
+    o.shape.model().is_some_and(|m| m.kind() == Kind::Rocket)
+}
+
 /// Whether something at `at` is held by `o`: on its lines, or inside it.
 fn holds(o: &Object, at: Pt) -> bool {
     let near = HOLDS + o.style.width / 2.0;
@@ -1453,6 +1533,28 @@ mod tests {
 
     fn middle(drawing: &Drawing, id: ObjectId) -> Pt {
         drawing.get(id).unwrap().shape.bounds().center()
+    }
+
+    #[test]
+    fn a_rocket_stands_until_someone_uses_it() {
+        let mut d = Drawing::default();
+        let rocket = Model::new(Kind::Rocket, View::Front, pt(0.0, 0.0), 0);
+        let mut traits = moving(Motion::Propeller);
+        traits.locked = false;
+        let id = d.add_with(STYLE, Shape::Model(rocket), traits);
+        let mut play = Play::new(&d, false, None);
+        let was = middle(&play.posed(), id);
+        run(&mut play, 2.0, Controls::default());
+        assert!(middle(&play.posed(), id).dist(was) < 100.0);
+        assert!(play.tails().is_empty());
+        play.grab(id, was);
+        play.drop_it();
+        run(&mut play, 1.0, Controls::default());
+        assert!(middle(&play.posed(), id).y < was.y - 500.0);
+        let [[tail, to]] = play.tails()[..] else {
+            panic!("no gas");
+        };
+        assert!(to.y > tail.y);
     }
 
     #[test]

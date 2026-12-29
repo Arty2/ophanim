@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dash::Dash;
 use crate::form::Form;
-use crate::geom::{Bounds, Pt, polyline_distance, pt};
+use crate::geom::{Bounds, Pt, nearest_on, polyline_distance, pt};
 use crate::heads::{self, Heads};
 use crate::mesh::View;
 use crate::model::{Glass, Model};
@@ -840,6 +840,12 @@ impl Shape {
         if self.model().is_some() || view.is_drawn_on() {
             return None;
         }
+        // Words face whoever looks, from anywhere: only where they are changes.
+        if let Self::Text { .. } = self {
+            let middle = self.frame().center();
+            let by = view.see([middle.x, 0.0, -middle.y]).0 - middle;
+            return Some(self.map(|p| p + by));
+        }
         let b = self.bounds();
         Some(match view {
             View::Back => self.flipped(false, Pt::default()),
@@ -916,11 +922,40 @@ impl Object {
 
     /// Whether it's something solid that hides what's behind it at `p`.
     pub fn covers(&self, p: Pt) -> bool {
-        let is_near = |m: &Model| m.is_slanted() || m.frame().meets(&Bounds::of(p, p), 0.0);
+        let is_near =
+            |m: &Model| m.is_slanted() || m.is_eyed() || m.frame().meets(&Bounds::of(p, p), 0.0);
         self.shape
             .model()
             .filter(|m| is_near(m))
             .is_some_and(|m| m.pieces().iter().any(|piece| is_in(piece, p)))
+    }
+
+    /// Whether what's behind it can't be seen at `p`.
+    fn hides(&self, p: Pt) -> bool {
+        !self.traits.faded && self.is_solid_at(p)
+    }
+
+    /// Whether `p` is on a part of it that has no hole there.
+    fn is_solid_at(&self, p: Pt) -> bool {
+        self.covers(p) || (self.is_filled() && self.hit(p, 0.0))
+    }
+
+    /// How far `p` is from the nearest line of it that's `seen`, if that's within `slack`.
+    fn line_near(&self, p: Pt, slack: f64, seen: impl Fn(Pt) -> bool) -> Option<f64> {
+        if self.is_filled() {
+            // On it, or else beside it: after every line.
+            return self.hit(p, slack).then(|| {
+                let is_on = self.hit(p, 0.0);
+                if is_on { slack } else { slack + 1.0 }
+            });
+        }
+        let half = self.style.width / 2.0;
+        let lines = self.shape.lines();
+        let nearest = lines.iter().filter_map(|l| nearest_on(p, l));
+        nearest
+            .filter(|q| q.dist(p) <= slack + half && seen(*q))
+            .map(|q| (q.dist(p) - half).max(0.0))
+            .min_by(f64::total_cmp)
     }
 
     /// Its paint once every point of it went where `f` says.
@@ -1715,15 +1750,16 @@ impl Drawing {
         }
     }
 
-    /// The frontmost object with its outline at `p`, give or take `slack`, or that has solid
-    /// parts there. Locked ones are looked through.
+    /// The object that's seen at `p`: the one with the nearest line there, give or take
+    /// `slack`, or else the one whose solid part is there. What's behind that part can't be
+    /// picked through it. Locked ones are looked through.
     pub fn hit(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| !o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
+        self.picked(p, slack, |o| !o.traits.locked && self.reaches(o))
     }
 
     /// As [`Self::hit`], but whatever can be seen there, from any side and locked too.
     pub fn seen_at(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| o.hit(p, slack) || o.covers(p))
+        self.picked(p, slack, |_| true)
     }
 
     /// This one and all in its color, but for those that are locked. Pictures and notes have
@@ -1739,11 +1775,41 @@ impl Drawing {
 
     /// As [`Self::hit`], but only locked ones.
     pub fn hit_locked(&self, p: Pt, slack: f64) -> Option<ObjectId> {
-        self.frontmost(|o| o.traits.locked && self.reaches(o) && (o.hit(p, slack) || o.covers(p)))
+        self.picked(p, slack, |o| o.traits.locked && self.reaches(o))
     }
 
     fn frontmost(&self, is_it: impl Fn(&Object) -> bool) -> Option<ObjectId> {
         self.objects.iter().rev().find(|o| is_it(o)).map(|o| o.id)
+    }
+
+    /// Which of those it `wants` is picked at `p`: see [`Self::hit`].
+    fn picked(&self, p: Pt, slack: f64, wants: impl Fn(&Object) -> bool) -> Option<ObjectId> {
+        let objects = &self.objects;
+        let front = objects.iter().rposition(|o| wants(o) && o.hides(p));
+        let mut nearest: Option<(f64, ObjectId)> = None;
+        for (i, o) in objects.iter().enumerate().skip(front.unwrap_or(0)) {
+            if !wants(o) {
+                continue;
+            }
+            let after = &objects[i + 1..];
+            let seen = |q| !after.iter().any(|a| wants(a) && a.hides(q));
+            let Some(far) = o.line_near(p, slack, seen) else {
+                continue;
+            };
+            // Of two that are as near, the one in front.
+            if nearest.is_none_or(|(best, _)| far <= best) {
+                nearest = Some((far, o.id));
+            }
+        }
+        // What's faded hides nothing, and is picked where nothing else is.
+        let faded = || {
+            let mut all = objects.iter().rev();
+            all.find(|o| wants(o) && o.is_solid_at(p)).map(|o| o.id)
+        };
+        nearest
+            .map(|(_, id)| id)
+            .or_else(|| front.map(|i| objects[i].id))
+            .or_else(faded)
     }
 
     /// The pictures it shows. One shown twice is there twice.

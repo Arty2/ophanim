@@ -40,6 +40,11 @@ pub struct Settings {
     schema_version: u32,
     /// Whether to ask GitHub for a newer release at start.
     pub check_updates: bool,
+    /// Whether updates to pre-releases are offered too; `None` for what this build's kind
+    /// does.
+    pub pre_releases: Option<bool>,
+    /// What the computer spends on Ophanim is written in full screen and while it plays.
+    pub stats: bool,
     /// No flashes or shaking.
     pub calm: bool,
     /// Rain, thunder and the like are heard.
@@ -104,6 +109,8 @@ impl Default for Settings {
         Self {
             schema_version: SCHEMA_VERSION,
             check_updates: true,
+            pre_releases: None,
+            stats: false,
             calm: false,
             sounds: true,
             map: true,
@@ -245,7 +252,7 @@ impl Settings {
                 })*
             };
         }
-        take!(check_updates calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth topology hidden_lines isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
+        take!(check_updates pre_releases stats calm sounds map map_size ui_scale perspective plan_perspective remote_eye depth topology hidden_lines isometric greek_keys gravity guide_seen unit floor ceiling grid fine_grid style palette puck);
         take_changed(
             &self.calibrations,
             &was.calibrations,

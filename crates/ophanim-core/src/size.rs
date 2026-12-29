@@ -63,10 +63,9 @@ pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
         return of(&front, unit);
     }
     match shape {
-        Shape::Stroke { .. } => None,
+        // Words are read, not measured.
+        Shape::Stroke { .. } | Shape::Text { .. } => None,
         Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
-        // A text's height is what matters.
-        Shape::Text { .. } => Some(unit.text(shape.frame().height())),
         Shape::Screen { .. } => {
             let b = shape.frame();
             let size = pt(b.width(), b.height());
