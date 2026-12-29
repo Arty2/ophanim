@@ -249,6 +249,9 @@ link-paused = Paused
 
 # The Dictionary
 words-hint = 3 red balls, rain
+words-select-first = Select something first.
+words-select-several = Select several things first.
+words-one-version = There is only one version.
 keys-english = English
 keys-greek = Ελληνικά
 voice = Speak
@@ -360,6 +363,13 @@ export-width = Width, px
 export-picture = Picture
 export-black = Black
 export-clear = None
+export-white = White
+export-colors = Colors
+export-as-drawn = As drawn
+export-inverted = Inverted
+# The two switches of an export in the dial
+export-invert = Inverted export
+export-transparent = Transparent export
 export-to = Export…
 import-from = Import…
 export-empty = The drawing is empty.

@@ -1,12 +1,14 @@
-//! Sizes written on the drawing, and typing over them in place.
+//! Sizes written on the drawing, and how far what's selected is from its neighbors; and typing
+//! over them in place.
 //!
 //! As in Seraphim: a size sits on its line in a cleared patch, grey until pointed at. A
 //! click types a new one; Enter or a click elsewhere sets it, Esc doesn't.
 
 use egui::{Align2, Area, Context, CursorIcon, Event, Id, Order, Painter};
-use egui::{PointerButton, Pos2, Rect, TextEdit, Vec2, vec2};
+use egui::{PointerButton, Pos2, Rect, Stroke, TextEdit, Vec2, vec2};
 use ophanim_core::area::{self, Area as Inside};
 use ophanim_core::drawing::{Object, ObjectId, Shape};
+use ophanim_core::gaps::Toward;
 use ophanim_core::size;
 
 use crate::app::App;
@@ -21,9 +23,20 @@ const DROP: f32 = 4.0;
 /// The narrowest a field is while typed in.
 const FIELD_MIN: f32 = 96.0;
 
-/// A size being typed.
+/// How long the dashes to a neighbor are, and what's between them, points.
+const DASH: f32 = 4.0;
+
+/// What a number is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Size(ObjectId),
+    /// How far what's selected is from its neighbor there.
+    Gap(Toward),
+}
+
+/// A number being typed.
 pub struct Editing {
-    of: ObjectId,
+    of: Of,
     text: String,
     /// As it was before it's typed over.
     was: String,
@@ -33,7 +46,7 @@ pub struct Editing {
 
 /// A size and where it's written.
 struct Label {
-    id: ObjectId,
+    of: Of,
     /// It can't be typed over then.
     locked: bool,
     text: String,
@@ -45,15 +58,7 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
         if !app.board.drawing().is_within_reach(o.id) {
             return false;
         }
-        // Notes are all as large, and what lives shows none.
-        if let Shape::Note { .. } = o.shape {
-            return false;
-        }
-        let is_alive = match o.shape.model() {
-            Some(model) => model.kind().is_known_by_height(),
-            None => o.shape.person().is_some(),
-        };
-        !is_alive
+        size::is_told(&o.shape)
             && (app.board.sizes
                 || matches!(o.shape, Shape::Measure { .. })
                 || app.board.selection() == [o.id])
@@ -68,7 +73,7 @@ fn labels(app: &App, painter: &Painter, map: &Map) -> Vec<Label> {
             let map = canvas::map_of(app, map, o);
             let rect = place(painter, &map, &o.shape, &text)?;
             Some(Label {
-                id: o.id,
+                of: Of::Size(o.id),
                 locked: o.traits.locked,
                 text,
                 rect,
@@ -108,6 +113,46 @@ fn place(painter: &Painter, map: &Map, shape: &Shape, text: &str) -> Option<Rect
     window.intersects(rect).then_some(rect)
 }
 
+/// A gap as it's shown: its number, and the ends of the line to the neighbor.
+fn gaps(app: &App, painter: &Painter, map: &Map) -> Vec<(Label, [Pos2; 2])> {
+    let drawing = app.board.drawing();
+    let Some(held) = app
+        .board
+        .selection()
+        .first()
+        .and_then(|id| drawing.get(*id))
+    else {
+        return Vec::new();
+    };
+    let map_there = canvas::map_of(app, map, held);
+    let window = painter.clip_rect();
+    let shown = app.board.gaps().into_iter().filter_map(|gap| {
+        let other = gap.other.and_then(|id| drawing.get(id));
+        let map_to = other.map_or(map_there, |o| canvas::map_of(app, map, o));
+        let ends = [map_there.pos(gap.from), map_to.pos(gap.to)];
+        let text = app.board.unit.text(gap.wide());
+        let size = text_size(painter, &text);
+        let way = ends[1] - ends[0];
+        let middle = ends[0] + way / 2.0;
+        // Beside the line where that's too short to have it on it.
+        let is_level = way.x.abs() > way.y.abs();
+        let by = match is_level {
+            true if way.x.abs() < size.x + 2.0 * DASH => vec2(0.0, -size.y),
+            false if way.y.abs() < size.y + 2.0 * DASH => vec2(size.x / 2.0 + DASH, 0.0),
+            _ => Vec2::ZERO,
+        };
+        let rect = Rect::from_center_size(middle + by, size);
+        let label = Label {
+            of: Of::Gap(gap.toward),
+            locked: !app.board.has_free_selected(),
+            text,
+            rect,
+        };
+        window.intersects(rect).then_some((label, ends))
+    });
+    shown.collect()
+}
+
 /// Takes clicks on the sizes while the Select tool is in hand; gives whether it has the
 /// pointer, which then isn't the canvas's.
 pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
@@ -131,15 +176,17 @@ pub fn input(app: &mut App, ui: &egui::Ui, map: &Map) -> bool {
     let Some(at) = pressed else {
         return false;
     };
+    let around = gaps(app, ui.painter(), map).into_iter().map(|(l, _)| l);
     let hit = labels(app, ui.painter(), map)
         .into_iter()
+        .chain(around)
         .rev()
         .find(|l| !l.locked && l.rect.contains(at));
     let Some(l) = hit else {
         return false;
     };
     app.editing = Some(Editing {
-        of: l.id,
+        of: l.of,
         was: l.text.clone(),
         text: l.text,
         focused: false,
@@ -153,8 +200,15 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
     }
     let editable =
         app.board.tool().selects() && !app.board.is_dragging() && !app.board.is_picking();
-    for l in labels(app, painter, map) {
-        let typed = app.editing.as_ref().is_some_and(|e| e.of == l.id);
+    let around = gaps(app, painter, map);
+    let line = Stroke::new(1.0, theme::ACCENT);
+    for (_, ends) in &around {
+        painter.extend(egui::Shape::dashed_line(ends, line, DASH, DASH));
+    }
+    let around = around.into_iter().map(|(l, _)| (l, theme::ACCENT));
+    let sizes = labels(app, painter, map).into_iter();
+    for (l, color) in sizes.map(|l| (l, theme::TEXT2)).chain(around) {
+        let typed = app.editing.as_ref().is_some_and(|e| e.of == l.of);
         if typed {
             continue;
         }
@@ -168,7 +222,7 @@ pub fn show(app: &App, painter: &Painter, map: &Map, pointer: Option<Pos2>) {
             Align2::CENTER_CENTER,
             l.text,
             theme::written(FONT),
-            if hot { theme::TEXT } else { theme::TEXT2 },
+            if hot { theme::TEXT } else { color },
         );
     }
 }
@@ -213,17 +267,25 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     let Some(e) = &app.editing else {
         return;
     };
-    let at = app.board.drawing().get(e.of).and_then(|o| {
-        // Where its label is, which the perspective moves.
-        let map = canvas::map_of(app, map, o);
-        let at = place(
-            painter,
-            &map,
-            &o.shape,
-            &size::of(&o.shape, app.board.unit)?,
-        )?;
+    let at = match e.of {
+        Of::Size(id) => app.board.drawing().get(id).and_then(|o| {
+            // Where its label is, which the perspective moves.
+            let map = canvas::map_of(app, map, o);
+            place(
+                painter,
+                &map,
+                &o.shape,
+                &size::of(&o.shape, app.board.unit)?,
+            )
+        }),
+        Of::Gap(_) => {
+            let mut around = gaps(app, painter, map).into_iter();
+            around.find(|(l, _)| l.of == e.of).map(|(l, _)| l.rect)
+        }
+    };
+    let at = at.map(|at| {
         let size = vec2(at.width().max(FIELD_MIN), at.height() + 4.0);
-        Some(Rect::from_center_size(at.center(), size))
+        Rect::from_center_size(at.center(), size)
     });
     let (Some(at), Some(e)) = (at, &mut app.editing) else {
         app.editing = None;
@@ -262,12 +324,15 @@ pub fn field(app: &mut App, ctx: &Context, map: &Map, painter: &Painter) {
     if !field.lost_focus() {
         return;
     }
-    let (id, text) = (e.of, std::mem::take(&mut e.text));
+    let (of, text) = (e.of, std::mem::take(&mut e.text));
     // What's shown is rounded: leaving it alone mustn't round the object too.
     let is_same = text == e.was;
     app.editing = None;
     if escape || is_same {
         return;
     }
-    app.board.resize(id, &text);
+    match of {
+        Of::Size(id) => app.board.resize(id, &text),
+        Of::Gap(toward) => app.board.set_gap(toward, &text),
+    }
 }

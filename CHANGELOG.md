@@ -5,6 +5,10 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.6 · unreleased
 
 ### New
+- Distances to the nearest thing on each side, the floor and the ceiling show beside what's selected or being moved. Click one to type another, and the thing moves
+- Exports can be inverted, to print: dark lines on white, with each color in its own hue. Colors in the Export box has it, and so does the fan of File in the dial, with a switch for a transparent background. Pictures stay as they came, and so do bodies in Cell and Clay
+- Exports show the size of each thing beside it while Dimensions is on, in SVG and PNG
+- The Dictionary knows next version, previous version, duplicate, group, ungroup, lock and unlock, typed in English and Greek or spoken in English
 - A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim
 - Both monitors turn between landscape and portrait from the Context Ring
 - Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back

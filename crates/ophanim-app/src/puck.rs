@@ -675,6 +675,8 @@ fn stays(command: &Command) -> bool {
             | Command::NextVersion
             | Command::Onionskin
             | Command::PreviousVersion
+            | Command::InvertExport
+            | Command::ClearExport
     )
 }
 
@@ -867,6 +869,8 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Folder, "open", Command::Open(None)),
             run(Icon::DocumentImport, "import", Command::Import),
             panel(Icon::Export, "export", Panel::Export),
+            run(Icon::Contrast, "export-invert", Command::InvertExport),
+            run(Icon::Opacity, "export-transparent", Command::ClearExport),
             run(Icon::Save, "save", Command::Save),
             run(Icon::SaveModel, "save-as", Command::SaveAs),
         ]),
@@ -965,6 +969,8 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Areas
             | Command::Sizes
             | Command::Onionskin
+            | Command::InvertExport
+            | Command::ClearExport
             | Command::Depth
             | Command::Topology
             | Command::HiddenLines

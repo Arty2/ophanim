@@ -58,7 +58,7 @@ person holding it stands somewhere else.
 ## What it does
 
 Lines and shapes can be drawn freehand or made regular, and their sizes are shown beside them. Exact lengths can also be
-typed. The app comes with ready-made objects at usual sizes, such as furniture, plants, cars and people. Pictures, videos,
+typed. The distances from a selected object to what is around it are shown too. The app comes with ready-made objects at usual sizes, such as furniture, plants, cars and people. Pictures, videos,
 3D models and PDF plans can be placed too. A drawing can have several versions, and can be exported as
 SVG or PNG. It can be seen from the front, left, back and right, from above and isometrically, with or without perspective.
 

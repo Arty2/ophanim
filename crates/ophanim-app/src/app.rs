@@ -105,6 +105,10 @@ pub enum Command {
     SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
+    /// Exports are dark on white, or as drawn again.
+    InvertExport,
+    /// They have nothing behind them, or what's usual again.
+    ClearExport,
     /// Show or hide the numbered sectors.
     Sectors,
     /// Have what happens be heard, or not.
@@ -899,6 +903,8 @@ impl App {
             Command::SnapGrid => (self.board.snap_grid, self.board.grid),
             Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
+            Command::InvertExport => (self.exporting.is_inverted(), true),
+            Command::ClearExport => (self.exporting.is_clear(), true),
             Command::Sectors => (self.board.sectors, true),
             Command::Sounds => (self.settings.sounds, true),
             Command::Forces => (self.forces, true),
@@ -1006,6 +1012,8 @@ impl App {
             Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
             Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
+            Command::InvertExport => self.exporting.invert(),
+            Command::ClearExport => self.exporting.clear(),
             Command::Sectors => self.board.sectors = !self.board.sectors,
             Command::Sounds => {
                 self.settings.sounds = !self.settings.sounds;
@@ -1712,6 +1720,8 @@ fn plays_on(command: &Command) -> bool {
             | Command::Isometric
             | Command::Forces
             | Command::Sounds
+            | Command::InvertExport
+            | Command::ClearExport
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
