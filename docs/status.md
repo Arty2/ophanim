@@ -82,7 +82,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
   and is pushed, and calibrations and hand-drawn lines from earlier
   versions only in unit tests. Calibrating by one arm only: not tried.
-- The paper and the L-shaped square: showing and dragging them, and Letter with 36 inches, with a mouse on Linux. Whether they're as large as real ones only a person
+- The paper and the L-shaped square: showing and dragging them, Letter, and the square's sizes by the ends of its arms, in windows of three sizes, with a mouse on Linux. Whether they're as large as real ones only a person
   with a tape can check.
 - Notes: putting them down, writing in the list and in full screen, dropping one on an object, dragging that, the menu, the view from
   above, Play and a tsunami were tried with a mouse on Linux. Burning and what's in the CSV only in unit tests; choosing where to
@@ -146,7 +146,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 1. Pair in Ophanim (Wii Remote panel); turn the remote off and on: does it connect again by itself?
 2. Plug a Nunchuk in and out while connected: does its line in the panel follow?
 3. Stand 19 m back: are both ends of the bar seen? How much does it shake (the panel says)?
-4. Calibrate, then hold a tape against the L-shaped square: is 1 m within 5 mm? Does a sheet of A4 fit the one that's shown?
+4. Calibrate, then hold a tape against the L-shaped square: is 1 m within 5 mm (or, where the window is too small for that, 50 cm within 2.5 mm)? Does a sheet of A4 fit the one that's shown?
 5. Say `three red balls` in the Dictionary: is it written? Is English speech on the PC?
 6. If something's off, *Record* writes to `%LOCALAPPDATA%\Ophanim\recordings`; that file replays on any PC.
 7. Two Xbox gamepads while playing: does each move its own player, also after one is switched off and on?

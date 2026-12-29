@@ -244,10 +244,10 @@ pub enum Command {
     Escape,
 }
 
-/// What waits for an answer about unsaved changes, or for the save that answer started.
 /// How far an arrow moves what's selected, mm: a small step on a wall.
 const NUDGE: f64 = 10.0;
 
+/// What waits for an answer about unsaved changes, or for the save that answer started.
 #[derive(Debug, Clone, PartialEq)]
 enum Leaving {
     New,
