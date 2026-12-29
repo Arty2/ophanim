@@ -2,9 +2,11 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.5 · unreleased
+## v0.4.6 · unreleased
 
 ### New
+- A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim
+- Both monitors turn between landscape and portrait from the Context Ring
 - Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back
 - Updates are checked from About, where you can also take pre-releases. After a crash, Settings has a dot and opens at Debug
 - In full screen and in Play, the CPU, RAM and FPS can be shown from Settings

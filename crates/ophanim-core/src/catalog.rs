@@ -163,6 +163,11 @@ pub const THINGS: &[Thing] = &[
         Kind::Monitor,
     ),
     room(
+        "thing-wall-monitor",
+        &["wall monitor", "video wall", "videowall"],
+        Kind::WallMonitor,
+    ),
+    room(
         "thing-easel",
         &["easel", "flip chart", "flipchart"],
         Kind::Easel,
@@ -404,7 +409,9 @@ impl Thing {
             | Kind::Stool
             | Kind::Sofa => Alike::Seats,
             Kind::Table | Kind::CoffeeTable | Kind::Bed | Kind::Shelf => Alike::Tables,
-            Kind::Monitor | Kind::Easel | Kind::Stand | Kind::Fan => Alike::Stands,
+            Kind::Monitor | Kind::WallMonitor | Kind::Easel | Kind::Stand | Kind::Fan => {
+                Alike::Stands
+            }
             Kind::Strelitzia | Kind::Monstera | Kind::Tree => Alike::Plants,
             Kind::Riser | Kind::Steps | Kind::Door | Kind::Wall | Kind::MovableBoard => {
                 Alike::Built

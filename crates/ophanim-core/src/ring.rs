@@ -1,6 +1,6 @@
 //! What can be done with an object, in a ring around where it was asked for.
 //!
-//! There's a place each 45°, whose choices fan out, and one or two actions in the middle. This
+//! There's a place each 45°, whose choices fan out, and one to three actions in the middle. This
 //! is what's pointed at, and where a fan and a name have room in the window.
 //!
 //! Distances are in the dial's units, and directions as there: degrees clockwise from straight
@@ -31,6 +31,10 @@ const NEAR: f64 = 30.0;
 const PAIR: f64 = 22.0;
 /// Two are up on the left and down on the right.
 const PAIRED: [f64; 2] = [315.0, 135.0];
+/// Three are up on the left, up on the right and below, this far: then as far from each other
+/// as two are.
+const THREE: [f64; 3] = [300.0, 60.0, 180.0];
+const TRIO: f64 = 25.0;
 /// The room an icon needs around its middle to be seen whole.
 const ROOM: f64 = 24.0;
 /// How far apart the directions are that are tried for a fan or a name, degrees.
@@ -54,7 +58,7 @@ pub struct Layout {
     pub fans: [usize; PLACES],
     /// Whether there's something at each place.
     pub has: [bool; PLACES],
-    /// How many actions are in the middle, two at most.
+    /// How many actions are in the middle, three at most.
     pub middle: usize,
     /// The window, from the ring's middle.
     pub window: Bounds,
@@ -115,7 +119,9 @@ pub fn place_turn(i: usize) -> f64 {
 
 /// Where an action in the middle is, of so many: which way, and how far.
 pub fn middle_at(i: usize, of: usize) -> (f64, f64) {
-    if of > 1 {
+    if of > 2 {
+        (THREE[i.min(2)], TRIO)
+    } else if of > 1 {
         (PAIRED[i.min(1)], PAIR)
     } else {
         (0.0, 0.0)
@@ -307,6 +313,12 @@ mod tests {
         let mut ring = Ring::default();
         for i in 0..2 {
             let (turn, far) = middle_at(i, 2);
+            ring.point(&layout, at(turn, far));
+            assert_eq!(ring.hot, Some(Spot::Middle(i)));
+        }
+        layout.middle = 3;
+        for i in 0..3 {
+            let (turn, far) = middle_at(i, 3);
             ring.point(&layout, at(turn, far));
             assert_eq!(ring.hot, Some(Spot::Middle(i)));
         }
