@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drawing::{Object, ObjectId, Shape, Style};
+use crate::drawing::{Object, ObjectId, Rgb, Shape, Style};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::{Mesh, Spot, View, part_inside};
 use crate::model::{Kind, Model};
@@ -45,6 +45,20 @@ impl Shader {
         }
     }
 
+    /// The color of the dark lines on what has a body of this color. In Clay they're a dark
+    /// shade of it, as soft as its light.
+    pub fn ink(self, color: Rgb) -> Rgb {
+        /// How light they are, of what they're on, and at least.
+        const SHADE: f32 = 0.3;
+        const LEAST: f32 = 12.0;
+        match self {
+            Self::Line | Self::Cell => Rgb([0x0a, 0x0a, 0x0c]),
+            Self::Clay => Rgb(color
+                .0
+                .map(|v| (LEAST + f32::from(v) * SHADE).round() as u8)),
+        }
+    }
+
     /// How many times a second what moves is posed anew: `None` as often as the display
     /// shows. A quick move has twice as many in Cell.
     pub fn poses(self, is_quick: bool) -> Option<f64> {
@@ -67,6 +81,12 @@ pub struct Corner {
     pub at: [f32; 3],
     /// Which way the surface faces there, of length 1.
     pub faces: [f32; 3],
+    /// Where it is on what the thing is made of, millimetres: that goes along with the thing,
+    /// however it's moved, turned or bent.
+    pub skin: [f32; 2],
+    /// Half as thick as the tube it's on is, millimetres, or 0 if it's on none: from afar
+    /// that's too thin to be seen whole, and has to be made wider.
+    pub slim: f32,
 }
 
 /// A thing that can be lit.
@@ -96,7 +116,59 @@ fn corner(at: [f64; 3], faces: [f64; 3]) -> Corner {
     Corner {
         at: at.map(|v| v as f32),
         faces: faces.map(|v| v as f32),
+        skin: [at[0] + at[2] * ASIDE, at[1] + at[2] * ASIDE].map(|v| v as f32),
+        slim: 0.0,
     }
+}
+
+/// How far aside what it's made of is for what's nearer, so that two sides one before the
+/// other aren't the same.
+const ASIDE: f64 = 0.37;
+
+/// Where pieces have their middle, however they're cut.
+fn middle(pieces: &[Vec<Pt>]) -> Pt {
+    let (mut sum, mut all) = (Pt::default(), 0.0);
+    for piece in pieces {
+        let Some((first, rest)) = piece.split_first() else {
+            continue;
+        };
+        for w in rest.windows(2) {
+            let [a, b] = [w[0] - *first, w[1] - *first];
+            let area = (a.x * b.y - a.y * b.x).abs();
+            sum = sum + (*first + (a + b) * (1.0 / 3.0)) * area;
+            all += area;
+        }
+    }
+    if all > 0.0 {
+        sum * (1.0 / all)
+    } else {
+        Pt::default()
+    }
+}
+
+/// Where the corners of a side are on what a thing is made of: laid flat on the side, as it is
+/// before it's turned.
+fn skins(side: &[(Spot, Spot); 3], yaw: f64) -> [[f32; 2]; 3] {
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let back = |[x, y, z]: Spot| [x * cos + y * sin, y * cos - x * sin, z];
+    let mut faces = [0.0; 3];
+    for (_, n) in side {
+        for (sum, v) in faces.iter_mut().zip(back(*n)) {
+            *sum += v;
+        }
+    }
+    let [x, y, z] = faces.map(f64::abs);
+    side.map(|(at, _)| {
+        let at = back(at).map(|v| v * CM);
+        let [across, down, off] = if z >= x && z >= y {
+            [at[0], at[1], at[2]]
+        } else if y >= x {
+            [at[0], -at[2], at[1]]
+        } else {
+            [at[1], -at[2], at[0]]
+        };
+        [across + off * ASIDE, down + off * ASIDE].map(|v| v as f32)
+    })
 }
 
 fn unit(v: [f64; 3]) -> [f64; 3] {
@@ -112,7 +184,7 @@ impl Solid {
         let view = model.view();
         if let Some(mut mesh) = model.mesh() {
             let wires = mesh.take_wires();
-            let mut solid = Self::of_mesh(&mesh, view);
+            let mut solid = Self::of_mesh(&mesh, view, model.yaw());
             for wire in wires
                 .iter()
                 .map(Vec::as_slice)
@@ -172,11 +244,18 @@ impl Solid {
         solid
     }
 
-    fn of_mesh(mesh: &Mesh, view: View) -> Self {
-        let place = |(at, faces): (Spot, Spot)| {
+    fn of_mesh(mesh: &Mesh, view: View, yaw: f64) -> Self {
+        let place = |((at, faces), skin): ((Spot, Spot), [f32; 2])| {
             let (p, near) = view.see(faces);
             // Isometrically all is a little larger than it's seen.
-            corner(seen(view, at), unit([p.x, p.y, near]))
+            Corner {
+                skin,
+                ..corner(seen(view, at), unit([p.x, p.y, near]))
+            }
+        };
+        let laid = |side: [(Spot, Spot); 3]| {
+            let skins = skins(&side, yaw);
+            side.into_iter().zip(skins).map(place)
         };
         let (mut lines, _) = mesh.seen(view);
         for p in lines.iter_mut().flatten() {
@@ -192,7 +271,7 @@ impl Solid {
                 .collect::<Vec<_>>()
         });
         Self {
-            corners: mesh.triangles().into_iter().flatten().map(place).collect(),
+            corners: mesh.triangles().into_iter().flat_map(laid).collect(),
             glass: glass.collect(),
             lines,
             beside: Vec::new(),
@@ -405,7 +484,10 @@ impl Solid {
             let at = |end: [f64; 3], k: usize| {
                 let (sin, cos) = (k as f64 / SIDES as f64 * std::f64::consts::TAU).sin_cos();
                 let faces: [f64; 3] = std::array::from_fn(|i| u[i] * cos + v[i] * sin);
-                corner(std::array::from_fn(|i| end[i] + faces[i] * R), faces)
+                Corner {
+                    slim: R as f32,
+                    ..corner(std::array::from_fn(|i| end[i] + faces[i] * R), faces)
+                }
             };
             for k in 0..SIDES {
                 let [a, b] = ends.map(|e| at(e, k));
@@ -422,16 +504,21 @@ impl Solid {
             return;
         };
         let deep = layer.deep.max(1.0);
+        // Someone's limbs move each on their own.
+        let middle = middle(&layer.pieces);
         let place = |p: Pt| {
             let (much, slope) = grid.at(p);
             let high = much.max(0.0).sqrt();
             // No thicker than it is, but round there too.
             let part = (high / deep).tanh();
             let k = 0.5 * (1.0 - part * part);
-            corner(
-                [p.x, p.y, layer.near + deep * part],
-                unit([-slope.x * k, -slope.y * k, high.max(1e-3)]),
-            )
+            Corner {
+                skin: [p.x - middle.x, p.y - middle.y].map(|v| v as f32),
+                ..corner(
+                    [p.x, p.y, layer.near + deep * part],
+                    unit([-slope.x * k, -slope.y * k, high.max(1e-3)]),
+                )
+            }
         };
         self.skin(&grid, &layer.pieces, place);
     }
@@ -541,6 +628,8 @@ fn facing(spots: &[[f64; 3]]) -> [f64; 3] {
 pub struct Drawn {
     /// Its dark lines.
     pub lines: Shape,
+    /// The color of those: of what's faint its own, as they're all there is of it.
+    pub ink: Rgb,
     /// How wide those are, of the thing's own line: in Clay they're fine, as on a drawing.
     pub wide: f64,
     /// What's beside it, in its own color.
@@ -989,6 +1078,45 @@ mod tests {
     }
 
     #[test]
+    fn what_it_is_made_of_goes_along_with_it() {
+        let skins = |solid: Solid| -> Vec<_> { solid.corners.iter().map(|c| c.skin).collect() };
+        let near = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            let mut both = a.iter().flatten().zip(b.iter().flatten());
+            a.len() == b.len() && both.all(|(a, b)| (a - b).abs() < 0.1)
+        };
+        let of = |yaw: f64, x: f64, tilt: f64| {
+            let table = Model::new(Kind::Table, View::Front, pt(x, 0.0), 0).spun(yaw);
+            let mut solid = Solid::of(&table.bare()).placed(&table.turned(tilt, Pt::default()));
+            solid.bend(|p| p + pt(p.y * 0.1, 0.0));
+            skins(solid)
+        };
+        let still = of(0.0, 0.0, 0.0);
+        assert!(near(&still, &of(0.0, 900.0, 25.0)));
+        assert!(near(&still, &of(20.0, 900.0, 0.0)));
+        // A limb, wherever it is and however it's cut.
+        let limb = |x: f64, is_cut: bool| {
+            let square = |a: f64, b: f64| vec![pt(a, 0.0), pt(b, 0.0), pt(b, 90.0), pt(a, 90.0)];
+            let pieces = if is_cut {
+                vec![square(x, x + 30.0), square(x + 30.0, x + 90.0)]
+            } else {
+                vec![square(x, x + 90.0)]
+            };
+            middle(&pieces) - pt(x, 0.0)
+        };
+        assert!(limb(0.0, false).dist(limb(700.0, true)) < 1e-6);
+    }
+
+    #[test]
+    fn lines_on_clay_are_a_dark_shade_of_it() {
+        let Rgb([r, g, b]) = Shader::Clay.ink(Rgb::WHITE);
+        assert!(r == g && g == b && (60..120).contains(&r));
+        let Rgb([r, g, b]) = Shader::Clay.ink(Rgb([250, 77, 86]));
+        assert!(r > 2 * g && r > 2 * b);
+        // Never black.
+        assert!(Shader::Clay.ink(Rgb([0; 3])).0[0] > 10);
+    }
+
+    #[test]
     fn it_is_placed_where_it_stands() {
         let model = Model::new(Kind::Chair, View::Front, pt(3000.0, -200.0), 0);
         let model = model.put_from_wall(700.0);
@@ -1038,6 +1166,7 @@ mod tests {
         d.add(style, picture(a + far, b + far));
         let drawn = |_| Drawn {
             lines: Shape::Line { a, b },
+            ink: Rgb([0; 3]),
             wide: 1.0,
             beside: Some(Shape::Line { a, b }),
             pieces: Vec::new(),

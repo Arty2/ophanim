@@ -538,9 +538,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let own = shade(o);
             // What's faint has hardly a body: its lines are as they are without.
             let dark = if o.traits.faded {
-                own
+                dimmed(o, body.ink, light(o))
             } else {
-                theme::color(theme::OUTLINE)
+                theme::color(body.ink)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
             let style = body.style(o.style);
