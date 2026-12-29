@@ -179,7 +179,8 @@ pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
     let pieces: Vec<_> = layers.iter().map(|l| l.pieces.clone()).collect();
     let mut lines = outline(&pieces);
     if is_apart {
-        lines = body::opened_at(lines, shoulders[near] * placed.high, placed.high * thick);
+        let at = shoulders[near] * placed.high;
+        lines = body::opened_at(lines, &pieces, at, placed.high * thick);
     }
     Still { lines, layers }
 }

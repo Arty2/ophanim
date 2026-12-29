@@ -4,9 +4,9 @@
 //! Centimetres: along the drawing, up, and before it, as it lies on the paper.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
-use crate::build::{BUILDS, Build, Face, KIDS};
+use crate::build::{BUILDS, Build, DRAWN, Face, KIDS};
 use crate::flesh::{self, Block, Corner, Spot};
 use crate::front::{self, Region};
 use crate::furniture::{self, ChairPart};
@@ -371,6 +371,90 @@ static CHILD: Figure = Figure {
     middle: 6.5,
     deep: [9.0, 7.0, 4.0],
 };
+
+/// The parts of the drawn person, each about a joint of its own, for who moves: so they're
+/// as large and as shaped as from the front, however they hold themselves. All of it is in
+/// parts of the drawn person's height.
+pub(crate) struct Rig {
+    /// Around the joint between the legs: to their left, up and ahead.
+    pub(crate) pelvis: Vec<Spot>,
+    pub(crate) chest: Vec<Spot>,
+    /// Around the foot of the neck, in the same way.
+    pub(crate) throat: Vec<Spot>,
+    pub(crate) head: Vec<Spot>,
+    /// The thigh and the calf: aside, along the bone from 0 at its joint to 1 at the next,
+    /// and ahead.
+    pub(crate) leg: [Vec<Spot>; 2],
+    /// The upper arm, the forearm and the hand, hanging; and raised, as the other one is.
+    pub(crate) arm: [[Vec<Spot>; 3]; 2],
+}
+
+/// Where the joints of the drawn person are, centimetres: between the legs and at the foot of
+/// the neck; the hip, the knee and the ankle of the leg they stand on; and the shoulder, the
+/// elbow, the wrist and the tip of the hand of each arm.
+const HIP_JOINT: f64 = 95.0;
+const NECK_JOINT: f64 = 156.0;
+const LEG_JOINTS: [[f64; 2]; 3] = [[-8.5, 95.0], [-8.0, 49.5], [-11.5, 10.0]];
+const ARM_JOINTS: [[[f64; 2]; 4]; 2] = [
+    [[-23.0, 145.0], [-32.5, 118.0], [-34.7, 92.3], [-34.5, 77.5]],
+    [[21.0, 147.0], [25.5, 180.5], [23.5, 202.0], [26.2, 225.4]],
+];
+
+pub(crate) static RIG: LazyLock<Rig> = LazyLock::new(Rig::drawn);
+
+impl Rig {
+    fn drawn() -> Self {
+        let mut body = STANDING.body.clone();
+        body.face = Some(Head::Ahead(DRAWN.face, 4));
+        let [body, _] = body.chains();
+        // Slices of these numbers, around a joint that's so high.
+        let trunk = |from: usize, to: usize, joint: f64| {
+            let spots = body[from..=to].iter().flatten();
+            spots
+                .map(|[x, up, before]| [*x, up - joint, *before].map(|v| v / front::TALL))
+                .collect::<Vec<_>>()
+        };
+        // And along a bone from `a` to `b`.
+        let along = |rings: &[Vec<Spot>], [a, b]: [[f64; 2]; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let long = dx.hypot(dy);
+            let (ux, uy) = (dx / long, dy / long);
+            let spots = rings.iter().flatten().map(|[x, y, before]| {
+                let (x, y) = (x - a[0], y - a[1]);
+                [
+                    (y * ux - x * uy) / front::TALL,
+                    (x * ux + y * uy) / long,
+                    before / front::TALL,
+                ]
+            });
+            spots.collect::<Vec<_>>()
+        };
+        let [leg, _] = STANDING.limbs[0].chains();
+        let [hangs, _] = STANDING.limbs[2].chains();
+        let [raised, _] = STANDING.limbs[3].chains();
+        let [hip, knee, ankle] = LEG_JOINTS;
+        let arm = |rings: &[Vec<Spot>], of: [[usize; 2]; 3], [s, e, w, t]: [[f64; 2]; 4]| {
+            let bones = [[s, e], [e, w], [w, t]];
+            std::array::from_fn(|i| along(&rings[of[i][0]..=of[i][1]], bones[i]))
+        };
+        let [down, up] = ARM_JOINTS;
+        Self {
+            pelvis: trunk(0, 3, HIP_JOINT),
+            chest: trunk(3, 6, HIP_JOINT),
+            throat: trunk(6, 8, NECK_JOINT),
+            head: trunk(8, 11, NECK_JOINT),
+            leg: [
+                along(&leg[1..=5], [hip, knee]),
+                along(&leg[5..=7], [knee, ankle]),
+            ],
+            arm: [
+                // The first slice of each is in the shoulder.
+                arm(&hangs, [[1, 4], [4, 6], [6, 8]], down),
+                arm(&raised, [[1, 3], [3, 4], [4, 7]], up),
+            ],
+        }
+    }
+}
 
 /// How high a foot is where it's as long as on the floor.
 const SOLE: f64 = 3.0;
