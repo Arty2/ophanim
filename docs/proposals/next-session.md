@@ -74,7 +74,7 @@ A new animal (`core/beast.rs`, `core/play/animals.rs`, a stencil and words in En
 
 ## 8. Readme
 
-Done: the Action Ring, Contextual Options (an object's menu) and the Minimap are side by side, at the
+Done: the Action Ring, Context Ring (an object's menu) and the Minimap are side by side, at the
 same size. Left: another way to show the Dictionary, whose picture is still in `docs/screenshots/`, and new pictures where the look changes.
 
 ## Not in this list

@@ -74,7 +74,7 @@ sizes and snapping. Circle is `Shape::Ellipse` and the others `Shape::Polygon`, 
 
 ## 4. The menu of an object
 
-Built as a ring, called Contextual Options, after [its mockup](../../design/mockups/object-dial.html).
+Built as a ring, called the Context Ring, after [its mockup](../../design/mockups/object-dial.html).
 
 - Eight places, always the same: Arrange, Transform, what only this object has, Draw, Delete, Duplicate, Lock and Motion. A
   dot marks a place with nothing to do. It opens around the pointer, moved only as far as it needs to fit.

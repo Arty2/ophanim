@@ -178,10 +178,11 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     } else {
         (Icon::LeftPanelOpen, "notes-show")
     };
-    let (color, debug) = if app.last_run.crashed() {
-        (theme::WARNING, "debug-after-crash")
+    let has_crashed = app.last_run.crashed();
+    let debug = if has_crashed {
+        "debug-after-crash"
     } else {
-        (theme::TEXT2, "debug")
+        "debug"
     };
     let is_calibrated = app.screen.is_calibrated();
     let calibrate = if is_calibrated {
@@ -200,13 +201,18 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
             "shortcuts",
             Command::Panel(Panel::Keys),
         ),
-        (Icon::Debug, color, debug, Command::Debug),
+        (Icon::Debug, theme::TEXT2, debug, Command::Debug),
     ] {
         let resp = button(ui, icon, color, &app.i18n.t(tip));
         if resp.clicked() {
             asked.push(command);
         }
-        if icon == Icon::Calibrate && !is_calibrated {
+        let has_dot = match icon {
+            Icon::Calibrate => !is_calibrated,
+            Icon::Debug => has_crashed,
+            _ => false,
+        };
+        if has_dot {
             let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
             ui.painter().circle_filled(corner, DOT, theme::WARNING);
         }
