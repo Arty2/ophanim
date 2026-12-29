@@ -2,6 +2,21 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.5 · unreleased
+
+### New
+- Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back
+- Updates are checked from About, where you can also take pre-releases. After a crash, Settings has a dot and opens at Debug
+- In full screen and in Play, the CPU, RAM and FPS can be shown from Settings
+- A rocket takes off only once someone uses it. Right-click in Play keeps something in the middle of the map
+- Placed objects fall unless they are fixed to a wall, the spring and dash-dot line are gone, and plain text faces you in every view and has no size
+- Freeze also stops fire and other effects, and fire in Play is faster
+
+### Fixed
+- What is behind something is picked where it shows, and selection frames fit what is drawn
+- People walk past loose things, and dragging in side and top views of Play moves objects
+- Pivoted animals are no longer stretched, and paintings stay on their easel in perspective
+
 ## v0.4.4 · 2026-12-29
 
 ### New

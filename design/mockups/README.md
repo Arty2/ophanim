@@ -9,3 +9,4 @@ Working sketches of what isn't built yet, one self-contained page each. Remove o
 - [`object-menu.html`](object-menu.html): the menu of an object with rows that open beside it, in place of under themselves. Built once, until the ring below. Its [plan](../../docs/proposals/next-session.md).
 - [`object-dial.html`](object-dial.html): the same menu as a ring, with each command always in the same direction. Built. Its [plan](../../docs/proposals/dial.md#4-the-menu-of-an-object).
 - [`screen-size.html`](screen-size.html): the calibration box with the picture's width and height typed in, linked to the screen's shape or apart. Built.
+- [`settings.html`](settings.html): Settings with sections at its side after Seraphim's: About with the folders and updates, and Debug inside, with a dot on Settings after a crash. Built in 0.4.5.

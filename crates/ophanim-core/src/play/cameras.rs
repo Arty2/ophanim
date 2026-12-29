@@ -77,6 +77,23 @@ impl Play {
         Some(self.view().unsee(at, near))
     }
 
+    /// Where someone or something is in the room, to go along with it.
+    pub fn spot_of_thing(&self, id: ObjectId) -> Option<[f64; 3]> {
+        let mut figures = self.figures.iter().flatten();
+        if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            let at = to_mm(self.world.bodies.get(figure.body)?.translation());
+            let near = if self.is_plan {
+                figure.height() * 500.0
+            } else {
+                self.near_of(figure)
+            };
+            return Some(self.view().unsee(at, near));
+        }
+        let o = self.one_moved(id)?;
+        let at = o.shape.bounds().center();
+        Some(self.view().unsee(at, self.near_now(id).unwrap_or_default()))
+    }
+
     /// The words that are heard, where they're seen from there.
     pub fn words_from(&self, view: View, eye: Option<Eye>) -> Vec<(ObjectId, Said)> {
         let mut words = self.words();
@@ -128,7 +145,10 @@ impl Play {
                 let brought = model.clone().brought(own, *held.get(&o.id)?);
                 return Some((Shape::Model(brought), o.traits, o.paint.clone()));
             }
-            let at = at.unwrap_or_else(|| Depth::near_of(o, own));
+            let painted = || self.painted_near(o.id, &self.before);
+            let at = at
+                .or_else(painted)
+                .unwrap_or_else(|| Depth::near_of(o, own));
             near.insert(o.id, at);
             let to = |p| eye.sees(p, at);
             Some((o.shape.map(to), o.traits, o.painted(to)))

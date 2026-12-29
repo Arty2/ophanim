@@ -319,6 +319,14 @@ impl Puck {
         self.glides != Vec2::ZERO
     }
 
+    /// Whether the dial is open and `p` is out past its icons, on the drawing beside it.
+    pub fn is_beside(&self, p: Pos2, window: Rect) -> bool {
+        let out = (dial::RING + dial::ICON) as f32 * self.scale(window);
+        self.open
+            .is_some_and(|d| d.hot.is_none() && p.distance(self.center(window)) > out)
+            && self.held.is_none()
+    }
+
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
         p.distance(self.center(window)) <= (PUCK + REACH) * self.unit(window)
     }
@@ -908,7 +916,6 @@ pub(crate) fn dash_name(dash: Dash) -> &'static str {
         Dash::Solid => "solid",
         Dash::Dashed => "dashed",
         Dash::Dotted => "dotted",
-        Dash::DashDot => "dash-dot",
     }
 }
 

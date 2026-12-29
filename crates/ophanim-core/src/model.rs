@@ -1130,6 +1130,52 @@ impl Model {
         self
     }
 
+    /// Where a place on an easel's canvas, as it's drawn without, is seen in perspective; and
+    /// how near the canvas is there. `None` for what's no easel, or seen without.
+    pub(crate) fn onto_canvas(&self) -> Option<impl Fn(Pt) -> (Pt, f64) + use<>> {
+        if self.kind != Kind::Easel {
+            return None;
+        }
+        let eye = self.eye;
+        let natural = self.natural();
+        let place = self.place(&natural);
+        let (view, foot, high) = (self.view, self.foot(), self.size[2] / natural.size[2]);
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        // Its front, as far as the eye needs it.
+        let front = eye.and_then(|_| {
+            let bare = self.clone().eyed(None);
+            Some(bare.mesh()?.stands_at(view) * CM)
+        });
+        let base = place(natural.foot);
+        let along = self.size[1] / natural.size[1];
+        let made = natural.foot;
+        Some(move |p: Pt| {
+            let r = p - foot;
+            let z = -r.y;
+            let y = (furniture::canvas_face(made[2] + z / high) - made[1]) * along;
+            let x = if cos.abs() > SQUARE_ON {
+                (r.x + y * sin) / cos
+            } else {
+                r.x
+            };
+            let spot = [base[0] + r.x, base[1] + x * sin + y * cos, base[2] + z];
+            let near = view.see(spot).1;
+            let Some((eye, front)) = eye.zip(front) else {
+                return (p, near);
+            };
+            let [across, up, far] = eye.at;
+            let at = pt(across, -up);
+            let plane = eye.plane.unwrap_or(front);
+            let k = far / (far + plane - near).max(far * NEAREST);
+            (foot + at + (r - at) * k, near)
+        })
+    }
+
+    /// Whether it's drawn in perspective: its lines may then go beyond its frame.
+    pub fn is_eyed(&self) -> bool {
+        self.eye.is_some()
+    }
+
     /// Whether both are seen the same way: that doesn't make them different ones.
     pub fn is_eyed_as(&self, other: &Self) -> bool {
         self.eye == other.eye && self.view == other.view
