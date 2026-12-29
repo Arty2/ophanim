@@ -37,11 +37,11 @@ input[type=range]{width:220px;accent-color:#e4e4e4}
 .brand h1{font-weight:300;letter-spacing:.2em;margin:0;font-size:28px}
 a{color:var(--accent);text-decoration:none;display:inline-flex;gap:8px;align-items:center}
 .lic{color:var(--dim);display:flex;gap:8px;align-items:center;margin:6px 0 12px}
-.who{color:var(--dim);font-style:italic;border-top:1px solid var(--line);padding-top:12px}
+.who{color:var(--dim);font-style:italic;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:0}
+.head{display:flex;justify-content:space-between;align-items:center}
 .log{border:1px solid var(--line);border-radius:6px;padding:12px;margin-top:8px}
 .log b{color:var(--accent)} .log h3{font-size:12px;color:var(--dim);margin:10px 0 0}
 pre{font:12px/1.5 "IBM Plex Mono",monospace;color:var(--dim);white-space:pre-wrap;margin:8px 0}
-.warn{color:var(--warn)}
 .states{color:var(--dim);margin-top:12px;max-width:760px}
 </style>
 </head>
@@ -75,25 +75,26 @@ ${row('Update channel','Pre-releases are for testing.',pick(['Release','Pre-rele
 ${row('Updates','v0.4.5 is available.',`<button class="b">Go back to v0.4.3</button><button class="b">${I.renew}Check now</button><button class="b main">Update</button>`)}
 <div class="row"><div class="ctl">${I['chevron--down']}Changelog</div></div>
 <div class="log"><b>v0.4.4</b> · 2026-12-29<h3>NEW</h3><ul><li>People and children each have a head of their own, with a face, a chin and a back</li><li>The heavy man stands at ease, with straighter legs</li></ul></div>`,
-app:()=>row('Wii Remote','Not connected.','<button class="b">Connect</button>')+row('Menu size','',slide('100 %',33))+row('Action sounds','',pick(['Off','On'],'On'))+row('Reduce motion','',pick(['Off','On'],'Off')),
-canvas:()=>row('Units','',pick(['mm','cm','m','ft in'],'mm'))+row('Scale','',slide('1:1',0))+row('Grid','',pick(['Off','On'],'On')+slide('1000 mm',100))+row('Fine grid','',slide('200 mm',18))+row('Floor','',slide('0 mm',0))+row('Ceiling','',slide('0 mm',0)),
-look:()=>row('Render','',pick(['Line','Cell','Clay'],'Line'))+row('Perspective','',pick(['Off','Flat','Receding'],'Off'))+row('Seen by','',pick(['Standing','Wii Remote'],'Standing'))+row('Map','',slide('100 %',50)),
-play:()=>row('Gravity','Earth.',slide('1 g',33)),
-debug:c=>(c?'<div class="row warn">Ophanim closed unexpectedly last time. The report says what is known.</div>':'')+`<pre>Ophanim 0.4.4 (release, x86_64)
+app:()=>row('Wii Remote','Pair and aim it. Not connected.','<button class="b">Connect</button>')+row('Menu size','How large the rings and their icons are.',slide('100 %',33))+row('Action sounds','Sounds for what happens.',pick(['Off','On'],'On'))+row('Reduce motion','Things appear without moving in.',pick(['Off','On'],'Off')),
+canvas:()=>row('Units','What sizes are written in.',pick(['mm','cm','m','ft in'],'mm'))+row('Scale','From real size to a whole house on the wall.',slide('1:1',0))+row('Grid','How far apart its large dots are.',pick(['Off','On'],'On')+slide('1000 mm',100))+row('Fine grid','How far apart its small dots are.',slide('200 mm',18))+row('Floor','How high the floor is on the wall.',slide('0 mm',0))+row('Ceiling','How far the ceiling is below the top.',slide('0 mm',0)),
+look:()=>row('Render','Lines, flat tones or clay.',pick(['Line','Cell','Clay'],'Line'))+row('Perspective','How depth is seen.',pick(['Off','Flat','Receding'],'Off'))+row('Seen by','Whose eye the perspective follows.',pick(['Standing','Wii Remote'],'Standing'))+row('Map','How large the round map is.',slide('100 %',50)),
+play:()=>row('Gravity in Play','How hard things fall. Now as on Earth.',slide('1 g',33)),
+debug:()=>`<pre>Ophanim 0.4.4 (release, x86_64)
 Windows build 26100
 Processor threads: 16
 Graphics: …
 [Displays]
 …
 [Updates]
-Check at start: on.</pre><button class="b">${I.copy}Copy</button>`};
+Check at start: on.</pre>`};
 function show(){
   const c=document.getElementById('crash').checked;
   header.innerHTML=['right-panel--open','settings','calibrate','help'].map(n=>`<span>${I[n]}${n==='settings'&&c?'<i class="dot"></i>':''}${n==='calibrate'?'<i class="dot"></i>':''}</span>`).join('');
   title.innerHTML=`${I.settings}Settings<span class="x">${I.close}</span>`;
   nav.innerHTML=SECTIONS.map(([k,n,i])=>`<button data-k="${k}" aria-current="${k===now}">${I[i]}${n}${k==='debug'&&c?'<i class="dot"></i>':''}</button>`).join('')+`<button class="reset">${I.renew}Reset defaults</button>`;
   const name=SECTIONS.find(s=>s[0]===now)[1];
-  page.innerHTML=`<h2>${name}</h2>`+PAGES[now](c);
+  const copy=now==='debug'?`<button class="b">${I.copy}Copy</button>`:'';
+  page.innerHTML=`<h2 class="head">${name}${copy}</h2>`+PAGES[now]();
 }
 nav.onclick=e=>{const b=e.target.closest('button[data-k]');if(b){now=b.dataset.k;show()}};
 document.getElementById('crash').onchange=show;
