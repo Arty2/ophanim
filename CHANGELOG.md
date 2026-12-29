@@ -6,6 +6,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 
 ### Fixed
 - A screen joined to Seraphim that's given nothing to show says so, instead of that it's still waiting
+- A monitor joined to Seraphim shows its picture in Cell and Clay too, behind whoever stands before it
 
 ## v0.4.4 · 2026-12-29
 

@@ -399,6 +399,12 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             };
             (partly.seen < 1.0 || partly.burned.is_some()).then_some(partly)
         });
+        // One that's cut off is an ordinary monitor again.
+        let showing = drawing.objects().iter();
+        let showing: Vec<_> = showing
+            .filter(|o| app.links.is_shown(ui.ctx(), o))
+            .map(|o| o.id)
+            .collect();
         app.lit.make(&lit::Now {
             shader,
             side,
@@ -419,6 +425,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
             },
             body: &|id| app.liven.as_ref().filter(|l| l.id() == id)?.solid(),
+            showing: &showing,
         });
     }
     let bodies = app.lit.drawn();
@@ -537,6 +544,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     }
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
+            // Seen through the holes in them.
+            let glasses = app.lit.glasses();
+            for o in drawing.objects() {
+                if let Some(glass) = glasses.get(&o.id) {
+                    let parts = (&mut app.links, &mut app.pictures, &app.i18n);
+                    link::paint(parts, &painter, &map, o, *glass);
+                }
+            }
             let shake = map.corner - still.corner;
             painter.add(lit(app.lit.bodies(), rect, &map, shake, shader));
             continue;
@@ -641,7 +656,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let mut moved = moved.remove(&o.id);
             let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-            if link::paint(parts, &painter, &map, o) {
+            let glass = o.shape.glass();
+            if glass.is_some_and(|glass| link::paint(parts, &painter, &map, o, glass)) {
                 if let drawing::Shape::Screen { a, b, turn } = o.shape {
                     // Without the test pattern.
                     moved = Some(drawing::Shape::Rect { a, b, turn });
@@ -1211,7 +1227,9 @@ fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(map.rect(o.shape.bounds())));
     for piece in covered.pieces() {
         let points = piece.iter().map(|p| map.pos(*p)).collect();
-        painter.add(Shape::convex_polygon(points, theme::CANVAS, Stroke::NONE));
+        // The line closes the seams between pieces, whose edges are smoothed.
+        let seam = Stroke::new(1.0, theme::CANVAS);
+        painter.add(Shape::convex_polygon(points, theme::CANVAS, seam));
     }
 }
 
