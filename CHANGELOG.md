@@ -2,6 +2,12 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.5 · unreleased
+
+### New
+- A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim
+- Both monitors turn between landscape and portrait from the Context Ring
+
 ## v0.4.4 · 2026-12-29
 
 ### New

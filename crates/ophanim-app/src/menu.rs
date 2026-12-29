@@ -14,7 +14,6 @@ use ophanim_core::dial::{self, COLORS};
 use ophanim_core::drawing::{Motion, Object, Order, Rgb, Shape};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::heads::Heads;
-use ophanim_core::model::Kind;
 use ophanim_core::play::Liven;
 use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
 use ophanim_core::size;
@@ -287,7 +286,7 @@ fn motion(motion: Motion) -> (Icon, &'static str) {
     }
 }
 
-/// What's done with one press, often several times over: two at most.
+/// What's done with one press, often several times over: three at most.
 fn actions(app: &App) -> Vec<Item> {
     let mut all = Vec::new();
     if app.board.can_reroll() {
@@ -345,7 +344,16 @@ fn actions(app: &App) -> Vec<Item> {
         all.push(item(Icon::ProgressBarRound, "make-ball", command));
     }
     all.extend(app.board.only_selected().and_then(|o| deed(app, o)));
-    all.truncate(2);
+    // It shows the way it goes next, and comes last: third on the trolley's, after its lift.
+    if let Some(portrait) = app.board.selected_portrait() {
+        let (icon, text) = if portrait {
+            (Icon::RotateCounterclockwise, "turn-landscape")
+        } else {
+            (Icon::RotateClockwise, "turn-portrait")
+        };
+        all.push(item(icon, text, Command::TurnScreen));
+    }
+    all.truncate(3);
     all
 }
 
@@ -601,6 +609,7 @@ fn stays(command: &Command) -> bool {
             | Command::Reroll
             | Command::OpenEnd
             | Command::Lift
+            | Command::TurnScreen
             | Command::StandUp
             | Command::Screen
             | Command::Solid { .. }
@@ -787,7 +796,7 @@ fn name(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
 fn is_screen(o: &Object) -> bool {
     match &o.shape {
         Shape::Screen { .. } => true,
-        Shape::Model(model) => model.kind() == Kind::Monitor,
+        Shape::Model(model) => model.kind().is_monitor(),
         _ => false,
     }
 }

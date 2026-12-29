@@ -1267,6 +1267,29 @@ impl Board {
         self.keep(before);
     }
 
+    /// Whether the one selected monitor's screen stands upright, if one is selected.
+    pub fn selected_portrait(&self) -> Option<bool> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
+        o.shape.model()?.portrait()
+    }
+
+    /// Turns the selected monitor's screen upright, or back on its long side.
+    pub fn turn_screen(&mut self) {
+        self.cancel();
+        let (Some(portrait), [id]) = (self.selected_portrait(), &*self.selection) else {
+            return;
+        };
+        let (id, before) = (*id, self.drawing.clone());
+        if let Some(model) = before.get(id).and_then(|o| o.shape.model()) {
+            let shape = Shape::Model(model.with_portrait(!portrait));
+            self.drawing.reshape(id, shape);
+        }
+        self.keep(before);
+    }
+
     /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
@@ -3385,7 +3408,7 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 
 /// Whether it can show something, however it's turned now.
 fn is_monitor(shape: &Shape) -> bool {
-    shape.model().is_some_and(|m| m.kind() == Kind::Monitor)
+    shape.model().is_some_and(|m| m.kind().is_monitor())
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
