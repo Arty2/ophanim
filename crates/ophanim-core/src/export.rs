@@ -215,7 +215,9 @@ pub fn svg_with(
             let left = covered.get(&o.id);
             let shown = left.map_or(&body.lines, |c| &c.shown);
             let look = Look { hand, seed: 0 };
+            let _ = writeln!(out, "<g opacity=\"{}\">", body.strength);
             lines(&mut out, shown, body.style(o.style), color, look);
+            out.push_str("</g>\n");
             if let Some(behind) = left.and_then(|c| c.hidden.as_ref()) {
                 hidden(&mut out, behind, o, color);
             }
@@ -705,6 +707,7 @@ mod tests {
         let body = Drawn {
             lines: Shape::Figure { lines: Vec::new() },
             ink: Rgb([0; 3]),
+            strength: 0.5,
             wide: 1.0,
             beside: None,
             pieces: Vec::new(),

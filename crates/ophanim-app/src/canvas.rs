@@ -384,17 +384,21 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if shader == Shader::Line {
         app.lit.rest();
     } else {
-        if playing.is_none() && !moved.is_empty() {
+        let changes = !moved.is_empty()
+            || app.burning.is_some()
+            || app.sweeping.is_some()
+            || returns.is_some();
+        if playing.is_none() && changes {
             pose = 1 + (time * shader.poses(false).unwrap_or(BREEZES)) as u64;
         }
-        let is_partly = |o: &&Arc<Object>| {
-            presence(o.id) < 1.0
-                || app
-                    .burning
-                    .as_ref()
-                    .is_some_and(|b| b.burned(o.id).is_some())
-        };
-        let partly = drawing.objects().iter().filter(is_partly);
+        let partly = drawing.objects().iter().filter_map(|o| {
+            let partly = lit::Partly {
+                id: o.id,
+                seen: presence(o.id),
+                burned: app.burning.as_ref().and_then(|b| b.burned(o.id)),
+            };
+            (partly.seen < 1.0 || partly.burned.is_some()).then_some(partly)
+        });
         app.lit.make(&lit::Now {
             shader,
             side,
@@ -405,7 +409,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             swaying: &swaying,
             moved: &moved,
             pose,
-            partly: partly.map(|o| o.id).collect(),
+            partly: partly.collect(),
+            place: &|p| {
+                let at = map.pos(p) - rect.min;
+                pt(at.x.into(), at.y.into())
+            },
             pieces: &|id| match &app.playing {
                 Some(playing) => playing.pieces(id),
                 None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
@@ -476,7 +484,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     seen.pieces = pieces;
                 }
                 seen.is_ghost |= play.is_someone(o.id);
-                if play.presence(o.id) < HIDES {
+                if play.presence(o.id) < lit::HIDES {
                     seen.pieces.clear();
                 }
             } else {
@@ -487,7 +495,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
             }
             let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
-                || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
+                || sweeping::seen(app.sweeping.as_ref(), o.id) < lit::HIDES;
             if is_going {
                 seen.pieces.clear();
             }
@@ -535,7 +543,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         };
         let hidden = covered.get(&o.id);
         if let Some(body) = bodies.get(&o.id) {
-            let own = shade(o);
+            let burned = app.burning.as_ref().and_then(|b| b.burned(o.id));
+            let there = presence(o.id).clamp(0.0, 1.0) as f32;
+            let seen = there * burned.map_or(1.0, |b| b.whole().part as f32);
+            let own = shade(o).gamma_multiply(seen);
             // What's faint has hardly a body: its lines are as they are without.
             let dark = if o.traits.faded {
                 dimmed(o, body.ink, light(o))
@@ -544,7 +555,15 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
             let style = body.style(o.style);
-            object(&painter, &map, shown, style, dark, Look { hand, seed: 0 });
+            let look = Look { hand, seed: 0 };
+            let line = dark.gamma_multiply(there * body.strength);
+            if let Some(burned) = burned {
+                burning::object(&painter, (&map, rect), (shown, style), line, look, burned);
+            } else {
+                object(&painter, &map, shown, style, line, look);
+            }
+            // What's finer shows more of it.
+            let dark = dark.gamma_multiply(seen * body.strength.sqrt());
             // On white, or on what's before all of it, only what's dark shows.
             let ghostly = if has_hidden {
                 dark.gamma_multiply(STRONG)
@@ -584,7 +603,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     Look::of(hand, o, frame),
                 );
             }
-            app.sprays.show(&painter, &map, o, hidden, (1.0, light(o)));
+            app.sprays.show(&painter, &map, o, hidden, (seen, light(o)));
             continue;
         }
         if let drawing::Shape::Picture { .. } = o.shape {
@@ -1196,8 +1215,6 @@ fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
     }
 }
 
-/// From this much of it seen on, something that comes or goes hides what's behind it.
-const HIDES: f64 = 0.5;
 /// How many pictures of a breeze there are in a second: it's slow, and nothing else moves.
 const BREEZES: f64 = 24.0;
 /// The most pixels that are lit, so that a usual graphics card keeps up; what's more is shown

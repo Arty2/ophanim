@@ -45,17 +45,15 @@ impl Shader {
         }
     }
 
-    /// The color of the dark lines on what has a body of this color. In Clay they're a dark
-    /// shade of it, as soft as its light.
-    pub fn ink(self, color: Rgb) -> Rgb {
-        /// How light they are, of what they're on, and at least.
-        const SHADE: f32 = 0.3;
-        const LEAST: f32 = 12.0;
+    /// The color of the dark lines on what has a body.
+    pub const INK: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
+
+    /// How much of that color those lines have. In Clay they let through what they're on, and
+    /// so are a darker shade of just what's there: its color, its light and how rough it is.
+    pub fn strength(self) -> f32 {
         match self {
-            Self::Line | Self::Cell => Rgb([0x0a, 0x0a, 0x0c]),
-            Self::Clay => Rgb(color
-                .0
-                .map(|v| (LEAST + f32::from(v) * SHADE).round() as u8)),
+            Self::Line | Self::Cell => 1.0,
+            Self::Clay => 0.5,
         }
     }
 
@@ -110,6 +108,26 @@ pub struct Layer {
     pub near: f64,
     /// The most it's swollen to each side.
     pub deep: f64,
+}
+
+/// Twice as large as a side is as it's seen.
+fn side_area([a, b, c]: &[Corner; 3]) -> f32 {
+    let [u, v] = [b, c].map(|p| [p.at[0] - a.at[0], p.at[1] - a.at[1]]);
+    (u[0] * v[1] - u[1] * v[0]).abs()
+}
+
+impl Corner {
+    fn half_way(&self, other: &Self) -> Self {
+        fn half<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
+            std::array::from_fn(|i| (a[i] + b[i]) * 0.5)
+        }
+        Self {
+            at: half(self.at, other.at),
+            faces: half(self.faces, other.faces),
+            skin: half(self.skin, other.skin),
+            slim: (self.slim + other.slim) * 0.5,
+        }
+    }
 }
 
 fn corner(at: [f64; 3], faces: [f64; 3]) -> Corner {
@@ -593,6 +611,37 @@ impl Solid {
         }
     }
 
+    /// Cuts its sides until none is longer than this as it's seen, so that each part of them
+    /// can look different. It stays as it is.
+    pub fn cut(&mut self, long: f64) {
+        /// The most corners it gets: larger sides stay as they are then.
+        const MOST: usize = 90_000;
+        let long = (long.max(1.0) * long.max(1.0)) as f32;
+        for corners in [&mut self.corners, &mut self.glass] {
+            let mut left: Vec<[Corner; 3]> = corners.as_chunks().0.to_vec();
+            corners.clear();
+            while let Some(side) = left.pop() {
+                let far = |k: usize| {
+                    let (a, b) = (side[k].at, side[(k + 1) % 3].at);
+                    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+                };
+                let k = (0..3)
+                    .max_by(|a, b| far(*a).total_cmp(&far(*b)))
+                    .unwrap_or(0);
+                // What's seen from its edge isn't seen at all.
+                let is_seen = side_area(&side).powi(2) > far(k);
+                if far(k) <= long || !is_seen || corners.len() + left.len() * 3 > MOST {
+                    corners.extend(side);
+                    continue;
+                }
+                // Two sides that meet are cut at the same place, so there's no gap.
+                let [a, b, c] = [side[k], side[(k + 1) % 3], side[(k + 2) % 3]];
+                let half = a.half_way(&b);
+                left.extend([[a, half, c], [half, b, c]]);
+            }
+        }
+    }
+
     /// From how far to how near it goes.
     pub fn reach(&self) -> Option<[f32; 2]> {
         let near = self.corners.iter().chain(&self.glass).map(|c| c.at[2]);
@@ -624,12 +673,14 @@ fn facing(spots: &[[f64; 3]]) -> [f64; 3] {
 }
 
 /// What's drawn with a body, and what the body hides.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Drawn {
     /// Its dark lines.
     pub lines: Shape,
     /// The color of those: of what's faint its own, as they're all there is of it.
     pub ink: Rgb,
+    /// How much of it they have, from 0 to 1.
+    pub strength: f32,
     /// How wide those are, of the thing's own line: in Clay they're fine, as on a drawing.
     pub wide: f64,
     /// What's beside it, in its own color.
@@ -1107,13 +1158,26 @@ mod tests {
     }
 
     #[test]
-    fn lines_on_clay_are_a_dark_shade_of_it() {
-        let Rgb([r, g, b]) = Shader::Clay.ink(Rgb::WHITE);
-        assert!(r == g && g == b && (60..120).contains(&r));
-        let Rgb([r, g, b]) = Shader::Clay.ink(Rgb([250, 77, 86]));
-        assert!(r > 2 * g && r > 2 * b);
-        // Never black.
-        assert!(Shader::Clay.ink(Rgb([0; 3])).0[0] > 10);
+    fn what_is_cut_stays_as_it_is() {
+        let table = Model::new(Kind::Table, View::Front, pt(0.0, 0.0), 0);
+        let whole = Solid::of(&table.bare());
+        let mut cut = whole.clone();
+        cut.cut(60.0);
+        let area = |solid: &Solid| -> f32 {
+            let sides = solid.corners.as_chunks::<3>().0.iter();
+            sides.map(side_area).sum()
+        };
+        assert!(cut.corners.len() > whole.corners.len());
+        assert!((area(&cut) / area(&whole) - 1.0).abs() < 1e-3);
+        assert_eq!(cut.reach(), whole.reach());
+        for side in cut.corners.as_chunks::<3>().0 {
+            let far = |k: usize| {
+                let (a, b) = (side[k].at, side[(k + 1) % 3].at);
+                (a[0] - b[0]).hypot(a[1] - b[1])
+            };
+            let far = far(0).max(far(1)).max(far(2));
+            assert!(far <= 60.01 || side_area(side) <= far * 1.001);
+        }
     }
 
     #[test]
@@ -1166,7 +1230,8 @@ mod tests {
         d.add(style, picture(a + far, b + far));
         let drawn = |_| Drawn {
             lines: Shape::Line { a, b },
-            ink: Rgb([0; 3]),
+            ink: Shader::INK,
+            strength: 1.0,
             wide: 1.0,
             beside: Some(Shape::Line { a, b }),
             pieces: Vec::new(),

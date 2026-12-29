@@ -4,16 +4,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use eframe::egui::Color32;
 use eframe::egui_wgpu::RenderState;
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape};
 use ophanim_core::eye::Eye;
+use ophanim_core::fire::Burned;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Model;
 use ophanim_core::outline::triangles;
-use ophanim_core::solid::{self, Drawn, Shader, Solid};
+use ophanim_core::solid::{self, Corner, Drawn, Shader, Solid};
 
 use crate::graphics::{self, Bodies};
+use crate::theme;
 
 /// How thick something is that has no body of its own while it's bent, of its height.
 const FLAT: f64 = 0.06;
@@ -40,13 +43,35 @@ pub struct Now<'a> {
     /// Shapes for a moment, as of someone who yawns.
     pub moved: &'a HashMap<ObjectId, Shape>,
     pub pose: u64,
-    /// What comes or goes, or burns: it's lines until it's all there.
-    pub partly: Vec<ObjectId>,
+    /// What comes or goes, or burns.
+    pub partly: Vec<Partly<'a>>,
+    /// Where it's on the canvas, points from its top left.
+    pub place: &'a dyn Fn(Pt) -> Pt,
     /// What someone who plays hides.
     pub pieces: &'a dyn Fn(ObjectId) -> Option<Vec<Vec<Pt>>>,
     /// The body of someone who does something without Play.
     pub body: &'a dyn Fn(ObjectId) -> Option<Solid>,
 }
+
+/// Something that's only partly there.
+pub struct Partly<'a> {
+    pub id: ObjectId,
+    /// How much of it is, from 0 to 1, as it comes or goes.
+    pub seen: f64,
+    pub burned: Option<Burned<'a>>,
+}
+
+impl Partly<'_> {
+    /// Whether it still hides what's behind it.
+    fn hides(&self) -> bool {
+        self.seen * self.burned.map_or(1.0, |b| b.whole().there) >= HIDES
+    }
+}
+
+/// From this much of it seen on, something that comes or goes hides what's behind it.
+pub const HIDES: f64 = 0.5;
+/// Something burns differently in parts of it this large, points.
+const PART: f64 = 8.0;
 
 #[derive(Default)]
 pub struct Lit {
@@ -84,6 +109,21 @@ impl Lit {
 
     pub fn drawn(&self) -> Arc<HashMap<ObjectId, Drawn>> {
         Arc::clone(&self.drawn)
+    }
+
+    /// Those that are all there, for a file: what's only partly there is drawn as if it weren't
+    /// lit, and so as a whole.
+    pub fn whole(&self) -> (HashMap<ObjectId, Drawn>, Bodies) {
+        let partly = self.of.iter().flat_map(|(.., partly)| partly);
+        let mut drawn = HashMap::clone(&self.drawn);
+        partly.for_each(|id| drop(drawn.remove(id)));
+        let mut bodies = Bodies::clone(&self.bodies);
+        if !bodies.partly.is_empty() {
+            bodies.partly.clear();
+            // It's another picture.
+            bodies.number = !bodies.number;
+        }
+        (drawn, bodies)
     }
 
     pub fn bodies(&self) -> Arc<Bodies> {
@@ -143,6 +183,7 @@ impl Lit {
 
     /// Makes the bodies anew if something changed; gives whether that was so.
     pub fn make(&mut self, now: &Now<'_>) -> bool {
+        let partly: Vec<_> = now.partly.iter().map(|p| p.id).collect();
         let lights: Vec<_> = now
             .drawing
             .objects()
@@ -156,17 +197,16 @@ impl Lit {
         let is_same = self
             .of
             .as_ref()
-            .is_some_and(|(drawing, pose, shader, partly)| {
+            .is_some_and(|(drawing, pose, shader, was_partly)| {
                 *shader == now.shader
                 && *pose == now.pose
-                && *partly == now.partly
+                && *was_partly == partly
                 // In Play all that's lit is held.
                 && (self.posed.is_some() || drawing == now.drawing)
             });
         if is_same {
             return false;
         }
-        let partly = now.partly.clone();
         self.of = Some((now.drawing.clone(), now.pose, now.shader, partly));
         let mut known = HashMap::new();
         let mut drawn = HashMap::new();
@@ -176,11 +216,14 @@ impl Lit {
             ..Bodies::default()
         };
         let many = objects.len().max(1) as f32;
+        let [from, to] = [0.0, 1.0].map(|x| (now.place)(pt(x, 0.0)));
+        let part = PART / from.dist(to).max(1e-6);
         for (i, o) in objects.iter().enumerate() {
-            if now.partly.contains(&o.id) {
+            let partly = now.partly.iter().find(|p| p.id == o.id);
+            if partly.is_some_and(|p| p.seen <= 0.0) {
                 continue;
             }
-            let Some(solid) = self.solid(o, now, &mut known) else {
+            let Some(mut solid) = self.solid(o, now, &mut known) else {
                 continue;
             };
             let Some([far, near]) = solid.reach() else {
@@ -197,6 +240,30 @@ impl Lit {
                 .0
                 .map(|v| (f32::from(v) * light).round() as u8);
             let ink = [r, g, b, 255];
+            let burned = partly.and_then(|p| p.burned);
+            if burned.is_some() {
+                solid.cut(part);
+            }
+            let mut known_parts = HashMap::new();
+            // What's charred is darker, until it glows.
+            let mut ink = |c: &Corner| {
+                let Some(partly) = partly else {
+                    return ink;
+                };
+                let left = burned.map(|b| {
+                    let at = (now.place)(pt(c.at[0].into(), c.at[1].into()));
+                    // Those near each other are the same, as finding out takes a while.
+                    let near = [at.x, at.y].map(|v| (v * 2.0 / PART).round() as i64);
+                    *known_parts.entry(near).or_insert_with(|| b.at(at))
+                });
+                let (part, there, glows) =
+                    left.map_or((1.0, 1.0, 0.0), |l| (l.part, l.there, l.glows));
+                let color = Color32::from_rgb(ink[0], ink[1], ink[2])
+                    .lerp_to_gamma(Color32::BLACK, 1.0 - part as f32)
+                    .lerp_to_gamma(theme::EMBER, glows as f32);
+                let there = (partly.seen.min(1.0) * there * 255.0).round() as u8;
+                [color.r(), color.g(), color.b(), there]
+            };
             // No two are of the same piece.
             let from = [o.id.0 % 89, o.id.0 % 97].map(|v| v as f32 * 311.0);
             let long = (near - far).max(1.0);
@@ -206,16 +273,18 @@ impl Lit {
                 // What's faint is glass: it hides nothing.
                 let to = if o.traits.faded {
                     &mut bodies.glass
+                } else if partly.is_some() {
+                    &mut bodies.partly
                 } else {
                     &mut bodies.solid
                 };
-                Bodies::add(to, c, from, ink, order(c.at[2]));
+                Bodies::add(to, c, from, ink(c), order(c.at[2]));
             }
             for c in &solid.glass {
-                Bodies::add(&mut bodies.glass, c, from, ink, order(c.at[2]));
+                Bodies::add(&mut bodies.glass, c, from, ink(c), order(c.at[2]));
             }
             let mut pieces = Vec::new();
-            if !o.traits.faded {
+            if !o.traits.faded && partly.is_none_or(Partly::hides) {
                 pieces = (now.pieces)(o.id).unwrap_or_else(|| o.shape.pieces());
                 if let Some(to) = now.swaying.get(&o.id) {
                     pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
@@ -233,7 +302,12 @@ impl Lit {
                 ink: if o.traits.faded {
                     o.style.color
                 } else {
-                    now.shader.ink(o.style.color)
+                    Shader::INK
+                },
+                strength: if o.traits.faded {
+                    1.0
+                } else {
+                    now.shader.strength()
                 },
                 wide,
                 beside: beside.map(|lines| Shape::Figure { lines }),

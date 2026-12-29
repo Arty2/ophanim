@@ -7,7 +7,7 @@ things in the room look; the background stays black in all three.
 |---|---|
 | **Line** | As now, and what a drawing begins with |
 | **Cell** | Like a Japanese anime. Flat tones: lit, half lit and in shade, with hard shadows and dark lines. The tones are shades of each thing's ink |
-| **Clay** | An architect's model, white or in the color of each thing: matte and rough as plaster put on by hand, with soft light, darker where things meet or are close (ambient occlusion), and fine lines on everything, in a dark shade of its color and never black. At first it was warm and uneven and moved like clay animation; changed on 2026-12-28 and 29 |
+| **Clay** | An architect's model, white or in the color of each thing: matte and rough as plaster put on by hand, with soft light, darker where things meet or are close (ambient occlusion), and fine lines on everything, that let through what they're on, so each is a darker shade of just what's there and never black. At first it was warm and uneven and moved like clay animation; changed on 2026-12-28 and 29 |
 
 - One light for all, from the top left and the viewer's side, on the wall and from above.
 - Nothing falls on the background: no floor, no wall, no shadow there. Things do cast shadows on each other.

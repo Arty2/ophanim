@@ -70,10 +70,38 @@ fn cast_at(at: vec3f) -> vec3f {
     return vec3f(q, (at.z + FAR) / (2.0 * FAR));
 }
 
-@vertex
-fn casting(c: Corner) -> @builtin(position) vec4f {
+fn casts_to(c: Corner) -> vec4f {
     let q = cast_at(c.at);
     return vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, q.z, 1.0);
+}
+
+@vertex
+fn casting(c: Corner) -> @builtin(position) vec4f {
+    return casts_to(c);
+}
+
+// Whether something that's only partly there is gone here: it crumbles, rather than getting
+// clear, so that what's behind it shows as it is.
+fn is_gone(skin: vec2f, there: f32) -> bool {
+    return clamp(0.5 + 0.42 * rough(skin / 42.0), 0.02, 0.98) > there;
+}
+
+struct Cast {
+    @builtin(position) place: vec4f,
+    @location(0) there: f32,
+    @location(1) skin: vec2f,
+}
+
+@vertex
+fn casting_partly(c: Corner) -> Cast {
+    return Cast(casts_to(c), c.ink.a, c.skin);
+}
+
+@fragment
+fn cast_partly(s: Cast) {
+    if is_gone(s.skin, s.there) {
+        discard;
+    }
 }
 
 struct Seen {
@@ -83,13 +111,27 @@ struct Seen {
     @location(3) skin: vec2f,
 }
 
-@fragment
-fn surface(s: Spot) -> Seen {
+fn seen_of(s: Spot) -> Seen {
     // Between corners that face away from each other there may be nothing left.
     var n = select(vec3f(0.0, 0.0, 1.0), normalize(s.faces), dot(s.faces, s.faces) > 1e-4);
     // A sheet is seen from behind too.
     n = select(n, -n, n.z < 0.0);
     return Seen(s.ink, n.xy, s.near, s.skin);
+}
+
+@fragment
+fn surface(s: Spot) -> Seen {
+    return seen_of(s);
+}
+
+@fragment
+fn surface_partly(s: Spot) -> Seen {
+    if is_gone(s.skin, s.ink.a) {
+        discard;
+    }
+    var seen = seen_of(s);
+    seen.ink.a = 1.0;
+    return seen;
 }
 
 // ---- Light

@@ -121,7 +121,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
   Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder.
 - Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people, white and in colors, and as they walk,
-  sway, turn and burn; jumping, cars and animals but for a cat weren't looked at closely. Topology in
+  sway, turn, burn down, come back and are swept away by a tsunami; jumping, cars and animals but for a cat weren't looked at closely. Topology in
   lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,

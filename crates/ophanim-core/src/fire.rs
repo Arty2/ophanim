@@ -127,6 +127,8 @@ pub struct Burned<'a> {
 pub struct Left {
     /// From 1, as it was, to 0, gone.
     pub part: f64,
+    /// How much of what it's made of is there: something charred is, until it falls apart.
+    pub there: f64,
     /// How much it glows.
     pub glows: f64,
 }
@@ -138,6 +140,7 @@ impl Burned<'_> {
         near.map_or(
             Left {
                 part: 1.0,
+                there: 1.0,
                 glows: 0.0,
             },
             |s| self.left(s),
@@ -147,19 +150,23 @@ impl Burned<'_> {
     /// All of it, evened out.
     pub fn whole(&self) -> Left {
         let many = self.spots.len().max(1) as f64;
-        let sum = self.spots.iter().map(|s| self.left(s));
-        let (part, glows) = sum.fold((0.0, 0.0), |(p, g), l| (p + l.part, g + l.glows));
+        let mean =
+            |of: fn(Left) -> f64| self.spots.iter().map(|s| of(self.left(s))).sum::<f64>() / many;
         Left {
-            part: part / many,
-            glows: glows / many,
+            part: mean(|l| l.part),
+            there: mean(|l| l.there),
+            glows: mean(|l| l.glows),
         }
     }
 
     fn left(&self, s: &Spot) -> Left {
+        /// It falls apart once less than this is left to burn.
+        const FALLS: f64 = 0.45;
         let left = f64::from(s.left);
         // What has begun to burn is black already.
         let charred = if left < 1.0 { 0.25 + 0.3 * left } else { 1.0 };
         let part = if left <= 0.0 { 0.0 } else { charred };
+        let there = (left / FALLS).min(1.0);
         let glows = if s.is_lit {
             f64::from((s.since * 3.0).min(1.0)) * (left * 4.0).min(1.0)
         } else {
@@ -167,6 +174,7 @@ impl Burned<'_> {
         };
         Left {
             part: part + (1.0 - part) * self.back,
+            there: there + (1.0 - there) * self.back,
             glows,
         }
     }
@@ -838,6 +846,27 @@ mod tests {
         burn(&mut fire, REMAINS + RETURNS + 0.5, &Around::default());
         assert!(fire.is_over());
         assert_eq!((left(&fire, 1), left(&fire, 2)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn it_is_black_before_it_falls_apart() {
+        let mut fire = Fire::new(SIZE, ObjectId(1), 7, 1.0);
+        let mut was_black = false;
+        // All is back at the end.
+        let mut least = 1.0_f64;
+        for _ in 0..60 {
+            burn(&mut fire, 0.5, &Around::default());
+            let Some(b) = fire.burned(ObjectId(1)) else {
+                continue;
+            };
+            least = least.min(b.whole().there);
+            for left in b.spots.iter().map(|s| b.left(s)) {
+                assert!(left.there >= left.part - 0.56 && left.there <= 1.0);
+                was_black |= left.part < 0.6 && left.there == 1.0;
+            }
+        }
+        assert!(was_black);
+        assert!(least < 0.1);
     }
 
     #[test]
