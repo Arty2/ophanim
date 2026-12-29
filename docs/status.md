@@ -119,7 +119,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Styles: looked at on Linux with a software graphics card, whose speed says nothing but that shadows as seen from the light cost
   a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
-  Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder. Each standing person and child and the one who sits is one body from every side, measured in their drawing, and in Cell and Clay from the drawn side too: looked at on Linux all the way round, level and isometrically, not on Windows. People who move were looked at in 20 poses and all builds, in stills and not in Play.
+  Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder. Each standing person and child and the one who sits is one body from every side, measured in their drawing, and in Cell and Clay from the drawn side too: looked at on Linux all the way round, level and isometrically, not on Windows. People who move were looked at in 20 poses and all builds, and everybody was taken through 34 things they do, frame by frame and in stills, but not in Play itself.
 - Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people; Topology in
   lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
