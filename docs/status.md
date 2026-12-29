@@ -27,6 +27,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | The controls, with the remote and the gamepad drawn from lines traced from 3D models | `app/controls.rs`, `app/outlines.rs` |
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
+| Topology: the edges and corners of things' sides; and Hidden lines: what they hide of themselves | `core/topology.rs`, `Mesh::net` and `Mesh::hidden` in `core/mesh.rs`, `app/canvas.rs` |
 | The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs`, `core/turned.rs` and `core/still.rs` (people, animals and trees from any side), `core/build.rs` (who they can be), `core/model.rs`, `core/snap.rs` |
 | Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
@@ -114,6 +115,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
   Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder.
+- Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people; Topology in
+  lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and

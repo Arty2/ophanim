@@ -18,8 +18,9 @@ use crate::graphics::{self, Bodies};
 /// How thick something is that has no body of its own while it's bent, of its height.
 const FLAT: f64 = 0.06;
 
-/// How dark the seams of what's built are in clay, as those between a door and the rest.
-const SEAM: f32 = 0.3;
+/// How wide the lines of what's built are in Clay, of its own: fine, as on an architect's
+/// drawing.
+const FINE: f64 = 0.35;
 
 pub type Bends = HashMap<ObjectId, Box<dyn Fn(Pt) -> Pt>>;
 
@@ -179,15 +180,12 @@ impl Lit {
             if now.partly.contains(&o.id) {
                 continue;
             }
-            let Some(mut solid) = self.solid(o, now, &mut known) else {
+            let Some(solid) = self.solid(o, now, &mut known) else {
                 continue;
             };
             let Some([far, near]) = solid.reach() else {
                 continue;
             };
-            if now.shader == Shader::Clay && self.is_uneven() {
-                solid.uneven(now.pose.wrapping_add(o.id.0.wrapping_mul(7)));
-            }
             let light = self.lights.get(i).copied().unwrap_or(1.0);
             let [r, g, b] = o
                 .style
@@ -221,17 +219,17 @@ impl Lit {
                 .shape
                 .model()
                 .is_some_and(|m| !m.kind().is_known_by_height());
-            let (lines, dark) = match now.shader {
+            let (lines, wide) = match now.shader {
                 // What's faint has hardly a body, so its lines tell what it is.
                 _ if o.traits.faded => (solid.lines, 1.0),
                 Shader::Line | Shader::Cell => (solid.lines, 1.0),
-                Shader::Clay if is_built => (solid.lines, SEAM),
-                Shader::Clay => (Vec::new(), 0.0),
+                Shader::Clay if is_built => (solid.lines, FINE),
+                Shader::Clay => (Vec::new(), 1.0),
             };
             let beside = (!solid.beside.is_empty()).then_some(solid.beside);
             let made = Drawn {
                 lines: Shape::Figure { lines },
-                dark,
+                wide,
                 beside: beside.map(|lines| Shape::Figure { lines }),
                 pieces,
             };
@@ -241,11 +239,6 @@ impl Lit {
         self.drawn = Arc::new(drawn);
         self.bodies = Arc::new(bodies);
         true
-    }
-
-    /// Clay is only touched while it moves.
-    fn is_uneven(&self) -> bool {
-        self.posed.is_some()
     }
 
     fn solid(

@@ -15,7 +15,7 @@ the drafts stay as the reasons behind them.
 | [Words](words.md) | A command palette: a word makes a thing appear or something happen, such as `rain` or `earthquake` | Medium | 0.2.0. English and Greek; spoken words are English only |
 | [One room](model-space.md) | Things in three dimensions: the same on the wall and the floor, turned, snapping, hiding what's behind | Large | 0.3.0 |
 | [The map, and petting plants](map-and-petting.md) | The map shows the room from the side that isn't seen, and shows what each thing is; people pet the leaves of plants | Medium | 0.3.0 |
-| [Three shaders, and perspective](shaders.md) | Things as lines, like an anime or as clay, on black; with perspective or without | Large | 0.3.0. The speed on a real graphics card isn't measured yet |
+| [Three shaders, and perspective](shaders.md) | Things as lines, like an anime or as a white model, on black; with perspective or without | Large | 0.3.0. The speed on a real graphics card isn't measured yet |
 | [The first scene, animals, an easel, steps](scene-and-steps.md) | Animals that sit, Steps on castors, furniture pushed by holding a button, cars with windows, another shape for a plant | Large | 0.3.0 |
 | [3D models from files](models-from-files.md) | Drop an OBJ or FBX file and it stands in the room | Medium to large | 0.3.0 |
 | [The dial, shapes, and notes](dial.md) | One dial with fans, more shapes, an L-shaped square to check sizes, true-size notes with a list, 3D text | Large | Built, in 0.3.1; not tried on Windows or with a real sheet of A4 yet |

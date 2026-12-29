@@ -31,6 +31,7 @@ use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
 use ophanim_core::solid::{self, Shader};
+use ophanim_core::topology::{self, Net, STRONG, Topology};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
@@ -413,8 +414,45 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         });
     }
     let bodies = app.lit.drawn();
+    // The hidden lines of what's in the room show too.
+    let has_hidden = app.settings.hidden_lines;
+    if has_hidden || app.settings.topology {
+        app.topology.tidy(drawing);
+    } else {
+        app.topology.rest();
+    }
+    let mut nets: HashMap<ObjectId, Net> = HashMap::new();
+    for o in drawing.objects().iter().filter(|_| app.settings.topology) {
+        // Someone who moves is made of other pieces each time, and is still in the room.
+        let is_there = app.board.drawing().get(o.id).is_some_and(is_in_room)
+            || (app.playing.as_ref()).is_some_and(|playing| playing.is_someone(o.id));
+        let posed = match &app.playing {
+            Some(_) if is_in_room(o) => None,
+            Some(playing) => match bodies.get(&o.id) {
+                // Held in its pose.
+                Some(body) if !body.pieces.is_empty() => Some(body.pieces.clone()),
+                _ => playing.pieces(o.id).or_else(|| Some(o.shape.pieces())),
+            },
+            None => {
+                let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+                liven.and_then(Liven::pieces)
+            }
+        };
+        let net = match posed.filter(|pieces| is_there && !pieces.is_empty()) {
+            Some(pieces) => Some(Net::of(&pieces)),
+            None => app.topology.net(o).map(|net| match swaying.get(&o.id) {
+                Some(to) => net.map(to),
+                None => net,
+            }),
+        };
+        nets.extend(net.map(|net| (o.id, net)));
+    }
     let covered = app.scene.take(
-        (app.lit.bodies().number, eye),
+        (
+            app.lit.bodies().number,
+            eye,
+            [has_hidden, app.settings.topology],
+        ),
         (drawing, side),
         app.board.selection(),
         &held,
@@ -425,10 +463,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let objects = drawing.objects().iter().map(|o| {
             if let Some(body) = bodies.get(&o.id) {
                 let is_selected = selected.contains(&o.id) && playing.is_none();
-                return body.seen(o, is_selected);
+                return body.seen(o, is_selected || has_hidden);
             }
             let mut seen = Seen::of(o);
             seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
+            seen.is_ghost |= has_hidden && is_in_room(o);
             if let Some(to) = swaying.get(&o.id) {
                 seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
             }
@@ -456,6 +495,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         });
         let mut seen: Vec<_> = objects.collect();
         solid::add_beside(&mut seen, &bodies);
+        topology::add_nets(&mut seen, &nets);
         // What's about to be placed hides what's there already.
         seen.extend(held.iter().map(|(shape, _)| Seen {
             id: HELD,
@@ -490,9 +530,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
             let shake = map.corner - still.corner;
-            let is_moving = playing.is_some();
-            let looks = (shader, if is_moving { pose } else { 0 });
-            painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
+            painter.add(lit(app.lit.bodies(), rect, &map, shake, shader));
             continue;
         };
         let hidden = covered.get(&o.id);
@@ -502,19 +540,36 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let dark = if o.traits.faded {
                 own
             } else {
-                theme::color(theme::OUTLINE).gamma_multiply(body.dark)
+                theme::color(theme::OUTLINE)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
-            object(&painter, &map, shown, o.style, dark, Look { hand, seed: 0 });
+            let style = body.style(o.style);
+            object(&painter, &map, shown, style, dark, Look { hand, seed: 0 });
+            // On white, or on what's before all of it, only what's dark shows.
+            let ghostly = if has_hidden {
+                dark.gamma_multiply(STRONG)
+            } else if shader == Shader::Clay {
+                dark
+            } else {
+                own
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    own,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_hidden {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                hidden_lines(&mut app.topology, &painter, &map, o, bend, ghostly);
+            }
+            if let Some(made) = nets.get(&o.id) {
+                let covered = covered.get(&topology::net_of(o.id));
+                net(&painter, &map, o, made, covered, dark);
             }
             if let Some(shape) = &body.beside {
                 let shown = covered
@@ -601,15 +656,28 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 };
                 object(&painter, &map, &heads, style, color, look);
             }
+            let ghostly = if has_hidden && is_in_room(o) {
+                color.gamma_multiply(STRONG)
+            } else {
+                color
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    color,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_hidden {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                hidden_lines(&mut app.topology, &painter, &map, o, bend, ghostly);
+            }
+            if let Some(made) = nets.get(&o.id) {
+                let covered = covered.get(&topology::net_of(o.id));
+                net(&painter, &map, o, made, covered, color);
             }
             app.sprays
                 .show(&painter, &map, o, hidden, (seen as f32, light(o)));
@@ -842,7 +910,7 @@ fn lit(
     rect: Rect,
     map: &Map,
     shake: egui::Vec2,
-    (shader, pose): (Shader, u64),
+    shader: Shader,
 ) -> Shape {
     let size = [rect.width(), rect.height()].map(|v| f64::from(v) * map.ppp);
     let shake = [shake.x, shake.y].map(|v| f64::from(v) * map.ppp);
@@ -853,7 +921,6 @@ fn lit(
         back,
         size: size.map(|v| (v.round() as u32).max(1)),
         is_clay: shader == Shader::Clay,
-        pose,
     };
     // Clay is soft, so it can be worked out a little coarser where there's a lot of it.
     let most = if sight.is_clay { CLAY_MOST } else { CELL_MOST };
@@ -1068,6 +1135,58 @@ fn dimmed(o: &Object, color: Rgb, light: f32) -> egui::Color32 {
     }
 }
 
+/// Whether it's a thing in the room, and not drawn by hand.
+fn is_in_room(o: &Object) -> bool {
+    o.shape.model().is_some()
+}
+
+/// The lines of a thing that it hides itself, bent as its leaves are.
+fn hidden_lines(
+    known: &mut Topology,
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    bend: Option<&dyn Fn(Pt) -> Pt>,
+    color: egui::Color32,
+) {
+    let Some(hidden) = known.hidden(o) else {
+        return;
+    };
+    let hidden = match bend {
+        Some(to) => hidden.map(to),
+        None => hidden,
+    };
+    let style = scene::ghost(o.style);
+    object(painter, map, &hidden, style, color, Look::default());
+}
+
+/// The edges and corners a thing is made of, where nothing is before them.
+fn net(
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    net: &Net,
+    covered: Option<&Covered>,
+    color: egui::Color32,
+) {
+    let edges = covered.map_or(&net.edges, |c| &c.shown);
+    // Where there are many it's not to become one spot of color.
+    let dense = (map.length(net.grain()) / LOOSE).clamp(FAINTEST, 1.0);
+    let strong = color.gamma_multiply(STRONG * dense);
+    let style = topology::edge(o.style);
+    object(painter, map, edges, style, strong, Look::default());
+    let least = f64::from(SMALLEST_CORNER / map.length(1.0));
+    let radius = map.length(net.dot(o.style.width, least));
+    // One mesh: there can be thousands.
+    let mut mesh = egui::Mesh::default();
+    for p in &net.corners {
+        if !covered.is_some_and(|c| c.hides(*p)) {
+            add_dot(&mut mesh, map.pos(*p), radius, color);
+        }
+    }
+    painter.add(mesh);
+}
+
 /// Takes what's in front of a monitor out of what it shows.
 fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(map.rect(o.shape.bounds())));
@@ -1118,7 +1237,7 @@ fn under(
     };
     let drawing = kept.eyed.see(previous, eye);
     let of = (&drawing, board.view());
-    let covered = kept.scene.take((0, eye), of, &[], &[], true);
+    let covered = kept.scene.take((0, eye, [false; 2]), of, &[], &[], true);
     let covered = covered.unwrap_or_else(|| {
         let seen: Vec<_> = drawing.objects().iter().map(|o| Seen::of(o)).collect();
         Rc::new(scene::cover(&seen))
@@ -1145,15 +1264,16 @@ pub struct Scene {
     /// Of this drawing, seen from there, with these selected and this held.
     of: Option<(Drawing, Side, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
-    /// With these bodies, seen from there.
-    from: (u64, Option<Eye>),
+    /// With these bodies, seen from there, and whether all that's hidden and how it's
+    /// made shows.
+    from: (u64, Option<Eye>, [bool; 2]),
 }
 
 impl Scene {
     /// What's kept, if it's still that. Nothing is kept while things move.
     fn take(
         &mut self,
-        from: (u64, Option<Eye>),
+        from: (u64, Option<Eye>, [bool; 2]),
         (drawing, side): (&Drawing, Side),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],
@@ -1268,6 +1388,11 @@ fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
 /// The smallest dot of paint, and the smallest that's round, points.
 const FINEST: f32 = 0.5;
 const ROUND: f32 = 1.5;
+/// The smallest dot at a corner of what something is made of, points.
+const SMALLEST_CORNER: f32 = 1.8;
+/// Edges are fainter if they're shorter than this, points, and how faint they get, of 1.
+const LOOSE: f32 = 8.0;
+const FAINTEST: f32 = 0.35;
 
 /// A picture, or its outline until it can be shown.
 fn picture(

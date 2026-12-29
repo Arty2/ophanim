@@ -488,6 +488,8 @@ fn command(deed: Deed) -> Command {
         Deed::Areas => Command::Areas,
         Deed::Sectors => Command::Sectors,
         Deed::Forces => Command::Forces,
+        Deed::Topology => Command::Topology,
+        Deed::HiddenLines => Command::HiddenLines,
         Deed::Map => Command::Map,
         Deed::Clear => Command::Clear,
         Deed::Undo => Command::Undo,
