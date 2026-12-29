@@ -2,6 +2,11 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.5 · unreleased
+
+### Fixed
+- A screen joined to Seraphim that's given nothing to show says so, instead of that it's still waiting
+
 ## v0.4.4 · 2026-12-29
 
 ### New

@@ -680,16 +680,16 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
         if let Some(pin) = pin.filter(|_| ui.memory(|m| m.focused().is_none())) {
             pin.request_focus();
         }
-        dialog::tip(ui, 1, |ui| {
-            let (color, text) = match joining.wrong {
-                Some((why, n)) => {
-                    let args = [("n", n.into())];
-                    (theme::WARNING, i18n.t_args(why, &args))
-                }
-                None if !is_idle => (theme::TEXT2, t("link-connecting")),
-                None => (theme::TEXT2, t("link-tip")),
-            };
-            ui.colored_label(color, text);
+        // Room for it is kept, so the box doesn't grow.
+        dialog::tip(ui, 1, |ui| match joining.wrong {
+            Some((why, n)) => {
+                let args = [("n", n.into())];
+                ui.colored_label(theme::WARNING, i18n.t_args(why, &args));
+            }
+            None if !is_idle => {
+                ui.colored_label(theme::TEXT2, t("link-connecting"));
+            }
+            None => {}
         });
         let has_pin = !links.pin.trim().is_empty();
         Buttons::new(t("close"), Answer::Cancel)
@@ -737,6 +737,8 @@ pub fn paint(
     let Some(screen) = screen else {
         let words = if show.version > show::VERSION {
             "link-newer"
+        } else if seen.stands == Stands::Shown && is_known {
+            "link-nothing"
         } else {
             seen.stands.words()
         };
