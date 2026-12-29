@@ -1,6 +1,8 @@
 //! One smooth skin around the parts of a body, from no side in particular: how far every spot
 //! around them is from the nearest part, and where that's nothing.
 
+use crate::geom::{Pt, pt};
+
 pub(crate) type Spot = [f64; 3];
 /// A corner of a triangle, and which way the skin faces there.
 pub(crate) type Corner = (Spot, Spot);
@@ -11,9 +13,12 @@ const CELL: f64 = 1.2;
 const AROUND: f64 = 6.0;
 /// How far the skin goes over from a limb into the body.
 const OVER: f64 = 5.0;
-/// How often it's smoothed, and how much of a thin limb that takes away.
-const SMOOTHED: usize = 1;
-const TAKEN: f64 = 0.15;
+/// How deep in the drawing the skin is still fitted to it, and how much thicker that makes it
+/// at most, centimetres.
+const INSIDE: f64 = 8.0;
+const THICKER: f64 = 3.0;
+/// What differs by less isn't fitted: a grid is no finer, and corners would get spikes.
+const NEARLY: f64 = 0.4;
 
 /// Something without hollows: which way each of its sides faces, and how far out that is.
 pub(crate) struct Block {
@@ -39,52 +44,42 @@ fn cross(a: Spot, b: Spot) -> Spot {
 }
 
 impl Block {
-    /// Between two slices with as many corners.
+    /// Around two slices, as tight as something without hollows can be: so it's seen from
+    /// everywhere as the drawing's lines go around those.
     pub(crate) fn between(a: &[Spot], b: &[Spot]) -> Self {
-        let all = || a.iter().chain(b);
-        let many = (a.len() + b.len()).max(1) as f64;
-        let middle = std::array::from_fn(|i| all().map(|s| s[i]).sum::<f64>() / many);
-        let mut sides = Vec::new();
-        let mut side = |p: Spot, q: Spot, r: Spot| {
-            let across = cross(less(q, p), less(r, p));
-            let long = dot(across, across).sqrt();
-            if long < 1e-9 {
-                return;
+        /// What's no farther off a side is on it, centimetres.
+        const ON: f64 = 1e-6;
+        let all: Vec<Spot> = a.iter().chain(b).copied().collect();
+        let mut sides: Vec<(Spot, f64)> = Vec::new();
+        for (i, p) in all.iter().enumerate() {
+            for (k, q) in all.iter().enumerate().skip(i + 1) {
+                for r in &all[k + 1..] {
+                    let across = cross(less(*q, *p), less(*r, *p));
+                    let long = dot(across, across).sqrt();
+                    if long < 1e-6 {
+                        continue;
+                    }
+                    let faces = across.map(|v| v / long);
+                    for faces in [faces, faces.map(|v| -v)] {
+                        let at = dot(faces, *p);
+                        // Many corners are on one side of a slice, which counts once.
+                        if all.iter().all(|s| dot(faces, *s) <= at + ON)
+                            && !sides.iter().any(|(f, _)| dot(*f, faces) > 1.0 - 1e-9)
+                        {
+                            sides.push((faces, at));
+                        }
+                    }
+                }
             }
-            let out = if dot(across, less(p, middle)) < 0.0 {
-                -long
-            } else {
-                long
-            };
-            let faces = across.map(|v| v / out);
-            sides.push((faces, dot(faces, p)));
-        };
-        let third = a.len() / 3;
-        for ring in [a, b] {
-            if let [p, ..] = ring {
-                side(*p, ring[third], ring[2 * third]);
-            }
-        }
-        for i in 0..a.len() {
-            let k = (i + 1) % a.len();
-            side(a[i], a[k], b[i]);
-            side(b[i], a[k], b[k]);
         }
         let end = |f: fn(f64, f64) -> f64, start: f64| {
-            std::array::from_fn(|i| all().map(|s| s[i]).fold(start, f))
+            std::array::from_fn(|i| all.iter().map(|s| s[i]).fold(start, f))
         };
         Self {
             sides,
             from: end(f64::min, f64::MAX),
             to: end(f64::max, f64::MIN),
         }
-    }
-
-    /// Makes it larger to all sides by so much.
-    pub(crate) fn grow(&mut self, by: f64) {
-        self.sides.iter_mut().for_each(|(_, at)| *at += by);
-        self.from = self.from.map(|v| v - by);
-        self.to = self.to.map(|v| v + by);
     }
 
     /// How far outside it a spot is, less than 0 inside.
@@ -95,7 +90,8 @@ impl Block {
 }
 
 /// The less of the two, but round where they meet, the more so the more they face apart: two
-/// that go on side by side get no thicker.
+/// that go on side by side get no thicker. Nor is it round where they face each other, as in an
+/// armpit, which would be filled up past the lines of the drawing.
 fn joined(a: f64, b: f64, slopes: impl Fn() -> [Spot; 2]) -> f64 {
     let much = (OVER - (a - b).abs()).max(0.0) / OVER;
     if much == 0.0 {
@@ -103,8 +99,8 @@ fn joined(a: f64, b: f64, slopes: impl Fn() -> [Spot; 2]) -> f64 {
     }
     let [m, n] = slopes();
     let long = (dot(m, m) * dot(n, n)).sqrt().max(1e-9);
-    let apart = (1.0 - dot(m, n) / long).clamp(0.0, 1.0);
-    a.min(b) - apart * much * much * OVER / 4.0
+    let apart = (1.0 - dot(m, n) / long).clamp(0.0, 2.0);
+    a.min(b) - apart.min(2.0 - apart) * much * much * OVER / 4.0
 }
 
 /// A value at each spot of a grid.
@@ -143,6 +139,67 @@ impl Field {
         }
     }
 
+    /// Makes what's seen of it from the front end where the lines do that it's drawn with.
+    fn fit(&mut self, drawn: &[Vec<Pt>]) {
+        let [wide, high, long] = self.size;
+        let step = self.step(2);
+        // Seen from the front it's as far off as its nearest spot behind there.
+        let front: Vec<f64> = (0..step)
+            .map(|i| {
+                let column = self.values[i..].iter().step_by(step);
+                column.copied().fold(AROUND, f64::min)
+            })
+            .collect();
+        let own = self.outline(&front);
+        for y in 0..high {
+            for x in 0..wide {
+                let i = self.index([x, y, 0]);
+                let to = outside(drawn, self.flat(x, y));
+                if to < -INSIDE || (to > AROUND && front[i] >= AROUND) {
+                    continue;
+                }
+                // Both measured alike, or the skin would be uneven where they don't differ.
+                let more = if to < CELL {
+                    (outside(&own, self.flat(x, y)) - to - NEARLY).max(0.0)
+                } else {
+                    0.0
+                };
+                let more = more * ((to + INSIDE) / INSIDE).min(1.0);
+                for z in 0..long {
+                    let v = &mut self.values[i + z * step];
+                    // It gets wider and not thicker. What's too much is cut off: moved inwards,
+                    // it would come apart where two blocks only touch.
+                    let part = (1.0 - (*v - front[i]) / THICKER).max(0.0);
+                    *v = (*v - more * part).max(to);
+                }
+            }
+        }
+    }
+
+    /// Where a spot of the grid is from the front.
+    fn flat(&self, x: usize, y: usize) -> Pt {
+        let [x, y, _] = self.spot([x, y, 0]);
+        pt(x, y)
+    }
+
+    /// The sides of where it's less than 0 from the `front`, each on its own.
+    fn outline(&self, front: &[f64]) -> Vec<Vec<Pt>> {
+        let mut sides = Vec::new();
+        for y in 1..self.size[1] {
+            for x in 1..self.size[0] {
+                let ends = [[x - 1, y - 1], [x, y - 1], [x, y], [x - 1, y]];
+                let ends = ends.map(|[x, y]| (self.flat(x, y), front[self.index([x, y, 0])]));
+                let crossed = (0..4).filter_map(|i| {
+                    let ((p, a), (q, b)) = (ends[i], ends[(i + 1) % 4]);
+                    ((a < 0.0) != (b < 0.0)).then(|| p.lerp(q, a / (a - b)))
+                });
+                let crossed: Vec<Pt> = crossed.collect();
+                sides.extend(crossed.chunks_exact(2).map(<[Pt]>::to_vec));
+            }
+        }
+        sides
+    }
+
     /// Each value a little more like those beside it.
     fn smooth(&mut self) {
         for axis in 0..3 {
@@ -166,8 +223,26 @@ impl Field {
     }
 }
 
-/// The skin around a body, the first, and its limbs, which go over into that. Triangles.
-pub(crate) fn skin(parts: &[Vec<Block>]) -> Vec<[Corner; 3]> {
+/// How far outside some closed lines a point is, less than 0 inside.
+pub(crate) fn outside(lines: &[Vec<Pt>], p: Pt) -> f64 {
+    let (mut far, mut is_in) = (f64::MAX, false);
+    for w in lines.iter().flat_map(|line| line.windows(2)) {
+        let [a, b] = [w[0], w[1]];
+        let (side, off) = (b - a, p - a);
+        let part = (off.dot(side) / side.dot(side).max(1e-12)).clamp(0.0, 1.0);
+        let off = off - side * part;
+        far = far.min(off.dot(off));
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + side.x * (p.y - a.y) / side.y {
+            is_in = !is_in;
+        }
+    }
+    let far = far.sqrt();
+    if is_in { -far } else { far }
+}
+
+/// The skin around a body, the first, and its limbs, which go over into that, as wide from the
+/// front as the closed lines it's `drawn` with, if there are any. Triangles.
+pub(crate) fn skin(parts: &[Vec<Block>], drawn: &[Vec<Pt>]) -> Vec<[Corner; 3]> {
     let blocks = || parts.iter().flatten();
     let edge = AROUND + 2.0 * CELL;
     let from: Spot =
@@ -198,14 +273,19 @@ pub(crate) fn skin(parts: &[Vec<Block>]) -> Vec<[Corner; 3]> {
             *v = v.min(joined(*a, *b, || [body.slope(i), limb.slope(i)]));
         }
     }
-    (0..SMOOTHED).for_each(|_| whole.smooth());
-    whole.values.iter_mut().for_each(|v| *v -= TAKEN);
-    around(&whole)
+    if !drawn.is_empty() {
+        whole.fit(drawn);
+    }
+    // Only the ways it faces are smooth: smoothed itself, it would lose the drawing's corners.
+    let mut soft = of(&[]);
+    soft.values.clone_from(&whole.values);
+    soft.smooth();
+    around(&whole, &soft)
 }
 
 /// The triangles where a field is 0: a corner in each cell that has some of it, joined with
-/// those beside it.
-fn around(field: &Field) -> Vec<[Corner; 3]> {
+/// those beside it. They face as those of the `soft` one do.
+fn around(field: &Field, soft: &Field) -> Vec<[Corner; 3]> {
     let [wide, high, long] = field.size;
     let steps: [usize; 3] = std::array::from_fn(|axis| field.step(axis));
     let mut corners: Vec<Option<Corner>> = vec![None; field.values.len()];
@@ -213,7 +293,7 @@ fn around(field: &Field) -> Vec<[Corner; 3]> {
         for y in 0..high - 1 {
             for x in 0..wide - 1 {
                 let i = field.index([x, y, z]);
-                corners[i] = corner(field, [x, y, z]);
+                corners[i] = corner(field, soft, [x, y, z]);
             }
         }
     }
@@ -245,7 +325,7 @@ fn around(field: &Field) -> Vec<[Corner; 3]> {
 }
 
 /// The corner of the skin in a cell, in the middle of where it goes through that.
-fn corner(field: &Field, at: [usize; 3]) -> Option<Corner> {
+fn corner(field: &Field, soft: &Field, at: [usize; 3]) -> Option<Corner> {
     let ends: [[usize; 3]; 8] =
         std::array::from_fn(|n| std::array::from_fn(|axis| at[axis] + (n >> axis & 1)));
     let values = ends.map(|end| field.values[field.index(end)]);
@@ -258,7 +338,7 @@ fn corner(field: &Field, at: [usize; 3]) -> Option<Corner> {
             }
             let part = values[a] / (values[a] - values[b]);
             let [p, q] = [a, b].map(|n| field.spot(ends[n]));
-            let [m, n] = [a, b].map(|n| field.slope(field.index(ends[n])));
+            let [m, n] = [a, b].map(|n| soft.slope(soft.index(ends[n])));
             for k in 0..3 {
                 spot[k] += p[k] + (q[k] - p[k]) * part;
                 faces[k] += m[k] + (n[k] - m[k]) * part;
@@ -281,7 +361,7 @@ mod tests {
             let corners = (0..16).map(corner);
             corners.map(|(s, c)| [c * 8.0, up, s * 8.0]).collect()
         };
-        let skin = skin(&[vec![Block::between(&ring(0.0), &ring(40.0))]]);
+        let skin = skin(&[vec![Block::between(&ring(0.0), &ring(40.0))]], &[]);
         assert!(skin.len() > 500);
         let mut sides = std::collections::HashMap::new();
         let key = |s: Spot| s.map(|v| (v * 1e6).round() as i64);
