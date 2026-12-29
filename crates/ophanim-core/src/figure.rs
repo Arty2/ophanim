@@ -659,11 +659,12 @@ fn hair(is_child: bool, build: &Build) -> Option<Limb> {
 /// A tail of a child's hair, at one side.
 fn tail(way: f64) -> Limb {
     const TAIL: [Slice; 5] = [
-        [10.0, 111.0, 10.0, 116.5, -2.0, 2.4],
-        [11.4, 107.5, 15.5, 116.0, -2.0, 3.8],
-        [12.0, 103.0, 20.0, 110.0, -2.0, 4.6],
-        [12.8, 97.0, 18.3, 96.5, -2.0, 3.0],
-        [15.0, 93.5, 17.0, 93.5, -2.0, 1.4],
+        // Out to the back, so that they show from the side too.
+        [9.5, 112.5, 9.5, 118.0, -4.5, 3.0],
+        [11.0, 110.0, 15.0, 118.5, -7.0, 5.0],
+        [12.7, 107.0, 20.5, 113.5, -9.5, 6.0],
+        [14.5, 104.0, 21.0, 105.0, -11.5, 4.2],
+        [17.0, 101.5, 19.5, 101.5, -12.5, 1.8],
     ];
     let turned =
         TAIL.map(|[ax, ay, bx, by, before, half]| [ax * way, ay, bx * way, by, before, half]);

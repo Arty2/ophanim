@@ -797,16 +797,16 @@ impl Pose {
         }
         if build.tails > 0.02 {
             for way in [WAYS[1], WAYS[0]] {
-                let at = |up: f64, left: f64| {
+                let at = |up: f64, back: f64, left: f64| {
                     let k = build.head();
-                    base + head_up * (up * k) + seen(-0.01 * k, 0.0, left * way * k)
+                    base + head_up * (up * k) + seen(-back * k, 0.0, left * way * k)
                 };
-                let root = at(0.1, 0.046);
-                let tip = root.lerp(at(-0.004, 0.08), build.tails);
+                let root = at(0.106, 0.022, 0.044);
+                let tip = root.lerp(at(0.034, 0.068, 0.078), build.tails);
                 limbs.head.push(swelling(
                     root,
                     tip,
-                    [0.024, 0.05, 0.022].map(|w| w * build.head()),
+                    [0.026, 0.056, 0.022].map(|w| w * build.head()),
                 ));
             }
         }
