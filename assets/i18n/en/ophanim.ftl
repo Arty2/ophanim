@@ -266,9 +266,13 @@ play-goes-on = Click to go on, double click to stop playing
 # Calibrating
 calibrate = Calibrate
 calibrate-corners = Drag the corners until the grid is square on the wall.
-calibrate-bar = Measure the lit arm of the square. Press − or + until it is { $long } long, or drag its end.
+calibrate-bar = Type how large the picture is, or drag the lit arm of the square until it is { $long } long.
 calibrate-pixel = 1 pixel is { $size } mm
-calibrate-all = The picture is { $width } × { $height }.
+calibrate-pixel-two = 1 pixel is { $across } mm across, { $down } mm down
+calibrate-width = Width
+calibrate-height = Height
+calibrate-linked = Width and height keep the screen’s shape
+calibrate-apart = Width and height are set apart
 calibrate-reset = Reset corners
 calibrate-remove = Remove calibration
 calibration-exit = Exit calibration

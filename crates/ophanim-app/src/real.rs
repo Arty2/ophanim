@@ -2,7 +2,8 @@
 //! real ones against and to drag about. They lie over the drawing and aren't part of it.
 
 use egui::{
-    Align2, Area, Context, Event, FontId, Frame, Id, Order, PointerButton, Pos2, Stroke, StrokeKind,
+    Align2, Area, Button, Context, Event, FontId, Id, Order, PointerButton, Pos2, Stroke,
+    StrokeKind,
 };
 use egui::{CursorIcon, Painter, Rect, Shape, Ui};
 use ophanim_core::geom::{Pt, pt};
@@ -19,8 +20,8 @@ use crate::theme;
 const LINE: f32 = 2.0;
 const MARK: f32 = 1.25;
 const TEXT: f32 = 16.0;
-/// How far up from the window's bottom the button is that puts them away, points.
-const EXIT_UP: f32 = 48.0;
+/// From the top left, points: under the logo's two rows, where nothing stands on the floor.
+const EXIT_AT: [f32; 2] = [12.0, 80.0];
 /// How near a press takes one, points.
 const REACH: f32 = 6.0;
 /// From the window's edges and between the two at first, points.
@@ -219,13 +220,13 @@ pub fn exit(app: &mut App, ctx: &Context) {
     }
     Area::new(Id::unique("exit calibration"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_BOTTOM, [0.0, -EXIT_UP])
+        .anchor(Align2::LEFT_TOP, EXIT_AT)
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                if ui.button(app.i18n.t("calibration-exit")).clicked() {
-                    app.real.show_all(false);
-                }
-            });
+            // Opaque, so that no line of the drawing shows through it.
+            let button = Button::new(app.i18n.t("calibration-exit")).fill(theme::CANVAS);
+            if ui.add(button).clicked() {
+                app.real.show_all(false);
+            }
         });
 }
 

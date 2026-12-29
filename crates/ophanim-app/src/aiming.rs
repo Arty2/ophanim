@@ -163,7 +163,7 @@ pub fn guide(app: &mut App, ctx: &Context) {
         });
         let buttons = Buttons::new(t("close"), ());
         if is_check {
-            buttons
+            buttons.keep_row()
         } else {
             buttons.then(t("cancel"), ())
         }

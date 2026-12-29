@@ -13,7 +13,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Arrowheads | `core/heads.rs` |
 | What people and animals do when asked to in the menu | `core/play/liven.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, the picture's width and height (linked or apart) or a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
@@ -73,6 +73,11 @@ run on Windows, with a real Wii Remote or with a projector.**
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
+- Calibration's corners starting at the screen's corners, a dragged one kept after saving, Exit calibration at the top left and
+  the alignment box keeping its place on the check step: looked at on Linux, with a made-up recording for the remote.
+- Width and height: typing them, unlinking, dragging the upright arm, saving and reopening were tried with a scripted mouse and
+  keys on Linux. With pixels that aren't square, pictures and shapes are squashed to fit, but letters written on the canvas
+  keep their own shape. Not tried on a projector that stretches its picture.
 - Scaling by a drag, and what most motions do in Play: only in unit tests.
 - The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
   and is pushed, and calibrations and hand-drawn lines from earlier

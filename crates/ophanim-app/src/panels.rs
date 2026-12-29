@@ -399,7 +399,7 @@ fn units_row(app: &mut App, ui: &mut Ui) {
 
 /// How high the floor and the ceiling are.
 fn edge_rows(app: &mut App, ui: &mut Ui) {
-    let high = f64::from(app.screen.canvas()[1]) * app.screen.mm_per_px();
+    let high = app.screen.height_mm();
     let unit = app.board.unit;
     for id in ["floor", "ceiling"] {
         let App { i18n, settings, .. } = app;
@@ -659,7 +659,7 @@ pub fn unit_name(unit: Unit, i18n: &I18n) -> String {
 }
 
 /// A length to click and type.
-fn length<'a>(mm: &'a mut f64, unit: Unit, most: f64, i18n: &I18n) -> egui::DragValue<'a> {
+pub fn length<'a>(mm: &'a mut f64, unit: Unit, most: f64, i18n: &I18n) -> egui::DragValue<'a> {
     let name = unit_name(unit, i18n);
     egui::DragValue::new(mm)
         .range(0.0..=most)
