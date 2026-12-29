@@ -73,6 +73,8 @@ pub(crate) struct Pose {
     /// How far each part of them is out to its side: the thigh and the calf, the upper arm
     /// and the forearm. From how they hang in the drawing.
     aside: [[[f64; 2]; 2]; 2],
+    /// How far their palms are turned inwards, from 0 to 1.
+    palms: f64,
     /// How much their feet stand as they're drawn, from 0 to 1.
     drawn: f64,
 }
@@ -84,6 +86,7 @@ const STANDING: Pose = Pose {
     legs: [[-3.0, 2.0, 0.0], [6.0, 5.0, 0.0]],
     arms: [[-4.0, 14.0], [6.0, 16.0]],
     aside: [[[0.0; 2]; 2]; 2],
+    palms: 0.0,
     drawn: 0.0,
 };
 
@@ -245,6 +248,7 @@ impl Pose {
                     std::array::from_fn(|n| mix(self.aside[i][k][n], other.aside[i][k][n], part))
                 })
             }),
+            palms: mix(self.palms, other.palms, part),
             drawn: mix(self.drawn, other.drawn, part),
         }
     }
@@ -270,6 +274,8 @@ impl Pose {
             nod: mix(0.0, -7.0, runs) - (2.0 * turn).cos(),
             legs,
             arms,
+            // Flat hands cut through the air.
+            palms: runs,
             ..STANDING
         }
     }
@@ -301,6 +307,7 @@ impl Pose {
                     [168.0 + left[0], 174.5 + left[0] + left[1]],
                 ],
             ],
+            palms: 0.0,
             drawn: 1.0,
         }
     }
@@ -488,6 +495,7 @@ impl Pose {
             }),
             toes: self.legs.map(|[.., toes]| toes),
             sits,
+            palms: self.palms,
             drawn: self.drawn,
         };
         let lengths = [[UPPER_ARM, FOREARM], [THIGH, CALF]];
@@ -1775,6 +1783,7 @@ impl Body {
         pose = pose.mixed(LANDED, during(1.0 - self.landed, 0.0, 0.25, 0.3, 1.0));
         let flying = RISING.mixed(FALLING, self.falls);
         pose = pose.mixed(flying, self.in_air);
+        pose.palms *= (1.0 - self.pushes) * (1.0 - self.carries);
         for i in 0..2 {
             for k in 0..2 {
                 let arm = &mut pose.arms[i][k];
@@ -1862,7 +1871,10 @@ impl Body {
         if fear > 0.0 {
             pose = pose.mixed(self.frightened(), fear);
         }
-        pose = pose.mixed(Pose::front(gesture), eased(self.front));
+        let faces = eased(self.front);
+        pose = pose.mixed(Pose::front(gesture), faces);
+        // The arm that goes up to how it's drawn, or comes down.
+        pose.aside[1][1][1] -= gesture.raised() * front::drooping(faces);
         let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let about = self.fear.looks() * mirror;
         let mut angle = mix(ahead, self.looks_about() * about, fear);
@@ -2077,6 +2089,8 @@ mod tests {
         };
         for looks_left in [false, true] {
             let mut body = Body::default();
+            // It's about how high the head is, not the hair on it.
+            body.build.cropped = 0.0;
             for how in [Stoop::Kneels, Stoop::Leans, Stoop::Kneels] {
                 let mut run = |to, seconds: f64| {
                     let mut high = 0.0;
@@ -2285,6 +2299,49 @@ mod tests {
                 let pose = Pose::walking(f64::from(step) / 20.0, 0.0);
                 let walks = high(&seen(pose, 0.0));
                 assert!((walks / drawn - 1.0).abs() < 0.045, "{i} {step}: {walks}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_runs_has_their_palms_along_their_way() {
+        // From the front one sees only how thick a hand is, and from the side a thumb.
+        let wide = |parts: &[Part], arm: usize| {
+            let hand = parts[arm].flat().skip(5).flatten().map(|p| p.x);
+            let [least, most] = hand.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+            most - least
+        };
+        for step in 0..20 {
+            let at = f64::from(step) / 20.0;
+            let seen =
+                |runs: f64| Pose::walking(at, runs).seen(Sight::level(0.0), 0.0, None, &BUILDS[0]);
+            let (walks, runs) = (seen(0.0), seen(1.0));
+            for arm in [3, 4] {
+                let (walks, runs) = (wide(&walks, arm), wide(&runs, arm));
+                assert!(runs < 9.0 && walks > 14.0, "{at} {arm}: {runs} {walks}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_legs_go_on_from_the_hips_without_a_ledge() {
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            for pose in [STANDING, Pose::walking(0.1, 0.0), Pose::walking(0.4, 0.0)] {
+                for turn in (0..360).step_by(15) {
+                    let seen = pose.seen(Sight::level(f64::from(turn)), 0.0, None, build);
+                    // The body and the legs.
+                    let lines = figure::lines(&seen[..3], None);
+                    for w in lines.iter().flat_map(|line| line.windows(2)) {
+                        let (at, way) = (w[0].lerp(w[1], 0.5), w[1] - w[0]);
+                        // Between the legs there may be one.
+                        let is_hip = (84.0..100.0).contains(&at.y) && at.x.abs() > 9.0;
+                        let is_flat = way.y.abs() < way.x.abs() * 0.3;
+                        assert!(
+                            !(is_hip && is_flat && way.len() > 1.0),
+                            "{i} at {turn}: {w:?}"
+                        );
+                    }
+                }
             }
         }
     }

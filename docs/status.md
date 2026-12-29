@@ -145,6 +145,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 - People who move, made of the drawing from the front: all ten were looked at on Linux as pictures and films made by the core, in lines only,
   while standing, walking, running, jumping, crouching and sitting, and all the way round. That they stay as tall and that the outline is whole is
   unit tested. Not looked at in the app, nor in Cell and Clay. Cats and dogs are as before.
+  Their hands have a thumb and turn along the way while they run, and the usual person's cropped hair is a part of the
+  figure in every view but from above and sitting on a chair in a drawing, which are drawn on their own.
 - Windows: lints pass for the Windows target.
 - The pivots' dots, clicking what's locked, the annotations panel, the Dictionary's list, the
   selection and the players on the map, the Controls panel with keys lighting up, and two players on one keyboard from Ctrl+2 were tried

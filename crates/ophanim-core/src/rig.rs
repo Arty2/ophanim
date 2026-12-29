@@ -4,8 +4,9 @@
 //!
 //! Centimetres of the drawing: to their left, up, and before them.
 
+use crate::body::mix;
 use crate::build::Build;
-use crate::figure::{Figure, Part, Seen};
+use crate::figure::{Figure, Part, Seen, Slice, around};
 use crate::flesh::Spot;
 use crate::front::{self, Region};
 use crate::geom::{Pt, pt};
@@ -24,6 +25,16 @@ const OUTWARDS: f64 = 22.0;
 /// The first slices of an arm and of a leg that are in the body, and those at the joints.
 const IN_BODY: [usize; 2] = [2, 1];
 const BENDS: [usize; 2] = [4, 6];
+/// The thumb of the arm that hangs, from within its hand to its tip.
+const THUMB: [Slice; 2] = [
+    [-36.0, 95.0, -29.0, 89.0, 3.0, 2.6],
+    [-27.0, 82.8, -23.4, 86.2, 3.5, 1.8],
+];
+/// The slice at the wrist: half as far turned as the hand beyond it.
+const WRIST: usize = 5;
+/// How far above the hip the slice is that stays with the body, for a leg that goes back to have
+/// no ledge there.
+const ABOVE_HIP: f64 = 3.0;
 /// The slices of a leg above its foot.
 const ABOVE_FOOT: usize = 9;
 /// How many slices of an arm or a leg are one with the body.
@@ -57,6 +68,9 @@ pub(crate) struct Stance {
     /// How far up the toes are, and how much they are so with the heel on the floor.
     pub(crate) toes: [f64; 2],
     pub(crate) sits: f64,
+    /// How far their palms are turned inwards with straight forearms, from 0 to 1: along the
+    /// way they go.
+    pub(crate) palms: f64,
     /// How much they stand as they're drawn, from 0 to 1.
     pub(crate) drawn: f64,
 }
@@ -131,6 +145,28 @@ impl Bone {
         self.placed(ring, self.turn, self.hangs)
     }
 
+    /// A slice turned about it, degrees: at 90 to their left, what's at the inside of the left
+    /// arm is before it.
+    fn rolled(&self, ring: &Ring, turn: f64) -> Ring {
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let (sin_hangs, cos_hangs) = self.hangs.to_radians().sin_cos();
+        let place = |[x, y, before]: &Spot| {
+            let off = pt(*x, *y) - self.from;
+            // Across the bone and along it.
+            let (across, along) = (
+                off.x * cos_hangs + off.y * sin_hangs,
+                off.y * cos_hangs - off.x * sin_hangs,
+            );
+            let (across, before) = (across * cos + before * sin, before * cos - across * sin);
+            [
+                self.from.x + across * cos_hangs - along * sin_hangs,
+                self.from.y + along * cos_hangs + across * sin_hangs,
+                before,
+            ]
+        };
+        ring.iter().map(place).collect()
+    }
+
     /// The slice where it goes on from something else that's turned so and hangs so in the
     /// drawing: half as far as both, so that it's as thick there.
     fn bend(&self, ring: &Ring, turn: [f64; 2], hangs: f64) -> Ring {
@@ -184,7 +220,17 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         rings.iter().map(|r| on_head(r, stance.tilt)).collect()
     });
     let more = more.collect();
-    let [mut leg, arm] = made.leg_and_arm().map(|limb| limb.chains()[0].clone());
+    let [mut leg, mut arm] = made.leg_and_arm().map(|limb| limb.chains()[0].clone());
+    // The thumb goes on from the fingers, through the hand.
+    let [palm, tip] = THUMB.map(|[ax, ay, bx, by, before, half]| {
+        let to = |x: f64, y: f64| front::moved(false, Region::Hanging, pt(x, y), build);
+        let (a, b) = (to(ax, ay), to(bx, by));
+        let k = a.dist(b) / pt(ax, ay).dist(pt(bx, by));
+        [a.x, a.y, b.x, b.y, before, half * k]
+    });
+    // The drawing has none there.
+    let tip = std::array::from_fn(|i| mix(tip[i], palm[i], stance.drawn));
+    arm.extend([palm, tip].map(around));
     // The hip once more, which stays with the body: so it's round when the leg goes up.
     leg.insert(IN_BODY[1], leg[IN_BODY[1]].clone());
     let sides = [-1.0, 1.0];
@@ -200,18 +246,27 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
     };
     // From the body into two bones.
     let limb = |rings: &[Ring], which: usize, [a, b, c]: [Pt; 3], at: Spot, i: usize| {
+        // Only the legs begin elsewhere than in the drawing.
+        let out = if which == 0 { 0.0 } else { at[0] - a.x };
         let turns = [&stance.arms, &stance.legs][which][i];
         let long = lengths[which];
         let first = Bone::new([a, b], at, turns[0], sides[i], long[0]);
-        let second = Bone::new([b, c], first.end(a, b), turns[1], sides[i], long[1]);
+        let mut second = Bone::new([b, c], first.end(a, b), turns[1], sides[i], long[1]);
+        let palms = if which == 0 { stance.palms } else { 0.0 };
+        second.turn[1] *= 1.0 - palms;
         // The leg has its hip twice.
         let (inner, goes, bends) = (IN_BODY[which], IN_BODY[which] + which, BENDS[which]);
         let up = if which == 0 { stance.breath } else { 0.0 };
         let rings = rings.iter().enumerate().map(|(n, ring)| {
+            // As far out as the hip, or that would end in a ledge.
+            let beside = |ring: &Ring| -> Ring {
+                let aside = |[x, y, before]: &Spot| [x + out, *y, *before];
+                ring.iter().map(aside).collect()
+            };
             if n < inner {
-                on_body(ring, &upper, up)
+                on_body(&beside(ring), &upper, up)
             } else if n < goes {
-                on_body(ring, &lean(PELVIS[1]), 0.0)
+                on_body(&beside(ring), &lean(PELVIS[1]), ABOVE_HIP)
             } else if n == goes {
                 first.bend(ring, [-stance.lean, first.hangs], first.hangs)
             } else if n < bends {
@@ -219,7 +274,8 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
             } else if n == bends {
                 second.bend(ring, first.turn, first.hangs)
             } else {
-                second.carry(ring)
+                let part = if n == WRIST { 0.5 } else { 1.0 };
+                second.carry(&second.rolled(ring, 90.0 * palms * part * sides[i]))
             }
         });
         (rings.collect::<Vec<Ring>>(), second.end(b, c))

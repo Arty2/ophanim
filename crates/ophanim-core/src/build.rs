@@ -62,14 +62,16 @@ pub struct Build {
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
+    /// From 0 to 1: cropped hair, full above the ears and tousled, on a grown-up.
+    pub cropped: f64,
     /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
     /// a narrower raised hand.
     pub ease: f64,
     pub face: Face,
 }
 
-/// As the person is drawn.
-pub const DRAWN: Build = Build {
+/// As the person is drawn, without their hair: what everyone differs from.
+const PLAIN: Build = Build {
     tall: 1.0,
     shoulders: 1.0,
     waist: 1.0,
@@ -83,6 +85,7 @@ pub const DRAWN: Build = Build {
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
+    cropped: 0.0,
     ease: 0.0,
     // An even face, and a chin that's just there.
     face: Face {
@@ -94,6 +97,12 @@ pub const DRAWN: Build = Build {
             [0.9, 1.3, 0.0],
         ],
     },
+};
+
+/// As the person is drawn, with cropped hair.
+pub const DRAWN: Build = Build {
+    cropped: 1.0,
+    ..PLAIN
 };
 
 /// A child of about seven: as straight, sturdy and large of head as the one that's drawn.
@@ -116,7 +125,7 @@ pub(crate) const CHILD: Build = Build {
             [0.95, 1.15, 0.0],
         ],
     },
-    ..DRAWN
+    ..PLAIN
 };
 
 /// Whom one can be, in the order in which they're gone through.
@@ -141,7 +150,7 @@ pub const BUILDS: [Build; 6] = [
                 [1.0, 1.2, 0.0],
             ],
         },
-        ..DRAWN
+        ..PLAIN
     },
     // A tall and thin man.
     Build {
@@ -160,7 +169,7 @@ pub const BUILDS: [Build; 6] = [
                 [0.65, 1.5, 0.0],
             ],
         },
-        ..DRAWN
+        ..PLAIN
     },
     // A heavy man.
     Build {
@@ -181,7 +190,7 @@ pub const BUILDS: [Build; 6] = [
                 [0.9, 1.1, 0.0],
             ],
         },
-        ..DRAWN
+        ..PLAIN
     },
     // A shorter, rounder woman with a bun.
     Build {
@@ -202,7 +211,7 @@ pub const BUILDS: [Build; 6] = [
                 [1.0, 1.1, 0.0],
             ],
         },
-        ..DRAWN
+        ..PLAIN
     },
     // A short person, with hair over the ears.
     Build {
@@ -223,7 +232,7 @@ pub const BUILDS: [Build; 6] = [
                 [1.1, 1.1, 0.0],
             ],
         },
-        ..DRAWN
+        ..PLAIN
     },
 ];
 
@@ -327,6 +336,7 @@ impl Build {
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
+            cropped: mix(self.cropped, other.cropped, part),
             ease: mix(self.ease, other.ease, part),
             face: self.face.mixed(other.face, part),
         }

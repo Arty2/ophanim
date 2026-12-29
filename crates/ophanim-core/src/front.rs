@@ -25,6 +25,22 @@ const IDLE: f64 = 15.0;
 const BEGINS: f64 = 4.0;
 /// From hanging down to raised, as the arms are drawn.
 const RAISED: f64 = 165.0;
+/// The raised arm hanging down, as a [`Gesture`] has it: out as far as the other one, with the
+/// elbow a little bent.
+const LOWERED: [f64; 2] = [-151.0, -20.0];
+/// How much more the elbow bends halfway down, degrees: the forearm hangs from it.
+const DROOPS: f64 = 30.0;
+
+/// The raised arm by a part of the way down.
+fn lowered(part: f64) -> [f64; 2] {
+    let [turn, bend] = LOWERED;
+    [turn * part, bend * part - drooping(part)]
+}
+
+/// How much more the elbow of an arm bends that's by a part of the way up or down, degrees.
+pub(crate) fn drooping(part: f64) -> f64 {
+    DROOPS * (part.clamp(0.0, 1.0) * std::f64::consts::PI).sin()
+}
 
 /// The corners of `STANDING`: the arm that hangs, the head, the arm that's raised.
 const ARMPIT: usize = 15;
@@ -88,18 +104,19 @@ impl Gesture {
     /// One of the things they do while they wait, by a number from 0 to 1, at a moment of
     /// [`IDLE`]. `way` is 1 or -1: to which side they look and lean first.
     fn does(at: f64, which: f64, way: f64) -> Self {
-        /// An arm with its hand on the hip, from hanging down.
-        const ON_HIP: [f64; 2] = [34.0, -88.0];
+        /// An arm with its hand on the hip, from hanging down: the one that hangs, and the
+        /// raised one.
+        const ON_HIP: [[f64; 2]; 2] = [[34.0, -88.0], [22.0, -76.0]];
         let down = during(at, 3.0, 4.2, 12.6, 14.0);
         let there = during(at, 5.6, 6.6, 10.8, 11.8);
         let looks = during(at, 7.2, 7.8, 8.6, 9.2) - during(at, 9.0, 9.6, 10.4, 11.0);
-        let hangs = [-(RAISED - 2.0) * down, -8.0 * down];
+        let hangs = lowered(down);
         let rests = Self {
             arms: [[0.0; 2], hangs],
             tilt: 7.0 * looks * way,
             ..Self::default()
         };
-        let on_hip = ON_HIP.map(|by| by * there);
+        let [on_hip, other] = ON_HIP.map(|arm| arm.map(|by| by * there));
         match (which * 5.0) as u32 {
             // A hand on the hip.
             0 => Self {
@@ -109,21 +126,19 @@ impl Gesture {
             },
             // Both of them.
             1 => Self {
-                arms: [on_hip, [hangs[0] + on_hip[0], hangs[1] + on_hip[1]]],
+                arms: [on_hip, [hangs[0] + other[0], hangs[1] + other[1]]],
                 ..rests
             },
             // They scratch their head.
             2 => {
                 let up = during(at, 2.4, 3.4, 6.4, 7.4);
                 let down = during(at, 6.4, 7.8, 12.6, 14.0);
+                let hangs = lowered(down);
                 let scratches = 7.0 * (at * std::f64::consts::TAU * 2.6).sin();
                 Self {
                     arms: [
                         [0.0; 2],
-                        [
-                            -40.0 * up - (RAISED - 2.0) * down,
-                            (116.0 + scratches) * up - 8.0 * down,
-                        ],
+                        [-40.0 * up + hangs[0], (116.0 + scratches) * up + hangs[1]],
                     ],
                     tilt: 6.0 * up + 7.0 * way * during(at, 9.0, 9.6, 10.8, 11.6),
                     ..Self::default()
@@ -151,9 +166,14 @@ impl Gesture {
     /// The same with the raised arm only a part of the way up, from 0 to 1.
     pub(crate) fn risen(mut self, part: f64) -> Self {
         let [turn, bend] = &mut self.arms[1];
-        *turn = mix(2.0 - RAISED, *turn, part);
-        *bend = mix(-8.0, *bend, part);
+        *turn = mix(LOWERED[0], *turn, part);
+        *bend = mix(LOWERED[1], *bend, part) - drooping(part);
         self
+    }
+
+    /// How far up the raised arm is, from 0 to 1.
+    pub(crate) fn raised(&self) -> f64 {
+        (1.0 - self.arms[1][0] / LOWERED[0]).clamp(0.0, 1.0)
     }
 
     /// So many seconds into waving with the raised arm.
@@ -221,6 +241,31 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
     }
     let [_, middle, wider, higher] = at;
     p.lerp(pt((p.x - middle) * wider, p.y + higher), build.wedge)
+}
+
+/// The corners of cropped hair, the way `STANDING` goes round: each where it is on the bald
+/// head, and with the hair, which is full above the ears and ends in tufts.
+const CROP: [[Pt; 2]; 13] = [
+    [pt(-8.5, 170.0), pt(-8.5, 170.0)],
+    [pt(-8.7, 172.0), pt(-11.2, 171.5)],
+    [pt(-9.0, 175.0), pt(-11.0, 177.0)],
+    [pt(-6.7, 179.0), pt(-9.0, 181.0)],
+    [pt(-5.0, 182.0), pt(-5.0, 183.0)],
+    [pt(-2.0, 182.4), pt(-1.5, 183.9)],
+    [pt(0.5, 182.8), pt(0.5, 182.4)],
+    [pt(2.0, 183.0), pt(5.0, 183.9)],
+    [pt(4.5, 180.9), pt(5.2, 182.3)],
+    [pt(6.0, 179.6), pt(10.0, 181.8)],
+    [pt(8.0, 178.0), pt(9.6, 179.0)],
+    [pt(8.0, 174.0), pt(11.0, 174.5)],
+    [pt(8.0, 171.0), pt(8.0, 171.0)],
+];
+/// The corners of `STANDING` that are under it.
+const CROPPED: std::ops::RangeInclusive<usize> = 29..=32;
+
+/// Whether someone has cropped hair to be seen.
+pub(crate) fn is_cropped(build: &Build) -> bool {
+    build.cropped > 0.02
 }
 
 /// The tails of someone's hair, the right one of the drawing first.
@@ -453,6 +498,28 @@ fn out(at: Pt, build: &Build) -> f64 {
 
 /// The person's lines, for someone of this build: as high as the drawn one.
 pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
+    let Corners {
+        mut around,
+        crop,
+        tied,
+    } = corners(gesture, build);
+    if !crop.is_empty() {
+        around.splice(CROPPED, crop);
+    }
+    std::iter::once(around).chain(tied).collect()
+}
+
+/// What someone's lines go through.
+struct Corners {
+    /// Those of `STANDING`, with one more at the raised shoulder.
+    around: Vec<Pt>,
+    /// Their cropped hair, in the place of [`CROPPED`]; none if they haven't any.
+    crop: Vec<Pt>,
+    /// A bun and tails, each closed.
+    tied: Vec<Vec<Pt>>,
+}
+
+fn corners(gesture: Gesture, build: &Build) -> Corners {
     let Gesture {
         arms: [hanging, lifted],
         stretch,
@@ -468,7 +535,7 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         built(i, pt(x, y), build)
     };
     // As the raised arm comes down, its hand turns over, so that the thumb stays inwards.
-    let over = eased(-lifted[0] / RAISED);
+    let over = eased(lifted[0] / LOWERED[0]);
     let place = |i: usize| {
         let p = drawn(i);
         if !HAND.contains(&i) {
@@ -482,7 +549,7 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     // A corner beside the shoulder, at its place on it.
     let on_shoulder = |x: f64, y: f64| pt(x * build.shoulders, y);
     let right = [RIGHT, pt(25.5, 180.5)].map(|p| p + pt(out(RIGHT, build), 0.0));
-    let (up, down) = (hanging[0] / RAISED, -lifted[0] / RAISED);
+    let (up, down) = (hanging[0] / RAISED, lifted[0] / LOWERED[0]);
     let toward = |a: Pt, b: Pt, part: f64| a.lerp(b, part.clamp(-0.1, 1.0));
     let mut points = Vec::with_capacity(STANDING.len() + 1);
     for i in 0..STANDING.len() {
@@ -506,7 +573,13 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
             points.push(toward(there, on_shoulder(32.0, 144.0), down));
         }
     }
-    let mut lines = vec![points];
+    let mut crop = Vec::new();
+    if is_cropped(build) {
+        let place =
+            |[bald, hair]: &[Pt; 2]| on_neck(on_head(bald.lerp(*hair, build.cropped), build));
+        crop.extend(CROP.iter().map(place));
+    }
+    let mut tied = Vec::new();
     if build.bun > 0.02 {
         let r = BUN * build.bun;
         let top = crown(build);
@@ -516,19 +589,24 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
         };
         let mut bun: Vec<Pt> = (0..8).map(around).collect();
         bun.push(bun[0]);
-        lines.push(bun);
+        tied.push(bun);
     }
     for mut tail in tails(false, build) {
         tail.iter_mut().for_each(|p| *p = on_neck(*p));
         tail.push(tail[0]);
-        lines.push(tail);
+        tied.push(tail);
     }
-    for p in lines.iter_mut().flatten() {
+    let all = points.iter_mut().chain(&mut crop);
+    for p in all.chain(tied.iter_mut().flatten()) {
         let above = (p.y - WAIST).max(0.0);
         p.x += sway * eased(p.y / 145.0);
         p.y += above * stretch;
     }
-    lines
+    Corners {
+        around: points,
+        crop,
+        tied,
+    }
 }
 
 /// The parts of the person, as corners of `STANDING`, each with the piece of the body that
@@ -569,6 +647,26 @@ static TRIANGLES: LazyLock<Vec<(usize, [usize; 3])>> = LazyLock::new(|| {
         .map(|(part, corners)| (part, corners.map(number)))
         .collect()
 });
+
+/// A head with cropped hair as triangles between the corners of [`cropped_head`].
+static CROPPED_TRIANGLES: LazyLock<Vec<[usize; 3]>> = LazyLock::new(|| {
+    let at = |i: usize| pt(STANDING[i].0, STANDING[i].1);
+    let hair = CROP.map(|[_, hair]| hair);
+    let around = cropped_head(at, &hair);
+    let number = |p: &Pt| around.iter().position(|c| c == p).unwrap_or_default();
+    let all = triangles(&around).into_iter().filter_map(|t| match &*t {
+        [a, b, c] => Some([a, b, c].map(number)),
+        _ => None,
+    });
+    all.collect()
+});
+
+/// The corners around a head with cropped hair, by those of `STANDING`.
+fn cropped_head(at: impl Fn(usize) -> Pt, hair: &[Pt]) -> Vec<Pt> {
+    let below = [CROPPED.start() - 2, CROPPED.start() - 1].map(&at);
+    let after = [CROPPED.end() + 1, CROPPED.end() + 2].map(&at);
+    [&below, hair, &after].concat()
+}
 
 /// The parts of a drawing, given by its corners, as triangles between those.
 fn divided(drawing: &[(f64, f64)], parts: &[(usize, &[usize])]) -> Vec<(usize, [usize; 3])> {
@@ -711,13 +809,22 @@ pub(crate) type Numbered = (usize, Vec<Pt>);
 /// What [`lines`] go around, in pieces without hollows that are always the same ones, with
 /// their number in [`PARTS`]; and the bun and the tails, if there are any.
 pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec<Pt>>) {
-    let mut lines = lines(gesture, build).into_iter();
-    let around = lines.next().unwrap_or_default();
+    let Corners { around, crop, tied } = corners(gesture, build);
     let corner = |i: usize| around.get(i).copied().unwrap_or_default();
+    let is_cropped = !crop.is_empty();
     let pieces = TRIANGLES
         .iter()
+        .filter(|(part, _)| !is_cropped || *part != HEAD_PART)
         .map(|(part, t)| (*part, t.map(corner).to_vec()));
-    (pieces.collect(), lines.collect())
+    let mut pieces: Vec<Numbered> = pieces.collect();
+    if is_cropped {
+        let head = cropped_head(corner, &crop);
+        let head = CROPPED_TRIANGLES
+            .iter()
+            .map(|t| t.map(|i| head[i]).to_vec());
+        pieces.extend(head.map(|piece| (HEAD_PART, piece)));
+    }
+    (pieces, tied)
 }
 
 #[cfg(test)]
@@ -737,7 +844,9 @@ mod tests {
         ] {
             let lines = lines(gesture, &DRAWN);
             assert_eq!(lines.len(), 1);
-            for (x, y) in STANDING {
+            // Their hair is over the top of the head.
+            let bare = STANDING.iter().enumerate();
+            for (_, (x, y)) in bare.filter(|(i, _)| !CROPPED.contains(i)) {
                 let there = lines[0].iter().any(|p| (*p - pt(*x, *y)).len() < 1e-6);
                 assert!(there, "{x} {y}");
             }
@@ -762,6 +871,17 @@ mod tests {
         let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
         let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
         assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
+        // Someone's hair grows out of the bald head.
+        for cropped in [0.1, 0.5] {
+            let build = Build { cropped, ..DRAWN };
+            let (all, _) = pieces(Gesture::default(), &build);
+            let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
+            let whole = area(&lines(Gesture::default(), &build)[0]);
+            assert!(
+                (sum / whole - 1.0).abs() < 0.001,
+                "{cropped}: {sum} {whole}"
+            );
+        }
         // The hand too, however far it's turned over.
         for part in [0.0, 0.3, 0.5, 0.8, 1.0] {
             let gesture = Gesture::default().risen(part);
@@ -772,7 +892,8 @@ mod tests {
                 .map(|(_, t)| area(t))
                 .sum();
             // One further on, past the raised shoulder.
-            let whole = area(&lines(gesture, &DRAWN)[0][HAND.start() + 1..=HAND.end() + 1]);
+            let around = corners(gesture, &DRAWN).around;
+            let whole = area(&around[HAND.start() + 1..=HAND.end() + 1]);
             assert!((sum / whole - 1.0).abs() < 0.001, "{part}: {sum} {whole}");
         }
     }
@@ -796,7 +917,7 @@ mod tests {
     fn the_thumb_is_inwards_with_the_arm_up_and_down() {
         // How far the hand goes to each side of the wrist, near it.
         for (part, thumb) in [(1.0, 40), (0.0, 44)] {
-            let around = &lines(Gesture::default().risen(part), &DRAWN)[0];
+            let around = corners(Gesture::default().risen(part), &DRAWN).around;
             let wrist = around[HAND.start() + 1].lerp(around[HAND.end() + 1], 0.5);
             assert!(around[thumb + 1].x < wrist.x - 7.0, "{part}");
         }

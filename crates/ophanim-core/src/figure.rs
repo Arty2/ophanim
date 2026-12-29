@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+use crate::body::mix;
 use crate::build::{BUILDS, Build, Face, KIDS};
 use crate::flesh::{self, Block, Corner, Spot};
 use crate::front::{self, Region};
@@ -20,7 +21,7 @@ use crate::still::Still;
 
 /// A slice of a body: where it's cut at one side and at the other, as they're drawn, how far
 /// before the drawing its middle is, and how thick it is from there, to each side.
-type Slice = [f64; 6];
+pub(crate) type Slice = [f64; 6];
 
 /// A foot on the floor, seen from above: the middle of its heel and of its toes, and half of
 /// how wide it is.
@@ -378,7 +379,7 @@ const SOLE: f64 = 3.0;
 const ROUND: usize = 16;
 
 /// The corners around a slice.
-fn around([ax, ay, bx, by, before, half]: Slice) -> Vec<Spot> {
+pub(crate) fn around([ax, ay, bx, by, before, half]: Slice) -> Vec<Spot> {
     let corner = |i: usize| {
         let (sin, cos) = (i as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos();
         let part = 0.5 - cos * 0.5;
@@ -606,9 +607,10 @@ impl Figure {
         Some(own.get_or_init(|| {
             let mut new = match kind {
                 Kind::Sitting => SITTING.clone(),
-                _ if build == Build::drawn(is_child, 0) => {
-                    if is_child { &CHILD } else { &STANDING }.clone()
-                }
+                _ if build == Build::drawn(is_child, 0) => Self {
+                    more: all_hair(is_child, &build),
+                    ..if is_child { &CHILD } else { &STANDING }.clone()
+                },
                 _ => Self::drawn(kind, number, &build),
             };
             // A child has one slice more at the top.
@@ -681,12 +683,7 @@ impl Figure {
                 foot.half *= k;
             }
         }
-        let loose = [hair(is_child, build), bun(is_child, build)];
-        new.more = loose.into_iter().flatten().collect();
-        if build.tails > 0.02 {
-            new.more
-                .extend([1.0, -1.0].map(|way| tail(way, is_child, build)));
-        }
+        new.more = all_hair(is_child, build);
         // A child has one slice more at the top.
         new.body.face = Some(Head::Ahead(build.face, if is_child { 5 } else { 4 }));
         new
@@ -736,6 +733,103 @@ fn on_head(slices: Vec<Slice>) -> Limb {
         foot: None,
         thumb: Cow::Borrowed(&[]),
     }
+}
+
+/// All the hair someone has: what's tied is the last.
+fn all_hair(is_child: bool, build: &Build) -> Vec<Limb> {
+    let cropped = (!is_child && front::is_cropped(build)).then(|| crop(build));
+    let loose = [hair(is_child, build), cropped, bun(is_child, build)];
+    let mut all: Vec<_> = loose.into_iter().flatten().collect();
+    if build.tails > 0.02 {
+        all.extend([1.0, -1.0].map(|way| tail(way, is_child, build)));
+    }
+    all
+}
+
+/// Cropped hair: short at the nape, full above the ears, with a fringe before the face.
+fn crop(build: &Build) -> Limb {
+    /// Each slice on the bald head, and of the hair.
+    const SLICES: [[Slice; 2]; 17] = [
+        [
+            [-6.5, 164.0, 6.5, 164.5, -1.0, 4.0],
+            [-6.5, 164.0, 6.5, 164.5, -3.0, 4.5],
+        ],
+        [
+            [-8.4, 169.0, 8.0, 170.0, 0.0, 6.5],
+            [-8.6, 169.5, 8.0, 170.5, -3.0, 7.5],
+        ],
+        [
+            [-8.7, 172.0, 8.0, 172.5, 0.0, 7.5],
+            [-11.2, 171.5, 10.0, 172.7, -2.0, 9.5],
+        ],
+        // The fringe.
+        [
+            [-8.8, 175.5, 8.0, 176.0, 0.0, 8.5],
+            [-11.1, 176.0, 10.8, 175.5, -0.2, 11.2],
+        ],
+        [
+            [-6.7, 179.0, 7.0, 179.0, 0.0, 7.0],
+            [-9.0, 181.0, 9.0, 180.0, -0.4, 9.4],
+        ],
+        [
+            [-5.0, 181.8, 2.0, 182.5, 0.0, 4.0],
+            [-5.0, 183.0, 4.0, 182.4, -0.6, 5.5],
+        ],
+        // Tufts, each from within the hair to its tip.
+        [
+            [-3.0, 181.0, 0.0, 181.0, 0.0, 1.5],
+            [-4.0, 182.0, 0.5, 182.0, 1.5, 2.5],
+        ],
+        [
+            [-2.0, 182.0, -1.6, 182.0, 0.0, 0.3],
+            [-1.7, 183.9, -1.3, 183.9, 3.0, 0.4],
+        ],
+        [
+            [0.0, 181.0, 3.0, 181.0, 0.0, 1.5],
+            [0.5, 181.5, 5.0, 181.5, -2.5, 2.5],
+        ],
+        [
+            [1.8, 182.0, 2.2, 182.0, 0.0, 0.3],
+            [4.7, 183.9, 5.1, 183.9, -5.0, 0.4],
+        ],
+        [
+            [2.0, 178.0, 5.0, 178.0, 0.0, 2.0],
+            [4.0, 180.0, 8.5, 178.5, -3.5, 3.5],
+        ],
+        [
+            [5.6, 179.0, 6.0, 179.0, 0.0, 0.3],
+            [9.6, 181.8, 10.0, 181.8, -7.0, 0.4],
+        ],
+        [
+            [0.0, 178.0, 4.0, 178.0, 0.0, 2.0],
+            [-3.0, 179.0, 4.0, 178.5, -5.5, 3.5],
+        ],
+        [
+            [0.0, 179.0, 0.4, 179.0, 0.0, 0.3],
+            [-0.6, 180.8, 0.0, 180.8, -12.4, 0.4],
+        ],
+        [
+            [-3.0, 178.0, 1.0, 178.0, 0.0, 2.0],
+            [-7.0, 178.5, 1.0, 179.0, 6.0, 3.5],
+        ],
+        [
+            [-2.0, 176.0, -1.6, 176.0, 0.0, 0.3],
+            [-6.4, 173.6, -5.8, 173.6, 12.2, 0.4],
+        ],
+        // Ends within the hair.
+        [
+            [-3.0, 178.0, 1.0, 178.0, 0.0, 2.0],
+            [-4.0, 178.5, 1.0, 178.5, 5.0, 2.0],
+        ],
+    ];
+    let slices = SLICES.iter().map(|[bald, hair]| {
+        let [ax, ay, bx, by, before, half] =
+            std::array::from_fn(|i| mix(bald[i], hair[i], build.cropped));
+        let [a, b] = [pt(ax, ay), pt(bx, by)].map(|p| front::on_head(p, build));
+        let k = build.head();
+        [a.x, a.y, b.x, b.y, before * k, half * k]
+    });
+    on_head(slices.collect())
 }
 
 /// Hair down to the neck, as it's drawn, between that and the head.
@@ -1074,7 +1168,11 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
                     let near = part.pieces[k].edge(p);
                     let is_near = |at: f64| (near - at).abs() < AT_JOINT;
                     let mut limbs = parts.iter();
-                    limbs.any(|limb| limb.joint.is_some_and(is_near) && limb.is_joint(p))
+                    // Its lower end shows only between the legs, never on one.
+                    let on_leg = k == 0
+                        && chair.is_none()
+                        && parts.iter().skip(1).take(2).any(|leg| leg.is_at(p));
+                    on_leg || limbs.any(|limb| limb.joint.is_some_and(is_near) && limb.is_joint(p))
                 } else {
                     k <= part.joined && parts[0].is_at(part.pieces[k].beyond(p))
                 };
