@@ -195,6 +195,13 @@ impl Solid {
             }
             return solid;
         }
+        if let Some(mut solid) = Self::of_figure(&model) {
+            if let Some(chair) = model.emptied() {
+                let chair = Self::of(&chair).placed(&chair);
+                solid.corners.extend(chair.corners);
+            }
+            return solid;
+        }
         let mut solid = Self::default();
         let [_, deep, high] = model.size();
         if let Some(layers) = model.layers() {
@@ -204,10 +211,6 @@ impl Solid {
                 for c in &mut solid.corners {
                     c.at[2] -= c.at[1] * std::f32::consts::FRAC_1_SQRT_2;
                 }
-            }
-            if let Some(chair) = model.emptied() {
-                let chair = Self::of(&chair).placed(&chair);
-                solid.corners.extend(chair.corners);
             }
             return solid;
         }
@@ -242,6 +245,27 @@ impl Solid {
         }
         solid.cutout(&lines, pieces, near, half, model.kind() == Kind::Tree);
         solid
+    }
+
+    /// The person who stands or sits, or the child: the same body from every side, with the lines
+    /// it has from there. `None` for all else, and from above.
+    fn of_figure(model: &Model) -> Option<Self> {
+        let place = model.figure()?;
+        Some(Self {
+            corners: crate::figure::skin(model.kind(), model.number())?
+                .iter()
+                .flat_map(|side| side.iter().zip(skins(side, 0.0)))
+                .map(|(c, skin)| {
+                    let (at, faces) = place(*c);
+                    Corner {
+                        skin,
+                        ..corner(at, unit(faces))
+                    }
+                })
+                .collect(),
+            lines: Shape::Model(model.clone()).lines(),
+            ..Self::default()
+        })
     }
 
     fn of_mesh(mesh: &Mesh, view: View, yaw: f64) -> Self {
@@ -1093,6 +1117,12 @@ mod tests {
         let still = of(0.0, 0.0, 0.0);
         assert!(near(&still, &of(0.0, 900.0, 25.0)));
         assert!(near(&still, &of(20.0, 900.0, 0.0)));
+        // One body from every side, too.
+        let child = |yaw: f64| {
+            let child = Model::new(Kind::Child, View::Front, Pt::default(), 0);
+            skins(Solid::of(&child.spun(yaw)))
+        };
+        assert!(near(&child(20.0), &child(140.0)));
         // A limb, wherever it is and however it's cut.
         let limb = |x: f64, is_cut: bool| {
             let square = |a: f64, b: f64| vec![pt(a, 0.0), pt(b, 0.0), pt(b, 90.0), pt(a, 90.0)];

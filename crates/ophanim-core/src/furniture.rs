@@ -7,11 +7,10 @@ use crate::build::{self, Build, DRAWN};
 use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
-use crate::mesh::{Mesh, Spot, arc};
+use crate::mesh::{End, Mesh, Spot, arc};
 use crate::model::Kind;
-use crate::outline::{outline, triangles};
+use crate::outline::{outline, triangles, without_specks};
 use crate::symbol::Symbol;
-use crate::turned;
 
 /// How far a lift goes, centimetres, and how high the middle of its screen is below: Vogel's
 /// RISE 5308.
@@ -154,7 +153,7 @@ pub(crate) fn front(kind: Kind, number: u64) -> Option<Grown> {
             for p in pieces.iter_mut().flatten() {
                 *p = *p * k;
             }
-            let lines = turned::without_specks(outline(&[pieces.clone()]), k);
+            let lines = without_specks(outline(&[pieces.clone()]), k);
             Some(Grown { lines, pieces })
         }
         Kind::Sitting => Some(symbol(Symbol::Sitting)),
@@ -676,27 +675,45 @@ fn inox(m: &mut Mesh, legs: &[f64], cushions: &[[f64; 2]]) {
     let (Some(&left), Some(&right)) = (legs.first(), legs.last()) else {
         return;
     };
-    // What doesn't end on a wheel ends in another tube.
-    let welded = |m: &mut Mesh, path: &[Spot]| {
-        let is_inside = |end: Option<&Spot>| end.is_some_and(|s| s[2] > WHEEL);
-        m.welded(path, TUBE, [path.first(), path.last()].map(is_inside));
-    };
-    for (y, top) in [(-40.0, TOP), (40.0, RAIL)] {
-        let around = [(left, WHEEL), (left, top), (right, top), (right, WHEEL)];
-        welded(m, &around.map(|(x, z)| [x, y, z]));
-        for &x in legs {
-            if x > left && x < right {
-                welded(m, &[[x, y, WHEEL], [x, y, top]]);
+    let welded = |m: &mut Mesh, path: &[Spot], ends| m.welded(path, TUBE, ends);
+    // In front the legs and rails meet by three, whose other two go these ways.
+    let [down, back] = [[0.0, 0.0, -1.0], [0.0, -1.0, 0.0]];
+    let inward = |x: f64| [if x > left { -1.0 } else { 1.0 }, 0.0, 0.0];
+    let post = [(left, WHEEL), (left, TOP), (right, TOP), (right, WHEEL)];
+    welded(m, &post.map(|(x, z)| [x, -40.0, z]), [End::Flat; 2]);
+    welded(
+        m,
+        &[[left, 40.0, RAIL], [right, 40.0, RAIL]],
+        [End::Corner([down, back]); 2],
+    );
+    welded(
+        m,
+        &[[left, -40.0, RAIL], [right, -40.0, RAIL]],
+        [End::Inside; 2],
+    );
+    for &x in legs {
+        let is_outer = x <= left || x >= right;
+        let corner = |other: Spot| {
+            if is_outer {
+                End::Corner([inward(x), other])
+            } else {
+                End::Inside
             }
+        };
+        let leg = |y: f64, top: f64| [[x, y, WHEEL], [x, y, top]];
+        welded(m, &leg(40.0, RAIL), [End::Flat, corner(back)]);
+        if !is_outer {
+            welded(m, &leg(-40.0, TOP), [End::Flat, End::Inside]);
+        }
+        let rail = [[x, -40.0, RAIL], [x, 40.0, RAIL]];
+        welded(m, &rail, [End::Inside, corner(down)]);
+        for y in [-40.0, 40.0] {
             swivelled_wheel(m, [x, y], WHEEL);
         }
     }
-    welded(m, &[[left, -40.0, RAIL], [right, -40.0, RAIL]]);
-    for &x in legs {
-        welded(m, &[[x, -40.0, RAIL], [x, 40.0, RAIL]]);
-    }
     for x in [left, right] {
-        welded(m, &[[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]]);
+        let arm = [[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]];
+        welded(m, &arm, [End::Inside; 2]);
     }
     for &x in cushions {
         m.block(x, [-40.0, 40.0], [RAIL, INOX_SEAT]);
