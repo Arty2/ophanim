@@ -20,7 +20,7 @@ shows black as nothing.
 
 | Line | Cell | Clay |
 | --- | --- | --- |
-| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as an architect's white model, in grays with soft light and fine lines"></a> |
+| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as an architect's white model, rough as plaster, with soft light and fine gray lines"></a> |
 
 | Action Ring | Contextual Options | Minimap |
 | --- | --- | --- |

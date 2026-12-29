@@ -11,9 +11,12 @@ use eframe::wgpu::{self, TextureFormat as Format, util::DeviceExt as _};
 const INKS: Format = Format::Rgba8Unorm;
 const FACES: Format = Format::Rg16Float;
 const NEARS: Format = Format::R32Float;
+/// Where on what a thing is made of each pixel is.
+const SKINS: Format = Format::Rg32Float;
 const DEPTH: Format = Format::Depth32Float;
-/// Where a corner is, what it faces, its ink and its place among all things.
-const CORNER: u64 = 32;
+/// Where a corner is, what it faces, its ink, its place among all things that on its skin, and how
+/// slim it is.
+const CORNER: u64 = 44;
 /// Two matrices of three columns, then the rest, each four bytes and in rows of 16.
 const VIEW: usize = 128;
 /// How far aside and down light goes on its way to the viewer's side, for each millimetre:
@@ -34,12 +37,23 @@ pub struct Bodies {
 }
 
 impl Bodies {
-    pub fn add(to: &mut Vec<u8>, corner: &ophanim_core::solid::Corner, ink: [u8; 4], order: f32) {
+    /// `from` is where what the thing is made of begins.
+    pub fn add(
+        to: &mut Vec<u8>,
+        corner: &ophanim_core::solid::Corner,
+        from: [f32; 2],
+        ink: [u8; 4],
+        order: f32,
+    ) {
         for v in corner.at.iter().chain(&corner.faces) {
             to.extend(v.to_le_bytes());
         }
         to.extend(ink);
         to.extend(order.to_le_bytes());
+        for (at, from) in corner.skin.into_iter().zip(from) {
+            to.extend((at + from).to_le_bytes());
+        }
+        to.extend(corner.slim.to_le_bytes());
     }
 }
 
@@ -150,7 +164,7 @@ impl Ends {
 
 struct Targets {
     size: [u32; 2],
-    seen: [wgpu::TextureView; 3],
+    seen: [wgpu::TextureView; 4],
     depth: wgpu::TextureView,
     /// How near what the light meets first is.
     casts: wgpu::TextureView,
@@ -205,7 +219,7 @@ pub fn start(render: &RenderState) -> bool {
         usages
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
     };
-    if ![INKS, FACES, NEARS].into_iter().all(can) {
+    if ![INKS, FACES, NEARS, SKINS].into_iter().all(can) {
         return false;
     }
     // What a driver doesn't take must not end the app: it's lines only then.
@@ -396,6 +410,7 @@ impl Card {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                texture_entry(5, false),
             ]),
             layout(&[
                 texture_entry(0, true),
@@ -467,12 +482,15 @@ impl Card {
         let most = device.limits().max_texture_dimension_2d.min(MOST_CASTS);
         let of_casts = size.map(|v| ((f64::from(v) * CASTS) as u32).clamp(1, most));
         let casts = textured(DEPTH, of_casts);
-        let seen = [INKS, FACES, NEARS].map(texture);
+        let seen = [INKS, FACES, NEARS, SKINS].map(texture);
         let lit = [INKS, INKS].map(texture);
-        let [inks, faces, nears] = &seen;
+        let [inks, faces, nears, skins] = &seen;
         let entries: Vec<_> = (0..)
             .zip([inks, faces, nears, &casts].map(wgpu::BindingResource::TextureView))
-            .chain([(4, wgpu::BindingResource::Sampler(&self.compares))])
+            .chain([
+                (4, wgpu::BindingResource::Sampler(&self.compares)),
+                (5, wgpu::BindingResource::TextureView(skins)),
+            ])
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let reads_seen = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -600,7 +618,7 @@ impl Card {
             pass.draw(0..many[0], 0..1)
         };
         {
-            let seen = [0, 1, 2].map(|i| onto(&targets.seen[i], clear));
+            let seen = [0, 1, 2, 3].map(|i| onto(&targets.seen[i], clear));
             let mut pass = pass(&seen, depth(&targets.depth, wgpu::LoadOp::Clear(0.0)), None);
             pass.set_pipeline(&p.body);
             pass.set_bind_group(0, &self.reads_view, &[]);
@@ -667,7 +685,7 @@ impl Pipelines {
             array_stride: CORNER,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32
+                0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32, 4 => Float32x2, 5 => Float32
             ],
         });
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
@@ -718,7 +736,7 @@ impl Pipelines {
             })
         };
         let lit = [target(INKS, None)];
-        let seen = [INKS, FACES, NEARS].map(|f| target(f, None));
+        let seen = [INKS, FACES, NEARS, SKINS].map(|f| target(f, None));
         let show = |format| {
             let stages = ["window", "show"];
             make(

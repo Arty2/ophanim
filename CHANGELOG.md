@@ -13,7 +13,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People and children are one body from every side: nothing changes as they turn, and whoever sits has their hands on their knees. Those who move have a neck, sloping shoulders, calves and smaller feet, and children look like children
 - Jittery lines are finer and cross at the corners. The receding perspective shows where the floor ends from every side
 - The menu's ring opens and closes as the dial does, and the way to what fans out is easier
-- Clay looks like an architect's model in white clay, rough as plaster put on by hand: in grays only, with soft light and fine black outlines on everything. It moves in 24 poses a second
+- Clay looks like an architect's model, rough as plaster put on by hand. What's white is white clay, and what has a color is clay of that color, with soft light and fine lines in a darker shade of it. It moves in 24 poses a second
 - Topology and Hidden lines, two switches in the dial's Canvas, both off at first. Topology shows the edges and corners things are made of, and Hidden lines the edges at their back, dashed. They work in Line, Cell and Clay, and in exports
 - Calibration: the corners start at those of the screen, and the picture's width and height can be typed, linked to the screen's shape or set apart
 
