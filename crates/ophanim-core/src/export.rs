@@ -145,6 +145,8 @@ pub struct Part {
     pub has_hidden: bool,
     /// Who draws its lines.
     pub hand: Hand,
+    /// Dark on white, to print.
+    pub is_inverted: bool,
 }
 
 impl From<Bounds> for Part {
@@ -155,6 +157,7 @@ impl From<Bounds> for Part {
             has_topology: false,
             has_hidden: false,
             hand: Hand::Clean,
+            is_inverted: false,
         }
     }
 }
@@ -189,9 +192,18 @@ pub fn svg_with(
         has_topology,
         has_hidden,
         hand,
+        is_inverted: is_on_white,
     } = part.into();
     let none = HashMap::new();
     let drawn = bodies.map_or(&none, |b| b.drawn);
+    let dark;
+    let (drawing, behind) = if is_on_white {
+        dark = inverted(drawing, drawn);
+        (&dark, on_white(behind))
+    } else {
+        (drawing, behind)
+    };
+    let ground = if is_on_white { "#fff" } else { "#000" };
     let (w, h) = (area.width(), area.height());
     let mut out = String::with_capacity(4096);
     // Writing to a String can't fail.
@@ -214,7 +226,7 @@ pub fn svg_with(
     if !matches!(behind, Behind::Nothing) {
         let _ = writeln!(
             out,
-            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"#000\"/>",
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"{ground}\"/>",
             area.min.x, area.min.y,
         );
     }
@@ -222,13 +234,14 @@ pub fn svg_with(
         background(&mut out, b, aspect, pictures, area);
     }
     if has_floor && (area.min.y..=area.max.y).contains(&0.0) {
-        let Rgb([r, g, b]) = FLOOR;
+        let color = if is_on_white { FLOOR.inverted() } else { FLOOR };
         let _ = writeln!(
             out,
-            "<line x1=\"{:.2}\" y1=\"0\" x2=\"{:.2}\" y2=\"0\" stroke=\"#{r:02x}{g:02x}{b:02x}\" \
+            "<line x1=\"{:.2}\" y1=\"0\" x2=\"{:.2}\" y2=\"0\" stroke=\"{}\" \
              stroke-width=\"{:.2}\"/>",
             area.min.x,
             area.max.x,
+            hex(color),
             (w.max(h) * FLOOR_THICK).max(0.1),
         );
     }
@@ -314,6 +327,44 @@ pub fn svg_with(
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// A drawing in dark lines, for white paper. Pictures are as they came: one that was inverted to
+/// show on black, as a plan is, isn't any more. Nor is what has a body changed, but for what's
+/// beside it.
+fn inverted(drawing: &Drawing, bodies: &HashMap<ObjectId, Drawn>) -> Drawing {
+    let mut dark = drawing.clone();
+    for o in drawing.objects() {
+        let color = o.style.color.inverted();
+        dark.set_style(o.id, Style { color, ..o.style });
+        if let Some(paint) = o.paint.as_ref().filter(|_| !bodies.contains_key(&o.id)) {
+            dark.set_paint(o.id, Some(paint.recolored(Rgb::inverted)));
+        }
+        let mut shape = o.shape.clone();
+        if let Shape::Picture {
+            inverted: is_inverted @ true,
+            ..
+        } = &mut shape
+        {
+            *is_inverted = false;
+            dark.set_shape(o.id, shape);
+        }
+    }
+    dark
+}
+
+/// What's behind a drawing in dark lines.
+fn on_white(behind: Behind) -> Behind {
+    match behind {
+        Behind::Picture(b, aspect) => Behind::Picture(
+            Background {
+                inverted: false,
+                ..b
+            },
+            aspect,
+        ),
+        other => other,
+    }
 }
 
 /// The picture behind all of it, over the whole export as it's over the projection.
@@ -697,6 +748,48 @@ mod tests {
         assert!(on(Fit::Fit).contains(&format!("height=\"{:.2}\" pres", at.width() / 2.0)));
         assert!(on(Fit::Cover).contains(&format!("width=\"{:.2}\" h", at.height() * 2.0)));
         assert!(on(Fit::Tile).contains("width=\"300.00\" height=\"150.00\"><image"));
+    }
+
+    #[test]
+    fn an_inverted_export_is_dark_on_white_and_keeps_hues() {
+        assert_eq!(Rgb::WHITE.inverted(), Rgb([0; 3]));
+        assert_eq!(Rgb([0; 3]).inverted(), Rgb::WHITE);
+        let red = Rgb([0xfa, 0x4d, 0x56]);
+        let Rgb([r, g, b]) = red.inverted();
+        assert!(r > 150 && g < 40 && b < 40, "still red, and darker");
+        assert_eq!(red.inverted().inverted(), red);
+        let mut d = Drawing::default();
+        let mut pictures = Pictures::default();
+        let picture = pictures.add(b"\x89PNG".as_slice().into());
+        let (a, b) = (pt(0.0, -900.0), pt(900.0, 100.0));
+        let white = Style {
+            color: Rgb::WHITE,
+            ..STYLE
+        };
+        d.add(white, Shape::Rect { a, b, turn: 0.0 });
+        d.add(
+            STYLE,
+            Shape::Picture {
+                picture,
+                a,
+                b,
+                turn: 0.0,
+                mirrored: false,
+                inverted: true,
+            },
+        );
+        let part = Part {
+            has_floor: true,
+            is_inverted: true,
+            ..area(&d, Unit::Mm).unwrap().into()
+        };
+        let of = |behind| svg(&d, &pictures, part, behind, Unit::Mm);
+        let text = of(Behind::Black);
+        assert!(text.contains("fill=\"#fff\"") && !text.contains("fill=\"#000\""));
+        assert!(text.contains("stroke=\"#000000\"") && !text.contains("#ffffff"));
+        assert!(text.contains("stroke=\"#bbbbbb\""), "the floor");
+        assert!(!text.contains("filter"), "a picture is as it came");
+        assert!(!of(Behind::Nothing).contains("#fff"));
     }
 
     #[test]

@@ -363,6 +363,13 @@ export-width = Width, px
 export-picture = Picture
 export-black = Black
 export-clear = None
+export-white = White
+export-colors = Colors
+export-as-drawn = As drawn
+export-inverted = Inverted
+# The two switches of an export in the dial
+export-invert = Inverted export
+export-transparent = Transparent export
 export-to = Export…
 import-from = Import…
 export-empty = The drawing is empty.

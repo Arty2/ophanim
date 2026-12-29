@@ -37,6 +37,7 @@ enum Ground {
 struct Choice {
     is_png: bool,
     ground: Ground,
+    is_inverted: bool,
     width: u32,
 }
 
@@ -66,6 +67,7 @@ impl Default for Exporting {
             choice: Choice {
                 is_png: false,
                 ground: Ground::Picture,
+                is_inverted: false,
                 width: WIDTHS[1],
             },
             work: None,
@@ -87,8 +89,17 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         } else if c.ground == Ground::Picture {
             c.ground = Ground::Black;
         }
-        dialog::pick(ui, &mut c.ground, Ground::Black, t("export-black"));
+        let black = if c.is_inverted {
+            "export-white"
+        } else {
+            "export-black"
+        };
+        dialog::pick(ui, &mut c.ground, Ground::Black, t(black));
         dialog::pick(ui, &mut c.ground, Ground::Nothing, t("export-clear"));
+    });
+    dialog::choice(ui, t("export-colors"), |ui| {
+        dialog::pick(ui, &mut c.is_inverted, false, t("export-as-drawn"));
+        dialog::pick(ui, &mut c.is_inverted, true, t("export-inverted"));
     });
     if c.is_png {
         dialog::choice(ui, t("export-width"), |ui| {
@@ -113,6 +124,29 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 }
 
 impl Exporting {
+    /// Whether it's dark on white.
+    pub fn is_inverted(&self) -> bool {
+        self.choice.is_inverted
+    }
+
+    pub fn invert(&mut self) {
+        self.choice.is_inverted = !self.choice.is_inverted;
+    }
+
+    /// Whether there's nothing behind it.
+    pub fn is_clear(&self) -> bool {
+        self.choice.ground == Ground::Nothing
+    }
+
+    /// Has nothing behind it, or again what there usually is.
+    pub fn clear(&mut self) {
+        self.choice.ground = if self.is_clear() {
+            Ground::Picture
+        } else {
+            Ground::Nothing
+        };
+    }
+
     /// Whether a file was chosen and isn't complete yet.
     pub fn is_writing(&self) -> bool {
         matches!(
@@ -136,6 +170,7 @@ pub fn start(app: &mut App, ctx: &Context) {
         has_topology: app.settings.topology,
         has_hidden: app.settings.hidden_lines,
         hand: app.board.hand,
+        is_inverted: app.exporting.is_inverted(),
     };
     let choice = app.exporting.choice;
     let behind = match (choice.ground, app.board.background) {

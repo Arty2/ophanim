@@ -12,6 +12,7 @@ use crate::drawing::{
 use crate::erase::{erase, erase_connected, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
 use crate::form::Form;
+use crate::gaps::{self, Gap, Toward};
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::heads::{self, Heads};
@@ -1799,6 +1800,27 @@ impl Board {
             self.nudged.clone_from(&self.selection);
         }
         true
+    }
+
+    /// What's free around what's selected, or being moved, and its neighbors.
+    pub fn gaps(&self) -> Vec<Gap> {
+        match self.drag {
+            None | Some((Drag::Move { .. }, _)) => {
+                gaps::around(&self.drawing, &self.selection, self.ceiling)
+            }
+            Some(_) => Vec::new(),
+        }
+    }
+
+    /// Moves what's selected so that the gap on one side is as wide as typed, as one step;
+    /// nothing happens if that's no length.
+    pub fn set_gap(&mut self, toward: Toward, text: &str) {
+        let gap = self.gaps().into_iter().find(|g| g.toward == toward);
+        if let (Some(gap), Some(wide)) = (gap, self.unit.parse_from_none(text)) {
+            self.end_restyle();
+            self.nudge(gap.to_be(wide));
+            self.end_restyle();
+        }
     }
 
     fn press_erase(&mut self, p: Pointer, whole: bool) {
@@ -4945,6 +4967,30 @@ mod tests {
         b.button(Button::Erase, false, at(0.0, 0.0));
         assert!(b.drawing().objects().is_empty());
         assert!(b.selection().is_empty());
+    }
+
+    #[test]
+    fn a_gap_typed_moves_what_is_selected_as_one_step() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 4000.0, 0.0)]);
+        b.set_tool(Tool::Select);
+        assert!(b.gaps().is_empty(), "nothing is selected");
+        b.point_to(Some(ids[0]), false);
+        let was = b.drawing().clone();
+        for (text, wide) in [("90 cm", 900.0), ("nonsense", 900.0), ("0.5m", 500.0)] {
+            b.set_gap(Toward::Right, text);
+            let gaps = b.gaps();
+            assert_eq!(gaps.len(), 1, "it stands on the floor");
+            assert!((gaps[0].wide() - wide).abs() < 1e-6, "{text}");
+        }
+        b.undo();
+        assert!((b.gaps()[0].wide() - 900.0).abs() < 1e-6);
+        b.undo();
+        assert_eq!(*b.drawing(), was);
+        b.lock_selection();
+        b.select(ids[0]);
+        let was = b.drawing().clone();
+        b.set_gap(Toward::Right, "100");
+        assert_eq!(*b.drawing(), was, "it's locked");
     }
 
     #[test]

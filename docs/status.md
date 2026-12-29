@@ -46,6 +46,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
+| How far things are from their neighbors | `core/gaps.rs`, `app/sizes.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
 | Plans from PDFs: sizes and scales, a page as an SVG (hayro, in the helper), the box | `core/plan.rs`, `app/helper.rs`, `app/render.rs`, `app/plans.rs` |
@@ -138,8 +139,10 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
   Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
-- Dimensions in exports: unit tested, and one SVG made by the core was looked at in a browser. Not exported from the app itself, nor
-  as a PNG. The words for versions, copies, groups and locks: only in unit tests, not spoken.
+- Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
+  shapes. From above, from the sides, in perspective and with a ceiling only in unit tests or not at all; not with the remote.
+- Dimensions in exports, and inverted ones: unit tested, and SVGs made by the core were looked at in a browser. The row in the Export
+  box and the two switches in the dial were clicked on Linux. No file was exported from the app itself, nor a PNG, nor Cell or Clay inverted. The words for versions, copies, groups and locks: only in unit tests, not spoken.
 - Windows: lints pass for the Windows target.
 - The pivots' dots, clicking what's locked, the annotations panel, the Dictionary's list, the
   selection and the players on the map, the Controls panel with keys lighting up, and two players on one keyboard from Ctrl+2 were tried
