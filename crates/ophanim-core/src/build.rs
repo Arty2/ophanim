@@ -95,7 +95,54 @@ pub const BUILDS: [Build; 6] = [
     },
 ];
 
+/// Whom a child can be, in the same way: all are as tall.
+pub(crate) const KIDS: [Build; 4] = [
+    CHILD,
+    // With long hair.
+    Build {
+        shoulders: 0.85,
+        limbs: 0.98,
+        long_hair: 1.0,
+        ..CHILD
+    },
+    // Rounder.
+    Build {
+        shoulders: 0.98,
+        waist: 1.45,
+        hips: 1.12,
+        limbs: 1.2,
+        ..CHILD
+    },
+    // Thinner, with a bun.
+    Build {
+        shoulders: 0.86,
+        waist: 1.0,
+        hips: 0.9,
+        limbs: 0.92,
+        bun: 1.0,
+        ..CHILD
+    },
+];
+
+/// The number of whoever's drawn after the one with this number.
+pub(crate) fn next(is_child: bool, number: u64) -> u64 {
+    let many = if is_child { KIDS.len() } else { BUILDS.len() } as u64;
+    if number < many {
+        (number + 1) % many
+    } else {
+        1
+    }
+}
+
 impl Build {
+    /// Of someone who's drawn, by the number of what's drawn. Any other number is the usual
+    /// one: files have those for people who never were another.
+    pub(crate) fn drawn(is_child: bool, number: u64) -> Self {
+        let all: &[Self] = if is_child { &KIDS } else { &BUILDS };
+        let own = usize::try_from(number).ok().and_then(|n| all.get(n));
+        own.copied().unwrap_or(all[0])
+    }
+
     /// One of them by its number; past the last it starts again.
     pub fn number(n: usize) -> Self {
         BUILDS[n % BUILDS.len()]

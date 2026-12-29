@@ -13,12 +13,12 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Arrowheads | `core/heads.rs` |
 | What people and animals do when asked to in the menu | `core/play/liven.rs` |
 | The pen's modes; paint sprayed on objects | `core/board.rs`; `core/paint.rs`, `core/erase.rs`, `app/canvas.rs` |
-| Size calibration: corners, a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
+| Size calibration: corners, the picture's width and height (linked or apart) or a square to measure, squaring up; that square and a sheet of paper (A4 or Letter), each on its own | `core/calibrate.rs`, `app/calibrate.rs`; `core/square.rs`, `app/real.rs`; which display it is: `app/screen.rs` |
 | Pointer calibration: four targets and a fifth to check | `core/aim.rs`, `app/aiming.rs` |
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
-| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (what's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (who's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Dictionary: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Text on the canvas and the words that are heard in Play, in the bundled IBM Plex Mono | `assets/fonts/`, `app/theme.rs`, `app/canvas.rs`, `Play::words` in `core/play.rs` |
@@ -28,7 +28,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Topology: the edges and corners of things' sides; and Hidden lines: what they hide of themselves | `core/topology.rs`, `Mesh::net` and `Mesh::hidden` in `core/mesh.rs`, `app/canvas.rs` |
-| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs` and `core/still.rs` (people, animals and trees from any side), `core/model.rs`, `core/snap.rs` |
+| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs`, `core/turned.rs` and `core/still.rs` (people, animals and trees from any side), `core/build.rs` (who they can be), `core/model.rs`, `core/snap.rs` |
 | Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
@@ -38,7 +38,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | Play looked at from another side than it's played on, on the map too | `core/play/cameras.rs`, `Body::seen_from` in `core/body.rs`, `core/sight.rs` |
 | What the mouse does in Play; what stands on a seesaw | `core/play/touching.rs`; `core/play/tilting.rs` |
-| Arrows for the forces: the field, and gravity and friction on what falls | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
+| Arrows for the forces: the field, gravity and friction on what falls, and what makes things swing, turn and float | `core/field.rs`, `core/play/pulls.rs`, `app/forces.rs` |
 | What a new drawing begins with; the round map: what it shows, and what's on its edge | `core/start.rs`; `core/minimap.rs`, `app/minimap.rs` |
 | The six views: what's seen from each, where each was looked at, and the room turning between them | `core/mesh.rs` (`View`), `core/view.rs` (`Cameras`), `core/tipping.rs`, `app/app.rs` |
 | Perspective, and what's farther being darker | `core/eye.rs`, `app/canvas.rs` |
@@ -73,6 +73,11 @@ run on Windows, with a real Wii Remote or with a projector.**
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
+- Calibration's corners starting at the screen's corners, a dragged one kept after saving, Exit calibration at the top left and
+  the alignment box keeping its place on the check step: looked at on Linux, with a made-up recording for the remote.
+- Width and height: typing them, unlinking, dragging the upright arm, saving and reopening were tried with a scripted mouse and
+  keys on Linux. With pixels that aren't square, pictures and shapes are squashed to fit, but letters written on the canvas
+  keep their own shape. Not tried on a projector that stretches its picture.
 - Scaling by a drag, and what most motions do in Play: only in unit tests.
 - The grid's two kinds of dots: looked at with a mouse on Linux. What levitates
   and is pushed, and calibrations and hand-drawn lines from earlier
@@ -90,6 +95,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   test; cars, bicycles, balloons, carrying and Clay from there not at all, nor how long a frame takes.
 - 3D text: typing it, its menu, turning it, all styles, the view from above, perspective and Play were tried with a mouse on Linux.
   Every letter of IBM Plex Mono, and the Greek ones of Hack, which stands in for it, are tested to be closed.
+- People turned about out of how they're drawn from the front, and sitting from the side, and the other people and children: looked at on
+  Linux as pictures made by the core, in lines, and some in the app. Onionskin, the floor's line from every side and the Timer in Play
+  were tried on Linux, as were the arrows for swinging, turning, floating and sliding.
 - Being scared: the poses of people, a child, who sits, a cat and a dog, and of people from above, were looked at as pictures made by the
   core on Linux, in lines only; the rest only in unit tests. So were the ways people wait.
 - Removing a background: tried on Linux with made-up pictures: a figure on white, lines on white and one with no background. No

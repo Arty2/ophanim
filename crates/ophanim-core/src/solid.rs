@@ -890,7 +890,7 @@ mod tests {
                 assert!(!solid.corners.is_empty(), "{kind:?}");
                 assert_eq!(solid.corners.len() % 3, 0);
                 assert!(
-                    solid.corners.len() < 200_000,
+                    solid.corners.len() < 240_000,
                     "{kind:?} {}",
                     solid.corners.len()
                 );

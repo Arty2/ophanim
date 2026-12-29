@@ -1,5 +1,6 @@
-//! What's drawn in the air comes down when Play starts: furniture, plants, cars and whoever
-//! sits or stands, onto what's under them or the floor. Stopping puts it all back.
+//! Who's drawn in the air comes down when Play starts: people and animals, onto what's under
+//! them or the floor. Things stay where they are, unless their motion moves them. Stopping puts
+//! it all back.
 
 use super::*;
 
@@ -8,29 +9,18 @@ const RESTS: f64 = 25.0;
 /// The part of something's width that must be over what holds it, from its middle.
 const OVER: f64 = 0.6;
 
-/// Whether it's something that stands: not a picture, a line, or what flies or floats.
-fn stands(o: &Object) -> bool {
+/// Whether it's someone who gets about by themselves. Who sits stays on their seat.
+fn walks(o: &Object) -> bool {
     if o.traits.locked || o.traits.motion != Motion::Fixed {
         return false;
     }
     match o.shape.model() {
-        Some(model) => {
-            let kind = model.kind();
-            let is_free = matches!(kind, Kind::Ball | Kind::Balloon | Kind::Rocket);
-            !is_free && !is_lump(kind)
-        }
-        None => o.shape.person().is_some(),
+        Some(model) => matches!(
+            model.kind(),
+            Kind::Person | Kind::Child | Kind::Cat | Kind::Dog
+        ),
+        None => o.shape.person().map(|(symbol, _)| symbol) == Some(Symbol::Person),
     }
-}
-
-fn is_seat(o: &Object) -> bool {
-    let what = o.traits.role.map(|r| r.what);
-    matches!(what, Some(Use::Sit | Use::Perch | Use::SitFront | Use::Lie))
-}
-
-fn is_sitting(o: &Object) -> bool {
-    let symbol = o.shape.person().map(|(symbol, _)| symbol);
-    symbol == Some(Symbol::Sitting) || o.shape.model().is_some_and(|m| m.kind() == Kind::Sitting)
 }
 
 /// How high what's in `line` is within `from`–`to` across, millimetres down the drawing:
@@ -97,40 +87,23 @@ fn fall(bounds: Bounds, under: &[&Object]) -> f64 {
     (onto - bounds.max.y).max(0.0)
 }
 
-/// The drawing with everything that stands brought down onto something.
+/// The drawing with everyone who walks brought down onto something.
 pub(super) fn settled(drawing: &Drawing) -> Drawing {
     let mut falls: Vec<&Object> = Vec::new();
     let mut under: Vec<&Object> = Vec::new();
     for o in drawing.objects() {
         let o: &Object = o;
-        if stands(o) {
+        if walks(o) {
             falls.push(o);
         } else if !matches!(o.traits.motion, Motion::Spring | Motion::Rope) {
             under.push(o);
         }
     }
-    // Who sits goes with the seat they're on.
-    let seat_of = |sitter: &Object| {
-        let b = sitter.shape.bounds();
-        let seats = falls.iter().filter(|o| is_seat(o) && o.id != sitter.id);
-        let mut on = seats.filter(|o| o.shape.bounds().meets(&b, 0.0));
-        on.next().map(|o| o.id)
-    };
-    let sitters: Vec<(ObjectId, ObjectId)> = falls
-        .iter()
-        .filter(|o| is_sitting(o))
-        .filter_map(|o| Some((o.id, seat_of(o)?)))
-        .collect();
-    let mut order: Vec<&Object> = falls
-        .iter()
-        .copied()
-        .filter(|o| !sitters.iter().any(|(who, _)| *who == o.id))
-        .collect();
+    let mut order = falls;
     // The lowest first, so that what's on it lands on it.
     order.sort_by(|a, b| b.shape.bounds().max.y.total_cmp(&a.shape.bounds().max.y));
     let mut settled = drawing.clone();
     let mut down: Vec<Arc<Object>> = Vec::new();
-    let mut by: Vec<(ObjectId, f64)> = Vec::new();
     for o in order {
         let held: Vec<&Object> = under
             .iter()
@@ -140,15 +113,7 @@ pub(super) fn settled(drawing: &Drawing) -> Drawing {
         let far = fall(o.shape.bounds(), &held);
         let far = if far > RESTS { far } else { 0.0 };
         move_down(&mut settled, drawing, o.id, far);
-        by.push((o.id, far));
         down.extend(settled.objects().iter().find(|s| s.id == o.id).cloned());
-    }
-    for (who, seat) in sitters {
-        let far = by
-            .iter()
-            .find(|(id, _)| *id == seat)
-            .map_or(0.0, |(_, f)| *f);
-        move_down(&mut settled, drawing, who, far);
     }
     settled
 }
@@ -185,14 +150,24 @@ mod tests {
     }
 
     #[test]
-    fn a_chair_in_the_air_comes_down_to_the_floor_or_onto_a_table() {
-        let (play, ids) = scene(&[("chair", 0.0), ("table", 3000.0)], None);
-        let drawn = play.before.clone();
-        let in_the_air = lifted(&drawn, ids[0], 900.0);
-        assert!(bottom(&in_the_air, ids[0]) < -800.0);
-        let down = settled(&in_the_air);
-        assert!(bottom(&down, ids[0]).abs() < 1.0);
-        // What rests stays.
-        assert_eq!(down.get(ids[1]), drawn.get(ids[1]));
+    fn who_walks_comes_down_onto_something_and_what_is_fixed_stays() {
+        let things = [("chair", 0.0), ("person", 3000.0), ("cat", 6000.0)];
+        let (play, ids) = scene(&things, None);
+        let mut drawn = play.before.clone();
+        for id in &ids {
+            drawn = lifted(&drawn, *id, 900.0);
+        }
+        let down = settled(&drawn);
+        assert_eq!(down.get(ids[0]), drawn.get(ids[0]));
+        for id in &ids[1..] {
+            assert!(bottom(&down, *id).abs() < 1.0);
+        }
+        // Nor does it move while it plays.
+        let mut play = Play::new(&drawn, false, None);
+        for _ in 0..40 {
+            play.advance(0.05, Default::default(), &Forces::default());
+        }
+        let now = play.posed();
+        assert!((bottom(&now, ids[0]) - bottom(&drawn, ids[0])).abs() < 1.0);
     }
 }

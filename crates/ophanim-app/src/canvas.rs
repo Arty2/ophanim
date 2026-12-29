@@ -14,7 +14,7 @@ use ophanim_core::calibrate::Warp;
 use ophanim_core::dash::Dash;
 use ophanim_core::drawing::{self, Drawing, FADED, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
-use ophanim_core::eye::{Depth, Eye, Held, Perspective};
+use ophanim_core::eye::{Depth, Eye, Eyed, Held, Perspective};
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
@@ -181,14 +181,21 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
-    if app.playing.is_some() && !is_covered && !is_aiming {
+    if let Some(playing) = app.playing.as_ref().filter(|_| !is_covered && !is_aiming) {
+        let at = resp.hover_pos().map(|p| map.world(p));
+        if playing.holds() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if at.is_some_and(|at| playing.is_useful_at(at)) {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         let from = ui.input(|i| {
             i.pointer
                 .primary_pressed()
                 .then(|| i.pointer.press_origin())
         });
-        if let Some(from) = from.flatten().filter(|_| resp.contains_pointer()) {
-            let map = map.at_depth(app.eye, app.near);
+        let from = from.flatten().filter(|_| !playing.is_paused());
+        if let Some(from) = from.filter(|_| resp.contains_pointer()) {
+            // Whoever's there says how near it is.
             app.pressed = Some(pointer_at(&map, from, egui::Modifiers::NONE));
         }
     }
@@ -215,7 +222,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         sectors(&painter, rect, &map);
     }
     let eye = eye(app, &still);
-    let wall = wall(side, eye);
+    let wall = wall(side, eye, Depth::of(app.board.drawing()).far);
     if side.is_level() {
         floor(&painter, rect, &map);
         if app.settings.ceiling > 0.0 && app.tipping.is_none() {
@@ -256,6 +263,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         seen = tipping.tipped(&seen);
     }
     let drawing = playing.as_ref().unwrap_or(&seen);
+    let shows_under = shows_under(app);
     let depth = shows_depth(app).then(|| Depth::of(app.board.drawing()));
     // What's farther is darker, but for what's selected.
     let light = |o: &Object| {
@@ -514,6 +522,10 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             let line = line.iter().map(|p| map.pos(*p)).collect();
             painter.line(line, Stroke::new(1.0, theme::LINE));
         }
+    }
+    if shows_under {
+        let kept = (&mut app.under, &mut app.pictures);
+        under(&app.board, kept, &painter, &map, eye);
     }
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
@@ -800,8 +812,7 @@ fn shows_depth(app: &App) -> bool {
     app.settings.depth && is_flat
 }
 
-/// The eye it's seen from now, before or over the middle of the window. In Play the whole room
-/// doesn't recede: people are flat, and each thing has its own perspective.
+/// The eye it's seen from now, before or over the middle of the window.
 fn eye(app: &App, map: &Map) -> Option<Eye> {
     let middle = map.world(app.window.center());
     let off = if app.settings.remote_eye {
@@ -813,9 +824,7 @@ fn eye(app: &App, map: &Map) -> Option<Eye> {
         (Side::Isometric, _) => return None,
         (Side::Above, _) => app.settings.plan_perspective.then(|| Eye::over(middle))?,
         (_, Perspective::Off) => return None,
-        (_, Perspective::Receding) if app.playing.is_none() => {
-            Eye::receding(middle.x, off, app.front)
-        }
+        (_, Perspective::Receding) => Eye::receding(middle.x, off, app.front),
         _ => Eye::flat(middle.x, off),
     };
     // On the way to another side it goes far away and comes back.
@@ -954,7 +963,10 @@ fn pointer_at(map: &Map, at: Pos2, modifiers: egui::Modifiers) -> Pointer {
 
 /// Where the pointer is on the canvas, with no keys held.
 pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
-    let map = Map::new(app, app.window, ctx.pixels_per_point()).at_depth(app.eye, app.near);
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    // In Play, what's there says how near it is.
+    let eye = app.eye.filter(|_| app.playing.is_none());
+    let map = map.at_depth(eye, app.near);
     Some(pointer_at(&map, app.pointer?, egui::Modifiers::NONE))
 }
 
@@ -1202,6 +1214,55 @@ const CLAY_MOST: f64 = 5e6;
 const HELD: ObjectId = ObjectId(u64::MAX - 1);
 /// Nor is where the wall meets the floor.
 const WALL: ObjectId = ObjectId(u64::MAX - 2);
+
+/// Whether the previous version is shown under this one.
+pub fn shows_under(app: &App) -> bool {
+    app.onionskin == Some(true) && app.playing.is_none() && app.board.shown().1 > 1
+}
+
+/// What's kept of the version that's under the one shown.
+#[derive(Debug, Default)]
+pub struct Under {
+    eyed: Eyed,
+    scene: Scene,
+}
+
+/// How light the lines of the version under the one shown are.
+const UNDER: f32 = 0.4;
+
+/// Draws the previous version under the one shown, darker, to compare them.
+fn under(
+    board: &Board,
+    (kept, pictures): (&mut Under, &mut Pictures),
+    painter: &egui::Painter,
+    map: &Map,
+    eye: Option<Eye>,
+) {
+    let Some((_, previous)) = board.previous() else {
+        return;
+    };
+    let drawing = kept.eyed.see(previous, eye);
+    let of = (&drawing, board.view());
+    let covered = kept.scene.take((0, eye, [false; 2]), of, &[], &[], true);
+    let covered = covered.unwrap_or_else(|| {
+        let seen: Vec<_> = drawing.objects().iter().map(|o| Seen::of(o)).collect();
+        Rc::new(scene::cover(&seen))
+    });
+    kept.scene.covered = Rc::clone(&covered);
+    for o in drawing.objects() {
+        if let drawing::Shape::Note { .. } = o.shape {
+            continue;
+        }
+        if let drawing::Shape::Picture { .. } = o.shape {
+            picture(pictures, board, painter, map, o, UNDER);
+            continue;
+        }
+        let shown = covered.get(&o.id).map_or(&o.shape, |c| &c.shown);
+        let color = dimmed(o, o.style.color, UNDER);
+        let look = Look::of(board.hand, o, 0);
+        object(painter, map, shown, o.style, color, look);
+    }
+}
 
 /// What's hidden by what, kept while nothing changes.
 #[derive(Debug, Default)]
@@ -1846,18 +1907,21 @@ fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
 }
 
 /// Where wall and floor meet, where it's seen: at a slant, and where the room recedes. From above
-/// it says how high things are only with perspective.
-fn wall(side: Side, eye: Option<Eye>) -> Option<drawing::Shape> {
+/// it says how high things are only with perspective. From the other sides the wall isn't behind
+/// things, and the floor ends behind the farthest of them, at `far`.
+fn wall(side: Side, eye: Option<Eye>, far: f64) -> Option<drawing::Shape> {
     /// To both sides, millimetres: farther than any window sees.
     const FAR: f64 = 1e5;
     let is_seen = match side {
         Side::Isometric => true,
-        Side::Above | Side::Front => eye.is_some_and(|eye| eye.plane.is_some()),
-        _ => false,
+        _ => eye.is_some_and(|eye| eye.plane.is_some()),
     };
     let [a, b] = [-FAR, FAR].map(|x| {
-        let at = side.see([x, 0.0, 0.0]).0;
-        eye.map_or(at, |eye| eye.at + (at - eye.at) * eye.shrinks(0.0))
+        let (at, near) = match side {
+            Side::Isometric | Side::Above | Side::Front => (side.see([x, 0.0, 0.0]).0, 0.0),
+            _ => (pt(x, 0.0), far),
+        };
+        eye.map_or(at, |eye| eye.sees(at, near))
     });
     is_seen.then_some(drawing::Shape::Line { a, b })
 }

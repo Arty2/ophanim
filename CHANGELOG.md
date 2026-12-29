@@ -5,8 +5,23 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.2 · unreleased
 
 ### New
+- Versions has Onionskin: the previous version, darker, under this one. Space then switches it, and Page Up and Page Down go through the versions
+- Play works from any side and in the receding perspective. The timer in the logo's place pauses and goes on with a click, and two end it. The pointer is a hand over what can be used, and words such as BLAH are smaller and rise evenly
+- What's fixed stays in the air in Play, while people and animals drawn there still come down
+- Forces shows in red what makes things swing, turn and float. Gravity's Space Station is now Zero G
+- Stencil has alike things side by side, by size. Fans, chairs, cars and the like keep their proportions when scaled
+- Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People seen from other sides look as they do from the front
+- Jittery lines are finer and cross at the corners. The receding perspective shows where the floor ends from every side
+- The menu's ring opens and closes as the dial does, and the way to what fans out is easier
 - Clay looks like an architect's model in white clay pressed by hand: in grays only, with soft light and fine black lines on furniture. It moves in 24 poses a second
 - Topology and Hidden lines, two switches in the dial's Canvas, both off at first. Topology shows the edges and corners things are made of, and Hidden lines the edges at their back, dashed. They work in Line, Cell and Clay, and in exports
+- Calibration: the corners start at those of the screen, and the picture's width and height can be typed, linked to the screen's shape or set apart
+
+### Fixed
+- Settings fit on the screen, and scroll
+- A drawing with something in it far too large could be saved and not opened again: such a size is now refused
+- Turning things seen from the back or the sides no longer tips them over, and undo takes back one nudged thing at a time
+- An OBJ file with a remark that ends in a backslash opens whole
 
 ## v0.4.1 · unreleased
 

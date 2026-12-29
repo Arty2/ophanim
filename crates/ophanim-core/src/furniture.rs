@@ -2,12 +2,16 @@
 //! at the wall, z up, as they stand before they're turned.
 
 use crate::beast;
+use crate::body::mix;
+use crate::build::{self, Build, DRAWN};
+use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
 use crate::mesh::{Mesh, Spot, arc};
 use crate::model::Kind;
-use crate::outline::triangles;
+use crate::outline::{outline, triangles};
 use crate::symbol::Symbol;
+use crate::turned;
 
 /// How far a lift goes, centimetres, and how high the middle of its screen is below: Vogel's
 /// RISE 5308.
@@ -136,10 +140,24 @@ pub(crate) fn front(kind: Kind, number: u64) -> Option<Grown> {
         }
         hiding(lines)
     };
+    let is_child = kind == Kind::Child;
+    let build = Build::drawn(is_child, number);
     match kind {
-        Kind::Person => Some(symbol(Symbol::Person)),
+        Kind::Person if build == DRAWN => Some(symbol(Symbol::Person)),
+        Kind::Child if build == build::CHILD => Some(hiding(drawn(&[CHILD]))),
+        Kind::Person | Kind::Child => {
+            let k = if is_child { 1.0 } else { build.tall };
+            let mut pieces: Vec<_> = front::drawn_pieces(is_child, &build)
+                .into_iter()
+                .map(|(_, piece)| piece)
+                .collect();
+            for p in pieces.iter_mut().flatten() {
+                *p = *p * k;
+            }
+            let lines = turned::without_specks(outline(&[pieces.clone()]), k);
+            Some(Grown { lines, pieces })
+        }
         Kind::Sitting => Some(symbol(Symbol::Sitting)),
-        Kind::Child => Some(hiding(drawn(&[CHILD]))),
         Kind::Cat | Kind::Dog => beast::standing(kind),
         Kind::Tree => {
             let mut front = grown::tree(number);
@@ -181,6 +199,18 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
     let lines = above.lines.len();
     let mut above = above;
     above.lines.extend(grown::head_above(kind));
+    if matches!(kind, Kind::Person | Kind::Child) {
+        let (build, usual) = (
+            Build::drawn(kind == Kind::Child, number),
+            Build::drawn(kind == Kind::Child, 0),
+        );
+        let tall = build.tall / usual.tall;
+        let wide = tall * mix(1.0, build.shoulders / usual.shoulders, 0.7);
+        let deep = tall * mix(1.0, build.waist / usual.waist, 0.4);
+        for p in above.lines.iter_mut().chain(&mut above.pieces).flatten() {
+            *p = pt(p.x * wide, p.y * deep);
+        }
+    }
     let mut above = placed(above, true);
     let marks = above.lines.split_off(lines);
     Some(Cutout {

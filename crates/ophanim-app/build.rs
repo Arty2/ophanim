@@ -59,11 +59,17 @@ fn generate_icons(assets: &Path) {
         &angle[after..].replace("</svg>", "</g></svg>"),
     ]
     .concat();
+    // Only its two arrows: the small circle between them is drawn on the line it's on.
+    let scroll = carbon("auto-scroll");
+    let ring = scroll.find("<path d=\"M12,16").expect("the circle");
+    let after = ring + scroll[ring..].find("/>").expect("its end") + 2;
+    let ends = [&scroll[..ring], &scroll[after..]].concat();
     let arrows =
         carbon("arrows--horizontal").replace("<path ", "<path transform=\"rotate(-45 16 16)\" ");
     let made = [
         ("arrows--diagonal", arrows),
         ("angle-plain", angle),
+        ("auto-scroll--ends", ends),
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
         ("left-panel--close", mirrored("right-panel--close")),

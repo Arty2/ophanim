@@ -484,6 +484,7 @@ fn command(deed: Deed) -> Command {
         Deed::Grid => Command::Grid,
         Deed::Snap => Command::Snap,
         Deed::Sizes => Command::Sizes,
+        Deed::Onionskin => Command::Onionskin,
         Deed::Areas => Command::Areas,
         Deed::Sectors => Command::Sectors,
         Deed::Forces => Command::Forces,

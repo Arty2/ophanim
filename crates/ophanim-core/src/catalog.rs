@@ -6,6 +6,7 @@ use crate::drawing::{Motion, Shape, Traits};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::View;
 use crate::model::{Kind, Model};
+use crate::size::further;
 
 /// Where a thing belongs, and how the tray groups it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,23 @@ pub enum Group {
     Play,
     /// How one of those to play with that's flat is seen from above.
     Above,
+}
+
+/// Things that are much alike, which stand together in the tray, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Alike {
+    People,
+    Animals,
+    Seats,
+    /// To put something on, or in.
+    Tables,
+    /// To show or hold something.
+    Stands,
+    Plants,
+    /// Parts of the room itself, and what's stepped on.
+    Built,
+    Vehicles,
+    Toys,
 }
 
 /// A piece of a flat drawing, in centimetres from the thing's bottom left, up.
@@ -343,6 +361,9 @@ impl Thing {
                 None => pt(1.0, 1.0),
                 Some((h, None)) if kind.is_known_by_height() => pt(1.0, 1.0) * (h / natural[2]),
                 Some((w, None)) => pt(w / across, w / across),
+                Some((w, Some(h))) if kind.keeps_proportions() => {
+                    pt(1.0, 1.0) * further(w / across, h / up)
+                }
                 Some((w, Some(h))) => pt(w / across, h / up),
             };
             let model = model.map(|p| at + pt((p.x - at.x) * k.x, (p.y - at.y) * k.y));
@@ -407,6 +428,39 @@ impl Thing {
         }
     }
 
+    /// What it's much alike to.
+    pub fn alike(&self) -> Alike {
+        let Some(kind) = self.kind() else {
+            return Alike::Toys;
+        };
+        match kind {
+            Kind::Person | Kind::Sitting | Kind::Child => Alike::People,
+            Kind::Cat | Kind::Dog => Alike::Animals,
+            Kind::Chair
+            | Kind::StackingChair
+            | Kind::InoxChair
+            | Kind::Lounge
+            | Kind::Stool
+            | Kind::Sofa => Alike::Seats,
+            Kind::Table | Kind::CoffeeTable | Kind::Bed | Kind::Shelf => Alike::Tables,
+            Kind::Monitor | Kind::Easel | Kind::Stand | Kind::Fan => Alike::Stands,
+            Kind::Strelitzia | Kind::Monstera | Kind::Tree => Alike::Plants,
+            Kind::Riser | Kind::Steps | Kind::Door | Kind::Wall | Kind::MovableBoard => {
+                Alike::Built
+            }
+            Kind::Car | Kind::Bicycle => Alike::Vehicles,
+            _ => Alike::Toys,
+        }
+    }
+
+    /// The things of a group as the tray has them: those that are alike together, each from
+    /// the smallest to the largest.
+    pub fn shelf(group: Group) -> Vec<&'static Self> {
+        let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
+        things.sort_by_cached_key(|t| (t.alike(), t.longest().round() as u64));
+        things
+    }
+
     /// The longer of its sides, millimetres: how large it is among the others.
     pub fn longest(&self) -> f64 {
         let around = Bounds::around(self.lines(View::Front).into_iter().flatten());
@@ -456,6 +510,21 @@ mod tests {
                 all.max.y
             };
             assert!(foot.abs() < 1e-6, "{}", thing.id);
+        }
+    }
+
+    #[test]
+    fn in_the_tray_things_that_are_alike_are_together_by_size() {
+        for group in [Group::Room, Group::Play] {
+            let shelf = Thing::shelf(group);
+            let is_in_order = |w: &[&Thing]| {
+                let [a, b] = [w[0], w[1]].map(|t| (t.alike(), t.longest().round()));
+                a.0 < b.0 || a.0 == b.0 && a.1 <= b.1
+            };
+            assert!(shelf.windows(2).all(is_in_order));
+            // Only what's to play with may be of no other kind.
+            let toys = shelf.iter().filter(|t| t.alike() == Alike::Toys);
+            assert_eq!(toys.count() > 0, group == Group::Play);
         }
     }
 

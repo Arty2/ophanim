@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Label, ScrollArea, Sense, Shape as Paint, Stroke, Ui, vec2};
 use ophanim_core::about::{About, LARGEST};
 use ophanim_core::board::{Stamp, Tool};
-use ophanim_core::catalog::{Group, THINGS, Thing};
+use ophanim_core::catalog::{Group, Thing};
 use ophanim_core::drawing::Shape;
 use ophanim_core::file;
 use ophanim_core::geom::{Bounds, Pt, pt};
@@ -49,6 +49,8 @@ const UNDER: f32 = 20.0;
 const NAME: f32 = 13.0;
 /// Between the groups.
 const BETWEEN: f32 = 24.0;
+/// Between things that are alike and the next ones.
+const APART: f32 = 20.0;
 /// As many names of the user's own objects in a column: about as high as the pictures.
 const NAMES_HIGH: usize = 5;
 
@@ -379,11 +381,11 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
     let mut own = None;
     let is_top = app.tray.is_top.unwrap_or(app.board.is_plan());
     let of = |group: Group, view: View| {
-        let mut things: Vec<_> = THINGS.iter().filter(|t| t.group == group).collect();
-        // From the smallest to the largest.
-        things.sort_by_cached_key(|t| t.longest().round() as u64);
         // From above they're at the same places in the row.
-        let seen: Vec<_> = things.iter().map(|t| t.seen_from(view)).collect();
+        let seen: Vec<_> = Thing::shelf(group)
+            .into_iter()
+            .map(|t| t.seen_from(view))
+            .collect();
         cells(app, ui, &seen, view)
     };
     let [front, toys] = [Group::Room, Group::Play].map(|group| of(group, View::Front));
@@ -499,7 +501,11 @@ fn shelf(ui: &mut Ui, cells: &[Cell], highest: f32) -> Option<&'static Thing> {
     let mut clicked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        for c in cells {
+        for (i, c) in cells.iter().enumerate() {
+            // A little room between those that aren't alike.
+            if i > 0 && cells[i - 1].thing.alike() != c.thing.alike() {
+                ui.add_space(APART);
+            }
             if cell(ui, c, high) {
                 clicked = Some(c.thing);
             }
