@@ -24,13 +24,16 @@ const HIP: f64 = THIGH + CALF + 0.038;
 /// How far someone goes in two steps: as far as the feet do.
 const STRIDE: f64 = 0.84;
 const RUN_STRIDE: f64 = 1.35;
-/// How far apart the hips and the shoulders are from the middle.
 /// How far around the shoulder the nearer arm runs into the body, without a line.
 const OPENING: f64 = 0.042;
-const HIPS: f64 = 0.075;
-const SHOULDERS: f64 = 0.148;
+/// How far apart the hips and the shoulders are from the middle.
+const HIPS: f64 = 0.071;
+const SHOULDERS: f64 = 0.122;
+/// How far out the arms hang by themselves, degrees, above and below the elbow: off the hips,
+/// and farther on who's wider.
+const HANG: [f64; 2] = [10.0, 4.0];
 /// How high up the back the arms are, and how much of its leaning they go against.
-const SHOULDER: f64 = 0.27;
+const SHOULDER: f64 = 0.252;
 const ALONG: f64 = 0.4;
 /// How long someone who stopped still looks where they went, seconds.
 const HOLD: f64 = 1.2;
@@ -50,15 +53,18 @@ const SHORT: f64 = 0.6;
 /// how far to each side.
 const PELVIS: [[f64; 4]; 3] = [
     [-0.045, -0.035, 0.035, 0.07],
-    [0.02, -0.066, 0.052, 0.115],
-    [0.12, -0.044, 0.044, 0.06],
+    [0.02, -0.066, 0.052, 0.11],
+    [0.12, -0.044, 0.044, 0.068],
 ];
 const CHEST: [[f64; 4]; 4] = [
-    [0.1, -0.044, 0.046, 0.06],
-    [0.22, -0.06, 0.066, 0.108],
-    [0.29, -0.056, 0.046, 0.14],
-    [0.325, -0.028, 0.022, 0.03],
+    [0.1, -0.044, 0.046, 0.068],
+    [0.2, -0.06, 0.066, 0.104],
+    // From here to the neck it slopes as the shoulders go on round.
+    [0.287, -0.05, 0.042, 0.116],
+    [0.336, -0.028, 0.022, 0.032],
 ];
+/// How far forward a breast is, at the second slice of the chest.
+const BREAST: f64 = 0.03;
 const HEAD: [[f64; 4]; 4] = [
     [0.004, -0.022, 0.036, 0.022],
     [0.034, -0.045, 0.05, 0.044],
@@ -99,6 +105,22 @@ fn toward(sight: Sight, ahead: f64, aside: f64, way: f64) -> Pt {
     let (sin, cos) = ahead.to_radians().sin_cos();
     let (out, down) = aside.to_radians().sin_cos();
     sight.at(cos * out * way, -cos * down, sin)
+}
+
+/// A limb from `a` to `b`, so wide at its start, where its muscle is, and at its end.
+fn swelling(a: Pt, b: Pt, [start, muscle, end]: [f64; 3]) -> Vec<Pt> {
+    /// Where that is, of its length.
+    const AT: f64 = 0.27;
+    let at = a.lerp(b, AT);
+    let mut points = limb(a, at, [start, muscle]);
+    points.extend(limb(at, b, [muscle, end]));
+    // Round where it begins, so that no corner sticks out of the shoulder or the knee.
+    points.retain(|p| (*p - a).dot(b - a) > 0.0);
+    points.extend((0..12).map(|i| {
+        let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 12.0).sin_cos();
+        a + pt(cos, sin) * (start / 2.0)
+    }));
+    hull(&points)
 }
 
 /// How someone holds themselves.
@@ -344,25 +366,6 @@ impl Pose {
         }
     }
 
-    /// The person as it's drawn, with the depth it has from the sides.
-    pub(crate) fn looking() -> Self {
-        Self {
-            arms: [[-4.0, 14.0], [12.0, -16.0]],
-            legs: STANDING.legs,
-            lean: STANDING.lean,
-            ..Self::front(Gesture::default())
-        }
-    }
-
-    /// The child as it's drawn, with a hand up.
-    pub(crate) fn looking_up() -> Self {
-        Self {
-            aside: [[[-3.0, 3.0], [5.0, 9.0]], [[12.0, 2.0], [52.0, 172.0]]],
-            nod: -5.0,
-            ..Self::looking()
-        }
-    }
-
     /// Crouching at a part of a stride, going by a part from 0 to 1. The feet are put under
     /// the weight of the body, and the knees follow.
     fn crouching(at: f64, moves: f64) -> Self {
@@ -570,7 +573,7 @@ impl Pose {
         let way = WAYS[i];
         let seen = |ahead: f64, up: f64, left: f64| sight.at(left, up, ahead);
         let toward = |ahead: f64, aside: f64| toward(sight, ahead, aside, way);
-        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
+        let thick = |wide: [f64; 3]| wide.map(|w| w * build.limbs);
         let ([forward, bent, toes], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
         let hip = seen(0.0, 0.0, HIPS * build.hips * way);
         let knee = hip + toward(forward, thigh) * THIGH;
@@ -589,14 +592,21 @@ impl Pose {
             let (x, y) = (x - heel.0, y - heel.1);
             (heel.0 + x * cos - y * sin, heel.1 + x * sin + y * cos)
         });
+        /// How far, for each part ahead: no more, or a foot is longer from there than from the
+        /// side.
+        const OUTWARDS: f64 = 0.4;
         // The feet point outwards.
         let foot: Vec<Pt> = foot
             .iter()
-            .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + seen(*x, *y, x * way * 0.8 + w)))
+            .flat_map(|(x, y)| [-0.02, 0.02].map(|w| ankle + seen(*x, *y, x * way * OUTWARDS + w)))
             .collect();
         vec![
-            limb(hip, knee, thick([0.1 * build.thighs, 0.062])),
-            limb(knee, ankle, thick([0.062, 0.036])),
+            swelling(
+                hip,
+                knee,
+                thick([0.1, 0.108, 0.062]).map(|w| w * build.thighs),
+            ),
+            swelling(knee, ankle, thick([0.058, 0.072, 0.036])),
             hull(&foot),
         ]
     }
@@ -654,17 +664,19 @@ impl Pose {
             };
             [up, back * back_by, ahead * ahead_by, wide * sides]
         };
-        let thick = |wide: [f64; 2]| wide.map(|w| w * build.limbs);
+        let thick = |wide: [f64; 3]| wide.map(|w| w * build.limbs);
         let hip = pt(0.0, 0.0);
         // Who sits lifts their toes with the heel on the floor.
         let sits = rest.filter(|(r, _)| matches!(r.how, How::Sits | How::SitsFront));
         let sits = sits.map_or(0.0, |(_, part)| part);
         let legs = [0, 1].map(|i| self.leg(i, sight, sits, build));
         let grown = |slices: [[f64; 4]; 4]| {
-            slices.map(|[up, back, ahead, wide]| {
+            let mut slices = slices.map(|[up, back, ahead, wide]| {
                 let by = if up > 0.2 { self.breath } else { 0.0 };
                 round([up + by, back, ahead + by, wide])
-            })
+            });
+            slices[1][2] += BREAST * build.breast;
+            slices
         };
         let spine = toward(180.0 - self.lean, 0.0, 1.0);
         let neck = hip + spine * (SPINE + self.breath);
@@ -679,14 +691,15 @@ impl Pose {
         let arms = [0, 1].map(|i| {
             let ([forward, bent], [upper, lower]) = (self.arms[i], self.aside[1][i]);
             let forward = forward - self.lean * ALONG;
+            let [upper, lower] = [upper + HANG[0] * build.waist, lower + HANG[1]];
             let shoulder = shoulder(i);
             let elbow = shoulder + toward(forward, upper, WAYS[i]) * UPPER_ARM;
             let along = toward(forward + bent, lower, WAYS[i]);
             let wrist = elbow + along * FOREARM;
             let hand = mix(0.04, 0.075, front.abs());
             vec![
-                limb(shoulder, elbow, thick([0.056, 0.043])),
-                limb(elbow, wrist, thick([0.043, 0.028])),
+                swelling(shoulder, elbow, thick([0.062, 0.066, 0.044])),
+                swelling(elbow, wrist, thick([0.044, 0.05, 0.03])),
                 limb(
                     wrist,
                     wrist + along * hand,
@@ -883,29 +896,6 @@ fn scaled(
         *p = *p * (1.0 / tall);
     }
     (drawn, bun)
-}
-
-/// The pieces of someone this tall who stands as they're drawn by hand, a part of the way to
-/// that. From behind it's the same the other way round.
-pub(crate) fn toward_drawn(
-    body: &[Vec<Pt>],
-    drawn: Vec<Numbered>,
-    tall: f64,
-    part: f64,
-    is_behind: bool,
-) -> Vec<Vec<Pt>> {
-    let turned = |pieces: Vec<Vec<Pt>>| -> Vec<Vec<Pt>> {
-        if !is_behind {
-            return pieces;
-        }
-        let other = |p: &Pt| pt(-p.x, p.y);
-        let pieces = pieces.iter();
-        pieces
-            .map(|piece| hull(&piece.iter().map(other).collect::<Vec<_>>()))
-            .collect()
-    };
-    let body = turned(body.to_vec());
-    turned(nearly_drawn(&body, scaled((drawn, None), tall), part))
 }
 
 /// The lines of someone this tall without those around the shoulder that's nearer.
@@ -1958,7 +1948,7 @@ impl Body {
         }
         let sight = to(-angle * self.mirror());
         let limbs = pose.limbs(sight, self.in_air, rest, &self.build);
-        let mut still = still::assembled(limbs, sight, 1.0, None);
+        let mut still = still::assembled(limbs, sight, 1.0);
         if self.shows_phone(self.rests()) {
             let up = rest.map_or(HIP, |(rest, _)| rest.up);
             if self.is_mirrored {

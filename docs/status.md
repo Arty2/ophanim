@@ -110,7 +110,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Styles: looked at on Linux with a software graphics card, whose speed says nothing but that shadows as seen from the light cost
   a third less in Cell and a fifth less in Clay than before. **Not measured:** Clay at 3782 × 1200 on a laptop's graphics. Debug's report has a line
   *Style* with how long the card takes: aim for at most 16 ms while something moves.
-  Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder. The standing and the sitting person are one body from every side, measured in their drawings, and in Cell and Clay from the drawn side too: looked at on Linux all the way round, level and isometrically, not on Windows. The child still changes as they turn.
+  Someone who sits has a near and a far leg there, and an arm that grows out of the shoulder. The standing and the sitting person and the child are one body from every side, measured in their drawings, and in Cell and Clay from the drawn side too: looked at on Linux all the way round, level and isometrically, not on Windows.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and

@@ -175,7 +175,7 @@ impl Solid {
         solid
     }
 
-    /// The person who stands or sits: the same body from every side, with the lines it has from
+    /// The person who stands or sits, or the child: the same body from every side, with the lines it has from
     /// there. `None` for all else, and from above.
     fn of_figure(model: &Model) -> Option<Self> {
         let place = model.figure()?;

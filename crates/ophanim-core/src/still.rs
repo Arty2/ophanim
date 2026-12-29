@@ -1,12 +1,9 @@
 //! People, animals and trees that are only drawn, from the sides, from behind and
-//! isometrically: out of the joints that whoever moves has. From the front they're as they're
-//! drawn by hand, and turned a little from there they're on their way to that.
+//! isometrically. From the front they're as they're drawn by hand.
 
 use crate::beast;
-use crate::body::{self, Limbs, Pose};
-use crate::build::{Build, CHILD};
+use crate::body::{self, Limbs};
 use crate::figure::figure;
-use crate::front::{self, Numbered, TALL};
 use crate::furniture;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown;
@@ -43,30 +40,20 @@ impl Still {
 const ARM: [f64; 2] = [0.17, 0.03];
 const LEG: [f64; 2] = [0.075, 0.05];
 const BODY: f64 = 0.08;
-/// The child that's drawn: sturdier than one who walks about, with a larger head.
-const SMALL: Build = Build {
-    limbs: 1.4,
-    waist: 1.3,
-    hips: 1.1,
-    ..CHILD
-};
-const LARGER: f64 = 1.18;
 /// `None` for what's made of solids.
 pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
     let front = furniture::front(kind, number)?;
     let front = Bounds::around(front.lines.iter().flatten().copied())?;
     let mut still = match kind {
-        Kind::Person | Kind::Sitting => figure(kind, sight)?,
-        Kind::Child => {
-            let drawn = front::child_pieces(furniture::CHILD);
-            someone(Pose::looking_up(), &SMALL, sight, drawn)
-        }
+        Kind::Person | Kind::Sitting | Kind::Child => figure(kind, sight)?,
         Kind::Tree => tree(number, sight),
         _ => animal(kind, sight)?,
     };
     // They're made about a middle of their own, and stand where they do from the front.
     let own = match kind {
         Kind::Cat | Kind::Dog => beast::middle(kind)?,
+        // Measured in the drawing, they're about its middle already.
+        Kind::Person | Kind::Sitting | Kind::Child => front.center().x,
         _ => 0.0,
     };
     let mut by = sight.at(own - front.center().x, -front.min.y, 0.0);
@@ -150,37 +137,9 @@ fn body(pieces: Vec<Vec<Pt>>) -> Part {
     }
 }
 
-/// How much one sees of their side, from the left if it's less than 0, and of their front.
-fn sides(sight: Sight) -> (f64, f64) {
-    let (sin, cos) = sight.turn().to_radians().sin_cos();
-    (-sin, cos)
-}
-
-/// Someone who stands.
-fn someone(pose: Pose, build: &Build, sight: Sight, drawn: Vec<Numbered>) -> Still {
-    let mut limbs = pose.limbs(sight, 0.0, None, build);
-    let head = &mut limbs.head;
-    if *build == SMALL {
-        // They're no taller by that.
-        let points = head.iter().flatten().copied();
-        let top = points
-            .max_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap_or_default();
-        for p in head.iter_mut().flatten() {
-            *p = top + (*p - top) * LARGER;
-        }
-    }
-    assembled(limbs, sight, TALL * build.tall, Some(drawn))
-}
-
-/// Someone so high out of their limbs, on their way to how they're `drawn` from the front.
-pub(crate) fn assembled(
-    limbs: Limbs,
-    sight: Sight,
-    high: f64,
-    drawn: Option<Vec<Numbered>>,
-) -> Still {
-    let (side, front) = sides(sight);
+/// Someone so high out of their limbs.
+pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
+    let side = -sight.turn().to_radians().sin();
     let Limbs {
         trunk: mut whole,
         mut head,
@@ -204,15 +163,9 @@ pub(crate) fn assembled(
         parts.push(arm(1 - near, std::mem::take(&mut arms[1 - near]), 0.0));
         parts.push(leg(1 - near, std::mem::take(&mut legs[1 - near]), 0.0));
     } else {
-        // In the order in which they become the drawing.
         let [right, left] = &mut arms;
         for limb in legs.iter_mut().chain([left, right]) {
             whole.append(limb);
-        }
-        if let Some(drawn) = drawn.filter(|_| sight.is_level()) {
-            // On their way to how they're drawn.
-            let part = 1.0 - body::eased(side.abs() / body::APART);
-            whole = body::toward_drawn(&whole, drawn, placed.high, part, front < 0.0);
         }
     }
     parts.push(body(whole));

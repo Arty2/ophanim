@@ -1,4 +1,4 @@
-//! The standing and the sitting person from every side but the one they're drawn from by hand:
+//! The standing and the sitting person and the child from every side but the one they're drawn from by hand:
 //! made of slices measured in those drawings, which are so what's seen of them from there.
 //!
 //! Centimetres: along the drawing, up, and before it, as it lies on the paper.
@@ -213,9 +213,11 @@ static SITTING: Figure = Figure {
                 [14.0, 86.0, 25.6, 86.7, 20.5, 5.0],
                 [18.0, 72.0, 30.5, 77.5, 22.8, 4.5],
                 [34.2, 64.0, 36.8, 72.0, 21.0, 4.0],
-                [52.5, 60.0, 51.5, 66.0, 17.0, 3.2],
-                [58.0, 58.2, 58.5, 65.0, 15.4, 4.2],
-                [64.0, 56.4, 65.5, 60.0, 14.4, 3.4],
+                [49.5, 61.2, 49.0, 66.2, 18.2, 3.0],
+                [54.0, 60.0, 54.6, 66.2, 16.4, 4.0],
+                [59.5, 58.5, 61.7, 64.6, 13.8, 3.8],
+                [62.5, 55.5, 66.6, 59.8, 11.6, 3.1],
+                [63.3, 51.5, 67.0, 53.0, 10.0, 2.0],
             ],
             foot: None,
             thumb: &[],
@@ -239,6 +241,92 @@ static SITTING: Figure = Figure {
     ],
     middle: 34.85,
     deep: [14.0, 8.0, 5.0],
+};
+
+/// Standing with a hand up.
+static CHILD: Figure = Figure {
+    body: Limb {
+        slices: &[
+            [-10.0, 51.0, 12.0, 50.5, -0.5, 7.5],
+            [-12.1, 56.0, 13.0, 56.0, -0.5, 8.0],
+            [-10.0, 70.0, 11.0, 70.0, 0.8, 8.2],
+            [-13.0, 84.0, 14.0, 81.0, 0.3, 7.8],
+            [-14.5, 93.4, 13.5, 94.5, 0.0, 5.0],
+            [-4.0, 97.0, 4.0, 97.0, 0.0, 4.0],
+            [-4.0, 100.0, 4.0, 100.0, 0.3, 4.0],
+            [-9.0, 104.0, 9.0, 104.0, 0.8, 8.5],
+            [-11.0, 112.0, 11.0, 112.0, 0.0, 10.5],
+            [-7.0, 119.0, 8.0, 119.0, -0.3, 7.5],
+            [-1.0, 121.5, 3.0, 121.5, 0.0, 2.0],
+        ],
+        foot: None,
+        thumb: &[],
+        joint: 0,
+    },
+    limbs: [
+        Limb {
+            slices: &[
+                [-12.1, 55.0, 0.5, 53.0, -0.5, 7.0],
+                [-12.4, 48.0, 0.2, 48.0, -0.3, 6.8],
+                [-12.2, 38.0, -1.0, 38.0, 0.0, 5.8],
+                [-12.0, 29.0, -2.1, 29.0, 0.0, 5.0],
+                [-11.0, 8.0, -5.0, 8.0, -1.0, 3.2],
+            ],
+            foot: Some(Foot {
+                heel: [-5.2, -3.5],
+                toes: [-15.8, 8.2],
+                half: 3.0,
+            }),
+            thumb: &[],
+            joint: 1,
+        },
+        Limb {
+            slices: &[
+                [1.0, 53.0, 13.4, 54.0, -0.5, 7.0],
+                [1.3, 48.0, 14.0, 48.0, -0.3, 6.8],
+                [5.1, 38.0, 15.4, 38.0, 0.0, 5.8],
+                [9.0, 28.0, 17.0, 27.0, 0.0, 5.0],
+                [11.0, 8.5, 17.0, 9.0, -1.0, 3.2],
+            ],
+            foot: Some(Foot {
+                heel: [13.0, -3.3],
+                toes: [26.0, 8.0],
+                half: 3.0,
+            }),
+            thumb: &[],
+            joint: 1,
+        },
+        Limb {
+            slices: &[
+                [-15.5, 92.4, -9.0, 91.0, 0.0, 3.2],
+                [-20.0, 89.0, -13.0, 84.0, 0.0, 4.3],
+                [-24.0, 76.0, -16.7, 75.0, 0.0, 4.0],
+                [-27.0, 60.0, -20.0, 58.0, 0.6, 3.2],
+                [-27.0, 50.0, -18.0, 50.0, 1.6, 3.0],
+                [-22.6, 43.3, -21.0, 43.5, 2.0, 1.8],
+            ],
+            foot: None,
+            thumb: &[],
+            joint: 1,
+        },
+        Limb {
+            slices: &[
+                [9.0, 93.5, 10.0, 84.0, 0.0, 3.5],
+                [15.0, 93.7, 15.0, 80.3, 0.0, 4.5],
+                [21.0, 90.0, 21.0, 76.0, 0.0, 4.1],
+                [28.0, 82.0, 28.0, 71.0, 0.0, 3.7],
+                [28.4, 82.8, 34.0, 75.0, 0.0, 3.5],
+                [33.0, 93.0, 39.0, 92.0, 0.6, 3.0],
+                [31.0, 101.0, 40.0, 104.0, 0.6, 2.8],
+                [34.3, 107.4, 35.8, 107.4, 0.4, 1.6],
+            ],
+            foot: None,
+            thumb: &[],
+            joint: 1,
+        },
+    ],
+    middle: 6.5,
+    deep: [9.0, 7.0, 4.0],
 };
 
 /// How high a foot is where it's as long as on the floor.
@@ -387,6 +475,7 @@ impl Figure {
         match kind {
             Kind::Person => Some(&STANDING),
             Kind::Sitting => Some(&SITTING),
+            Kind::Child => Some(&CHILD),
             _ => None,
         }
     }
@@ -397,7 +486,8 @@ impl Figure {
     }
 }
 
-/// The skin of the standing and of the sitting person, from the middle of their foot.
+/// The skin of the standing and of the sitting person and of the child, from the middle of
+/// their foot.
 pub(crate) fn skin(kind: Kind) -> Option<&'static [[Corner; 3]]> {
     type Skin = LazyLock<Vec<[Corner; 3]>>;
     fn of(figure: &Figure) -> Vec<[Corner; 3]> {
@@ -410,9 +500,11 @@ pub(crate) fn skin(kind: Kind) -> Option<&'static [[Corner; 3]]> {
     }
     static STANDS: Skin = LazyLock::new(|| of(&STANDING));
     static SITS: Skin = LazyLock::new(|| of(&SITTING));
+    static PLAYS: Skin = LazyLock::new(|| of(&CHILD));
     match kind {
         Kind::Person => Some(&STANDS),
         Kind::Sitting => Some(&SITS),
+        Kind::Child => Some(&PLAYS),
         _ => None,
     }
 }
@@ -545,7 +637,7 @@ fn shown(a: Pt, b: Pt, is_shown: impl Fn(Pt) -> bool) -> Vec<[Pt; 2]> {
     parts
 }
 
-/// The standing or the sitting person, up the page from the middle of their foot. `None` for
+/// The standing or the sitting person or the child, up the page from the middle of their foot. `None` for
 /// everyone else.
 pub(crate) fn figure(kind: Kind, sight: Sight) -> Option<Still> {
     let chair = (kind == Kind::Sitting).then(|| Chair::seen(sight));
@@ -624,10 +716,11 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
 mod tests {
     use super::*;
     use crate::drawing::Shape;
+    use crate::geom::segment_distance;
     use crate::model::Model;
     use crate::solid::Solid;
 
-    const BOTH: [Kind; 2] = [Kind::Person, Kind::Sitting];
+    const ALL: [Kind; 3] = [Kind::Person, Kind::Sitting, Kind::Child];
 
     fn turned(kind: Kind, view: View, yaw: f64) -> Model {
         Model::new(kind, view, Pt::default(), 0).spun(yaw)
@@ -646,7 +739,7 @@ mod tests {
 
     #[test]
     fn turned_a_little_they_are_still_as_they_are_drawn() {
-        for kind in BOTH {
+        for kind in ALL {
             let [drawn, made] = [0.0, 0.5].map(|yaw| {
                 let model = turned(kind, View::Front, yaw);
                 Shape::Model(model).lines()
@@ -664,20 +757,38 @@ mod tests {
         }
     }
 
+    /// How much of some lines, of 1, is nowhere near others.
+    fn away(lines: &[Vec<Pt>], from: &[Vec<Pt>]) -> f64 {
+        /// Centimetres: more than what's turned by 2 degrees goes.
+        const NEAR: f64 = 3.0;
+        let (mut all, mut off) = (0.0, 0.0);
+        for w in lines.iter().flat_map(|line| line.windows(2)) {
+            let parts = w[0].dist(w[1]).ceil().max(1.0);
+            let long = w[0].dist(w[1]) / parts;
+            for i in 0..parts as usize {
+                let p = w[0].lerp(w[1], (i as f64 + 0.5) / parts);
+                let mut sides = from.iter().flat_map(|line| line.windows(2));
+                all += long;
+                if !sides.any(|s| segment_distance(p, s[0], s[1]) < NEAR) {
+                    off += long;
+                }
+            }
+        }
+        off / all
+    }
+
     #[test]
     fn nothing_changes_at_once_as_they_turn() {
-        for kind in BOTH {
+        for kind in ALL {
             for view in [View::Front, View::Isometric] {
-                let long = |yaw: i32| -> f64 {
-                    let sight = Sight::of(view, f64::from(yaw));
-                    let lines = someone(Figure::of(kind).unwrap(), sight, None).lines;
-                    let sides = lines.iter().flat_map(|line| line.windows(2));
-                    sides.map(|w| w[0].dist(w[1])).sum()
+                let seen = |i: i32| {
+                    let sight = Sight::of(view, f64::from(i * 2));
+                    someone(Figure::of(kind).unwrap(), sight, None).lines
                 };
-                let all: Vec<f64> = (0..=180).map(|i| long(i * 2)).collect();
+                let all: Vec<_> = (0..=180).map(seen).collect();
                 for (i, w) in all.windows(2).enumerate() {
-                    let off = (w[1] - w[0]).abs() / w[0];
-                    assert!(off < 0.1, "{kind:?} {view:?} {}: {off}", i * 2);
+                    let off = away(&w[0], &w[1]).max(away(&w[1], &w[0]));
+                    assert!(off < 0.05, "{kind:?} {view:?} {}: {off}", i * 2);
                 }
             }
         }
@@ -685,7 +796,7 @@ mod tests {
 
     #[test]
     fn the_body_is_the_same_one_from_every_side() {
-        for kind in BOTH {
+        for kind in ALL {
             let mut many = None;
             for (view, yaw) in [
                 (View::Front, 0.0),

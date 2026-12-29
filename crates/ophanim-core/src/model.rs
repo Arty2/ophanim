@@ -1225,10 +1225,12 @@ impl Model {
         Some(still)
     }
 
-    /// Where a corner of the standing or the sitting person is seen from its foot, and which way
+    /// Where a corner of a person or the child is seen from its foot, and which way
     /// it faces there. `None` for all else, and from above.
     pub(crate) fn figure(&self) -> Option<impl Fn(crate::flesh::Corner) -> (Spot, Spot)> {
-        if !matches!(self.kind, Kind::Person | Kind::Sitting) || self.view == View::Above {
+        if !matches!(self.kind, Kind::Person | Kind::Sitting | Kind::Child)
+            || self.view == View::Above
+        {
             return None;
         }
         let side = if self.mirrored { -1.0 } else { 1.0 };

@@ -9,7 +9,7 @@ use crate::body::{during, eased, mix};
 use crate::build::Build;
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
-use crate::outline::{hull, triangles};
+use crate::outline::triangles;
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -394,33 +394,6 @@ fn divided(drawing: &[(f64, f64)], parts: &[(usize, &[usize])]) -> Vec<(usize, [
         }
     }
     all
-}
-
-/// The parts of the child as it's drawn, as [`PARTS`] has those of the person.
-const CHILD_PARTS: [(usize, &[usize]); 16] = [
-    (0, &[0, 9, 10, 45, 46]),
-    (1, &[10, 11, 12, 21, 22, 32, 33, 43, 44, 45]),
-    (2, &[22, 23, 31, 32]),
-    (3, &[23, 24, 25, 26, 27, 28, 29, 30, 31]),
-    (4, &[0, 1, 8, 9]),
-    (5, &[1, 2, 7, 8]),
-    (6, &[2, 3, 4, 5, 6, 7]),
-    (7, &[0, 46, 47, 53]),
-    (8, &[53, 47, 48, 52]),
-    (9, &[52, 48, 49, 50, 51]),
-    (10, &[33, 34, 35, 42, 43]),
-    (11, &[35, 36, 40, 41, 42]),
-    (12, &[36, 37, 38, 39, 40]),
-    (13, &[21, 12, 13, 19, 20]),
-    (14, &[13, 14, 18, 19]),
-    (15, &[14, 15, 16, 17, 18]),
-];
-
-/// The pieces of the child, given as it's drawn, with the numbers of [`pieces`].
-pub(crate) fn child_pieces(drawing: &[(f64, f64)]) -> Vec<Numbered> {
-    let corner = |i: usize| drawing.get(i).map_or(Pt::default(), |(x, y)| pt(*x, *y));
-    let all = divided(drawing, &CHILD_PARTS).into_iter();
-    all.map(|(part, t)| (part, hull(&t.map(corner)))).collect()
 }
 
 /// A piece with the number of its part in [`PARTS`].
