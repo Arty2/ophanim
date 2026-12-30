@@ -149,7 +149,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
 - People who move, made of the drawing from the front: all ten were looked at on Linux as pictures and films made by the core, in lines only,
   while standing, walking, running, jumping, crouching and sitting, and all the way round. That they stay as tall and that the outline is whole is
-  unit tested. Not looked at in the app, nor in Cell and Clay. Cats and dogs are as before.
+  unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the six adults and two of the children
+  were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
+  running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`). The short person's cropped hair is a part of the
   figure in every view but from above, which is drawn on its own.
 - Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
