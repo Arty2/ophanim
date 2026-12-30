@@ -538,6 +538,18 @@ impl Model {
         }
     }
 
+    /// Whoever there's no drawing of any more is the usual person, as high, and not as thin or
+    /// wide as that one was.
+    pub(crate) fn without_gone(&mut self) {
+        if self.kind == Kind::Person && build::GONE.contains(&self.number) {
+            self.number = 0;
+            let is = self.natural();
+            let k = self.size[2] / is.size[2];
+            self.size = is.size.map(|v| v * k);
+            self.look = OnceLock::new();
+        }
+    }
+
     /// The same one stood up the next way, if it was read from a file: one says which way is
     /// up, another doesn't. It keeps its scale.
     pub fn stood_up(&self) -> Option<Self> {
@@ -2218,8 +2230,30 @@ mod tests {
     }
 
     #[test]
+    fn who_is_gone_is_the_usual_person_as_high_and_the_others_stay_who_they_are() {
+        let usual = Model::new(Kind::Person, View::Front, Pt::default(), 0);
+        for (number, is_gone) in [(0, false), (1, false), (2, true), (3, false), (5, true)] {
+            let mut model = usual.clone();
+            model.number = number;
+            // Thinner than the usual one, and shorter.
+            model.size = [usual.size[0] * 0.7, usual.size[1], usual.size[2] * 0.86];
+            let was = model.clone();
+            model.without_gone();
+            assert!((model.size[2] - was.size[2]).abs() < 1e-9);
+            assert_eq!(model.number == number, !is_gone || number == 0);
+            let by: Vec<_> = (0..3).map(|i| model.size[i] / usual.size[i]).collect();
+            let is_usual = by.iter().all(|k| (k - 0.86).abs() < 1e-9);
+            assert_eq!(is_usual, is_gone, "{number}: {by:?}");
+        }
+        // The heavy man, and the woman with a bun.
+        for (number, tall) in [(3, 0.98), (4, 0.87)] {
+            assert_eq!(build::BUILDS[build::place(false, number)].tall, tall);
+        }
+    }
+
+    #[test]
     fn a_person_becomes_everyone_else_and_themselves_again() {
-        for (kind, many) in [(Kind::Person, 6), (Kind::Child, 4)] {
+        for (kind, many) in [(Kind::Person, 4), (Kind::Child, 4)] {
             // Files have any number for people who are the usual one.
             for number in [0, 123_456] {
                 let usual = Model::new(kind, View::Front, Pt::default(), number);

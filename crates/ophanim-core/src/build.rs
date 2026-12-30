@@ -62,8 +62,8 @@ pub struct Build {
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
-    /// From 0 to 1: cropped hair, full above the ears and tousled, on a grown-up.
-    pub cropped: f64,
+    /// From 0 to 1: a back that's hollow over a full bottom.
+    pub back: f64,
     /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
     /// a narrower raised hand.
     pub ease: f64,
@@ -88,7 +88,7 @@ pub const DRAWN: Build = Build {
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
-    cropped: 0.0,
+    back: 0.0,
     ease: 0.0,
     skull: [[0.0; 2]; 6],
     // An even face, and a chin that's just there. The head ends low
@@ -114,6 +114,15 @@ pub(crate) const CHILD: Build = Build {
     thighs: 0.8,
     head: 1.25,
     round: 1.0,
+    // Narrower than those two are drawn.
+    skull: [
+        [2.0, 0.0],
+        [1.6, 0.0],
+        [0.6, 0.0],
+        [0.0, 0.0],
+        [-2.8, 0.0],
+        [-2.2, 0.0],
+    ],
     // A small chin under a flat face, and much head behind.
     face: Face {
         flat: 0.5,
@@ -128,7 +137,7 @@ pub(crate) const CHILD: Build = Build {
 };
 
 /// Whom one can be, in the order in which they're gone through.
-pub const BUILDS: [Build; 6] = [
+pub const BUILDS: [Build; 4] = [
     DRAWN,
     // A woman with long hair.
     Build {
@@ -139,15 +148,6 @@ pub const BUILDS: [Build; 6] = [
         limbs: 0.9,
         breast: 1.0,
         long_hair: 1.0,
-        // It falls wide.
-        skull: [
-            [-0.8, 0.0],
-            [-0.4, 0.0],
-            [-1.2, -1.0],
-            [0.0, 0.3],
-            [0.4, 0.5],
-            [0.3, 0.0],
-        ],
         // A softer one.
         face: Face {
             flat: 0.8,
@@ -160,43 +160,25 @@ pub const BUILDS: [Build; 6] = [
         },
         ..DRAWN
     },
-    // A tall and thin man.
-    Build {
-        tall: 1.07,
-        shoulders: 0.93,
-        waist: 0.9,
-        hips: 0.86,
-        limbs: 0.82,
-        // Long, up to a dome.
-        skull: [
-            [0.6, -1.8],
-            [-0.2, -3.0],
-            [1.6, 1.0],
-            [-0.2, 0.8],
-            [-0.2, -3.5],
-            [-0.6, -1.8],
-        ],
-        // A long chin, and a forehead that goes back.
-        face: Face {
-            flat: 0.6,
-            slices: [
-                [0.75, 1.1, 0.05],
-                [1.2, 0.8, 0.3],
-                [0.96, 1.15, 0.05],
-                [0.65, 1.5, 0.0],
-            ],
-        },
-        ..DRAWN
-    },
     // A heavy man.
     Build {
         tall: 0.98,
-        shoulders: 1.14,
+        shoulders: 1.22,
         waist: 2.0,
         hips: 1.3,
         limbs: 1.28,
         wedge: 1.0,
+        back: 1.0,
         ease: 1.0,
+        // A little higher above.
+        skull: [
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [0.0, 1.0],
+            [0.0, 0.0],
+            [0.0, 0.0],
+        ],
         // Broad and square.
         face: Face {
             flat: 0.5,
@@ -204,7 +186,7 @@ pub const BUILDS: [Build; 6] = [
                 [0.85, 1.05, 0.05],
                 [1.05, 0.75, 0.12],
                 [0.95, 1.0, 0.0],
-                [0.9, 1.1, 0.0],
+                [0.72, 0.85, 0.0],
             ],
         },
         ..DRAWN
@@ -235,36 +217,6 @@ pub const BUILDS: [Build; 6] = [
                 [1.0, 0.75, 0.08],
                 [1.0, 1.0, 0.05],
                 [1.0, 1.1, 0.0],
-            ],
-        },
-        ..DRAWN
-    },
-    // A short person with cropped hair.
-    Build {
-        tall: 0.86,
-        shoulders: 0.9,
-        waist: 1.05,
-        hips: 1.02,
-        limbs: 0.95,
-        breast: 0.4,
-        cropped: 1.0,
-        // Narrower at the jaw.
-        skull: [
-            [0.7, 0.0],
-            [0.0, 0.0],
-            [0.0, 0.0],
-            [0.0, 0.0],
-            [0.0, 0.0],
-            [-0.7, 0.0],
-        ],
-        // A small chin under a high forehead.
-        face: Face {
-            flat: 0.7,
-            slices: [
-                [0.8, 1.05, 0.05],
-                [0.98, 0.6, 0.18],
-                [1.08, 1.05, 0.0],
-                [1.1, 1.1, 0.0],
             ],
         },
         ..DRAWN
@@ -307,14 +259,23 @@ pub(crate) const KIDS: [Build; 4] = [
         hips: 1.25,
         limbs: 1.6,
         wedge: 1.0,
+        // As wide above as at the jaw, on both sides.
+        skull: [
+            [1.5, 0.0],
+            [0.0, 2.0],
+            [1.0, 0.8],
+            [-1.5, 0.0],
+            [0.0, 1.5],
+            [-1.5, 0.0],
+        ],
         // A flat face with a jaw, that goes up to the ears.
         face: Face {
             flat: 0.45,
             slices: [
                 [0.69, 0.92, 0.06],
-                [0.96, 0.51, 0.19],
-                [0.95, 1.11, 0.06],
-                [0.8, 1.07, 0.0],
+                [0.96, 0.61, 0.19],
+                [0.9, 1.07, 0.06],
+                [0.64, 0.93, 0.02],
             ],
         },
         ..CHILD
@@ -349,23 +310,34 @@ pub(crate) const KIDS: [Build; 4] = [
     },
 ];
 
+/// The numbers that files have for [`BUILDS`] and for [`KIDS`]. 2 and 5 were people there are no
+/// more.
+const NUMBERS: [&[u64]; 2] = [&[0, 1, 3, 4], &[0, 1, 2, 3]];
+pub(crate) const GONE: [u64; 2] = [2, 5];
+
+/// The numbers of everyone who's drawn.
+pub(crate) fn numbers(is_child: bool) -> &'static [u64] {
+    NUMBERS[usize::from(is_child)]
+}
+
+/// Which of them has a number. Any other number is the usual one's: files have those for people
+/// who never were another.
+pub(crate) fn place(is_child: bool, number: u64) -> usize {
+    let mut all = numbers(is_child).iter();
+    all.position(|n| *n == number).unwrap_or(0)
+}
+
 /// The number of whoever's drawn after the one with this number.
 pub(crate) fn next(is_child: bool, number: u64) -> u64 {
-    let many = if is_child { KIDS.len() } else { BUILDS.len() } as u64;
-    if number < many {
-        (number + 1) % many
-    } else {
-        1
-    }
+    let all = numbers(is_child);
+    all[(place(is_child, number) + 1) % all.len()]
 }
 
 impl Build {
-    /// Of someone who's drawn, by the number of what's drawn. Any other number is the usual
-    /// one: files have those for people who never were another.
+    /// Of someone who's drawn, by the number of what's drawn.
     pub(crate) fn drawn(is_child: bool, number: u64) -> Self {
         let all: &[Self] = if is_child { &KIDS } else { &BUILDS };
-        let own = usize::try_from(number).ok().and_then(|n| all.get(n));
-        own.copied().unwrap_or(all[0])
+        all[place(is_child, number)]
     }
 
     /// One of them by its number; past the last it starts again.
@@ -393,7 +365,7 @@ impl Build {
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
-            cropped: mix(self.cropped, other.cropped, part),
+            back: mix(self.back, other.back, part),
             ease: mix(self.ease, other.ease, part),
             skull: std::array::from_fn(|i| {
                 std::array::from_fn(|k| mix(self.skull[i][k], other.skull[i][k], part))

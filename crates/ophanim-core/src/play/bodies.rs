@@ -71,19 +71,15 @@ impl Play {
         let window = using.map(|u| self.rest(figure, u).up + walker::BELOW_WINDOW);
         let parts = figure.looks.parts().into_iter();
         let layers: Vec<Layer> = parts
-            .map(|(pieces, [at, deep])| Layer {
-                pieces: pieces
-                    .iter()
-                    .map(|piece| match window {
-                        Some(up) if figure.looks.rests() > 0.6 => cut(piece, |p| p.y - up),
-                        _ => piece.clone(),
-                    })
-                    .filter(|piece| piece.len() > 2)
-                    // The other way round now, as up is down.
-                    .map(|piece| hull(&piece.iter().map(|p| place(*p)).collect::<Vec<_>>()))
-                    .collect(),
-                near: near + at * size,
-                deep: deep * size,
+            .map(|mut layer| {
+                if let Some(up) = window.filter(|_| figure.looks.rests() > 0.6) {
+                    for piece in &mut layer.pieces {
+                        *piece = cut(piece, |p| p.y - up);
+                    }
+                }
+                let mut layer = layer.placed(&place, size);
+                layer.near += near;
+                layer
             })
             .collect();
         let (own, beside) = figure.looks.own_lines();

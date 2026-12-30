@@ -225,6 +225,19 @@ pub(crate) fn uncovered(lines: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> 
     )
 }
 
+/// Where the outline of one body goes over any of these pieces.
+pub(crate) fn outline_over(layer: &[&Vec<Pt>], under: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
+    let layer: Vec<_> = layer.iter().map(|piece| (*piece).clone()).collect();
+    let sides = contour(&layer).into_iter().flat_map(|(_, [a, b])| {
+        // What's left without what's left without them.
+        let off = left(a, b, behind(a, b, under));
+        let long = a.dist(b).max(1e-12);
+        let off = off.into_iter().map(|side| side.map(|p| a.dist(p) / long));
+        left(a, b, off.map(|[from, to]| (from, to)))
+    });
+    joined(sides.collect())
+}
+
 /// The parts of the line from `a` to `b` that are inside any of these.
 fn behind(a: Pt, b: Pt, nearer: &[&Vec<Pt>]) -> impl Iterator<Item = (f64, f64)> {
     nearer

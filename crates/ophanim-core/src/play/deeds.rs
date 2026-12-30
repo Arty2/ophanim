@@ -829,7 +829,11 @@ mod tests {
     #[test]
     fn everyone_can_become_anyone() {
         let (mut play, _) = beside("ball", 5000.0);
-        for (i, build) in BUILDS.iter().enumerate().chain([(6, &BUILDS[0])]) {
+        for (i, build) in BUILDS
+            .iter()
+            .enumerate()
+            .chain([(BUILDS.len(), &BUILDS[0])])
+        {
             play.change(0, i);
             run(&mut play, 1.0, NONE);
             let f = play.figures[0].as_ref().unwrap();
@@ -839,7 +843,7 @@ mod tests {
             assert!(foot.y.abs() < 40.0, "{i}: {foot:?}");
         }
         // Whoever joins is as they are, beside anyone.
-        play.change(0, 4);
+        play.change(0, 3);
         run(&mut play, 1.0, NONE);
         play.join(STYLE);
         play.change(1, 2);

@@ -60,7 +60,7 @@ impl Play {
     pub(super) fn filled(&self, figure: &Figure) -> Option<Bounds> {
         let place = self.placed(figure)?;
         let parts = figure.looks.parts();
-        let points = parts.iter().flat_map(|(pieces, _)| pieces).flatten();
+        let points = parts.iter().flat_map(|part| &part.pieces).flatten();
         Bounds::around(points.map(|p| place(*p)))
     }
 

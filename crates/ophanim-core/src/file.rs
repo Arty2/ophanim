@@ -7,7 +7,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::board::MAX_VERSIONS;
-use crate::drawing::{Drawing, Object, ObjectId};
+use crate::drawing::{Drawing, Object, ObjectId, Shape};
 use crate::hand::Hand;
 use crate::picture::{PictureId, Pictures, Videos};
 use crate::solid::Shader;
@@ -220,6 +220,14 @@ pub(crate) fn read(text: &str) -> Result<Document, OpenError> {
     }
     let versions = versions
         .into_iter()
+        .map(|mut v| {
+            for object in &mut v.objects {
+                if let Shape::Model(model) = &mut object.shape {
+                    model.without_gone();
+                }
+            }
+            v
+        })
         .map(|v| Drawing::from_objects(v.objects).ok_or(OpenError::Invalid))
         .collect::<Result<_, _>>()?;
     let mut pictures = contents.pictures;
@@ -332,7 +340,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::dash::Dash;
-    use crate::drawing::{Rgb, Shape, Style};
+    use crate::drawing::{Rgb, Style};
     use crate::geom::pt;
     use crate::symbol::Symbol;
 
