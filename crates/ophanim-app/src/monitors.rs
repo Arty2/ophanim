@@ -5,14 +5,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{
-    Button, Color32, ComboBox, Context, FontId, Galley, Key, Painter, Pos2, Rect, RichText,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, vec2,
+    Button, Color32, ComboBox, Context, FontId, Galley, Image, Key, Painter, Pos2, Rect, Response,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, vec2,
 };
 use ophanim_core::drawing::{Object, ObjectId};
 use ophanim_core::monitors::{self, LONGEST};
 
 use crate::app::App;
 use crate::dialog::{self, Buttons};
+use crate::icons::{self, Icon};
 use crate::panels::{Panel, Press};
 use crate::{canvas, link, theme};
 
@@ -20,7 +21,7 @@ use crate::{canvas, link, theme};
 pub const WIDTH: f32 = 440.0;
 /// The proportions, and the button beside them, points.
 const RATIO: f32 = 72.0;
-const CONNECT: f32 = 100.0;
+const CONNECT: f32 = 120.0;
 /// The most of the window's height that the list takes.
 const PART: f32 = 0.6;
 
@@ -168,6 +169,8 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         if !is_still {
             ui.disable();
         }
+        // As far apart down as across.
+        ui.spacing_mut().item_spacing.y = ui.spacing().item_spacing.x;
         for (i, o) in all.into_iter().enumerate() {
             ui.push_id(o.id.0, |ui| row(app, ui, o, i));
         }
@@ -188,7 +191,6 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
 
 fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
     let stands = app.links.stands(ui.ctx(), o);
-    ui.separator();
     dialog::row(ui, |ui| {
         number(ui, i);
         let gaps = 2.0 * ui.spacing().item_spacing.x;
@@ -196,13 +198,13 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
         let may_name = stands.as_ref().is_none_or(|s| s.may_rename);
         nickname(app, ui, o, (wide, may_name));
         ratio(app, ui, o);
-        let text = if stands.as_ref().is_some_and(|s| s.is_on) {
-            "monitors-disconnect"
+        // As the Context Ring has them.
+        let (icon, text) = if stands.as_ref().is_some_and(|s| s.is_on) {
+            (Icon::Unlink, "monitors-disconnect")
         } else {
-            "link-connect"
+            (Icon::Link, "link-connect")
         };
-        let button = Button::new(app.i18n.t(text)).min_size(vec2(CONNECT, 0.0));
-        let mut resp = ui.add(button);
+        let mut resp = connect(ui, icon, app.i18n.t(text));
         if let Some(s) = stands.filter(|s| s.is_on) {
             resp = resp.on_hover_text(s.address.to_string());
         }
@@ -215,6 +217,20 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
         let words = RichText::new(app.i18n.t(s.words)).small();
         ui.label(words.color(theme::WARNING));
     }
+}
+
+/// The button that connects or disconnects one, with its icon before the words.
+fn connect(ui: &mut Ui, icon: Icon, text: String) -> Response {
+    let side = ui.text_style_height(&TextStyle::Button);
+    let px = icons::pixels(ui.ctx(), side);
+    let button = match icon.texture(ui.ctx(), [px; 2]) {
+        Some(tex) => {
+            let image = Image::new((tex.id(), Vec2::splat(side))).tint(theme::TEXT);
+            Button::image_and_text(image, text)
+        }
+        None => Button::new(text),
+    };
+    ui.add(button.min_size(vec2(CONNECT, 0.0)))
 }
 
 /// Its number in a square, as Identify shows it.

@@ -150,7 +150,7 @@ const WHOLE: Rect = Rect {
 };
 
 /// So many points, in whole pixels.
-fn pixels(ctx: &Context, points: f32) -> u32 {
+pub fn pixels(ctx: &Context, points: f32) -> u32 {
     (points * ctx.pixels_per_point()).round().max(1.0) as u32
 }
 
