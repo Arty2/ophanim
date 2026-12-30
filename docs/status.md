@@ -18,7 +18,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
-| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (who's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (who's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/rig.rs` (the person as drawn from the front, with joints: the one body for all that moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Dictionary: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Text on the canvas and the words that are heard in Play, in the bundled IBM Plex Mono | `assets/fonts/`, `app/theme.rs`, `app/canvas.rs`, `Play::words` in `core/play.rs` |
@@ -151,6 +151,13 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
   Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
+- People who move, made of the drawing from the front: all ten were looked at on Linux as pictures and films made by the core, in lines only,
+  while standing, walking, running, jumping, crouching and sitting, and all the way round. That they stay as tall and that the outline is whole is
+  unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the six adults and two of the children
+  were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
+  running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
+  Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`). The short person's cropped hair is a part of the
+  figure in every view but from above, which is drawn on its own.
 - Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
   shapes. From above, from the sides, in perspective and with a ceiling only in unit tests or not at all; not with the remote.
 - Dimensions in exports, and inverted ones: unit tested, and SVGs made by the core were looked at in a browser. The row in the Export

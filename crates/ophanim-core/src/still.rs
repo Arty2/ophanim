@@ -2,13 +2,11 @@
 //! isometrically. From the front they're as they're drawn by hand.
 
 use crate::beast;
-use crate::body::{self, Limbs};
 use crate::figure::figure;
 use crate::furniture;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown;
 use crate::model::Kind;
-use crate::outline::outline;
 use crate::sight::Sight;
 use crate::solid::Layer;
 
@@ -20,26 +18,6 @@ pub(crate) struct Still {
     pub(crate) layers: Vec<Layer>,
 }
 
-impl Still {
-    /// Puts something in their hand, so near: before them, or behind them if they look away.
-    pub(crate) fn add_beside(&mut self, pieces: Vec<Vec<Pt>>, near: f64) {
-        let layer = Layer {
-            pieces,
-            near,
-            deep: 0.01,
-        };
-        let at = if near < 0.0 { 0 } else { self.layers.len() };
-        self.layers.insert(at, layer);
-        let all: Vec<_> = self.layers.iter().map(|l| l.pieces.clone()).collect();
-        self.lines = outline(&all);
-    }
-}
-
-/// How far each arm and each leg is from their middle, and how thick those and the body are to
-/// each side, parts of their height.
-const ARM: [f64; 2] = [0.17, 0.03];
-const LEG: [f64; 2] = [0.075, 0.05];
-const BODY: f64 = 0.08;
 /// `None` for what's made of solids.
 pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
     let front = furniture::front(kind, number)?;
@@ -80,108 +58,6 @@ pub(crate) fn still(kind: Kind, number: u64, sight: Sight) -> Option<Still> {
         layer.deep *= k;
     }
     Some(still)
-}
-
-/// A limb or more, still to be ordered.
-struct Part {
-    pieces: Vec<Vec<Pt>>,
-    /// To their left and ahead of them, parts of their height.
-    at: [f64; 2],
-    deep: f64,
-}
-
-/// A person this large and so far forward, from their own middle.
-struct Placed {
-    high: f64,
-    at: Pt,
-}
-
-impl Placed {
-    fn layer(&self, part: Part, sight: Sight) -> Layer {
-        let [left, ahead] = part.at;
-        let mut pieces = part.pieces;
-        for p in pieces.iter_mut().flatten() {
-            *p = *p * self.high + self.at;
-        }
-        Layer {
-            pieces,
-            near: sight.see(left, 0.0, ahead).1 * self.high,
-            deep: part.deep * self.high,
-        }
-    }
-}
-
-fn arm(i: usize, pieces: Vec<Vec<Pt>>, ahead: f64) -> Part {
-    let way = [-1.0, 1.0][i];
-    Part {
-        pieces,
-        at: [ARM[0] * way, ahead],
-        deep: ARM[1],
-    }
-}
-
-fn leg(i: usize, pieces: Vec<Vec<Pt>>, ahead: f64) -> Part {
-    let way = [-1.0, 1.0][i];
-    Part {
-        pieces,
-        at: [LEG[0] * way, ahead],
-        deep: LEG[1],
-    }
-}
-
-fn body(pieces: Vec<Vec<Pt>>) -> Part {
-    Part {
-        pieces,
-        at: [0.0; 2],
-        deep: BODY,
-    }
-}
-
-/// Someone so high out of their limbs.
-pub(crate) fn assembled(limbs: Limbs, sight: Sight, high: f64) -> Still {
-    let side = -sight.turn().to_radians().sin();
-    let Limbs {
-        trunk: mut whole,
-        mut head,
-        mut legs,
-        mut arms,
-        shoulders,
-        thick,
-    } = limbs;
-    let placed = Placed {
-        high,
-        at: Pt::default(),
-    };
-    let is_apart = side.abs() >= body::APART;
-    let near = usize::from(side < 0.0);
-    if sight.is_level() {
-        whole.append(&mut head);
-    }
-    let mut parts = Vec::new();
-    if is_apart {
-        whole.append(&mut legs[near]);
-        parts.push(arm(1 - near, std::mem::take(&mut arms[1 - near]), 0.0));
-        parts.push(leg(1 - near, std::mem::take(&mut legs[1 - near]), 0.0));
-    } else {
-        let [right, left] = &mut arms;
-        for limb in legs.iter_mut().chain([left, right]) {
-            whole.append(limb);
-        }
-    }
-    parts.push(body(whole));
-    if !head.is_empty() {
-        parts.push(body(head));
-    }
-    if is_apart {
-        parts.push(arm(near, std::mem::take(&mut arms[near]), 0.0));
-    }
-    let layers: Vec<_> = parts.into_iter().map(|p| placed.layer(p, sight)).collect();
-    let pieces: Vec<_> = layers.iter().map(|l| l.pieces.clone()).collect();
-    let mut lines = outline(&pieces);
-    if is_apart {
-        lines = body::opened_at(lines, shoulders[near] * placed.high, placed.high * thick);
-    }
-    Still { lines, layers }
 }
 
 fn animal(kind: Kind, sight: Sight) -> Option<Still> {
