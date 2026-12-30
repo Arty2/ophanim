@@ -2,14 +2,34 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.8 · unreleased
+## v0.4.9 · unreleased
 
 ### New
+- Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
+
+### Fixed
+- There are four people instead of six, for each to be drawn better: the tall, thin one and the short one are gone. In drawings that have them, the usual person stands there, as high
+- People look better from the side and as they move: shoulders and ponytails show, long hair flicks out, knees and bottoms are round in a crouch, and an arm has its lines before the face, the hair and the chest. In Cell and Clay, arms and legs go over into the body with no ledge
+
+## v0.4.8 · 2026-12-30
+
+### New
+- Monitors, a panel at the right from the icon under the logo or the dial's fan of Stencil, lists every monitor in the scene. Each has its own nickname, proportions and connection to Seraphim
+- Each monitor has a number there (i, ii, iii). Identify shows it on the monitor, with the nickname beside it if it has one, facing you from any side, until it's pressed again
+- Disconnect all there disconnects every monitor, and becomes Reconnect all once any is disconnected
+- A monitor in portrait, or a screen turned on its side, is a portrait one in Seraphim too, and its picture stays upright. Needs Seraphim 0.6.7
+- A monitor's nickname is what Seraphim lists it as. A nickname given in Seraphim shows here at once, and then can't be changed here. Needs Seraphim 0.6.7
+- A disconnected monitor keeps its place in Seraphim, and connects again without the PIN. It asks for the PIN only if Seraphim no longer knows it, and for the address too if nothing answers there
 - The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
 
 ### Fixed
-- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and long hair flicks out at its ends. Palms and thumbs show from the side, a hanging hand has its thumb towards the body, a raised arm comes down with the elbow first as they walk off, and hips have no corners. Knees and bottoms are round in a crouch, and shoulders show from the side. In Cell and Clay, arms and legs go over into the body with no ledge between
-- There are four people instead of six, for each to be drawn better: the tall, thin one and the short one are gone. In drawings that have them, the usual person stands there, as high
+- The scale no longer changes between a window, maximized and full screen on a calibrated display: a larger window only shows more
+- A copy of a joined monitor is a monitor of its own, no longer the same one in Seraphim
+- Opening a drawing asks first about what was drawn while the file box was up, instead of dropping it
+- Closing while a save fails no longer loses the drawing, and a drawing that can't be compared with its file is never saved over it
+- Notes from another drawing's table no longer write over notes here
+- An update cut short, by a power cut say, is finished or undone at the next start
+- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
 
 ## v0.4.7 · 2026-12-29
 

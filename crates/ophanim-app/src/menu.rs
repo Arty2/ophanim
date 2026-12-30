@@ -14,9 +14,9 @@ use ophanim_core::dial::{self, COLORS};
 use ophanim_core::drawing::{Motion, Object, Order, Rgb, Shape};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::heads::Heads;
+use ophanim_core::monitors;
 use ophanim_core::play::Liven;
 use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
-use ophanim_core::size;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
@@ -223,9 +223,8 @@ fn own(app: &App) -> Option<Item> {
         return Some(item(Icon::Software3D, "make-solid", command));
     }
     let shape = &app.board.only_selected()?.shape;
-    let b = shape.frame();
     matches!(shape, Shape::Screen { .. }).then(|| Item {
-        value: size::proportions(pt(b.width(), b.height())),
+        value: monitors::ratio(shape).map(|r| r.to_string()),
         ..item(Icon::Screen, "next-proportions", Command::Screen)
     })
 }
@@ -379,8 +378,8 @@ fn deed(app: &App, o: &Object) -> Option<Item> {
                 ..item(icon, "animate", Command::Liven(o.id))
             })
         }
-        _ if is_screen(o) => {
-            let is_linked = app.links.has(o);
+        _ if monitors::is_one(&o.shape) => {
+            let is_linked = app.links.is_on(o);
             let (icon, text) = if is_linked {
                 (Icon::Unlink, "unlink")
             } else {
@@ -797,15 +796,6 @@ fn name(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
     on.named(&text, (turn, far));
 }
 
-/// Whether it can show what Seraphim does.
-fn is_screen(o: &Object) -> bool {
-    match &o.shape {
-        Shape::Screen { .. } => true,
-        Shape::Model(model) => model.kind().is_monitor(),
-        _ => false,
-    }
-}
-
 /// Where the icon is that connects the selected screen, and which that is.
 fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
     let is_free = app.menu.is_none()
@@ -816,8 +806,9 @@ fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
     let o = app
         .board
         .only_selected()
-        .filter(|o| is_free && is_screen(o))?;
-    Some((o, canvas::screen_middle(app, ctx, o)))
+        .filter(|o| is_free && monitors::is_one(&o.shape))?;
+    let shown = app.shown_drawing().get(o.id).unwrap_or(o);
+    Some((o, canvas::screen_middle(app, ctx, shown)))
 }
 
 /// Connects the selected screen, or disconnects it, when its icon is clicked.
@@ -849,7 +840,7 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
     let Some((o, at)) = link_place(app, ctx) else {
         return;
     };
-    let (icon, tip) = if app.links.has(o) {
+    let (icon, tip) = if app.links.is_on(o) {
         (Icon::Unlink, "unlink")
     } else {
         (Icon::Link, "link")

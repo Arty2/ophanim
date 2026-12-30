@@ -84,7 +84,7 @@ impl Session {
         let unread = document.link();
         for (drawing, unread) in document.versions.iter_mut().zip(unread) {
             lost += unread.len();
-            drawing.remove(&unread);
+            drawing.remove_only(&unread);
             let gone: Vec<_> = drawing
                 .objects()
                 .iter()
@@ -95,7 +95,7 @@ impl Session {
                 .map(|o| o.id)
                 .collect();
             lost += gone.len();
-            drawing.remove(&gone);
+            drawing.remove_only(&gone);
         }
         Ok(Some(Self {
             path: kept.path,
@@ -173,23 +173,25 @@ pub fn put_aside(path: &Path) -> io::Result<Option<PathBuf>> {
             .find(|p| !p.exists())
             .ok_or_else(|| io::Error::other("no name is free"))
     };
-    let aside = match Session::load(path) {
+    match Session::load(path) {
         Ok(None) => return Ok(None),
         Ok(Some(session)) => {
             let mut versions = session.document.versions.iter();
             let is_empty = versions.all(|d| d.objects().is_empty());
-            let aside = if is_empty && session.document.background.is_none() {
-                None
-            } else {
-                let aside = free(ASIDE, file::EXTENSION)?;
-                file::save(&session.document, &aside)?;
-                Some(aside)
-            };
-            fs::remove_file(path)?;
-            return Ok(aside);
+            if is_empty && session.document.background.is_none() {
+                fs::remove_file(path)?;
+                return Ok(None);
+            }
+            let aside = free(ASIDE, file::EXTENSION)?;
+            if file::save(&session.document, &aside).is_ok() {
+                fs::remove_file(path)?;
+                return Ok(Some(aside));
+            }
+            // Too large for one file, say: as it is, then.
         }
-        Err(_) => free(UNREADABLE, "json")?,
-    };
+        Err(_) => {}
+    }
+    let aside = free(UNREADABLE, "json")?;
     fs::rename(path, &aside)?;
     // Its pictures too, or keeping the next session would delete them.
     let pictures = path.with_file_name(PICTURES);

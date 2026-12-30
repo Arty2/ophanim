@@ -11,3 +11,4 @@ Working sketches of what isn't built yet, one self-contained page each. Remove o
 - [`screen-size.html`](screen-size.html): the calibration box with the picture's width and height typed in, linked to the screen's shape or apart. Built.
 - [`distances-and-inverted.html`](distances-and-inverted.html): distances to what's beside and below a thing, and exports in black on white. Built: distances also while selected, and both a row in the Export box and switches in the fan of File.
 - [`settings.html`](settings.html): Settings with sections at its side after Seraphim's: About with the folders and updates, and Debug inside, with a dot on Settings after a crash. Built in 0.4.5.
+- [`monitors.html`](monitors.html): the Monitors panel at the right, with a nickname, proportions and a connection for each, and Identify, which shows the nicknames on them. Built in 0.4.8. Its [plan](../../docs/proposals/monitors.md#the-monitors-panel-048).

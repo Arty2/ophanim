@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Id, Pos2, Rect, ViewportCommand, pos2};
 use ophanim_core::calibrate::{Calibration, Warp};
 use ophanim_core::devices::Display;
+use ophanim_core::geom::{Pt, pt};
 use ophanim_core::settings::Settings;
 use ophanim_core::view::UNCALIBRATED_MM_PER_PX;
 
@@ -107,11 +108,16 @@ impl Screen {
                 Rect::from_min_max(in_window(a.min), in_window(a.max))
             });
         }
-        let found = settings.calibration(&self.key, self.resolution, self.canvas);
+        let found = settings.calibration(&self.key, self.resolution);
+        // From the display's bottom left corner to the canvas's, whole pixels.
+        let at = self.area.map_or_else(Pt::default, |area| {
+            let off = (canvas.left_bottom() - area.left_bottom()) * ppp;
+            pt(off.x.round().into(), off.y.round().into())
+        });
         self.is_calibrated = found.is_some();
         self.mm_per_px = found.map(|c| c.mm);
         self.mm_down = found.and_then(|c| c.mm_down);
-        self.warp = found.and_then(|c: &Calibration| c.warp(self.canvas));
+        self.warp = found.and_then(|c: &Calibration| c.warp(self.canvas, at));
     }
 
     /// Reads the displays on a thread, now and then: they come and go.

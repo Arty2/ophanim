@@ -46,6 +46,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
+| The Monitors panel, nicknames and who may change them, Identify | `core/monitors.rs`, `app/monitors.rs`; `Links::rename` in `app/link.rs` |
 | How far things are from their neighbors | `core/gaps.rs`, `app/sizes.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
@@ -62,6 +63,12 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Core: unit and property tests, among them the remote's messages, calibration, playing and words.
 - The app was run on Linux with software drawing and a scripted mouse and keys. The remote was played from made-up
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
+- Monitors: on Linux against Seraphim's `demo` server, with a scripted mouse and keys: three monitors joined at once, nicknames given
+  before and after joining, one given in Seraphim that then can't be changed here, disconnecting one and connecting it again without the PIN
+  (renamed here meanwhile, named in Seraphim, with a Seraphim that no longer knew it, and with none that answered), turning one to portrait, a restart, Identify from the front, a side and behind, Disconnect all and Reconnect all, and a screen on its side that's a portrait
+  one in the `demo` server. Not with Seraphim itself.
+- The scale in a window, maximized and full screen: a window that's resized without a calibration was seen on Linux to keep it. With
+  one, only unit tests (`a_window_shows_its_part_of_the_squared_up_display`), as displays are only told apart on Windows.
 - The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors and some of its fans were used with a mouse,
   and so were its size, the last tool, the tool each icon remembers, Select rectangle, Select by color and the color picker. Import's
   dialog, and Maximize and Full screen in Canvas, weren't: files that are imported go the way of dropped ones.
@@ -74,12 +81,16 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The row under the logo, the dial's opening, Minimap and Action sounds in its fans, the lasso, the extinguisher, Ctrl+W and what's asked
   before closing: looked at with a scripted mouse and keys on Linux. The two new choices weren't clicked, and the floor in
   an export, jittery lines and Reduce motion were only in unit tests or not checked at all.
+- Moving the view until Exit calibration with the middle button, X or A and B without Ctrl: unit tests of the board only.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
 - The Wall monitor, and turning monitors to portrait: the trolley's was turned from its ring with a scripted mouse on Linux,
   and the wall one's ring looked at. Seraphim on an upright screen, and both in Play, the other views and the other styles,
   weren't tried.
+- 0.4.8: three reviews of the whole app, not only what changed, found lost work round opening, saving, notes tables and
+  updates cut short; all fixed with tests where Linux can run them. A video whose size changes part-way
+  (`ophanim-win/src/video.rs`) and updating itself (`update/install.rs`) want a try on Windows.
 - 0.4.8: the Monitor's new trolley was looked at on Linux from the front, back, left, above and isometrically, in Line and
   Clay, beside its drawing. That has no view from above: its round corners are read from the lines where they begin, and how
   wide the frame's sides are is a guess. Metamorphose was clicked at its new

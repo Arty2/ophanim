@@ -22,6 +22,7 @@ use ophanim_core::hand;
 use ophanim_core::heads;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
+use ophanim_core::monitors;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
@@ -576,7 +577,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             for o in drawing.objects() {
                 if let Some(glass) = glasses.get(&o.id) {
                     let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-                    link::paint(parts, &painter, &map, o, *glass);
+                    let glass = as_hung(&app.board, app.playing.is_some(), o, *glass);
+                    link::paint(parts, &painter, &map, o, glass);
                 }
             }
             let shake = map.corner - still.corner;
@@ -692,7 +694,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let mut moved = moved.remove(&o.id);
             let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-            let glass = o.shape.glass();
+            let hung = |glass| as_hung(&app.board, app.playing.is_some(), o, glass);
+            let glass = o.shape.glass().map(hung);
             if glass.is_some_and(|glass| link::paint(parts, &painter, &map, o, glass)) {
                 if let drawing::Shape::Screen { a, b, turn } = o.shape {
                     // Without the test pattern.
@@ -1058,24 +1061,51 @@ pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
     Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
 }
 
+/// What's flat, where it isn't as it's drawn: from the sides. What plays is
+/// already as it's seen.
+fn on_wall(app: &App, o: &Object) -> Option<drawing::Shape> {
+    let shape = o.shape.on_wall(app.board.view());
+    shape.filter(|_| app.playing.is_none())
+}
+
 /// Where an object is in the window.
 pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    // What's flat isn't where it's drawn, from the sides.
-    let on_wall = o.shape.on_wall(app.board.view());
+    let on_wall = on_wall(app, o);
     map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
 }
 
 /// Where the middle of what a screen shows is in the window: a monitor's glass is only a part
 /// of it, which goes up and down.
 pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
-    let Some(glass) = o.shape.glass() else {
-        return of_object(app, ctx, o).center();
+    screen_place(app, ctx, o).center()
+}
+
+/// The glass of a screen as Seraphim knows it: what falls while it plays has its picture fall
+/// with it, and isn't a portrait one from then on.
+fn as_hung(board: &Board, is_playing: bool, o: &Object, glass: Glass) -> Glass {
+    let hung = board.drawing().get(o.id).filter(|_| is_playing);
+    Glass {
+        quarter: hung.map_or(glass.quarter, |o| {
+            // What plays is as it's seen from here.
+            let seen = o.shape.on_wall(board.view());
+            monitors::quarter(seen.as_ref().unwrap_or(&o.shape))
+        }),
+        ..glass
+    }
+}
+
+/// Where what a screen shows is in the window, or all of it where that isn't seen.
+pub fn screen_place(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
+    let on_wall = on_wall(app, o);
+    let Some(glass) = on_wall.as_ref().unwrap_or(&o.shape).glass() else {
+        return of_object(app, ctx, o);
     };
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    let middle =
-        glass.corner + glass.across * (glass.size.x / 2.0) + glass.down * (glass.size.y / 2.0);
-    map_of(app, &map, o).pos(middle)
+    let map = map_of(app, &map, o);
+    let (across, down) = (glass.across * glass.size.x, glass.down * glass.size.y);
+    let far = [Pt::default(), across, across + down, down];
+    Rect::from_points(&far.map(|p| map.pos(glass.corner + p)))
 }
 
 /// All of the drawing that shows in the window.
@@ -1888,6 +1918,8 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
     let at =
         |app: &App, map: &Map, p: Pos2| pointer_at(&map.at_depth(app.eye, app.near), p, modifiers);
     let mut last = app.pointer;
+    // After calibrating, until Exit calibration, a drag moves the view without Ctrl.
+    app.board.set_pans(app.real.is_on());
     for e in events {
         match e {
             Event::PointerButton {
@@ -1904,7 +1936,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     PointerButton::Primary => Button::Draw,
                     // B on the remote and on a gamepad rubs out; the mouse selects.
                     PointerButton::Secondary if !pressed => {
-                        app.board.button(Button::Erase, false, at(app, map, pos));
+                        press(app, Button::Erase, false, at(app, map, pos));
                         Button::Select
                     }
                     PointerButton::Secondary if app.remote.is_b_held() || app.pads.is_b_held() => {
@@ -1914,10 +1946,13 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     PointerButton::Middle => {
                         if pressed && is_on && modifiers.command {
                             app.panning = true;
-                        } else if pressed || !std::mem::take(&mut app.panning) {
+                        } else if pressed
+                            || app.board.is_drag_held()
+                            || !std::mem::take(&mut app.panning)
+                        {
                             app.middle_button(pos, pressed, is_on);
                             if !pressed || is_on {
-                                app.board.button(Button::Drag, pressed, at(app, map, pos));
+                                press(app, Button::Drag, pressed, at(app, map, pos));
                             }
                         }
                         continue;
@@ -1925,7 +1960,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     _ => continue,
                 };
                 if !pressed || is_on {
-                    app.board.button(button, pressed, at(app, map, pos));
+                    press(app, button, pressed, at(app, map, pos));
                 }
             }
             Event::PointerMoved(pos) => {
@@ -1943,6 +1978,18 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
         }
     }
     app.pointer = last;
+}
+
+/// Tells the board, and follows whether that began or ended a drag of the view.
+fn press(app: &mut App, button: Button, down: bool, p: Pointer) {
+    let was_held = app.board.is_drag_held();
+    app.board.button(button, down, p);
+    let is_held = app.board.is_drag_held();
+    if is_held && !was_held && app.board.pans() {
+        app.panning = true;
+    } else if was_held && !is_held {
+        app.panning = false;
+    }
 }
 
 /// Where the ceiling is, in the view's pixels. It stays there however the view is moved.

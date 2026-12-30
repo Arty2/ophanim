@@ -88,7 +88,7 @@ pub struct Settings {
     pub palette: Palette,
     /// Where the puck rests, as parts of the window.
     pub puck: Option<[f32; 2]>,
-    /// The size calibrations, one for each display and size of canvas.
+    /// The size calibrations, one for each display and resolution.
     calibrations: Vec<Calibration>,
     /// The remote's, one for each display.
     aims: Vec<Aim>,
@@ -191,25 +191,20 @@ impl Settings {
         Ok(settings)
     }
 
-    /// The calibration for a canvas on a display. One made on another size of canvas there
-    /// still tells how large its pixels are.
-    pub fn calibration(
-        &self,
-        display: &str,
-        resolution: [u32; 2],
-        canvas: [u32; 2],
-    ) -> Option<&Calibration> {
+    /// The calibration of a display, whatever the window's size there: the size of its pixels
+    /// doesn't change with that. Up to 0.4.7 there could be several: one made on the whole
+    /// display counts, as only its corners do in every window, or else the last one made.
+    pub fn calibration(&self, display: &str, resolution: [u32; 2]) -> Option<&Calibration> {
         let is_here = |c: &&Calibration| c.display == display && c.resolution == resolution;
-        let here = || self.calibrations.iter().filter(is_here);
-        let exact = here().find(|c| c.is_for(canvas));
-        exact.or_else(|| here().next_back())
+        let is_whole = |c: &&Calibration| is_here(c) && c.canvas == c.resolution;
+        let whole = self.calibrations.iter().rfind(is_whole);
+        whole.or_else(|| self.calibrations.iter().rfind(is_here))
     }
 
     /// Keeps a calibration, in place of the one it replaces.
     pub fn set_calibration(&mut self, new: Calibration) {
-        self.calibrations.retain(|c| {
-            c.display != new.display || c.resolution != new.resolution || !c.is_for(new.canvas)
-        });
+        self.calibrations
+            .retain(|c| c.display != new.display || c.resolution != new.resolution);
         self.calibrations.push(new);
         let extra = self.calibrations.len().saturating_sub(MOST_DISPLAYS);
         self.calibrations.drain(..extra);
@@ -334,9 +329,19 @@ mod tests {
         let back = Settings::load(&path).unwrap();
         assert_eq!(back.calibrations, [calibration(3.0)]);
         let hd = [1920, 1080];
-        assert!(back.calibration("d", hd, [1280, 720]).is_some());
-        assert!(back.calibration("d", [3840, 2160], hd).is_none());
-        assert!(back.calibration("other", hd, hd).is_none());
+        assert!(back.calibration("d", hd).is_some());
+        assert!(back.calibration("d", [3840, 2160]).is_none());
+        assert!(back.calibration("other", hd).is_none());
+        // Two of one display, as an earlier version kept them: the whole one, or else the last.
+        let mut two = back;
+        let mut smaller = calibration(5.0);
+        smaller.canvas = [1280, 720];
+        two.calibrations.push(smaller);
+        assert_eq!(two.calibration("d", hd).map(|c| c.mm), Some(3.0));
+        two.calibrations.remove(0);
+        assert_eq!(two.calibration("d", hd).map(|c| c.mm), Some(5.0));
+        two.set_calibration(calibration(2.0));
+        assert_eq!(two.calibrations, [calibration(2.0)]);
         // Two at once: one calibrates, the other then only changes the unit.
         let (mut one, mut two) = (Settings::default(), Settings::default());
         one.save(&path).unwrap();

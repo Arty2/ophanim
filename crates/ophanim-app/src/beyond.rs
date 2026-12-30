@@ -52,7 +52,7 @@ pub fn show(app: &mut App, ctx: &Context, window: Rect) {
     }
     let mut seen = window;
     seen.min.x += notes::covers(app, ctx, window);
-    let drawing = app.board.drawing();
+    let drawing = app.shown_drawing();
     let things: Vec<_> = drawing
         .objects()
         .iter()

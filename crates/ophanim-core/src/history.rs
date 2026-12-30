@@ -86,6 +86,12 @@ impl History {
         step(&mut self.redo, &mut self.undo, now, background)
     }
 
+    /// Changes what every step goes back or forward to.
+    pub fn amend(&mut self, change: impl FnMut(&mut Drawing)) {
+        let kept = self.undo.iter_mut().chain(&mut self.redo);
+        kept.map(|k| &mut k.drawing).for_each(change);
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

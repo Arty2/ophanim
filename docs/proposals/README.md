@@ -8,7 +8,7 @@ the drafts stay as the reasons behind them.
 | [Moving pictures](moving-pictures.md) | Animated GIFs and looping video on the canvas | Medium | 0.2.0. Videos are silent and each starts by itself |
 | [Background picture](background.md) | A picture behind the drawing: fit, cover, stretch, or tile from the middle | Small | 0.2.0 |
 | [Hand-drawn lines](hand-drawn-lines.md) | Wobbly and jittery lines beside the dashes, alive while the drawing plays | Small | 0.2.0 |
-| [Monitors](monitors.md) | A rectangle becomes a screen that shows what Seraphim shows | Medium | 0.2.0, as one of Seraphim's devices |
+| [Monitors](monitors.md) | A rectangle becomes a screen that shows what Seraphim shows | Medium | 0.2.0, as one of Seraphim's devices. The panel with nicknames and Identify in 0.4.8 |
 | [Objects folder](objects-folder.md) | Ready-made objects in a folder beside the app, where anyone can add their own | Medium | 0.2.0 |
 | [PDF plans](pdf-plans.md) | Drop an architect's PDF and walk through it at real size | Medium to large | 0.2.1. Pages are looked at one by one; coloured lines change their hue when a plan is inverted |
 | [Play](play.md) | Gravity, motors and fans; walk a figure through the drawing with the remote | Large | 0.2.0: also with a Nunchuk. Two can play, with one remote, gamepads or the keys; a second remote is left out |

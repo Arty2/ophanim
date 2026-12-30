@@ -30,6 +30,7 @@ mod link;
 mod lit;
 mod menu;
 mod minimap;
+mod monitors;
 mod notes;
 mod outlines;
 mod pad;

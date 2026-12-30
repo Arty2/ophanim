@@ -43,6 +43,7 @@ pub mod link;
 pub mod mesh;
 pub mod minimap;
 pub mod model;
+pub mod monitors;
 pub mod notes;
 pub mod outline;
 pub mod pad;

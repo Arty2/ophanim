@@ -518,7 +518,8 @@ fn let_go(app: &mut App, ctx: &Context) {
 /// object, opens its menu instead, as the right button does. Call it after the canvas, which
 /// starts the drag.
 pub fn hold(app: &mut App, ctx: &Context, window: Rect) {
-    let is_drag = app.board.is_drag_held();
+    // A drag of the view, also held still, opens nothing.
+    let is_drag = app.board.is_drag_held() && !app.board.pans();
     let is_held = is_drag || app.board.is_select_held();
     let (true, Some(at)) = (is_held, app.pointer) else {
         app.puck.hold = None;
@@ -828,7 +829,11 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Calibrate, "calibrate", Command::Calibrate),
             panel(Icon::Settings, "settings", Panel::Settings),
         ]),
-        panel(Icon::Person, "tray", Panel::Tray),
+        panel(Icon::Person, "tray", Panel::Tray).with(vec![panel(
+            Icon::Screen,
+            "monitors",
+            Panel::Monitors,
+        )]),
         take(Tool::Measure).with(vec![
             run(Icon::DocumentBlank, "paper", Command::Paper),
             run(Icon::YAxis, "l-square", Command::Square),
