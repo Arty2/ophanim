@@ -367,7 +367,7 @@ impl<'a> Reader<'a> {
                 1 => lines.extend(c.as_chunks().0),
                 2 | 3 => {
                     lines.extend(c.windows(2).map(|w| [w[0], w[1]]));
-                    if let ([first, _, .., last], 2) = (&c[..], mode) {
+                    if let ([first, _, .., last], 2) = (c.as_slice(), mode) {
                         lines.push([*last, *first]);
                     }
                 }
