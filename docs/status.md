@@ -161,7 +161,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round
   knees and bottoms: unit tested, and looked at in pictures made by the core. So
   are the shoulders from the side and the chest's line before the far arm. The four people and four children there are now (`Build`): the narrower
-  heads and palms of children, tails from the side, the heavy man's nose and back, and an arm's line before the face were looked at in pictures made by
+  heads and palms of children, tails from the side, the heavy man's back, and an arm's line before the face were looked at in pictures made by
   the core. How they look has no tests of its own, only that their outlines are whole and never jump. Drawings with the two people who are gone
   (`Model::without_gone`) open with the usual person, looked at in Clay. The heavy man and three children were looked at in Play in Cell, on Linux.
 - Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat

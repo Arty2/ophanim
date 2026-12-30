@@ -62,8 +62,6 @@ pub struct Build {
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
-    /// From 0 to 1: a nose, which shows from the side.
-    pub nose: f64,
     /// From 0 to 1: a back that's hollow over a full bottom.
     pub back: f64,
     /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
@@ -90,7 +88,6 @@ pub const DRAWN: Build = Build {
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
-    nose: 0.0,
     back: 0.0,
     ease: 0.0,
     skull: [[0.0; 2]; 6],
@@ -171,7 +168,6 @@ pub const BUILDS: [Build; 4] = [
         hips: 1.3,
         limbs: 1.28,
         wedge: 1.0,
-        nose: 1.0,
         back: 1.0,
         ease: 1.0,
         // A little higher above.
@@ -369,7 +365,6 @@ impl Build {
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
-            nose: mix(self.nose, other.nose, part),
             back: mix(self.back, other.back, part),
             ease: mix(self.ease, other.ease, part),
             skull: std::array::from_fn(|i| {

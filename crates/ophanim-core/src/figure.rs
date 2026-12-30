@@ -785,35 +785,14 @@ fn on_head(slices: Vec<Slice>) -> Limb {
     }
 }
 
-/// The nose and all the hair someone has: what's tied is the last.
+/// All the hair someone has: what's tied is the last.
 fn all_hair(is_child: bool, build: &Build) -> Vec<Limb> {
-    let loose = [
-        nose(is_child, build),
-        hair(is_child, build),
-        bun(is_child, build),
-    ];
+    let loose = [hair(is_child, build), bun(is_child, build)];
     let mut all: Vec<_> = loose.into_iter().flatten().collect();
     if build.tails > 0.02 {
         all.extend([1.0, -1.0].map(|way| tail(way, is_child, build)));
     }
     all
-}
-
-/// A nose, from the forehead down to its tip.
-fn nose(is_child: bool, build: &Build) -> Option<Limb> {
-    /// From under it up, centimetres.
-    const SLICES: [Slice; 4] = [
-        [-1.6, 171.0, 1.6, 171.0, 9.0, 2.0],
-        [-2.0, 172.6, 2.0, 172.6, 11.0, 4.2],
-        [-1.5, 178.5, 1.5, 178.5, 9.5, 3.0],
-        [-1.0, 182.0, 1.0, 182.0, 6.0, 1.5],
-    ];
-    let slices = SLICES.map(|[ax, ay, bx, by, before, half]| {
-        let [a, b] = [pt(ax, ay), pt(bx, by)].map(|p| front::on_head(p, build));
-        let k = build.head();
-        [a.x, a.y, b.x, b.y, before * build.nose * k, half * k]
-    });
-    (!is_child && build.nose > 0.02).then(|| on_head(slices.into()))
 }
 
 /// Hair down to the jaw, as it's drawn, between that and the head.
