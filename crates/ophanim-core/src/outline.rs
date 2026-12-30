@@ -401,9 +401,12 @@ pub(crate) fn flowing(lines: Vec<Vec<Pt>>, about: Pt, radius: f64) -> Vec<Vec<Pt
 }
 
 /// Lines without what of them is where `is_gone` says, cut to a few millimetres if they're
-/// in centimetres, and in as many parts as that leaves.
+/// in centimetres, and in as many parts as that leaves, but no crumbs of them.
 pub(crate) fn opened(lines: Vec<Vec<Pt>>, is_gone: impl Fn(Pt) -> bool) -> Vec<Vec<Pt>> {
     const FINE: f64 = 0.4;
+    /// What's shorter than this looks like a speck.
+    const CRUMB: f64 = 0.9;
+    let is_worth = |part: &[Pt]| part.windows(2).map(|s| s[0].dist(s[1])).sum::<f64>() > CRUMB;
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
         let mut part: Vec<Pt> = Vec::new();
@@ -415,7 +418,7 @@ pub(crate) fn opened(lines: Vec<Vec<Pt>>, is_gone: impl Fn(Pt) -> bool) -> Vec<V
             for i in 1..=pieces {
                 let to = a.lerp(b, f64::from(i) / f64::from(pieces));
                 if is_gone(was.lerp(to, 0.5)) {
-                    if part.len() > 1 {
+                    if is_worth(&part) {
                         out.push(std::mem::take(&mut part));
                     }
                     part.clear();
@@ -431,7 +434,7 @@ pub(crate) fn opened(lines: Vec<Vec<Pt>>, is_gone: impl Fn(Pt) -> bool) -> Vec<V
                 was = to;
             }
         }
-        if part.len() > 1 {
+        if is_worth(&part) {
             out.push(part);
         }
     }
