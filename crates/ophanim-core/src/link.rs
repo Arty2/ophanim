@@ -20,7 +20,7 @@ pub const FILE: &str = "seraphim.json";
 /// The most that are connected at once.
 pub const MOST_FRAMES: usize = 8;
 /// The most that are kept while disconnected, to connect again without the PIN.
-pub const MOST_OFF: usize = 8;
+pub const MOST_OFF: usize = 24;
 /// After so long with nothing said, the connection is lost: three pings.
 pub const QUIET_SECS: u64 = 15;
 const SCHEMA_VERSION: u32 = 1;

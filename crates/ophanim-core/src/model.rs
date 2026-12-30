@@ -363,11 +363,6 @@ pub fn quarter(turn: f64) -> u8 {
     }
 }
 
-/// Whether what's turned so far, degrees, lies on its side.
-pub fn is_on_side(turn: f64) -> bool {
-    quarter(turn) % 2 == 1
-}
-
 /// How a model is seen, from its foot, before it's tilted.
 #[derive(Debug)]
 struct Look {
@@ -621,9 +616,11 @@ impl Model {
         self.kind.is_monitor().then_some(self.portrait)
     }
 
-    /// Whether it's tumbled over onto a side, from wherever it's seen.
-    pub fn is_on_side(&self) -> bool {
-        is_on_side(self.tilt)
+    /// The [`quarter`] its front is turned by, from wherever it's seen. What faces sideways is
+    /// only tumbled forwards or back.
+    pub fn quarter(&self) -> u8 {
+        let (sin, cos) = self.tilt.to_radians().sin_cos();
+        quarter((sin * self.yaw.to_radians().cos()).atan2(cos).to_degrees())
     }
 
     /// The same one with its screen upright or not, as large as it was. A trolley stays as it
@@ -1608,7 +1605,7 @@ impl Model {
             across: (right - corner) * (1.0 / size.x),
             down: (low - corner) * (1.0 / size.y),
             size,
-            quarter: quarter(if is_flat { self.tilt() } else { self.tilt }),
+            quarter: self.quarter(),
         })
     }
 
@@ -2071,6 +2068,23 @@ mod tests {
                 assert!(middle.dist(bounds.center()) < 60.0, "{view:?} {tilt}");
                 assert!(glass.upright().down.y > 0.5, "{view:?} {tilt}");
             }
+        }
+    }
+
+    #[test]
+    fn one_that_faces_sideways_only_leans_when_its_tumbled() {
+        let mut monitor = Model::new(Kind::WallMonitor, View::Front, pt(0.0, 0.0), 0);
+        monitor.tilt = 50.0;
+        assert_eq!(monitor.quarter(), 1);
+        monitor.yaw = 180.0;
+        assert_eq!(monitor.quarter(), 3);
+        for yaw in [90.0, 270.0] {
+            monitor.yaw = yaw;
+            assert_eq!(monitor.quarter(), 0);
+            let seen = [View::Left, View::Right].map(|v| monitor.clone().aimed(v).glass());
+            let seen: Vec<_> = seen.into_iter().flatten().collect();
+            assert_eq!(seen.len(), 1, "{yaw}");
+            assert!(seen.iter().all(|g| g.down.y > 0.5 && g.quarter == 0));
         }
     }
 

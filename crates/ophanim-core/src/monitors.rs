@@ -91,12 +91,17 @@ pub fn ratios(shape: &Shape) -> &'static [Ratio] {
     }
 }
 
+/// How many quarter turns clockwise it's turned, about.
+pub fn quarter(shape: &Shape) -> u8 {
+    match shape {
+        Shape::Model(model) => model.quarter(),
+        shape => model::quarter(shape.turn()),
+    }
+}
+
 /// Whether it's turned onto a side.
 pub fn is_on_side(shape: &Shape) -> bool {
-    match shape {
-        Shape::Model(model) => model.is_on_side(),
-        shape => model::is_on_side(shape.turn()),
-    }
+    quarter(shape) % 2 == 1
 }
 
 /// Whether it stands upright, taller than wide, if it's a monitor.

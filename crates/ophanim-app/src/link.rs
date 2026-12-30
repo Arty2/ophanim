@@ -572,7 +572,12 @@ impl Links {
         if let Some(wants) = seen.wants.as_ref().filter(|_| me.may_rename) {
             return monitors::tidy(wants);
         }
-        if o.nickname.is_none() && me.may_rename && monitors::is_free_name(&me.name, NAME) {
+        let is_made_up = monitors::is_free_name(&me.name, NAME)
+            && o.traits
+                .joined
+                .and_then(|id| self.frames.get(id))
+                .is_some_and(|f| f.name == me.name);
+        if o.nickname.is_none() && me.may_rename && is_made_up {
             // Only what it joined as, for want of a nickname.
             return None;
         }

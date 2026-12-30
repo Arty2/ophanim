@@ -22,6 +22,7 @@ use ophanim_core::hand;
 use ophanim_core::heads;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
+use ophanim_core::monitors;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
@@ -576,7 +577,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             for o in drawing.objects() {
                 if let Some(glass) = glasses.get(&o.id) {
                     let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-                    link::paint(parts, &painter, &map, o, *glass);
+                    let glass = as_hung(&app.board, app.playing.is_some(), o, *glass);
+                    link::paint(parts, &painter, &map, o, glass);
                 }
             }
             let shake = map.corner - still.corner;
@@ -692,7 +694,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let mut moved = moved.remove(&o.id);
             let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-            let glass = o.shape.glass();
+            let hung = |glass| as_hung(&app.board, app.playing.is_some(), o, glass);
+            let glass = o.shape.glass().map(hung);
             if glass.is_some_and(|glass| link::paint(parts, &painter, &map, o, glass)) {
                 if let drawing::Shape::Screen { a, b, turn } = o.shape {
                     // Without the test pattern.
@@ -1070,6 +1073,16 @@ pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
 /// of it, which goes up and down.
 pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
     screen_place(app, ctx, o).center()
+}
+
+/// The glass of a screen as Seraphim knows it: what falls while it plays has its picture fall
+/// with it, and isn't a portrait one from then on.
+fn as_hung(board: &Board, is_playing: bool, o: &Object, glass: Glass) -> Glass {
+    let hung = board.drawing().get(o.id).filter(|_| is_playing);
+    Glass {
+        quarter: hung.map_or(glass.quarter, |o| monitors::quarter(&o.shape)),
+        ..glass
+    }
 }
 
 /// Where what a screen shows is in the window, or all of it where that isn't seen.
