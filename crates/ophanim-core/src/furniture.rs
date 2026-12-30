@@ -13,15 +13,18 @@ use crate::outline::{outline, triangles, without_specks};
 use crate::symbol::Symbol;
 
 /// How far a lift goes, centimetres, and how high the middle of its screen is below: Vogel's
-/// RISE 5308.
+/// RISE 5205.
 pub(crate) const LIFTS: f64 = 98.0;
-const LOWEST: f64 = 89.3;
-/// How wide and high the monitor's screen itself is.
-const SCREEN: [f64; 2] = [189.1, 108.5];
-/// Of the edge around what it shows.
+const LOWEST: f64 = 89.4;
+/// The screens the trolley comes with: inches across, then wide, high and deep. An 85″ Sony
+/// Bravia, and a 75″ one (FW-75BZ35L).
+const SCREENS: [(u32, [f64; 3]); 2] = [(85, [189.1, 108.5, 5.9]), (75, [168.6, 96.9, 7.2])];
+/// Of the edge around what they show.
 const EDGE: f64 = 1.3;
 /// How high the top of the trolley's foot is: a screen on its lift stays above it.
-const TROLLEY_FOOT: f64 = 14.0;
+const TROLLEY_FOOT: f64 = 18.8;
+/// Where the back of the trolley's screen is.
+const MOUNT: f64 = -2.4;
 /// A Samsung UD46C: wide, high and deep.
 const WALL_SCREEN: [f64; 3] = [102.37, 57.83, 9.55];
 /// Of the edge around what that shows, which is 101.8 × 57.3.
@@ -286,7 +289,7 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Strelitzia => strelitzia(m, number),
         Kind::Monstera => monstera(m, number),
         Kind::Riser => riser(m),
-        Kind::Monitor => monitor(m, state, false),
+        Kind::Monitor => monitor(m, state, false, number),
         Kind::WallMonitor => wall_monitor(m, false),
         Kind::Easel => easel(m),
         Kind::Stand => stand(m, state),
@@ -1157,10 +1160,27 @@ fn riser(m: &mut Mesh) {
     }
 }
 
+/// The screen on the trolley with this number: inches across, then wide, high and deep. Any
+/// other number is the first: files may have those.
+pub(crate) fn screen(number: u64) -> (u32, [f64; 3]) {
+    let own = usize::try_from(number).ok().and_then(|n| SCREENS.get(n));
+    own.copied().unwrap_or(SCREENS[0])
+}
+
+/// The number of the screen after the one with this number.
+pub(crate) fn next_screen(number: u64) -> u64 {
+    let many = SCREENS.len() as u64;
+    if number < many {
+        (number + 1) % many
+    } else {
+        1
+    }
+}
+
 /// A monitor with its screen upright, its lift so far up. Nothing for what's no monitor.
-pub(crate) fn upright(m: &mut Mesh, kind: Kind, lift: f64) {
+pub(crate) fn upright(m: &mut Mesh, kind: Kind, lift: f64, number: u64) {
     match kind {
-        Kind::Monitor => monitor(m, lift, true),
+        Kind::Monitor => monitor(m, lift, true, number),
         Kind::WallMonitor => wall_monitor(m, true),
         _ => {}
     }
@@ -1177,39 +1197,62 @@ fn either_way([long, short]: [f64; 2], portrait: bool) -> [f64; 2] {
 
 /// How high the middle of the trolley's screen is. Upright it's mounted higher, to stay clear
 /// of the trolley at the lowest.
-fn trolley_middle(lift: f64, portrait: bool) -> f64 {
+fn trolley_middle(lift: f64, portrait: bool, long: f64) -> f64 {
     let lowest = if portrait {
-        LOWEST.max(TROLLEY_FOOT + SCREEN[0] / 2.0)
+        LOWEST.max(TROLLEY_FOOT + long / 2.0)
     } else {
         LOWEST
     };
     lowest + LIFTS * lift
 }
 
-/// An 85″ Sony Bravia, 189.1 × 108.5 × 5.9, on Vogel's motorized trolley RISE 5308, 95.5 wide
-/// and 84.6 deep.
-fn monitor(m: &mut Mesh, lift: f64, portrait: bool) {
-    let middle = trolley_middle(lift, portrait);
-    for x in [-1.0, 1.0] {
-        let x = x * 44.0;
-        m.block([x - 3.75, x + 3.75], [-42.3, 42.3], [7.4, TROLLEY_FOOT]);
+/// A screen on Vogel's motorized trolley RISE 5205, 95.3 wide and 84.4 deep, after its drawing:
+/// a frame on castors, and two columns with a beam between them that they lift. Its cables and
+/// fittings are left out.
+fn monitor(m: &mut Mesh, lift: f64, portrait: bool, number: u64) {
+    /// Half of the frame's width and depth, and how wide its sides are.
+    const FRAME: [f64; 2] = [40.6, 35.1];
+    const SIDE: f64 = 9.8;
+    /// Half of how wide and deep the plates over the castors reach.
+    const CORNERS: [f64; 2] = [47.65, 42.2];
+    const CASTOR: f64 = 10.0;
+    /// How high the columns are, and how far the beam reaches below and above the middle.
+    const COLUMN: f64 = 79.6;
+    const BEAM: [f64; 2] = [-4.8, 8.7];
+    /// Half of how high the arms are that hold the screen.
+    const ARM: f64 = 31.5;
+
+    let (_, [long, short, deep]) = screen(number);
+    let middle = trolley_middle(lift, portrait, long);
+    let [x, y] = FRAME;
+    let high = [13.4, TROLLEY_FOOT];
+    for k in [-1.0, 1.0] {
+        let side = |[from, to]: [f64; 2]| if k < 0.0 { [-to, -from] } else { [from, to] };
+        m.block(side([x - SIDE, x]), [-y, y], high);
+        m.block([SIDE - x, x - SIDE], side([y - SIDE, y]), high);
+        for ends in [[-CORNERS[1], SIDE - y], [y - SIDE, CORNERS[1]]] {
+            m.block(side([x - SIDE, CORNERS[0]]), ends, [CASTOR, high[0]]);
+        }
+        // The castors roll to and from the wall.
+        for y in [-37.2, 37.2] {
+            let [from, to] = side([43.7, 46.3]);
+            let r = CASTOR / 2.0;
+            m.pipe([from, y, r], [to, y, r], r, 24);
+        }
+        // A column, and what comes out of it.
+        m.block(side([24.9, 30.0]), [-12.8, -4.9], [TROLLEY_FOOT, COLUMN]);
+        m.block(side([25.4, 29.4]), [-12.3, -9.0], [COLUMN, middle + 10.3]);
+        m.block(
+            side([38.4, 41.9]),
+            [-6.5, MOUNT],
+            [middle - ARM, middle + ARM],
+        );
     }
-    m.block([-40.25, 40.25], [-16.0, -4.0], [7.4, TROLLEY_FOOT]);
-    castors(m, [44.0, 37.0], 7.4);
-    // The column, and what comes out of it.
-    m.block([-14.0, 14.0], [-16.0, -4.0], [TROLLEY_FOOT, 112.0]);
-    m.block(
-        [-11.0, 11.0],
-        [-14.0, -5.0],
-        [112.0, f64::max(middle + 22.0, 113.0)],
-    );
-    for z in [-20.0, 14.0] {
-        let z = middle + z;
-        m.block([-38.0, 38.0], [-4.0, -1.0], [z, z + 6.0]);
-    }
-    let [w, h] = either_way(SCREEN, portrait).map(|side| side / 2.0);
-    m.block([-w, w], [-1.0, 4.9], [middle - h, middle + h]);
-    let [a, b, c, d] = glass(Kind::Monitor, portrait, lift);
+    m.block([SIDE - x, x - SIDE], [-16.2, -1.5], high);
+    m.block([-45.8, 45.8], [-9.0, -6.5], BEAM.map(|z| middle + z));
+    let [w, h] = either_way([long, short], portrait).map(|side| side / 2.0);
+    m.block([-w, w], [MOUNT, MOUNT + deep], [middle - h, middle + h]);
+    let [a, b, c, d] = glass(Kind::Monitor, portrait, lift, number);
     m.wire([a, b, c, d, a]);
 }
 
@@ -1218,19 +1261,21 @@ fn wall_monitor(m: &mut Mesh, portrait: bool) {
     let [long, short, deep] = WALL_SCREEN;
     let [w, h] = either_way([long, short], portrait);
     m.block([-w / 2.0, w / 2.0], [-deep / 2.0, deep / 2.0], [0.0, h]);
-    let [a, b, c, d] = glass(Kind::WallMonitor, portrait, 0.0);
+    let [a, b, c, d] = glass(Kind::WallMonitor, portrait, 0.0, 0);
     m.wire([a, b, c, d, a]);
 }
 
 /// The corners of what a monitor shows, from the top left clockwise.
-pub(crate) fn glass(kind: Kind, portrait: bool, lift: f64) -> [Spot; 4] {
+pub(crate) fn glass(kind: Kind, portrait: bool, lift: f64, number: u64) -> [Spot; 4] {
     let (size, edge, middle, front) = if kind == Kind::WallMonitor {
         let [long, short, deep] = WALL_SCREEN;
         let size = either_way([long, short], portrait);
         (size, WALL_EDGE, size[1] / 2.0, deep / 2.0 + 0.05)
     } else {
-        let size = either_way(SCREEN, portrait);
-        (size, EDGE, trolley_middle(lift, portrait), 4.95)
+        let (_, [long, short, deep]) = screen(number);
+        let size = either_way([long, short], portrait);
+        let middle = trolley_middle(lift, portrait, long);
+        (size, EDGE, middle, MOUNT + deep + 0.05)
     };
     let [w, h] = size.map(|side| side / 2.0 - edge);
     [(-w, h), (w, h), (w, -h), (-w, -h)].map(|(x, z)| [x, front, middle + z])

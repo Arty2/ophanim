@@ -1305,6 +1305,14 @@ impl Board {
         selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().has_others()))
     }
 
+    /// How large the one selected monitor's screen is, inches across, if there are others.
+    pub fn selected_inches(&self) -> Option<u32> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        self.drawing.get(id)?.shape.model()?.inches()
+    }
+
     /// Takes another one of what there are others of: same place and turn.
     pub fn reroll_selection(&mut self) {
         self.cancel();
@@ -5136,6 +5144,23 @@ mod tests {
         let (b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
         let wall = b.drawing().get(ids[0]).unwrap();
         assert_eq!(wall.traits.motion, Motion::Fixed);
+    }
+
+    #[test]
+    fn a_monitor_gets_the_other_screen() {
+        let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0)]);
+        b.join_screen(ids[0], 7);
+        b.selection = ids.clone();
+        assert!(b.can_reroll());
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push(b.selected_inches().unwrap());
+            b.reroll_selection();
+        }
+        assert_eq!(seen, [85, 75, 85]);
+        assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
+        b.undo();
+        assert_eq!(b.selected_inches(), Some(85));
     }
 
     #[test]

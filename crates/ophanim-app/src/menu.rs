@@ -131,6 +131,14 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
         app.board
             .can_scale()
             .then(|| opens(Icon::AreaCustom, "transform", transform())),
+        app.board.can_reroll().then(|| Item {
+            // How large a monitor is, which has others in other sizes.
+            value: app
+                .board
+                .selected_inches()
+                .map(|inches| format!("{inches}″")),
+            ..item(Icon::Renew, "reroll", Command::Reroll)
+        }),
         own(app),
         draw(app, is_spread),
         Some(item(Icon::TrashCan, "delete", Command::Delete)),
@@ -289,9 +297,6 @@ fn motion(motion: Motion) -> (Icon, &'static str) {
 /// What's done with one press, often several times over: three at most.
 fn actions(app: &App) -> Vec<Item> {
     let mut all = Vec::new();
-    if app.board.can_reroll() {
-        all.push(item(Icon::Renew, "reroll", Command::Reroll));
-    }
     if let Some(next) = app.board.next_lift() {
         let (icon, text) = match next {
             Lifting::Raise => (Icon::ArrowUp, "raise"),
