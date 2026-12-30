@@ -1061,11 +1061,17 @@ pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
     Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
 }
 
+/// What's flat, where it isn't as it's drawn: from the sides. What plays is
+/// already as it's seen.
+fn on_wall(app: &App, o: &Object) -> Option<drawing::Shape> {
+    let shape = o.shape.on_wall(app.board.view());
+    shape.filter(|_| app.playing.is_none())
+}
+
 /// Where an object is in the window.
 pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    // What's flat isn't where it's drawn, from the sides.
-    let on_wall = o.shape.on_wall(app.board.view());
+    let on_wall = on_wall(app, o);
     map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
 }
 
@@ -1091,8 +1097,7 @@ fn as_hung(board: &Board, is_playing: bool, o: &Object, glass: Glass) -> Glass {
 
 /// Where what a screen shows is in the window, or all of it where that isn't seen.
 pub fn screen_place(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
-    // What's flat isn't where it's drawn, from the sides.
-    let on_wall = o.shape.on_wall(app.board.view());
+    let on_wall = on_wall(app, o);
     let Some(glass) = on_wall.as_ref().unwrap_or(&o.shape).glass() else {
         return of_object(app, ctx, o);
     };

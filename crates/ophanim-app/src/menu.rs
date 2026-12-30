@@ -801,7 +801,8 @@ fn link_place<'a>(app: &'a App, ctx: &Context) -> Option<(&'a Object, Pos2)> {
         .board
         .only_selected()
         .filter(|o| is_free && monitors::is_one(&o.shape))?;
-    Some((o, canvas::screen_middle(app, ctx, o)))
+    let shown = app.shown_drawing().get(o.id).unwrap_or(o);
+    Some((o, canvas::screen_middle(app, ctx, shown)))
 }
 
 /// Connects the selected screen, or disconnects it, when its icon is clicked.
