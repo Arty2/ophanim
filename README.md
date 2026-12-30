@@ -47,6 +47,8 @@ over the whole display.
    screen says. Either arm changes both, as pixels are square.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
    tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
+   Until **Exit calibration**, dragging with the middle button, with X on a gamepad or with A and B on the Wii Remote
+   moves the view.
 
 Each display keeps its own calibration. A projector that has been moved must be calibrated again.
 

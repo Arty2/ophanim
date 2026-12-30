@@ -620,6 +620,8 @@ pub struct Board {
     way: Option<Way>,
     /// The next press takes a color from the drawing, whatever the tool.
     picking: bool,
+    /// [`Button::Drag`] is for moving the view: it takes hold of nothing.
+    pans: bool,
     tool: Tool,
     /// The tool before this one, and what the pen made of a stroke then.
     last_tool: Option<(Tool, PenMode)>,
@@ -701,6 +703,7 @@ impl Board {
             nudging: false,
             way: None,
             picking: false,
+            pans: false,
             tool: Tool::Pen,
             last_tool: None,
             latest: LATEST,
@@ -1485,7 +1488,18 @@ impl Board {
         self.drawing.bounds_of(&self.selection)
     }
 
-    /// Whether a drag button is down: moving something, or about to.
+    /// Has [`Button::Drag`], and two buttons together, move the view rather than what's there.
+    /// The view is the caller's to move, while [`Self::is_drag_held`].
+    pub fn set_pans(&mut self, pans: bool) {
+        self.pans = pans;
+    }
+
+    /// Whether [`Button::Drag`] moves the view.
+    pub fn pans(&self) -> bool {
+        self.pans
+    }
+
+    /// Whether a drag button is down: moving something or the view, or about to.
     pub fn is_drag_held(&self) -> bool {
         self.press.is_some_and(|p| p.button == Button::Drag)
     }
@@ -1698,6 +1712,7 @@ impl Board {
                 self.press_erase(p, false);
             }
             Button::Select => (again, on_locked) = self.press_right(p),
+            Button::Drag if self.pans => self.cancel(),
             Button::Drag => self.press_drag(p),
         }
         self.press = Some(Press {
@@ -3779,6 +3794,29 @@ mod tests {
         b.button(Button::Drag, false, at(0.0, 20.0));
         b.button(Button::Drag, true, at(900.0, 900.0));
         assert!(!b.point_out(), "nothing there");
+    }
+
+    #[test]
+    fn while_the_view_pans_a_drag_takes_nothing() {
+        let mut b = with_rect();
+        let before = b.drawing().objects()[0].shape.bounds();
+        b.set_pans(true);
+        b.button(Button::Drag, true, at(0.0, 20.0));
+        assert!(b.is_drag_held() && !b.is_dragging() && b.selection().is_empty());
+        b.moved(at(300.0, 200.0));
+        b.button(Button::Drag, false, at(300.0, 200.0));
+        assert!(!b.is_drag_held());
+
+        // Two buttons together are the same, and drop what the first one began.
+        b.set_tool(Tool::Rect);
+        b.button(Button::Draw, true, at(500.0, 500.0));
+        b.button(Button::Erase, true, at(500.0, 500.0));
+        assert!(b.is_drag_held() && !b.is_dragging());
+        b.moved(at(700.0, 600.0));
+        b.button(Button::Draw, false, at(700.0, 600.0));
+        b.button(Button::Erase, false, at(700.0, 600.0));
+        assert_eq!(b.drawing().objects().len(), 1);
+        assert_eq!(b.drawing().objects()[0].shape.bounds(), before);
     }
 
     #[test]

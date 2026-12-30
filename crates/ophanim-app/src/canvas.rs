@@ -1623,6 +1623,8 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
     let at =
         |app: &App, map: &Map, p: Pos2| pointer_at(&map.at_depth(app.eye, app.near), p, modifiers);
     let mut last = app.pointer;
+    // After calibrating, until Exit calibration, a drag moves the view without Ctrl.
+    app.board.set_pans(app.real.is_on());
     for e in events {
         match e {
             Event::PointerButton {
@@ -1639,7 +1641,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     PointerButton::Primary => Button::Draw,
                     // B on the remote and on a gamepad rubs out; the mouse selects.
                     PointerButton::Secondary if !pressed => {
-                        app.board.button(Button::Erase, false, at(app, map, pos));
+                        press(app, Button::Erase, false, at(app, map, pos));
                         Button::Select
                     }
                     PointerButton::Secondary if app.remote.is_b_held() || app.pads.is_b_held() => {
@@ -1649,10 +1651,13 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     PointerButton::Middle => {
                         if pressed && is_on && modifiers.command {
                             app.panning = true;
-                        } else if pressed || !std::mem::take(&mut app.panning) {
+                        } else if pressed
+                            || app.board.is_drag_held()
+                            || !std::mem::take(&mut app.panning)
+                        {
                             app.middle_button(pos, pressed, is_on);
                             if !pressed || is_on {
-                                app.board.button(Button::Drag, pressed, at(app, map, pos));
+                                press(app, Button::Drag, pressed, at(app, map, pos));
                             }
                         }
                         continue;
@@ -1660,7 +1665,7 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
                     _ => continue,
                 };
                 if !pressed || is_on {
-                    app.board.button(button, pressed, at(app, map, pos));
+                    press(app, button, pressed, at(app, map, pos));
                 }
             }
             Event::PointerMoved(pos) => {
@@ -1678,6 +1683,18 @@ fn draw(app: &mut App, ui: &Ui, resp: &egui::Response, map: &mut Map, elsewhere:
         }
     }
     app.pointer = last;
+}
+
+/// Tells the board, and follows whether that began or ended a drag of the view.
+fn press(app: &mut App, button: Button, down: bool, p: Pointer) {
+    let was_held = app.board.is_drag_held();
+    app.board.button(button, down, p);
+    let is_held = app.board.is_drag_held();
+    if is_held && !was_held && app.board.pans() {
+        app.panning = true;
+    } else if was_held && !is_held {
+        app.panning = false;
+    }
 }
 
 /// Where the ceiling is, in the view's pixels. It stays there however the view is moved.
