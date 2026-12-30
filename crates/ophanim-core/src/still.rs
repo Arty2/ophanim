@@ -73,6 +73,7 @@ fn animal(kind: Kind, sight: Sight) -> Option<Still> {
             pieces: part.pieces,
             near: part.near,
             deep,
+            joint: None,
         });
     }
     let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
@@ -90,6 +91,7 @@ fn tree(number: u64, sight: Sight) -> Still {
             pieces: grown.pieces,
             near: 0.0,
             deep: 0.0,
+            joint: None,
         }],
     }
 }
