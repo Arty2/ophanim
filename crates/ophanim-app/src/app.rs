@@ -20,6 +20,7 @@ use ophanim_core::solid::Shader;
 use ophanim_core::start;
 use ophanim_core::symbol::Symbol;
 use ophanim_core::tipping::Tipping;
+use ophanim_core::topology::Topology;
 use ophanim_core::view::{Cameras, UNCALIBRATED_MM_PER_PX, View};
 
 use crate::aiming::Aiming;
@@ -46,8 +47,8 @@ use crate::typing::{Typing, What as TypedWhat};
 use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
-    aiming, beyond, calibrate, canvas, chrome, cutting, debug, exporting, happening, labels, laser,
-    link, minimap, notes,
+    aiming, beyond, calibrate, canvas, chrome, cutting, exporting, happening, labels, laser, link,
+    minimap, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -102,6 +103,10 @@ pub enum Command {
     SnapObjects,
     /// Show or hide the sizes beside lines and rectangles.
     Sizes,
+    /// Exports are dark on white, or as drawn again.
+    InvertExport,
+    /// They have nothing behind them, or what's usual again.
+    ClearExport,
     /// Show or hide the numbered sectors.
     Sectors,
     /// Have what happens be heard, or not.
@@ -161,6 +166,10 @@ pub enum Command {
     AddVersion,
     NextVersion,
     PreviousVersion,
+    /// Shows the previous version, darker, under this one, or no more.
+    Onionskin,
+    /// The same, once that was shown.
+    Peek,
     /// Open the puck at the pointer, or close it.
     Puck,
     FullScreen,
@@ -199,6 +208,10 @@ pub enum Command {
     Isometric,
     /// What's farther is darker.
     Depth,
+    /// Show or hide the edges and corners things in the room are made of, and their hidden
+    /// lines.
+    Topology,
+    HiddenLines,
     /// How the things in the room look, and the next way round.
     Shader(Shader),
     NextShader,
@@ -229,16 +242,15 @@ pub enum Command {
     /// The next step to a newer release: download it, or restart into it.
     Update,
     CheckUpdates,
-    CheckAtStart(bool),
     /// Back to the version before the last update.
     GoBack,
     Escape,
 }
 
-/// What waits for an answer about unsaved changes, or for the save that answer started.
 /// How far an arrow moves what's selected, mm: a small step on a wall.
 const NUDGE: f64 = 10.0;
 
+/// What waits for an answer about unsaved changes, or for the save that answer started.
 #[derive(Debug, Clone, PartialEq)]
 enum Leaving {
     New,
@@ -287,6 +299,8 @@ pub struct App {
     pub forces: bool,
     /// Where the menu of an object was opened, while it is.
     pub menu: Option<menu::Open>,
+    /// How that looked last.
+    pub menu_shown: menu::Shown,
     pub palette: Palette,
     /// A size being typed.
     pub editing: Option<Editing>,
@@ -302,6 +316,10 @@ pub struct App {
     /// The middle button was clicked there, which opens a menu.
     clicked_middle: Option<Pos2>,
     files: Files,
+    /// Counts the drawings that were opened or begun, and which of them the file job is about:
+    /// its dialog may outlast it.
+    drawing_number: u64,
+    file_job_of: u64,
     /// The question about unsaved changes is open.
     asking: Option<Leaving>,
     /// The answer was not to save, so that the session isn't kept either.
@@ -329,6 +347,7 @@ pub struct App {
     pub events: Vec<Event>,
     pub heard: crate::happening::Heard,
     pub burning: Option<crate::burning::Burning>,
+    pub exhaust: Option<crate::burning::Exhaust>,
     pub sweeping: Option<crate::sweeping::Sweeping>,
     pub usage: crate::labels::Usage,
     /// While the drawing plays.
@@ -345,6 +364,10 @@ pub struct App {
     /// it was in a drawing that's closed.
     replacing: Option<(Option<ObjectId>, PathBuf)>,
     pub scene: canvas::Scene,
+    /// Whether the previous version is shown under this one; `None` until it first was.
+    pub onionskin: Option<bool>,
+    pub under: canvas::Under,
+    pub topology: Topology,
     pub sprays: canvas::Sprays,
     pub lit: crate::lit::Lit,
     /// What's drawn, in perspective.
@@ -360,7 +383,7 @@ pub struct App {
     pub cutting: cutting::Cutting,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
-    pub before: Option<panels::Before>,
+    pub prefs: crate::preferences::Prefs,
     pub typing: Option<Typing>,
     pub words: Option<WordBox>,
     /// The words used last, the last one first.
@@ -428,6 +451,7 @@ impl App {
             forces: false,
             puck: puck::Puck::parked(settings.puck),
             menu: None,
+            menu_shown: menu::Shown::default(),
             palette: settings.palette.clone(),
             editing: None,
             window: ctx.content_rect(),
@@ -437,6 +461,8 @@ impl App {
             middle: None,
             clicked_middle: None,
             files: Files::default(),
+            drawing_number: 0,
+            file_job_of: 0,
             asking: None,
             is_dropped: false,
             after_save: None,
@@ -447,7 +473,7 @@ impl App {
             plans: plans::Plans::default(),
             dropped: (None, 0),
             debug: Debug::default(),
-            updates: Updates::new(settings.check_updates),
+            updates: Updates::new(settings.check_updates, settings.pre_releases),
             screen: Screen::default(),
             remote: Remote::new(ctx),
             pads: Pads::new(ctx),
@@ -456,6 +482,7 @@ impl App {
             events: Vec::new(),
             heard: crate::happening::Heard::default(),
             burning: None,
+            exhaust: None,
             sweeping: None,
             usage: crate::labels::Usage::default(),
             playing: None,
@@ -465,6 +492,9 @@ impl App {
             liven: None,
             replacing: None,
             scene: canvas::Scene::default(),
+            onionskin: None,
+            under: canvas::Under::default(),
+            topology: Topology::default(),
             sprays: canvas::Sprays::default(),
             lit: crate::lit::Lit::default(),
             eyed: Eyed::default(),
@@ -475,7 +505,7 @@ impl App {
             notes: notes::Notes::default(),
             cutting: cutting::Cutting::default(),
             panel: None,
-            before: None,
+            prefs: Default::default(),
             typing: None,
             words: None,
             recent_words: Vec::new(),
@@ -601,7 +631,7 @@ impl App {
             return [0.0; 2];
         }
         // In a window that's too low for them, as far as it goes.
-        let high = f64::from(self.screen.canvas()[1]) * self.screen.mm_per_px();
+        let high = self.screen.height_mm();
         let floor = self.settings.floor.min(high);
         [floor, self.settings.ceiling.min(high - floor)]
     }
@@ -660,11 +690,6 @@ impl App {
             return;
         }
         menu::close(self);
-        if self.before.is_some() {
-            // What the settings go back to is the view from here.
-            panels::close(self);
-            panels::revert(self);
-        }
         self.cameras.keep(from.0, &self.view);
         self.board.look_from(side);
         self.go_there(ctx);
@@ -876,6 +901,8 @@ impl App {
             Command::SnapGrid => (self.board.snap_grid, self.board.grid),
             Command::SnapObjects => (self.board.snap_objects, true),
             Command::Sizes => (self.board.sizes, true),
+            Command::InvertExport => (self.exporting.is_inverted(), true),
+            Command::ClearExport => (self.exporting.is_clear(), true),
             Command::Sectors => (self.board.sectors, true),
             Command::Sounds => (self.settings.sounds, true),
             Command::Forces => (self.forces, true),
@@ -889,6 +916,11 @@ impl App {
                 (is_on, self.board.can_take(Tool::Pen))
             }
             Command::NextVersion | Command::PreviousVersion => (false, self.board.shown().1 > 1),
+            Command::Onionskin => (self.onionskin == Some(true), self.board.shown().1 > 1),
+            Command::Peek => (
+                self.onionskin == Some(true),
+                self.onionskin.is_some() && self.board.shown().1 > 1,
+            ),
             Command::Paper => (self.real.has_paper, true),
             Command::Square => (self.real.has_square, true),
             Command::Notes => (self.notes.is_open, true),
@@ -908,6 +940,8 @@ impl App {
             Command::Look(side) => (self.side() == *side, true),
             Command::Isometric => (self.settings.isometric, true),
             Command::Depth => (self.settings.depth, true),
+            Command::Topology => (self.settings.topology, true),
+            Command::HiddenLines => (self.settings.hidden_lines, true),
             Command::Shader(shader) => (self.board.shader == *shader, self.lit.is_able()),
             Command::NextShader => (self.board.shader != Shader::Line, self.lit.is_able()),
             Command::Perspective => match self.side() {
@@ -975,6 +1009,8 @@ impl App {
             Command::SnapGrid => self.board.snap_grid = !self.board.snap_grid,
             Command::SnapObjects => self.board.snap_objects = !self.board.snap_objects,
             Command::Sizes => self.board.sizes = !self.board.sizes,
+            Command::InvertExport => self.exporting.invert(),
+            Command::ClearExport => self.exporting.clear(),
             Command::Sectors => self.board.sectors = !self.board.sectors,
             Command::Sounds => {
                 self.settings.sounds = !self.settings.sounds;
@@ -997,6 +1033,7 @@ impl App {
             Command::SelectSimilar => self.board.select_similar(),
             Command::Replace(id) => {
                 let kind = self.i18n.t("replace-kind");
+                self.note_file_job();
                 self.files.replace(ctx, kind, id);
             }
             Command::Solid { is_ball } => self.board.make_solid(is_ball),
@@ -1028,6 +1065,8 @@ impl App {
             Command::AddVersion => self.board.add_version(),
             Command::NextVersion => self.board.cycle_version(true),
             Command::PreviousVersion => self.board.cycle_version(false),
+            Command::Onionskin => self.onionskin = Some(self.onionskin != Some(true)),
+            Command::Peek => self.onionskin = self.onionskin.map(|is_on| !is_on),
             Command::Puck => puck::toggle(self, self.window),
             Command::FullScreen if is_spread(ctx) => screen::toggle_spread(&self.screen, ctx),
             Command::AllDisplays => screen::toggle_spread(&self.screen, ctx),
@@ -1089,6 +1128,14 @@ impl App {
                 self.settings.depth = !self.settings.depth;
                 self.save_settings();
             }
+            Command::Topology => {
+                self.settings.topology = !self.settings.topology;
+                self.save_settings();
+            }
+            Command::HiddenLines => {
+                self.settings.hidden_lines = !self.settings.hidden_lines;
+                self.save_settings();
+            }
             Command::Shader(shader) => self.board.shader = shader,
             Command::Perspective => {
                 let settings = &mut self.settings;
@@ -1106,7 +1153,15 @@ impl App {
                 self.view.turn_at(middle);
             }
             Command::NextHand => self.board.hand = self.board.hand.next(),
-            Command::Debug => self.debug.open = !self.debug.open,
+            Command::Debug => {
+                use crate::preferences::Section;
+                if self.panel == Some(Panel::Settings) && self.prefs.current == Section::Debug {
+                    panels::close(self);
+                } else {
+                    self.panel = Some(Panel::Settings);
+                    self.prefs.jump = Some(Section::Debug);
+                }
+            }
             Command::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Command::Maximize => {
                 let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -1122,11 +1177,6 @@ impl App {
                 let news = self.updates.check(ctx);
                 self.hear(ctx, news);
             }
-            Command::CheckAtStart(on) => {
-                self.settings.check_updates = on;
-                self.updates.look_by_itself(on);
-                self.save_settings();
-            }
             Command::GoBack => self.leave(ctx, Leaving::GoBack),
             // One thing at a time, the most recent first.
             Command::Escape => {
@@ -1134,8 +1184,6 @@ impl App {
                     calibrate::close(self, ctx);
                 } else if self.aiming.is_some() {
                     aiming::close(self, ctx);
-                } else if self.debug.open {
-                    self.debug.open = false;
                 } else if self.panel.is_some() {
                     panels::close(self);
                 } else if self.real.is_on() {
@@ -1171,7 +1219,15 @@ impl App {
     fn save(&mut self, ctx: &Context, path: Option<PathBuf>) {
         let kind = self.i18n.t("file-kind");
         let document = self.board.document();
+        self.note_file_job();
         self.files.save(ctx, document, path, kind, self.name());
+    }
+
+    /// Notes which drawing the next file job is about. One under way goes on, and no other starts.
+    fn note_file_job(&mut self) {
+        if !self.files.is_busy() {
+            self.file_job_of = self.drawing_number;
+        }
     }
 
     /// Leaves this drawing, asking first if it has unsaved changes.
@@ -1384,6 +1440,16 @@ impl App {
         self.message = Some(self.i18n.t_args(id, &args));
     }
 
+    /// How much time passes for what moves in this frame, seconds: none while it's frozen.
+    pub fn passing(&self, ctx: &Context) -> f32 {
+        let is_frozen = self.playing.as_ref().is_some_and(Playing::is_paused);
+        if is_frozen {
+            0.0
+        } else {
+            ctx.input(|i| i.stable_dt)
+        }
+    }
+
     /// Whether the keys, the remote and the gamepad are the figure's: while the drawing plays,
     /// and nothing over it waits for an answer.
     pub fn is_walking(&self) -> bool {
@@ -1412,13 +1478,12 @@ impl App {
         self.playing = None;
         self.typing = None;
         menu::close(self);
-        // They were about the drawing before.
-        panels::revert(self);
         self.tipping = None;
         self.liven = None;
         if let Some((id, _)) = &mut self.replacing {
             *id = None;
         }
+        self.drawing_number += 1;
         self.board.replace(document);
         self.view = self.fresh_view();
         self.cameras = Cameras::default();
@@ -1426,6 +1491,7 @@ impl App {
         self.has_new_texts = true;
         self.events.clear();
         self.burning = None;
+        self.exhaust = None;
         self.sweeping = None;
         self.path = path;
         self.message = None;
@@ -1436,10 +1502,19 @@ impl App {
             return;
         };
         let after_save = self.after_save.take();
+        let is_of_this = self.file_job_of == self.drawing_number;
         match done {
             Done::Cancelled => {}
-            Done::Opened(path, document) => self.show(Some(path), document),
+            Done::Opened(path, document) => {
+                self.show(Some(path), document);
+                // Closing was asked for meanwhile.
+                if let Some(to) = after_save {
+                    self.leave(ctx, to);
+                }
+            }
             Done::Import(files) => self.take_files(ctx, files, None),
+            // The picture it was for went with its drawing.
+            Done::Replace(..) if !is_of_this => {}
             Done::Replace(path, id) => {
                 self.pictures.read([path.clone()]);
                 self.replacing = Some((Some(id), path));
@@ -1457,8 +1532,11 @@ impl App {
                 }
             }
             Done::Saved(path, document) => {
-                self.board.mark_saved(document);
-                self.path = Some(path);
+                // Another drawing that's shown by now isn't in that file.
+                if is_of_this {
+                    self.board.mark_saved(document);
+                    self.path = Some(path);
+                }
                 self.message = None;
                 if let Some(to) = after_save {
                     self.leave(ctx, to);
@@ -1505,7 +1583,8 @@ impl App {
         let modal = modal.show(ctx, |ui| {
             dialog::inside(ui, &title, dialog::SMALL, |_| {
                 Buttons::new(t("close"), Answer::Cancel)
-                    .main(t("save"), Answer::Save, true)
+                    // Another file dialog may still be open: only one job at a time.
+                    .main(t("save"), Answer::Save, !self.files.is_busy())
                     .then(t("dont-save"), Answer::Discard)
                     .then(t("cancel"), Answer::Cancel)
             })
@@ -1534,7 +1613,6 @@ impl App {
     /// What shows over everything, and what the remote and the gamepads asked for.
     fn after(&mut self, ctx: &Context) {
         labels::message(self, ctx);
-        debug::show(self, ctx);
         self.ask(ctx);
         remote::act(self, ctx);
         laser::show(self, ctx);
@@ -1597,8 +1675,10 @@ impl App {
         self.nudge_keys(ctx);
         for (shortcut, command) in shortcuts() {
             // Those are the figure's while it's played.
-            // Ctrl with W is one who crouches and goes up.
-            let is_free = self.playing.is_none() || plays_on(&command) && command != Command::Quit;
+            // Ctrl with W is one who crouches and goes up. None of what only looks otherwise is.
+            let is_free = self.playing.is_none()
+                || is_look(&command)
+                || plays_on(&command) && command != Command::Quit;
             // Only the way out.
             let is_free = is_free && (!self.is_busy() || command == Command::Escape);
             if !is_free {
@@ -1632,9 +1712,13 @@ fn plays_on(command: &Command) -> bool {
             | Command::Controls
             | Command::Map
             | Command::Depth
+            | Command::Topology
+            | Command::HiddenLines
             | Command::Isometric
             | Command::Forces
             | Command::Sounds
+            | Command::InvertExport
+            | Command::ClearExport
             | Command::Debug
             | Command::Minimize
             | Command::Maximize
@@ -1643,8 +1727,7 @@ fn plays_on(command: &Command) -> bool {
     )
 }
 
-/// Whether it only changes how the drawing looks: from the dial or by a word it can be done
-/// while it plays too, but the keys are the players' then.
+/// Whether it only changes how the drawing looks, which can be done while it plays too.
 fn is_look(command: &Command) -> bool {
     matches!(
         command,
@@ -1780,6 +1863,9 @@ pub fn shortcuts() -> Vec<(KeyboardShortcut, Command)> {
         key(Key::X, Command::NextMode),
         key(Key::B, Command::NextDash),
         key(Key::C, Command::AddVersion),
+        key(Key::PageUp, Command::PreviousVersion),
+        key(Key::PageDown, Command::NextVersion),
+        key(Key::Space, Command::Peek),
         key(Key::N, Command::Snap),
         key(Key::H, Command::Controls),
         key(Key::I, Command::Tool(Tool::Text)),
@@ -1942,6 +2028,9 @@ impl eframe::App for App {
             menu::show(self, ui, window);
         }
         sizes::field(self, &ctx, &map, ui.painter());
+        if self.controls && !is_full_screen(&ctx) {
+            chrome::timer(self, &ctx);
+        }
         labels::playing(self, &ctx);
         notes::show(self, &ctx, window);
         panels::show(self, &ctx);
@@ -1954,7 +2043,6 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        panels::revert(self);
         self.end_tipping();
         self.save_settings();
         if self.running.is_some() {

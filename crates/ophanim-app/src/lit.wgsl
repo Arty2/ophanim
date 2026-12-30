@@ -8,8 +8,6 @@ struct View {
     back: mat3x3f,
     size: vec2f,
     is_clay: f32,
-    // Which pose it is, so that clay is touched anew at each.
-    pose: f32,
     // Whether the window's colors are written as light and not as they're seen.
     is_linear: f32,
     // What the light meets: left, top, and one by the width and height of its picture.
@@ -26,24 +24,38 @@ struct Corner {
     @location(2) ink: vec4f,
     // Its place among all things, far to near.
     @location(3) order: f32,
+    // Where it is on what the thing is made of.
+    @location(4) skin: vec2f,
+    // Half as thick as the tube it's on, or 0.
+    @location(5) slim: f32,
 }
+
+// Half as thick as a tube is at least, pixels: a thinner one would be left out here and there.
+const LEAST = 0.8;
 
 struct Spot {
     @builtin(position) place: vec4f,
     @location(0) faces: vec3f,
     @location(1) ink: vec4f,
     @location(2) near: f32,
+    @location(3) skin: vec2f,
 }
 
 @vertex
 fn body(c: Corner) -> Spot {
-    let p = view.there * vec3f(c.at.xy, 1.0);
+    var p = view.there * vec3f(c.at.xy, 1.0);
+    if c.slim > 0.0 {
+        let wide = c.slim * length(view.there[0].xy) / p.z;
+        let more = c.slim * max(LEAST / wide - 1.0, 0.0);
+        p = view.there * vec3f(c.at.xy + c.faces.xy * more, 1.0);
+    }
     var s: Spot;
     let q = p.xy / view.size * 2.0;
     s.place = vec4f(q.x - p.z, p.z - q.y, c.order * p.z, p.z);
     s.faces = c.faces;
     s.ink = c.ink;
     s.near = c.at.z;
+    s.skin = c.skin;
     return s;
 }
 
@@ -58,25 +70,72 @@ fn cast_at(at: vec3f) -> vec3f {
     return vec3f(q, (at.z + FAR) / (2.0 * FAR));
 }
 
-@vertex
-fn casting(c: Corner) -> @builtin(position) vec4f {
+fn casts_to(c: Corner) -> vec4f {
     let q = cast_at(c.at);
     return vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, q.z, 1.0);
+}
+
+@vertex
+fn casting(c: Corner) -> @builtin(position) vec4f {
+    return casts_to(c);
+}
+
+// Whether something that's only partly there is gone here: it crumbles, rather than getting
+// clear, so that what's behind it shows as it is.
+fn is_gone(skin: vec2f, there: f32) -> bool {
+    return clamp(0.5 + 0.42 * rough(skin / 42.0), 0.02, 0.98) > there;
+}
+
+struct Cast {
+    @builtin(position) place: vec4f,
+    @location(0) there: f32,
+    @location(1) skin: vec2f,
+}
+
+@vertex
+fn casting_partly(c: Corner) -> Cast {
+    return Cast(casts_to(c), c.ink.a, c.skin);
+}
+
+@fragment
+fn cast_partly(s: Cast) {
+    if is_gone(s.skin, s.there) {
+        discard;
+    }
 }
 
 struct Seen {
     @location(0) ink: vec4f,
     @location(1) faces: vec2f,
     @location(2) near: f32,
+    @location(3) skin: vec2f,
+}
+
+// Which way it faces, of length 1.
+fn normal_of(s: Spot) -> vec3f {
+    // Between corners that face away from each other there may be nothing left.
+    let n = select(vec3f(0.0, 0.0, 1.0), normalize(s.faces), dot(s.faces, s.faces) > 1e-4);
+    // A sheet is seen from behind too.
+    return select(n, -n, n.z < 0.0);
+}
+
+fn seen_of(s: Spot) -> Seen {
+    return Seen(s.ink, normal_of(s).xy, s.near, s.skin);
 }
 
 @fragment
 fn surface(s: Spot) -> Seen {
-    // Between corners that face away from each other there may be nothing left.
-    var n = select(vec3f(0.0, 0.0, 1.0), normalize(s.faces), dot(s.faces, s.faces) > 1e-4);
-    // A sheet is seen from behind too.
-    n = select(n, -n, n.z < 0.0);
-    return Seen(s.ink, n.xy, s.near);
+    return seen_of(s);
+}
+
+@fragment
+fn surface_partly(s: Spot) -> Seen {
+    if is_gone(s.skin, s.ink.a) {
+        discard;
+    }
+    var seen = seen_of(s);
+    seen.ink.a = 1.0;
+    return seen;
 }
 
 // ---- Light
@@ -86,6 +145,7 @@ fn surface(s: Spot) -> Seen {
 @group(1) @binding(2) var nears: texture_2d<f32>;
 @group(1) @binding(3) var casts: texture_depth_2d;
 @group(1) @binding(4) var compares: sampler_comparison;
+@group(1) @binding(5) var skins: texture_2d<f32>;
 
 // From the top left and the viewer's side.
 const LIGHT = vec3f(-0.485, -0.606, 0.63);
@@ -128,12 +188,52 @@ fn chance(p: vec2f) -> f32 {
 }
 
 // Waves without a pattern, from -1 to 1.
-fn lumps(p: vec2f) -> f32 {
+fn waves(p: vec2f) -> f32 {
     let i = floor(p);
     let f = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
     let a = mix(chance(i), chance(i + vec2f(1.0, 0.0)), f.x);
     let b = mix(chance(i + vec2f(0.0, 1.0)), chance(i + vec2f(1.0, 1.0)), f.x);
     return mix(a, b, f.y) * 2.0 - 1.0;
+}
+
+// The same with finer ones in them.
+fn rough(p: vec2f) -> f32 {
+    return waves(p) + 0.5 * waves(p * 2.1 + 17.0) + 0.25 * waves(p * 4.3 + 41.0);
+}
+
+// How much the relief of clay shows, and how dark its cracks are.
+const RELIEF: f32 = 0.27;
+const CRACKS: f32 = 0.22;
+
+// How high clay is at a place, as plaster that's put on by hand: it swells, a trowel left the
+// lips of its strokes here and there, and it's of fine sand. `grain` is how large that is.
+fn plaster(p: vec2f, grain: f32) -> f32 {
+    let bent = p + vec2f(rough(p / 170.0), rough(p / 170.0 + 9.0)) * 45.0;
+    let swells = rough(bent / vec2f(210.0, 130.0)) * 16.0;
+    // Steep on one side only, and none for the most part.
+    let stroke = waves(bent / vec2f(120.0, 55.0) + 31.0);
+    let some = smoothstep(0.05, 0.6, waves(p / 95.0 + 57.0));
+    let lips = smoothstep(0.2, 0.32, stroke) * (1.0 - smoothstep(0.32, 1.0, stroke)) * some * 6.0;
+    let sand = (waves(p / grain) + 0.7 * waves(p / grain / 2.3 + 5.0)) * grain * 0.17;
+    return swells + lips + sand;
+}
+
+// Whether there's a crack, from 0 to 1: few, and as fine as a pixel of so many millimetres.
+fn crack(p: vec2f, mm: f32) -> f32 {
+    let bent = p + vec2f(rough(p / 60.0 + 3.0), rough(p / 60.0 + 23.0)) * 22.0;
+    let off = abs(waves(bent / 330.0 + 71.0)) * 200.0;
+    let some = smoothstep(0.1, 0.5, waves(p / 240.0 + 83.0));
+    return (1.0 - smoothstep(0.5, 1.5, off / max(mm, 1.5))) * some;
+}
+
+// How light clay is made by its relief at a place of its skin, for pixels this large,
+// millimetres: `beside` is the pixel next to it, toward the light if `way` is 1 and away from it
+// if that's -1.
+fn relief(p: vec2f, beside: vec2f, way: f32, mm: f32) -> f32 {
+    // From farther off the sand is coarser, or it couldn't be told apart.
+    let grain = 6.0 * exp2(max(ceil(log2(mm / 3.0)), 0.0));
+    let rise = (plaster(p, grain) - plaster(beside, grain)) * way;
+    return 1.0 + clamp(rise / (mm * 1.41), -0.8, 0.8) * RELIEF - crack(p, mm) * CRACKS;
 }
 
 // How much of the light something nearer to it takes.
@@ -187,15 +287,9 @@ fn anime(ink: vec4f, n: vec3f, at: vec3f) -> vec3f {
     return min(ink.rgb * tone * cold, vec3f(1.0));
 }
 
-fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
-    // Pressed by fingers, a little elsewhere at each pose.
-    let touch = at.xy + vec2f(view.pose * 17.0, view.pose * 29.0) + at.z * 0.37;
-    let e = 5.0;
-    let l0 = lumps(touch / 38.0) + 0.45 * lumps(touch / 13.0);
-    let lx = lumps((touch + vec2f(e, 0.0)) / 38.0) + 0.45 * lumps((touch + vec2f(e, 0.0)) / 13.0);
-    let ly = lumps((touch + vec2f(0.0, e)) / 38.0) + 0.45 * lumps((touch + vec2f(0.0, e)) / 13.0);
-    let n = normalize(faces - vec3f(lx - l0, ly - l0, 0.0) * 0.24);
-
+// An architect's model, of clay in the color of each thing: what faces up is
+// lightest, then what faces who looks, and shade is only a little darker.
+fn clay(ink: vec4f, n: vec3f, at: vec3f, px: vec2f) -> vec3f {
     // Each of 16 pixels looks elsewhere; they're smoothed together afterwards.
     let cell = vec2f(vec2i(px) % 4);
     let turn = (cell.x * 4.0 + cell.y) / 16.0;
@@ -212,22 +306,17 @@ fn clay(ink: vec4f, faces: vec3f, at: vec3f, px: vec2f) -> vec3f {
             let far = length(v);
             // What's far before it is something else, and keeps less light away.
             let much = max(1.0 - far / (around * 1.6), 0.0);
-            hidden += max(dot(v / far, faces) - 0.08, 0.0) * much;
+            hidden += max(dot(v / far, n) - 0.08, 0.0) * much;
         }
     }
-    let open = clamp(1.0 - hidden / f32(taps) * 4.4, 0.1, 1.0);
+    let open = clamp(1.0 - hidden / f32(taps) * 3.6, 0.0, 1.0);
 
-    let d = dot(n, LIGHT);
-    let taken = soft_shadow(at + faces * 9.0, turn);
-    let direct = smoothstep(-0.2, 1.12, d) * (1.0 - 0.8 * smoothstep(0.0, 0.7, taken));
-    let sky = 0.2 - 0.12 * n.y;
-    // White ink is light, warm clay; other inks are clay of that color.
-    let own = pow(ink.rgb, vec3f(2.2));
-    let gray = min(min(own.r, own.g), own.b);
-    let warm = own * mix(vec3f(0.9, 0.86, 0.83), vec3f(0.86, 0.72, 0.59), gray)
-        + 0.015;
-    let light = warm * (direct * vec3f(1.02, 0.98, 0.92) + sky * open * vec3f(0.92, 0.97, 1.08));
-    return pow(light * mix(0.6, 1.0, open), vec3f(1.0 / 2.2));
+    let taken = soft_shadow(at + n * 9.0, turn);
+    let direct = smoothstep(-0.5, 1.0, dot(n, LIGHT)) * (1.0 - 0.75 * smoothstep(0.0, 0.8, taken));
+    let sky = 0.5 - 0.5 * n.y;
+    let tone = (0.62 + 0.25 * direct + 0.12 * sky) * mix(0.62, 1.0, open);
+    // Its color is all through it, and never so dark that the light on it can't be seen.
+    return mix(vec3f(0.12), vec3f(1.0), ink.rgb) * tone;
 }
 
 @fragment
@@ -251,7 +340,7 @@ fn light(@builtin(position) place: vec4f) -> @location(0) vec4f {
 // Glass is only a little lighter than what's behind it.
 @fragment
 fn glass(s: Spot) -> @location(0) vec4f {
-    let n = normalize(select(s.faces, -s.faces, s.faces.z < 0.0));
+    let n = normal_of(s);
     let shines = 0.1 + 0.16 * pow(max(dot(n, normalize(LIGHT + vec3f(0.0, 0.0, 1.0))), 0.0), 8.0);
     return vec4f(vec3f(0.85, 0.95, 1.0) * shines, shines) * s.ink.a;
 }
@@ -331,7 +420,26 @@ fn blur(@builtin(position) place: vec4f) -> @location(0) vec4f {
             }
         }
     }
-    return select(own, sum / many, many > 0.0);
+    let soft = select(own, sum / many, many > 0.0);
+    // After that, or its grain would be smoothed away.
+    let mm = length(view.back[0].xy) / abs((view.back * vec3f(place.xy, 1.0)).z);
+    // How high it is beside there, toward the light or else away from it.
+    let own_skin = textureLoad(skins, i, 0).rg;
+    var other = own_skin;
+    var way = 1.0;
+    for (var k = 0; k < 2; k++) {
+        let toward = f32(1 - 2 * k);
+        let j = clamp(i - vec2i(1 - 2 * k), vec2i(0), most);
+        let skin = textureLoad(skins, j, 0).rg;
+        // Not where another side begins, whose skin is elsewhere.
+        if is_beside(j, ink, near, n) && distance(skin, own_skin) < mm * 6.0 {
+            other = skin;
+            way = toward;
+            break;
+        }
+    }
+    let shows = relief(own_skin, other, way, mm);
+    return vec4f(min(soft.rgb * shows, vec3f(soft.a)), soft.a);
 }
 
 // ---- Onto the canvas, with smooth edges

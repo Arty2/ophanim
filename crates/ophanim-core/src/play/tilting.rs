@@ -96,7 +96,8 @@ mod tests {
         else {
             panic!("no board");
         };
-        for (shape, traits) in of(what).placed(at + pt(x, -400.0), None) {
+        let top = drawing.get(seesaw).unwrap().shape.bounds().min.y;
+        for (shape, traits) in of(what).placed(pt(at.x + x, top), None) {
             drawing.add_with(STYLE, shape, traits);
         }
         let mut play = Play::new(&drawing, false, None);

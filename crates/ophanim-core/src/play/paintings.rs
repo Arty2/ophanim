@@ -306,6 +306,20 @@ impl Play {
     }
 
     /// Puts the paintings on their easels, behind who paints them.
+    /// The easel that a painting is on, if `id` is one of those that are being painted.
+    pub fn painting_on(&self, id: ObjectId) -> Option<ObjectId> {
+        let painting = self.paintings.iter().find(|p| p.seen_as == id)?;
+        Some(painting.easel)
+    }
+
+    /// How near the canvas is that a painting is on, seen in a room that recedes.
+    pub(super) fn painted_near(&self, id: ObjectId, drawing: &Drawing) -> Option<f64> {
+        let painting = self.paintings.iter().find(|p| p.seen_as == id)?;
+        let model = drawing.get(painting.easel)?.shape.model()?;
+        let at = model.onto_canvas()?(model.frame().center()).1;
+        Some(model.stands()[2] + at)
+    }
+
     pub(super) fn hang_paintings(&self, drawing: &mut Drawing) {
         for figure in self.figures.iter().flatten() {
             if let Some(paints) = figure.paints {
@@ -315,8 +329,12 @@ impl Play {
         for painting in &self.paintings {
             let mut lines = painting.so_far().lines;
             lines.retain(|l| l.len() > 1);
+            let easel = drawing.get(painting.easel);
+            let onto = easel.and_then(|o| o.shape.model()?.onto_canvas());
             for p in lines.iter_mut().flatten() {
                 *p = self.gone_to(painting.easel, *p);
+                // Where the easel is drawn in perspective, so is what's on it.
+                *p = onto.as_ref().map_or(*p, |onto| onto(*p).0);
             }
             if !lines.is_empty() {
                 drawing.add_guest(painting.seen_as, painting.style, Shape::Figure { lines });

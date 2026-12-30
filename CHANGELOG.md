@@ -2,12 +2,87 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.1 · unreleased
+## v0.4.9 · unreleased
+
+### New
+- Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
+- The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
+
+### Fixed
+- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
+
+## v0.4.7 · 2026-12-29
+
+### New
+- Distances to the nearest thing on each side, the floor and the ceiling show beside what's selected or being moved. Click one to type another, and the thing moves
+- Exports can be inverted, to print: dark lines on white, with each color in its own hue. Colors in the Export box has it, and so does the fan of File in the dial, with a switch for a transparent background. Pictures stay as they came, and so do bodies in Cell and Clay
+- Exports show the size of each thing beside it while Dimensions is on, in SVG and PNG
+- The Dictionary knows next version, previous version, duplicate, group, ungroup, lock and unlock, typed in English and Greek or spoken in English
+- A wall monitor, a 46″ video wall screen (Samsung UD46C) with no stand, which can show Seraphim. Both monitors turn between landscape and portrait from the Context Ring
+- Settings is one window with sections: About, Application, Canvas, Appearance, Play and Debug. Changes count at once, and Reset defaults puts them back
+- Updates are checked from About, where you can also take pre-releases. After a crash, Settings has a dot and opens at Debug
+- In full screen and in Play, the CPU, RAM and FPS can be shown from Settings
+- A rocket takes off only once someone uses it. Right-click in Play keeps something in the middle of the map
+- Placed objects fall unless they are fixed to a wall, the spring and dash-dot line are gone, and plain text faces you in every view and has no size
+- Freeze also stops fire and other effects, and fire in Play is faster
+
+### Fixed
+- What is behind something is picked where it shows, and selection frames fit what is drawn
+- People walk past loose things, and dragging in side and top views of Play moves objects
+- Pivoted animals are no longer stretched, and paintings stay on their easel in perspective
+- Monitors joined to Seraphim show its picture in Cell and Clay too, and a joined screen that's given nothing to show says so
+
+## v0.4.4 · 2026-12-29
+
+### New
+- People and children each have a head of their own, with a face, a chin and a back, and keep it while they walk. Long hair has a fringe and frames the face, and a child's tails are ponytails
+- In Clay, people end where their lines do: armpits, raised shoulders, hips, ankles and toes have no bumps, steps or notches left, and the arms of whoever sits go over into the chest
+- The heavy man stands at ease, with straighter legs, a bent arm and a narrower hand
+
+## v0.4.3 · 2026-12-29
+
+### New
+- The two colors in the middle of the dial are as large as its buttons, and the line and colors around them are closer in. The handles that size the dial and the map stay white
+- An object's menu is now called the Context Ring. In its Motion, Slides comes after Swings
+
+### Fixed
+- The map's edge goes through the middle of its handle
+- After a crash the Debug button has a dot, as Calibrate does, and keeps its color
+- Opening or beginning another drawing while the Save dialog is still open no longer gives it the first one's file, which the next save then wrote over. Save in the question about unsaved changes waits until that dialog is closed
+- A drawing just saved while looking from a side no longer counts as unsaved if something in it turns about a point, and neither does one whose plan was undone
+- A stroke is no longer lost when Remove background finishes while it's being drawn
+- L-shape always fits in the window, where before it could lie mostly below it, as on a laptop at real size. Drag the dot at the end of either arm for a larger or smaller one
+- A newer version that was found stays on offer when a later check gets no answer
+- Ophanim loads the Windows libraries it needs only from Windows' own folder, never one with the same name beside it, as in Downloads
+- Debug's report no longer has the name of the user's folder, where that's another than the user's name
+
+## v0.4.2 · 2026-12-29
+
+### New
+- Versions has Onionskin: the previous version, darker, under this one. Space then switches it, and Page Up and Page Down go through the versions
+- Play works from any side and in the receding perspective. The timer in the logo's place pauses and goes on with a click, and two end it. The pointer is a hand over what can be used, and words such as BLAH are smaller and rise evenly
+- What's fixed stays in the air in Play, while people and animals drawn there still come down
+- Forces shows in red what makes things swing, turn and float. Gravity's Space Station is now Zero G
+- Stencil has alike things side by side, by size. Fans, chairs, cars and the like keep their proportions when scaled
+- Metamorphose also gives other people and children, and a plant keeps its pot where it stands. People and children are one body from every side: nothing changes as they turn, and whoever sits has their hands on their knees. Those who move have a neck, sloping shoulders, calves and smaller feet, and children look like children
+- Jittery lines are finer and cross at the corners. The receding perspective shows where the floor ends from every side
+- The menu's ring opens and closes as the dial does, and the way to what fans out is easier
+- Clay looks like an architect's model, rough as plaster put on by hand. What's white is white clay, and what has a color is clay of that color, with soft light, and fine lines that are a darker shade of just what they're on. It moves in 24 poses a second. In Cell too, what burns chars, glows and crumbles, and whoever comes or goes does so in bits, rather than turning into lines
+- Topology and Hidden lines, two switches in the dial's Canvas, both off at first. Topology shows the edges and corners things are made of, and Hidden lines the edges at their back, dashed. They work in Line, Cell and Clay, and in exports
+- Calibration: the corners start at those of the screen, and the picture's width and height can be typed, linked to the screen's shape or set apart
+
+### Fixed
+- Settings fit on the screen, and scroll
+- A drawing with something in it far too large could be saved and not opened again: such a size is now refused
+- Turning things seen from the back or the sides no longer tips them over, and undo takes back one nudged thing at a time
+- An OBJ file with a remark that ends in a backslash opens whole
+
+## v0.4.1 · 2026-12-28
 
 ### New
 - One dial of twelve icons in place of three pages: point at an icon for its name, and at what fans out of it. A fan stays open while the pointer heads for it. Select, Shape, Text and Pen show the tool used last and take it again. New are Select rectangle, Select by color, Color picker (the next click takes a color from the drawing), Import (pictures, plans and 3D models) and the shapes Circle, Hexagon and Triangle; hold Shift for equal sides. The middle has two colors that swap, 13 more, the line (click it for dashes, drag it for width) and the last tool. Drag the corner on the ring to size the dial. Canvas has the Minimap's switch and Play the sound's. The Command Palette is now Dictionary, Objects is Stencil, Style is Render, and Hand-drawn is Lines, now one choice for the whole canvas, whose jittery ones are rougher. Thrown, the dial glides on and slows down. In the Dictionary every word is listed by kind with its key (Ctrl+Shift+P, or All words in its fan), and it works while playing
 - Annotations: Annotate, in the fan of Text, sticks yellow notes of 76 mm on the drawing or on an object, which they then go along with. A list at the left, opened by the first button under the logo, has them all to edit, and exports them as a spreadsheet or reads them back from one
-- Mouse and keys: right click selects, and again opens the menu; middle click opens the menu or the dial. The view stays put: an arrow at a side goes to what's off it, Ctrl and the wheel zoom, and Ctrl with the middle button moves it; until Exit calibration, the middle button, X or A and B do so without Ctrl. Arrow keys and the D-pad move what's selected, [ and ] change the width, and the pen shows it. The eraser cuts shapes as it does lines, and Shift+E takes all that's connected. A double click where there's nothing fills the screen, and Escape leaves it. In Controls, what's pressed lights up, on the keyboard, the Wii Remote and a gamepad
+- Mouse and keys: right click selects, and again opens the menu; middle click opens the menu or the dial. The view stays put: an arrow at a side goes to what's off it, Ctrl and the wheel zoom, and Ctrl with the middle button moves it. Arrow keys and the D-pad move what's selected, [ and ] change the width, and the pen shows it. The eraser cuts shapes as it does lines, and Shift+E takes all that's connected. A double click where there's nothing fills the screen, and Escape leaves it. In Controls, what's pressed lights up, on the keyboard, the Wii Remote and a gamepad
 - One room, seen from the front, left, back, right, above or isometrically. Things can be selected, moved and turned from everywhere: from the left and right to and from the wall, and turning a chair from above turns it on the wall too. The front never moves by itself, and every other view keeps its place, with arrows at its sides. What's in front hides what's behind it, on the wall, on the floor and in exported SVGs. Hidden parts of people, and of what's selected, show as dashed lines Drawing by hand works in the front and above. People, animals and trees have a side and a back too, and who sits has their chair under them from everywhere
 - Turn furniture, cars, people and plants about their upright axis: press left or right on the D-pad while dragging them, or the arrow keys, or turn the wheel, the hand or the right stick Snap to the grid, to objects, or to both. Furniture and movable walls snap edge to edge, also when turned, and can still overlap when moved a little further
 - Three styles (Shift+R): Line as before, Cell in flat tones with hard shadows, and Clay in soft light. The last two move in 12 poses a second, and an exported PNG shows them

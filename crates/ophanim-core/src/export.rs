@@ -6,11 +6,12 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 
+use crate::dash::Dash;
 use crate::drawing::{Drawing, FADED, Object, ObjectId, Rgb, Shape, Style};
 use crate::file::{Background, Fit};
 use crate::geom::{Bounds, Pt, pt};
 use crate::hand::Hand;
-use crate::heads;
+use crate::heads::{self, Heads};
 use crate::notes::{self, Written};
 use crate::paint::Dot;
 use crate::pen::{self, Look};
@@ -18,6 +19,7 @@ use crate::picture::Pictures;
 use crate::scene::{self, Covered, Seen};
 use crate::size;
 use crate::solid::{self, Drawn};
+use crate::topology::{self, Net, STRONG, Topology};
 use crate::units::Unit;
 
 /// Room left around the drawing, of its longer side.
@@ -29,6 +31,11 @@ const FONT: f64 = 0.84;
 /// The height of a measurement's number, of its length, and at most, millimetres.
 const NUMBER: f64 = 0.08;
 const NUMBER_MOST: f64 = 120.0;
+/// The height of a size beside what it's of, of the drawing's longer side, how far away it is,
+/// of that height, and its color: as on the canvas.
+const SIZE: f64 = 0.014;
+const AWAY: f64 = 0.4;
+const SIZE_COLOR: Rgb = Rgb([0xa8, 0xa8, 0xa8]);
 /// How thick a screen's test pattern is, of its frame.
 pub const PATTERN: f64 = 0.4;
 
@@ -57,6 +64,59 @@ pub fn area(drawing: &Drawing, unit: Unit) -> Option<Bounds> {
     })
 }
 
+/// Writes the sizes of `drawing` into it as text, as Dimensions does on the canvas. They're those
+/// of `real`, the same drawing without perspective. Measurements have their own number.
+pub fn write_sizes(drawing: &mut Drawing, real: &Drawing, unit: Unit) {
+    let all = drawing.objects().iter().map(|o| o.shape.drawn());
+    let Some(all) = all.reduce(Bounds::union) else {
+        return;
+    };
+    let high = all.width().max(all.height()) * SIZE;
+    let written = drawing.objects().iter().filter_map(|o| {
+        let is = &real.get(o.id).filter(|_| real.is_within_reach(o.id))?.shape;
+        if !size::is_told(is) || matches!(is, Shape::Measure { .. }) {
+            return None;
+        }
+        let text = size::of(is, unit)?;
+        let size = pt(high * 0.5 * text.chars().count() as f64, high);
+        let from = beside(&o.shape, size, o.style.width / 2.0 + high * AWAY);
+        Some(Shape::Text {
+            text,
+            a: from,
+            b: from + size,
+            turn: 0.0,
+        })
+    });
+    let written: Vec<_> = written.collect();
+    let style = Style {
+        color: SIZE_COLOR,
+        width: 1.0,
+        dash: Dash::Solid,
+        heads: Heads::None,
+    };
+    for text in written {
+        drawing.add(style, text);
+    }
+}
+
+/// The top left of a text this large that's `away` from a shape: next to a line's middle, above
+/// it or at its right, or else under the bottom left corner.
+fn beside(shape: &Shape, size: Pt, away: f64) -> Pt {
+    let Shape::Line { a, b } = shape else {
+        let around = shape.bounds();
+        return pt(around.min.x, around.max.y + away);
+    };
+    let along = *b - *a;
+    let long = along.len().max(1e-9);
+    let mut out = pt(along.y, -along.x) * (1.0 / long);
+    // Up, and to the right where it's upright.
+    if out.y > 1e-6 || (out.y.abs() <= 1e-6 && out.x < 0.0) {
+        out = out * -1.0;
+    }
+    let reach = (out.x.abs() * size.x + out.y.abs() * size.y) / 2.0 + away;
+    a.lerp(*b, 0.5) + out * reach - size * 0.5
+}
+
 /// What's behind an exported drawing.
 #[derive(Debug, Clone, Copy)]
 pub enum Behind {
@@ -79,8 +139,14 @@ pub struct Part {
     pub area: Bounds,
     /// With the floor's line, where that's in it: seen from above there's none.
     pub has_floor: bool,
+    /// With the edges and corners that things in the room are made of.
+    pub has_topology: bool,
+    /// With their hidden lines.
+    pub has_hidden: bool,
     /// Who draws its lines.
     pub hand: Hand,
+    /// Dark on white, to print.
+    pub is_inverted: bool,
 }
 
 impl From<Bounds> for Part {
@@ -88,7 +154,10 @@ impl From<Bounds> for Part {
         Self {
             area,
             has_floor: false,
+            has_topology: false,
+            has_hidden: false,
             hand: Hand::Clean,
+            is_inverted: false,
         }
     }
 }
@@ -96,9 +165,6 @@ impl From<Bounds> for Part {
 /// The floor's line, as the canvas has it, and how thick it is, of the export's longer side.
 pub const FLOOR: Rgb = Rgb([0x44, 0x44, 0x44]);
 const FLOOR_THICK: f64 = 0.0008;
-
-/// The dark lines on what has a body, as the canvas has them.
-pub const OUTLINE: Rgb = Rgb([0x0a, 0x0a, 0x0c]);
 
 /// The drawing as an SVG's text, with something behind it.
 pub fn svg(
@@ -123,10 +189,21 @@ pub fn svg_with(
     let Part {
         area,
         has_floor,
+        has_topology,
+        has_hidden,
         hand,
+        is_inverted: is_on_white,
     } = part.into();
     let none = HashMap::new();
     let drawn = bodies.map_or(&none, |b| b.drawn);
+    let dark;
+    let (drawing, behind) = if is_on_white {
+        dark = inverted(drawing, drawn);
+        (&dark, on_white(behind))
+    } else {
+        (drawing, behind)
+    };
+    let ground = if is_on_white { "#fff" } else { "#000" };
     let (w, h) = (area.width(), area.height());
     let mut out = String::with_capacity(4096);
     // Writing to a String can't fail.
@@ -149,7 +226,7 @@ pub fn svg_with(
     if !matches!(behind, Behind::Nothing) {
         let _ = writeln!(
             out,
-            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"#000\"/>",
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"{ground}\"/>",
             area.min.x, area.min.y,
         );
     }
@@ -157,23 +234,39 @@ pub fn svg_with(
         background(&mut out, b, aspect, pictures, area);
     }
     if has_floor && (area.min.y..=area.max.y).contains(&0.0) {
-        let Rgb([r, g, b]) = FLOOR;
+        let color = if is_on_white { FLOOR.inverted() } else { FLOOR };
         let _ = writeln!(
             out,
-            "<line x1=\"{:.2}\" y1=\"0\" x2=\"{:.2}\" y2=\"0\" stroke=\"#{r:02x}{g:02x}{b:02x}\" \
+            "<line x1=\"{:.2}\" y1=\"0\" x2=\"{:.2}\" y2=\"0\" stroke=\"{}\" \
              stroke-width=\"{:.2}\"/>",
             area.min.x,
             area.max.x,
+            hex(color),
             (w.max(h) * FLOOR_THICK).max(0.1),
         );
     }
     let objects = drawing.objects().iter();
-    let seen = objects.map(|o| match drawn.get(&o.id) {
-        Some(body) => body.seen(o, false),
-        None => Seen::of(o),
+    let seen = objects.map(|o| {
+        let is_ghost = has_hidden && o.shape.model().is_some();
+        match drawn.get(&o.id) {
+            Some(body) => body.seen(o, is_ghost),
+            None => {
+                let seen = Seen::of(o);
+                let is_ghost = seen.is_ghost || is_ghost;
+                Seen { is_ghost, ..seen }
+            }
+        }
     });
     let mut seen: Vec<_> = seen.collect();
     solid::add_beside(&mut seen, drawn);
+    let mut made = Topology::default();
+    let nets: HashMap<_, _> = drawing
+        .objects()
+        .iter()
+        .filter(|_| has_topology)
+        .filter_map(|o| Some((o.id, made.net(o)?)))
+        .collect();
+    topology::add_nets(&mut seen, &nets);
     let covered = scene::cover(&seen);
     for i in solid::in_order(drawing.objects(), drawn) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
@@ -190,14 +283,16 @@ pub fn svg_with(
             let _ = writeln!(out, "<g opacity=\"{FADED}\">");
         }
         if let Some(body) = drawn.get(&o.id) {
-            let (color, dark) = if o.traits.faded {
-                (o.style.color, 1.0)
-            } else {
-                (OUTLINE, body.dark)
-            };
-            let shown = covered.get(&o.id).map_or(&body.lines, |c| &c.shown);
+            let color = body.ink;
+            let left = covered.get(&o.id);
+            let shown = left.map_or(&body.lines, |c| &c.shown);
             let look = Look { hand, seed: 0 };
-            lines(&mut out, shown, o.style, (color, dark), look);
+            let _ = writeln!(out, "<g opacity=\"{}\">", body.strength);
+            lines(&mut out, shown, body.style(o.style), color, look);
+            out.push_str("</g>\n");
+            if let Some(behind) = left.and_then(|c| c.hidden.as_ref()) {
+                hidden(&mut out, behind, o, color);
+            }
             if let Some(shape) = &body.beside {
                 let shown = covered.get(&solid::beside(o.id));
                 let shown = shown.map_or(shape, |c| &c.shown);
@@ -205,12 +300,25 @@ pub fn svg_with(
                     &mut out,
                     shown,
                     o.style,
-                    (o.style.color, 1.0),
+                    o.style.color,
                     Look::of(hand, o, 0),
                 );
             }
         } else {
             object(&mut out, o, covered.get(&o.id), pictures, (unit, hand));
+        }
+        let color = drawn.get(&o.id).map_or(o.style.color, |body| body.ink);
+        if let Some(behind) = made.hidden(o).filter(|_| has_hidden) {
+            hidden(&mut out, &behind, o, color);
+        }
+        if let Some(net) = nets.get(&o.id) {
+            edges(
+                &mut out,
+                net,
+                covered.get(&topology::net_of(o.id)),
+                o,
+                color,
+            );
         }
         paint(&mut out, o, covered.get(&o.id));
         if o.traits.faded {
@@ -219,6 +327,44 @@ pub fn svg_with(
     }
     out.push_str("</svg>\n");
     out
+}
+
+/// A drawing in dark lines, for white paper. Pictures are as they came: one that was inverted to
+/// show on black, as a plan is, isn't any more. Nor is what has a body changed, but for what's
+/// beside it.
+fn inverted(drawing: &Drawing, bodies: &HashMap<ObjectId, Drawn>) -> Drawing {
+    let mut dark = drawing.clone();
+    for o in drawing.objects() {
+        let color = o.style.color.inverted();
+        dark.set_style(o.id, Style { color, ..o.style });
+        if let Some(paint) = o.paint.as_ref().filter(|_| !bodies.contains_key(&o.id)) {
+            dark.set_paint(o.id, Some(paint.recolored(Rgb::inverted)));
+        }
+        let mut shape = o.shape.clone();
+        if let Shape::Picture {
+            inverted: is_inverted @ true,
+            ..
+        } = &mut shape
+        {
+            *is_inverted = false;
+            dark.set_shape(o.id, shape);
+        }
+    }
+    dark
+}
+
+/// What's behind a drawing in dark lines.
+fn on_white(behind: Behind) -> Behind {
+    match behind {
+        Behind::Picture(b, aspect) => Behind::Picture(
+            Background {
+                inverted: false,
+                ..b
+            },
+            aspect,
+        ),
+        other => other,
+    }
 }
 
 /// The picture behind all of it, over the whole export as it's over the projection.
@@ -268,13 +414,40 @@ fn background(out: &mut String, b: Background, aspect: f64, pictures: &Pictures,
     let _ = writeln!(out, "{}", image(c.x - wide / 2.0, c.y - high / 2.0));
 }
 
-/// Only the lines of a shape, in some color, more or less of it.
-fn lines(out: &mut String, shape: &Shape, style: Style, (color, dark): (Rgb, f32), look: Look) {
+/// The hidden lines of a thing, in some color.
+fn hidden(out: &mut String, shape: &Shape, o: &Object, color: Rgb) {
+    // Writing to a String can't fail.
+    let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
+    lines(out, shape, scene::ghost(o.style), color, Look::default());
+    out.push_str("</g>\n");
+}
+
+/// The edges and corners a thing is made of, in some color.
+fn edges(out: &mut String, net: &Net, covered: Option<&Covered>, o: &Object, color: Rgb) {
+    let shown = covered.map_or(&net.edges, |c| &c.shown);
+    // Writing to a String can't fail.
+    let _ = writeln!(out, "<g opacity=\"{STRONG}\">");
+    lines(out, shown, topology::edge(o.style), color, Look::default());
+    out.push_str("</g>\n<path d=\"");
+    let corners = net.corners.iter();
+    for p in corners.filter(|p| covered.is_none_or(|c| !c.hides(**p))) {
+        let _ = write!(out, "M{:.2} {:.2}h0", p.x, p.y);
+    }
+    let _ = writeln!(
+        out,
+        "\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>",
+        hex(color),
+        net.dot(o.style.width, 0.0) * 2.0,
+    );
+}
+
+/// Only the lines of a shape, in some color.
+fn lines(out: &mut String, shape: &Shape, style: Style, color: Rgb, look: Look) {
     // Writing to a String can't fail.
     let _ = writeln!(
         out,
         "<g fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" \
-         stroke-linejoin=\"round\" opacity=\"{dark:.2}\">",
+         stroke-linejoin=\"round\">",
         hex(color),
         style.width,
     );
@@ -578,6 +751,98 @@ mod tests {
     }
 
     #[test]
+    fn an_inverted_export_is_dark_on_white_and_keeps_hues() {
+        assert_eq!(Rgb::WHITE.inverted(), Rgb([0; 3]));
+        assert_eq!(Rgb([0; 3]).inverted(), Rgb::WHITE);
+        let red = Rgb([0xfa, 0x4d, 0x56]);
+        let Rgb([r, g, b]) = red.inverted();
+        assert!(r > 150 && g < 40 && b < 40, "still red, and darker");
+        assert_eq!(red.inverted().inverted(), red);
+        let mut d = Drawing::default();
+        let mut pictures = Pictures::default();
+        let picture = pictures.add(b"\x89PNG".as_slice().into());
+        let (a, b) = (pt(0.0, -900.0), pt(900.0, 100.0));
+        let white = Style {
+            color: Rgb::WHITE,
+            ..STYLE
+        };
+        d.add(white, Shape::Rect { a, b, turn: 0.0 });
+        d.add(
+            STYLE,
+            Shape::Picture {
+                picture,
+                a,
+                b,
+                turn: 0.0,
+                mirrored: false,
+                inverted: true,
+            },
+        );
+        let part = Part {
+            has_floor: true,
+            is_inverted: true,
+            ..area(&d, Unit::Mm).unwrap().into()
+        };
+        let of = |behind| svg(&d, &pictures, part, behind, Unit::Mm);
+        let text = of(Behind::Black);
+        assert!(text.contains("fill=\"#fff\"") && !text.contains("fill=\"#000\""));
+        assert!(text.contains("stroke=\"#000000\"") && !text.contains("#ffffff"));
+        assert!(text.contains("stroke=\"#bbbbbb\""), "the floor");
+        assert!(!text.contains("filter"), "a picture is as it came");
+        assert!(!of(Behind::Nothing).contains("#fff"));
+    }
+
+    #[test]
+    fn sizes_are_written_beside_what_they_are_of() {
+        let mut real = Drawing::default();
+        let line = |a, b| Shape::Line { a, b };
+        real.add(STYLE, line(pt(0.0, 0.0), pt(2400.0, 0.0)));
+        real.add(STYLE, line(pt(3000.0, 0.0), pt(3000.0, -1000.0)));
+        real.add(STYLE, line(pt(5000.0, 0.0), pt(4000.0, -1000.0)));
+        let (a, b) = (pt(0.0, -2100.0), pt(900.0, -100.0));
+        real.add(STYLE, Shape::Rect { a, b, turn: 0.0 });
+        let (a, b) = (pt(0.0, -3000.0), pt(700.0, -3000.0));
+        real.add(STYLE, Shape::Measure { a, b });
+        for kind in [crate::model::Kind::Person, crate::model::Kind::Cat] {
+            let view = crate::mesh::View::Front;
+            let model = crate::model::Model::new(kind, view, pt(1500.0, 0.0), 0);
+            real.add(STYLE, Shape::Model(model));
+        }
+        // Seen from farther away, it's still as large.
+        let mut seen = real.clone();
+        let ids: Vec<_> = real.objects().iter().map(|o| o.id).collect();
+        for id in &ids {
+            let small = seen.get(*id).unwrap().shape.map(|p| p * 0.5);
+            seen.set_shape(*id, small);
+        }
+        write_sizes(&mut seen, &real, Unit::Mm);
+        let texts: Vec<_> = seen
+            .objects()
+            .iter()
+            .filter_map(|o| match &o.shape {
+                Shape::Text { text, .. } => Some((text.as_str(), o.shape.frame())),
+                _ => None,
+            })
+            .collect();
+        let written: Vec<_> = texts.iter().map(|(text, _)| *text).collect();
+        assert_eq!(written, ["2400", "1000", "1414", "900 × 2000"]);
+        for (i, (text, at)) in texts.iter().enumerate() {
+            let shape = &seen.get(ids[i]).unwrap().shape;
+            for p in at.corners() {
+                assert!(shape.distance(p) > STYLE.width / 2.0, "{text}");
+            }
+        }
+        assert!(texts[0].1.max.y < 0.0, "above a level line");
+        assert!(texts[1].1.min.x > 1500.0, "at the right of an upright one");
+        let all = area(&seen, Unit::Mm).unwrap();
+        assert!(texts.iter().all(|(_, at)| all.union(*at) == all));
+        // Nothing to write on is no trouble.
+        let mut none = Drawing::default();
+        write_sizes(&mut none, &Drawing::default(), Unit::Mm);
+        assert!(none.objects().is_empty());
+    }
+
+    #[test]
     fn the_floor_is_exported_where_it_is_in_sight() {
         let d = Drawing::default();
         let floors = |top, bottom, has_floor| {
@@ -592,6 +857,32 @@ mod tests {
         assert_eq!(floors(-900.0, 20.0, true), 1);
         assert_eq!(floors(-900.0, 20.0, false), 0);
         assert_eq!(floors(-900.0, -100.0, true), 0);
+    }
+
+    #[test]
+    fn edges_and_hidden_lines_are_exported_if_they_are_shown() {
+        let mut d = Drawing::default();
+        let kind = crate::model::Kind::Table;
+        let view = crate::mesh::View::Isometric;
+        let model = crate::model::Model::new(kind, view, Pt::default(), 0);
+        let style = Style {
+            color: Rgb::WHITE,
+            width: 5.0,
+            dash: crate::dash::Dash::Solid,
+            heads: crate::heads::Heads::None,
+        };
+        d.add(style, Shape::Model(model));
+        let paths = |has_topology, has_hidden| {
+            let part = Part {
+                has_topology,
+                has_hidden,
+                ..area(&d, Unit::Mm).unwrap().into()
+            };
+            let text = svg(&d, &Pictures::default(), part, Behind::Nothing, Unit::Mm);
+            text.matches("<path").count()
+        };
+        assert!(paths(false, true) > paths(false, false));
+        assert!(paths(true, false) > paths(false, false));
     }
 
     #[test]
@@ -617,7 +908,9 @@ mod tests {
         d.add(style, model(3000.0));
         let body = Drawn {
             lines: Shape::Figure { lines: Vec::new() },
-            dark: 1.0,
+            ink: Rgb([0; 3]),
+            strength: 0.5,
+            wide: 1.0,
             beside: None,
             pieces: Vec::new(),
         };

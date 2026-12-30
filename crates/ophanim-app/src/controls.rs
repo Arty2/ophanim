@@ -66,6 +66,8 @@ const LEFT: Groups = &[
             ("Shift L", "lock"),
             ("Shift F", "fade"),
             ("C", "add-version"),
+            ("PgUp PgDn", "does-versions"),
+            ("Space", "onionskin"),
         ],
     ),
     (

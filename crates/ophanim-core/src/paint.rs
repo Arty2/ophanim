@@ -53,6 +53,21 @@ pub struct Dot {
     pub color: Rgb,
 }
 
+impl Paint {
+    /// The same in other colors.
+    #[must_use]
+    pub fn recolored(&self, f: impl Fn(Rgb) -> Rgb) -> Self {
+        let sprays = self.sprays.iter().map(|s| Spray {
+            color: f(s.color),
+            ..s.clone()
+        });
+        Self {
+            place: self.place,
+            sprays: Arc::new(sprays.collect()),
+        }
+    }
+}
+
 impl Default for Paint {
     fn default() -> Self {
         Self {

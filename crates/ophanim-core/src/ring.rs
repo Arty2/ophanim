@@ -1,16 +1,16 @@
 //! What can be done with an object, in a ring around where it was asked for.
 //!
-//! There's a place each 45°, whose choices fan out, and one or two actions in the middle. This
+//! There's a place each 40°, whose choices fan out, and one to three actions in the middle. This
 //! is what's pointed at, and where a fan and a name have room in the window.
 //!
 //! Distances are in the dial's units, and directions as there: degrees clockwise from straight
 //! up.
 
-use crate::dial::{self, apart, is_within, turn_of};
+use crate::dial::{self, HEADING, RESTS, apart, heads_for, turn_of};
 use crate::geom::{Bounds, Pt};
 
 /// How many places there are, and how far apart.
-pub const PLACES: usize = 8;
+pub const PLACES: usize = 9;
 const APART: f64 = 360.0 / PLACES as f64;
 /// How far the icons are from the middle: the ring's and those that fan out.
 pub const RING: f64 = 74.0;
@@ -31,14 +31,14 @@ const NEAR: f64 = 30.0;
 const PAIR: f64 = 22.0;
 /// Two are up on the left and down on the right.
 const PAIRED: [f64; 2] = [315.0, 135.0];
+/// Three are up on the left, up on the right and below, this far: then as far from each other
+/// as two are.
+const THREE: [f64; 3] = [300.0, 60.0, 180.0];
+const TRIO: f64 = 25.0;
 /// The room an icon needs around its middle to be seen whole.
 const ROOM: f64 = 24.0;
 /// How far apart the directions are that are tried for a fan or a name, degrees.
 const TRIED: f64 = 3.0;
-/// How far the pointer goes before it's told where it's heading, and how long it rests on
-/// another icon before that takes over, seconds.
-const HEADING: f64 = 6.0;
-const RESTS: f64 = 0.25;
 
 /// Something to point at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub struct Layout {
     pub fans: [usize; PLACES],
     /// Whether there's something at each place.
     pub has: [bool; PLACES],
-    /// How many actions are in the middle, two at most.
+    /// How many actions are in the middle, three at most.
     pub middle: usize,
     /// The window, from the ring's middle.
     pub window: Bounds,
@@ -119,7 +119,9 @@ pub fn place_turn(i: usize) -> f64 {
 
 /// Where an action in the middle is, of so many: which way, and how far.
 pub fn middle_at(i: usize, of: usize) -> (f64, f64) {
-    if of > 1 {
+    if of > 2 {
+        (THREE[i.min(2)], TRIO)
+    } else if of > 1 {
         (PAIRED[i.min(1)], PAIR)
     } else {
         (0.0, 0.0)
@@ -247,11 +249,8 @@ impl Ring {
             return;
         }
         let is_toward = || {
-            (0..turns.count).any(|i| {
-                let half = turns.step / 2.0;
-                let ends = [-half, half].map(|by| dial::place(turns.at(i) + by, FAN));
-                is_within([from, ends[0], ends[1]], p)
-            })
+            let mut choices = (0..turns.count).map(|i| dial::place(turns.at(i), FAN));
+            choices.any(|at| heads_for([from, p], at, dial::ICON / 2.0))
         };
         let has_rested = self.rests.is_some_and(|until| time >= until);
         if has_rested || is_far && !is_toward() {
@@ -279,8 +278,8 @@ mod tests {
     /// The first fans out into five, the fourth into two, and the third is only a dot.
     fn layout() -> Layout {
         Layout {
-            fans: [5, 0, 0, 2, 0, 0, 0, 6],
-            has: [true, true, false, true, true, true, true, true],
+            fans: [5, 0, 0, 2, 0, 0, 0, 0, 6],
+            has: [true, true, false, true, true, true, true, true, true],
             middle: 2,
             window: Bounds::of(pt(-900.0, -500.0), pt(900.0, 500.0)),
         }
@@ -294,7 +293,7 @@ mod tests {
     fn places_are_pointed_at_by_direction() {
         let layout = layout();
         for i in 0..PLACES {
-            for off in [-20.0, 0.0, 20.0] {
+            for off in [-19.0, 0.0, 19.0] {
                 for far in [RING - INSIDE + 0.1, RING, RING + OUTSIDE - 0.1] {
                     let mut ring = Ring::default();
                     ring.point(&layout, at(place_turn(i) + off, far));
@@ -317,6 +316,12 @@ mod tests {
             ring.point(&layout, at(turn, far));
             assert_eq!(ring.hot, Some(Spot::Middle(i)));
         }
+        layout.middle = 3;
+        for i in 0..3 {
+            let (turn, far) = middle_at(i, 3);
+            ring.point(&layout, at(turn, far));
+            assert_eq!(ring.hot, Some(Spot::Middle(i)));
+        }
         layout.middle = 1;
         ring.point(&layout, Pt::default());
         assert_eq!(ring.hot, Some(Spot::Middle(0)));
@@ -336,7 +341,7 @@ mod tests {
             ring.point(&layout, at(turns.at(i), FAN));
             assert_eq!(ring.hot, Some(Spot::Choice(i)));
         }
-        ring.point(&layout, at(135.0, RING));
+        ring.point(&layout, at(place_turn(3), RING));
         ring.is_spread = true;
         layout.fans[3] = 13;
         let turns = layout.turns(&ring).unwrap();
@@ -346,7 +351,7 @@ mod tests {
         ring.point(&layout, at(turns.at(7), FAN));
         assert_eq!((ring.hot, ring.is_spread), (Some(Spot::Choice(7)), true));
         // Back at its place there are the choices again.
-        ring.point(&layout, at(135.0, RING));
+        ring.point(&layout, at(place_turn(3), RING));
         assert_eq!((ring.fan, ring.is_spread), (Some(3), false));
     }
 
@@ -362,7 +367,7 @@ mod tests {
             let middle = center(corner, size);
             let mut layout = layout();
             layout.window = Bounds::of(pt(-middle.x, -middle.y), size - middle);
-            for i in [0, 3, 7] {
+            for i in [0, 3, 8] {
                 assert!(holds(&layout.window, place_turn(i), RING + ROOM - 1e-9));
                 let mut ring = Ring::default();
                 ring.point(&layout, at(place_turn(i), RING));
@@ -402,7 +407,7 @@ mod tests {
         other.follow(&layout, at(0.0, RING), 1.0);
         other.follow(&layout, at(20.0, RING - 10.0), 1.1);
         other.follow(&layout, at(90.0, RING - 10.0), 1.2);
-        other.follow(&layout, at(135.0, RING), 1.3);
+        other.follow(&layout, at(place_turn(3), RING), 1.3);
         assert_eq!((other.fan, other.hot), (Some(3), Some(Spot::Place(3))));
     }
 

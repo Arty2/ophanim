@@ -24,11 +24,23 @@ pub enum Deed {
     Areas,
     Sectors,
     Forces,
+    /// The edges and corners things are made of.
+    Topology,
+    HiddenLines,
     Map,
     Clear,
     Undo,
     Redo,
     NewVersion,
+    NextVersion,
+    PreviousVersion,
+    Duplicate,
+    Group,
+    Ungroup,
+    Lock,
+    Unlock,
+    /// The previous version under this one.
+    Onionskin,
     FullScreen,
     AllDisplays,
     Play,
@@ -64,11 +76,21 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Areas, &["areas", "area"]),
     (Deed::Sectors, &["sectors"]),
     (Deed::Forces, &["forces", "force field"]),
+    (Deed::Topology, &["topology", "mesh", "wireframe"]),
+    (Deed::HiddenLines, &["hidden lines"]),
     (Deed::Map, &["map", "minimap"]),
     (Deed::Clear, &["clear", "delete all"]),
     (Deed::Undo, &["undo"]),
     (Deed::Redo, &["redo"]),
     (Deed::NewVersion, &["new version", "version"]),
+    (Deed::NextVersion, &["next version", "next"]),
+    (Deed::PreviousVersion, &["previous version", "previous"]),
+    (Deed::Duplicate, &["duplicate", "copy"]),
+    (Deed::Group, &["group"]),
+    (Deed::Ungroup, &["ungroup"]),
+    (Deed::Lock, &["lock"]),
+    (Deed::Unlock, &["unlock"]),
+    (Deed::Onionskin, &["onionskin", "onion skin"]),
     (Deed::FullScreen, &["full screen", "fullscreen"]),
     (Deed::AllDisplays, &["all displays"]),
     (Deed::Play, &["play"]),
@@ -464,9 +486,12 @@ impl Deed {
             Self::Grid
                 | Self::Snap
                 | Self::Sizes
+                | Self::Onionskin
                 | Self::Areas
                 | Self::Sectors
                 | Self::Forces
+                | Self::Topology
+                | Self::HiddenLines
                 | Self::Map
                 | Self::Background
                 | Self::Plan
@@ -556,6 +581,19 @@ mod tests {
     }
 
     #[test]
+    fn every_greek_word_means_what_its_english_one_does() {
+        let mut seen = std::collections::HashSet::new();
+        for (english, words) in greek::WORDS {
+            let meant = wish(english, &[]);
+            assert!(meant.is_some(), "{english}");
+            for word in *words {
+                assert_eq!(wish(word, &[]), meant, "{word}");
+                assert!(seen.insert(plain(word)), "{word} is there twice");
+            }
+        }
+    }
+
+    #[test]
     fn a_word_can_have_a_number_a_color_and_a_size() {
         let of = |text| thing(wish(text, &[]));
         assert_eq!(of("3 balls"), ("ball".into(), 3, None, None));
@@ -595,6 +633,15 @@ mod tests {
         assert_eq!(wish("scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("Scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("1:25", &[]), Some(Wish::Scale(25.0)));
+        for (word, deed) in [
+            ("next version", Deed::NextVersion),
+            ("previous", Deed::PreviousVersion),
+            ("duplicate", Deed::Duplicate),
+            ("ungroup", Deed::Ungroup),
+            ("ξεκλείδωμα", Deed::Unlock),
+        ] {
+            assert_eq!(wish(word, &[]), Some(Wish::Do(deed)), "{word}");
+        }
         let red = Rgb([0xfa, 0x4d, 0x56]);
         assert_eq!(wish("Red", &[]), Some(Wish::Color(red)));
         assert_eq!(wish("κόκκινο", &[]), Some(Wish::Color(red)));

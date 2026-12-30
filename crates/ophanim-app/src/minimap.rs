@@ -99,8 +99,19 @@ pub struct Held {
     pan: Option<Pan>,
     /// A finger tapped it: its icons stay, as nothing points at it then.
     is_tapped: bool,
+    /// The finger that's down came to show the icons: it doesn't press one yet.
+    only_shows: bool,
     /// How often Render and Lines were pressed: they turn a third each time, always onward.
     turned: [u32; 2],
+}
+
+impl Held {
+    /// Something was pressed, by a finger or not, on the map or elsewhere. When a finger is
+    /// lifted, which is the click, it no longer counts as one: so it's told apart here.
+    fn tap(&mut self, is_touched: bool, is_there: bool) {
+        self.only_shows = is_touched && !self.is_tapped;
+        self.is_tapped = is_touched && is_there;
+    }
 }
 
 /// The map was dragged elsewhere, until there's something else to go along with.
@@ -622,13 +633,12 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         })
         .collect();
     let is_touched = ctx.input(|i| i.any_touches());
-    let was_tapped = app.on_map.is_tapped;
     let pointer = ctx.input(|i| i.pointer.latest_pos());
     let is_there = pointer.is_some_and(|p| is_on(app, ctx, window, p));
     pan(app, ctx, place, &map, is_there);
     let pressed = ctx.input(|i| i.pointer.any_pressed());
     if pressed {
-        app.on_map.is_tapped = is_touched && is_there;
+        app.on_map.tap(is_touched, is_there);
     }
     let has_focus = icons.iter().any(|(_, resp)| resp.has_focus());
     let is_free = app.tipping.is_none() && !app.board.is_dragging() && !app.panning;
@@ -637,19 +647,28 @@ pub fn show(app: &mut App, ui: &Ui, window: Rect) {
         || app.on_map.drag.is_some();
     let is_open = is_pointed && !app.board.is_dragging() && !app.panning || has_focus;
     let part = ctx.animate_bool_with_time(Id::unique("map icons"), is_open, COMES);
-    if part > 0.0 {
-        handle(place, part).clear(painter);
-    }
+    let is_sized = app.on_map.drag.is_some()
+        || icons
+            .iter()
+            .any(|(spot, resp)| *spot == Spot::Grip && (resp.hovered() || resp.has_focus()));
+    let arrows = ctx.animate_bool_with_time(Id::unique("map arrows"), is_sized, COMES);
+    let handle = handle(place, arrows);
+    handle.clear(painter);
     let edge = Stroke::new(EDGE, theme::TEXT);
-    painter.circle_stroke(place.middle, place.radius, edge);
+    // egui puts a circle's line around its radius: this one goes through the handle's center.
+    painter.circle_stroke(place.middle, place.radius - EDGE / 2.0, edge);
     ticks(painter, place, 1.0 - part);
     let mut chosen = None;
     for (spot, resp) in &icons {
+        if *spot == Spot::Grip {
+            let color = if is_sized { theme::DIAL } else { theme::TEXT };
+            handle.paint(painter, color);
+        }
         if part > 0.0 {
             icon(app, painter, *spot, resp, (place, part));
         }
         // A finger's first tap only shows them.
-        if resp.clicked() && (was_tapped || !is_touched) && is_free {
+        if resp.clicked() && !app.on_map.only_shows && is_free {
             chosen = Some(*spot);
         }
     }
@@ -686,24 +705,25 @@ fn press(app: &mut App, ctx: &Context, spot: Spot) {
     app.run(ctx, command);
 }
 
-/// Four short lines across the edge, between the sides.
+/// Short lines across the edge, between the sides: what sizes it is at the fourth.
 fn ticks(painter: &egui::Painter, map: Place, part: f32) {
     let stroke = Stroke::new(EDGE, theme::TEXT.gamma_multiply(part));
-    for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+    for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let out = vec2(x, y) * FRAC_1_SQRT_2;
         let ends = [-0.5, 0.5].map(|by| map.middle + out * (map.radius + by * TICK));
         painter.line_segment(ends, stroke);
     }
 }
 
-/// What it's sized by; `part` of it is there while the icons come.
-fn handle(map: Place, part: f32) -> Handle {
+/// What it's sized by.
+fn handle(map: Place, arrows: f32) -> Handle {
     Handle {
         at: Spot::Grip.place(map),
         side: ICON,
         // Its arrows point out from the middle.
         turn: TAU * 5.0 / 8.0,
-        ground: theme::PANEL.gamma_multiply(part),
+        ground: theme::PANEL,
+        arrows,
     }
 }
 
@@ -720,9 +740,7 @@ fn icon(
     let is_grip = spot == Spot::Grip;
     let color = match () {
         () if !is_able => theme::OFF,
-        () if spot.is_on(app) || is_grip && (is_pointed || app.on_map.drag.is_some()) => {
-            theme::ACCENT
-        }
+        () if spot.is_on(app) => theme::ACCENT,
         () if is_pointed => theme::DIAL,
         () => theme::TEXT,
     };
@@ -739,7 +757,7 @@ fn icon(
     let at = spot.place(map);
     let clear = theme::PANEL.gamma_multiply(part);
     if is_grip {
-        handle(map, part).paint(painter, color.gamma_multiply(part));
+        // It's always there.
     } else if is_pointed {
         // A circle close around it, as on the dial.
         let radius = puck::circled(icon, ctx) * ICON;
@@ -826,6 +844,22 @@ mod tests {
         waking.follow(&[Event::Copy], 125.0);
         waking.follow(&[Event::Copy], 131.0);
         assert!(!waking.was_there);
+    }
+
+    #[test]
+    fn a_fingers_first_tap_only_shows_the_icons() {
+        let mut held = Held::default();
+        held.tap(true, true);
+        assert!(held.is_tapped && held.only_shows);
+        held.tap(true, true);
+        assert!(held.is_tapped && !held.only_shows);
+        // Elsewhere hides them again.
+        held.tap(true, false);
+        held.tap(true, true);
+        assert!(held.only_shows);
+        // The mouse has pointed first.
+        held.tap(false, true);
+        assert!(!held.only_shows);
     }
 
     #[test]

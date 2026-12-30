@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Screen width and height in calibration</title>
+<style>
+:root{color-scheme:dark;--ink:#e4e4e4;--dim:#a8a8a8;--accent:#3ddbd9;--edge:#8d8d8d;--off:#555}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:var(--ink);font:14px/1.4 "Segoe UI",Ubuntu,system-ui,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:24px;padding:16px;align-items:flex-start}
+figure{margin:0;width:434px}
+figcaption{color:var(--dim);margin-top:8px}
+.box{border:1px solid var(--edge);border-radius:6px;padding:16px;width:434px}
+h2{font-size:20px;font-weight:400;margin:0 0 8px;display:flex;justify-content:space-between}
+p{margin:0 0 8px}
+.size{display:grid;grid-template-columns:96px 1fr 36px;gap:8px;align-items:center;margin:12px 0 4px}
+.size label{grid-column:1}
+.field{display:flex;gap:8px;align-items:center}
+input{width:120px;background:#000;color:var(--ink);border:1px solid var(--edge);border-radius:6px;font:inherit;padding:6px 8px;text-align:right}
+.link{grid-column:3;grid-row:1 / span 2;height:64px;background:#000;border:1px solid var(--accent);border-radius:6px;color:var(--accent);cursor:pointer;padding:6px}
+.link[aria-pressed=false]{border-color:var(--edge);color:var(--ink)}
+.link svg{width:20px;height:20px;fill:currentColor}
+.note{color:var(--dim);text-align:center;margin:8px 0}
+.row{display:flex;gap:8px;margin-top:16px}
+button.b{flex:none;min-width:80px;background:#000;color:var(--ink);border:1px solid var(--edge);border-radius:6px;font:inherit;padding:5px 10px}
+.row .main{color:var(--accent);border-color:var(--accent)}
+.halves button{flex:1}
+.gap{flex:1}
+</style>
+</head>
+<body>
+<main></main>
+<template id="t">
+<figure>
+<div class="box">
+<h2>Calibrate <span>&#215;</span></h2>
+<p>Drag the corners until the grid is square on the wall.</p>
+<p>Type how large the picture is, or drag an arm of the square until a tape agrees.</p>
+<div class="size">
+<label>Width</label><div class="field"><input class="w" inputmode="numeric"> mm</div>
+<label>Height</label><div class="field"><input class="h" inputmode="numeric"> mm</div>
+<button class="link"></button>
+</div>
+<p class="note"></p>
+<div class="row halves"><button class="b">Reset corners</button><button class="b">Remove calibration</button></div>
+<div class="row"><button class="b">Wii Remote</button><span class="gap"></span><button class="b main">Save</button><button class="b">Cancel</button></div>
+</div>
+<figcaption></figcaption>
+</figure>
+</template>
+<script>
+const ICONS={true:'<svg viewBox="0 0 32 32"><path d="M29.25,6.76a6,6,0,0,0-8.5,0l1.42,1.42a4,4,0,1,1,5.67,5.67l-8,8a4,4,0,1,1-5.67-5.66l1.41-1.42-1.41-1.42-1.42,1.42a6,6,0,0,0,0,8.5A6,6,0,0,0,17,25a6,6,0,0,0,4.27-1.76l8-8A6,6,0,0,0,29.25,6.76Z"/><path d="M4.19,24.82a4,4,0,0,1,0-5.67l8-8a4,4,0,0,1,5.67,0A3.94,3.94,0,0,1,19,14a4,4,0,0,1-1.17,2.85L15.71,19l1.42,1.42,2.12-2.12a6,6,0,0,0-8.51-8.51l-8,8a6,6,0,0,0,0,8.51A6,6,0,0,0,7,28a6.07,6.07,0,0,0,4.28-1.76L9.86,24.82A4,4,0,0,1,4.19,24.82Z"/></svg>',false:'<svg viewBox="0 0 32 32"><path d="M5 3.59H7V8.42H5z" transform="rotate(-45.01 5.996 6.005)"/><path d="M25 23.58H27V28.409999999999997H25z" transform="rotate(-44.99 25.995 25.999)"/><path d="M11 2H13V6H11z"/><path d="M2 11H6V13H2z"/><path d="M26 19H30V21H26z"/><path d="M19 26H21V30H19z"/><path d="M16.58,21.07l-3.71,3.72a4,4,0,1,1-5.66-5.66l3.72-3.72L9.51,14,5.8,17.72a6,6,0,0,0-.06,8.54A6,6,0,0,0,10,28a6.07,6.07,0,0,0,4.32-1.8L18,22.49Z"/><path d="M15.41,10.93l3.72-3.72a4,4,0,1,1,5.66,5.66l-3.72,3.72L22.49,18l3.71-3.72a6,6,0,0,0,.06-8.54A6,6,0,0,0,22,4a6.07,6.07,0,0,0-4.32,1.8L14,9.51Z"/></svg>'};
+const PX=[1280,800];
+function box(linked,w,h,text){
+  const f=document.getElementById('t').content.cloneNode(true);
+  const W=f.querySelector('.w'),H=f.querySelector('.h'),L=f.querySelector('.link'),N=f.querySelector('.note');
+  f.querySelector('figcaption').textContent=text;
+  W.value=w;H.value=h;
+  const show=()=>{
+    L.innerHTML=ICONS[linked];L.setAttribute('aria-pressed',linked);
+    L.title=linked?'Width and height keep the screen\u2019s shape':'Width and height are set apart';
+    const a=(W.value/PX[0]).toFixed(3),d=(H.value/PX[1]).toFixed(3);
+    N.textContent=linked?'1 pixel is '+a+' mm':'1 pixel is '+a+' mm across, '+d+' mm down';
+  };
+  const follow=(from)=>{ if(linked){ if(from===W) H.value=Math.round(W.value*PX[1]/PX[0]); else W.value=Math.round(H.value*PX[0]/PX[1]); } show(); };
+  W.oninput=()=>follow(W);H.oninput=()=>follow(H);
+  L.onclick=()=>{linked=!linked;follow(W)};
+  show();document.querySelector('main').append(f);
+}
+box(true,3840,2400,'As it opens: linked. Typing one side sets the other to the screen\u2019s shape.');
+box(false,3840,2250,'Unlinked: each side is set by itself, and each arm of the square changes only its own.');
+</script>
+</body>
+</html>

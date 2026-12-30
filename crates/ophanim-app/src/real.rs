@@ -2,11 +2,12 @@
 //! real ones against and to drag about. They lie over the drawing and aren't part of it.
 
 use egui::{
-    Align2, Area, Context, Event, FontId, Frame, Id, Order, PointerButton, Pos2, Stroke, StrokeKind,
+    Align2, Area, Button, Context, Event, FontId, Id, Order, PointerButton, Pos2, Stroke,
+    StrokeKind,
 };
 use egui::{CursorIcon, Painter, Rect, Shape, Ui};
 use ophanim_core::geom::{Pt, pt};
-use ophanim_core::square::{self, Measure};
+use ophanim_core::square::{self, End, Measure};
 use ophanim_core::units::{self, Unit};
 use ophanim_core::view::View;
 
@@ -19,8 +20,10 @@ use crate::theme;
 const LINE: f32 = 2.0;
 const MARK: f32 = 1.25;
 const TEXT: f32 = 16.0;
-/// How far up from the window's bottom the button is that puts them away, points.
-const EXIT_UP: f32 = 48.0;
+/// How large the dots are that an arm is dragged by, points.
+const KNOB: f32 = 4.0;
+/// From the top left, points: under the logo's two rows, where nothing stands on the floor.
+const EXIT_AT: [f32; 2] = [12.0, 80.0];
 /// How near a press takes one, points.
 const REACH: f32 = 6.0;
 /// From the window's edges and between the two at first, points.
@@ -34,6 +37,8 @@ pub struct Real {
     pub has_paper: bool,
     pub has_square: bool,
     square: Option<Pt>,
+    /// How long the square's long arm was made; `None` for the longest that fits.
+    long: Option<f64>,
     sheet: Option<Pt>,
     /// What's dragged, and from the pointer to it.
     held: Option<(Which, Pt)>,
@@ -54,7 +59,20 @@ impl Real {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Which {
     Square,
+    /// An end of the square, which makes it larger or smaller.
+    End(End),
     Sheet,
+}
+
+impl Which {
+    /// The pointer over it: this hand, or arrows where it's made larger or smaller.
+    fn cursor(self, hand: CursorIcon) -> CursorIcon {
+        match self {
+            Self::Square | Self::Sheet => hand,
+            Self::End(End::Long) => CursorIcon::ResizeHorizontal,
+            Self::End(End::Upright) => CursorIcon::ResizeVertical,
+        }
+    }
 }
 
 /// Both as they are now.
@@ -77,18 +95,18 @@ fn placed(app: &App, ui: &Ui, window: Rect) -> Placed {
     let mm = app.screen.mm_per_px() * f64::from(ui.ctx().pixels_per_point());
     let all = pt(window.width().into(), window.height().into()) * mm;
     let measure = Measure::from(app.board.unit);
-    // Always 1 by 0.5 m, or 36 by 18 inches, to hold a tape against, also where that's more
-    // than the window.
-    let long = measure.arms()[0];
+    let from = FROM * mm;
+    // Smaller than the window: 1 by 0.5 m, or 36 by 18 inches, where there's room.
+    let room = all - pt(from, from);
+    let long = measure.nearest(app.real.long.unwrap_or(f64::INFINITY), room);
     let paper = measure.paper();
     // All of each stays in the window.
     let within = |p: Pt, high: f64, size: Pt| {
         pt(
             p.x.min(all.x - size.x).max(0.0),
-            p.y.min(high).max(size.y + high - all.y),
+            p.y.max(size.y + high - all.y).min(high),
         )
     };
-    let from = FROM * mm;
     // Beside the annotations, where they're open.
     let covered = f64::from(notes::covers(app, ui.ctx(), window)) * mm;
     let square = app.real.square.unwrap_or(pt(covered + from, -from));
@@ -116,6 +134,12 @@ impl Placed {
     fn at(&self, pos: Pos2) -> Option<(Which, Pt)> {
         let p = self.map.world(pos);
         let near = f64::from(REACH) * self.mm;
+        if self.has_square
+            && let Some(end) = End::at(self.long, p - self.square, near)
+        {
+            let middle = self.square + end.middle(self.long);
+            return Some((Which::End(end), middle - p));
+        }
         if self.has_square && square::is_on(self.long, p - self.square, near) {
             return Some((Which::Square, self.square - p));
         }
@@ -150,10 +174,16 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
             }
             Event::PointerMoved(pos) => {
                 if let Some((which, by)) = app.real.held {
-                    let to = Some(placed(app, ui, window).map.world(pos) + by);
+                    let was = placed(app, ui, window);
+                    let to = was.map.world(pos) + by;
                     match which {
-                        Which::Square => app.real.square = to,
-                        Which::Sheet => app.real.sheet = to,
+                        Which::Square => app.real.square = Some(to),
+                        Which::End(end) => {
+                            app.real.long = Some(end.long_for(to - was.square));
+                            // It lay beside the square: it stays there.
+                            app.real.sheet = was.sheet.or(app.real.sheet);
+                        }
+                        Which::Sheet => app.real.sheet = Some(to),
                     }
                     // Where it was kept in the window, not where the pointer went. The sheet
                     // stays when the square goes.
@@ -165,17 +195,17 @@ pub fn input(app: &mut App, ui: &Ui, window: Rect) -> bool {
             _ => {}
         }
     }
-    if app.real.held.is_some() {
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    if let Some((which, _)) = app.real.held {
+        ui.ctx().set_cursor_icon(which.cursor(CursorIcon::Grabbing));
         return true;
     }
     let pressing = ui.input(|i| i.pointer.any_down());
     let over = ui.ctx().pointer_hover_pos().filter(|_| !pressing);
-    let is_over = over.is_some_and(|p| placed(app, ui, window).at(p).is_some());
-    if is_over {
-        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    let over = over.and_then(|p| placed(app, ui, window).at(p));
+    if let Some((which, _)) = over {
+        ui.ctx().set_cursor_icon(which.cursor(CursorIcon::Grab));
     }
-    was_held || is_over
+    was_held || over.is_some()
 }
 
 pub fn show(app: &App, ui: &Ui, window: Rect) {
@@ -210,6 +240,10 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         |p| now.map.pos(now.square + p),
         [theme::DIAL; 2],
     );
+    for end in End::ALL {
+        let at = now.map.pos(now.square + end.middle(now.long));
+        painter.circle_filled(at, KNOB, theme::DIAL);
+    }
 }
 
 /// While they show, a way to put them away.
@@ -219,13 +253,13 @@ pub fn exit(app: &mut App, ctx: &Context) {
     }
     Area::new(Id::unique("exit calibration"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_BOTTOM, [0.0, -EXIT_UP])
+        .anchor(Align2::LEFT_TOP, EXIT_AT)
         .show(ctx, |ui| {
-            Frame::window(ui.style()).show(ui, |ui| {
-                if ui.button(app.i18n.t("calibration-exit")).clicked() {
-                    app.real.show_all(false);
-                }
-            });
+            // Opaque, so that no line of the drawing shows through it.
+            let button = Button::new(app.i18n.t("calibration-exit")).fill(theme::CANVAS);
+            if ui.add(button).clicked() {
+                app.real.show_all(false);
+            }
         });
 }
 

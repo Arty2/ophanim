@@ -77,6 +77,43 @@ const OPENS: Duration = Duration::from_millis(260);
 const OPENS_FROM: f32 = 0.55;
 const OPENS_TURNED: f64 = -40.0;
 
+/// How far the dial or an object's menu is with opening or, the same backwards, closing.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Unfolding {
+    since: Instant,
+    closes: bool,
+}
+
+impl Unfolding {
+    pub fn opens() -> Self {
+        Self {
+            since: Instant::now(),
+            closes: false,
+        }
+    }
+
+    /// Closes from how far it was opened.
+    pub fn closed(self) -> Self {
+        let left = OPENS.mul_f32(1.0 - self.way());
+        let now = Instant::now();
+        Self {
+            since: now.checked_sub(left).unwrap_or(now),
+            closes: true,
+        }
+    }
+
+    /// From 0 to 1, at one pace.
+    fn way(self) -> f32 {
+        let part = (self.since.elapsed().as_secs_f32() / OPENS.as_secs_f32()).min(1.0);
+        if self.closes { 1.0 - part } else { part }
+    }
+
+    /// How much of it there is: quickly at first, and softly into its place.
+    pub fn part(self) -> f32 {
+        1.0 - (1.0 - self.way()).powi(3)
+    }
+}
+
 pub struct Puck {
     /// Its center, as parts of the window's width and height, so it stays put when the
     /// window's size changes. `None` until it's moved: it's under the map.
@@ -89,8 +126,10 @@ pub struct Puck {
     pub grown: f32,
     /// The dial, while it's open.
     open: Option<Dial>,
-    /// When it was opened.
-    opened: Option<Instant>,
+    /// How far it's open.
+    unfolding: Option<Unfolding>,
+    /// The dial that was closed, while it still goes.
+    goes: Option<Dial>,
     /// What's held down on it.
     held: Option<Held>,
     grab: Option<Grab>,
@@ -154,7 +193,8 @@ impl Default for Puck {
             covered: 0.0,
             grown: 0.0,
             open: None,
-            opened: None,
+            unfolding: None,
+            goes: None,
             held: None,
             grab: None,
             glides: Vec2::ZERO,
@@ -190,15 +230,16 @@ impl Puck {
     fn unfold(&mut self) {
         self.glides = Vec2::ZERO;
         self.open = Some(Dial::default());
-        self.opened = Some(Instant::now());
+        self.goes = None;
+        self.unfolding = Some(Unfolding::opens());
     }
 
-    /// How far it is with opening, from 0 to 1.
-    fn opening(&self) -> f32 {
-        let since = self.opened.map_or(OPENS, |at| at.elapsed());
-        let left = 1.0 - (since.as_secs_f32() / OPENS.as_secs_f32()).min(1.0);
-        // Quickly at first, and softly into its place.
-        1.0 - left.powi(3)
+    fn fold(&mut self) {
+        self.held = None;
+        if let Some(dial) = self.open.take() {
+            self.goes = Some(dial);
+            self.unfolding = self.unfolding.map(Unfolding::closed);
+        }
     }
 
     /// How large its units are now, points. The open dial is smaller where it wouldn't fit.
@@ -224,12 +265,16 @@ impl Puck {
 
     /// The puck's center, or the open dial's, all of it inside the window.
     fn center(&self, window: Rect) -> Pos2 {
-        let size = if self.is_open() {
-            ROOM
+        self.center_of(window, self.is_open())
+    }
+
+    fn center_of(&self, window: Rect, is_open: bool) -> Pos2 {
+        let size = if is_open {
+            ROOM * self.open_unit(window)
         } else {
-            Vec2::splat(PUCK)
+            Vec2::splat(PUCK) * self.unit(window)
         };
-        let room = (size * self.scale(window) + Vec2::splat(4.0)).min(window.size() / 2.0);
+        let room = (size + Vec2::splat(4.0)).min(window.size() / 2.0);
         let mut inside = window.shrink2(room);
         // Clear of the annotations.
         inside.min.x = (inside.min.x + self.covered).min(inside.max.x);
@@ -272,6 +317,14 @@ impl Puck {
             self.glides = Vec2::ZERO;
         }
         self.glides != Vec2::ZERO
+    }
+
+    /// Whether the dial is open and `p` is out past its icons, on the drawing beside it.
+    pub fn is_beside(&self, p: Pos2, window: Rect) -> bool {
+        let out = (dial::RING + dial::ICON) as f32 * self.scale(window);
+        self.open
+            .is_some_and(|d| d.hot.is_none() && p.distance(self.center(window)) > out)
+            && self.held.is_none()
     }
 
     fn is_at(&self, p: Pos2, window: Rect) -> bool {
@@ -533,8 +586,7 @@ fn open_at_pointer(app: &mut App, window: Rect) {
 /// Closes the dial.
 pub fn close(app: &mut App) {
     app.board.end_restyle();
-    app.puck.open = None;
-    app.puck.held = None;
+    app.puck.fold();
 }
 
 /// How large the puck's units are by the window's height, points.
@@ -619,8 +671,13 @@ fn stays(command: &Command) -> bool {
             | Command::SnapGrid
             | Command::SnapObjects
             | Command::Depth
+            | Command::Topology
+            | Command::HiddenLines
             | Command::NextVersion
+            | Command::Onionskin
             | Command::PreviousVersion
+            | Command::InvertExport
+            | Command::ClearExport
     )
 }
 
@@ -786,6 +843,8 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
         )]),
         open(Icon::SettingsView, "show").with(vec![
             run(Icon::Replicate, "depth", Command::Depth),
+            run(Icon::ChoroplethMap, "topology", Command::Topology),
+            run(Icon::CubeView, "hidden-lines", Command::HiddenLines),
             run(Icon::HintonPlot, "grid", Command::Grid),
             run(Icon::Grid, "sectors", Command::Sectors),
             run(Icon::Target, "snap-grid", Command::SnapGrid),
@@ -799,6 +858,11 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Delete, "clear", Command::Clear),
             run(Icon::SubVolume, "new", Command::AddVersion),
             run(Icon::NextOutline, "next", Command::NextVersion),
+            run(
+                Icon::SoftwareResourceReference,
+                "onionskin",
+                Command::Onionskin,
+            ),
             run(Icon::PreviousOutline, "previous", Command::PreviousVersion),
         ]),
         open(Icon::Catalog, "file").with(vec![
@@ -806,6 +870,8 @@ fn items(app: &App, ctx: &Context) -> [Item; ICONS] {
             run(Icon::Folder, "open", Command::Open(None)),
             run(Icon::DocumentImport, "import", Command::Import),
             panel(Icon::Export, "export", Panel::Export),
+            run(Icon::Contrast, "export-invert", Command::InvertExport),
+            run(Icon::Opacity, "export-transparent", Command::ClearExport),
             run(Icon::Save, "save", Command::Save),
             run(Icon::SaveModel, "save-as", Command::SaveAs),
         ]),
@@ -855,7 +921,6 @@ pub(crate) fn dash_name(dash: Dash) -> &'static str {
         Dash::Solid => "solid",
         Dash::Dashed => "dashed",
         Dash::Dotted => "dotted",
-        Dash::DashDot => "dash-dot",
     }
 }
 
@@ -904,7 +969,12 @@ fn value(app: &App, item: &Item) -> Option<String> {
             | Command::Square
             | Command::Areas
             | Command::Sizes
+            | Command::Onionskin
+            | Command::InvertExport
+            | Command::ClearExport
             | Command::Depth
+            | Command::Topology
+            | Command::HiddenLines
             | Command::Grid
             | Command::Sectors
             | Command::Forces
@@ -923,38 +993,52 @@ fn on_off(is_on: bool) -> &'static str {
     if is_on { "on" } else { "off" }
 }
 
-pub fn show(app: &App, ui: &Ui, window: Rect) {
+pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     let pointer = ui.ctx().pointer_latest_pos();
-    let mut on = Drawn {
+    let part = match app.puck.unfolding {
+        Some(unfolding) if !app.settings.calm => unfolding.part(),
+        _ => f32::from(u8::from(app.puck.is_open())),
+    };
+    if part <= 0.0 {
+        app.puck.goes = None;
+    }
+    let on = |is_open: bool| Drawn {
         painter: ui
             .ctx()
             .layer_painter(LayerId::new(Order::Middle, Id::unique("puck"))),
-        center: app.puck.center(window),
-        scale: app.puck.scale(window),
+        center: app.puck.center_of(window, is_open),
+        scale: if is_open {
+            app.puck.open_unit(window)
+        } else {
+            app.puck.unit(window)
+        },
         turned: 0.0,
     };
-    let Some(dial) = app.puck.open else {
+    if app.puck.open.is_none() {
+        let mut on = on(false);
+        if app.puck.goes.is_some() {
+            on.painter.multiply_opacity(1.0 - part);
+        }
         closed(app, on, pointer.is_some_and(|p| app.puck.is_at(p, window)));
+    }
+    let Some(dial) = app.puck.open.or(app.puck.goes) else {
         return;
     };
-    let part = app.puck.opening();
-    if part < 1.0 && !app.settings.calm {
-        // What's where counts from the start: only how it looks takes a moment.
-        on.scale *= OPENS_FROM + (1.0 - OPENS_FROM) * part;
-        on.turned = OPENS_TURNED * f64::from(1.0 - part);
-        on.painter.multiply_opacity(part);
-        ui.ctx().request_repaint();
+    let mut on = on(true);
+    on.unfold(part);
+    let items = items(app, ui.ctx());
+    let fans = fans(&items);
+    icons(app, &on, &items, &fans, dial);
+    middle(app, &on, dial);
+    name(app, &on, &items, &fans, dial);
+    if !app.puck.is_open() {
+        return;
     }
     ui.ctx().set_cursor_icon(match app.puck.held {
         Some(Held::Size { .. }) => CursorIcon::Grabbing,
         _ if dial.hot == Some(Spot::Size) => CursorIcon::Grab,
         _ => CursorIcon::Default,
     });
-    let items = items(app, ui.ctx());
-    let fans = fans(&items);
-    icons(app, &on, &items, &fans, dial);
-    middle(app, &on, dial);
-    name(app, &on, &items, &fans, dial);
 }
 
 /// The puck itself: the tool in hand, in a circle of the color in use.
@@ -970,7 +1054,7 @@ fn closed(app: &App, mut on: Drawn, pointed_at: bool) {
     on.painter
         .circle(on.center, PUCK * on.scale, theme::VEIL, line);
     let icon = if app.board.is_picking() {
-        Icon::ColorPicker
+        Icon::CursorAlt3D
     } else {
         tool_look(app.board.tool(), app.board.mode).0
     };
@@ -988,6 +1072,17 @@ pub(crate) struct Drawn {
 }
 
 impl Drawn {
+    /// Smaller, turned and faint where only part of it is open. What's where counts from the
+    /// start: only how it looks takes a moment.
+    pub fn unfold(&mut self, part: f32) {
+        if part < 1.0 {
+            self.scale *= OPENS_FROM + (1.0 - OPENS_FROM) * part;
+            self.turned = OPENS_TURNED * f64::from(1.0 - part);
+            self.painter.multiply_opacity(part);
+            self.painter.ctx().request_repaint();
+        }
+    }
+
     pub fn len(&self, units: f64) -> f32 {
         units as f32 * self.scale
     }
@@ -1117,8 +1212,8 @@ impl Drawn {
     }
 }
 
-/// What the dial and the map are sized by. It's no icon beside the line, as the others are: the
-/// line goes on up to its small circle, between its two arrows.
+/// What the dial and the map are sized by: a small circle on the line itself. Its two arrows
+/// only show while it's pointed at.
 pub(crate) struct Handle {
     pub at: Pos2,
     pub side: f32,
@@ -1126,20 +1221,30 @@ pub(crate) struct Handle {
     pub turn: f32,
     /// What it's on.
     pub ground: Color32,
+    /// How much of the arrows there is, from nothing to 1.
+    pub arrows: f32,
 }
 
 impl Handle {
     /// Clears what's behind it, before the line is drawn.
     pub fn clear(&self, painter: &Painter) {
-        Icon::AutoScroll.paint_outline(painter, self.at, self.side, self.turn, self.ground);
+        if self.arrows > 0.0 {
+            let ground = self.ground.gamma_multiply(self.arrows);
+            Icon::AutoScrollEnds.paint_outline(painter, self.at, self.side, self.turn, ground);
+        }
     }
 
     /// Over the line.
     pub fn paint(&self, painter: &Painter, color: Color32) {
         /// The radius of its circle, to the middle of that's line, of its side.
         const CIRCLE: f32 = 3.0 / 32.0;
-        painter.circle_filled(self.at, CIRCLE * self.side, self.ground);
-        Icon::AutoScroll.paint_turned(painter, self.at, self.side, self.turn, color);
+        // Not of the icon, which is on whole pixels while the line isn't: it'd be beside it.
+        let line = Stroke::new(self.side / 16.0, color);
+        painter.circle(self.at, CIRCLE * self.side, self.ground, line);
+        if self.arrows > 0.0 {
+            let color = color.gamma_multiply(self.arrows);
+            Icon::AutoScrollEnds.paint_turned(painter, self.at, self.side, self.turn, color);
+        }
     }
 }
 
@@ -1218,8 +1323,8 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
     }
     let way = dial::size_turn();
     let size = Look {
-        is_hot: dial.hot == Some(Spot::Size),
-        is_on: matches!(app.puck.held, Some(Held::Size { .. })),
+        is_hot: dial.hot == Some(Spot::Size) || matches!(app.puck.held, Some(Held::Size { .. })),
+        is_on: false,
         is_enabled: true,
         is_dim,
     };
@@ -1228,6 +1333,7 @@ fn icons(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) 
         side: on.len(dial::ICON),
         turn: (way + on.turned).to_radians() as f32,
         ground: theme::CANVAS,
+        arrows: f32::from(u8::from(size.is_hot)),
     };
     if let Some(fan) = dial.fan {
         let turn = |i| fans[fan].turn(fan, i);
@@ -1308,7 +1414,7 @@ fn middle(app: &App, on: &Drawn, dial: Dial) {
     beside(on, last, 90.0, dial.hot == Some(Spot::Last), false, dim);
     beside(
         on,
-        Icon::ColorPicker,
+        Icon::CursorAlt3D,
         270.0,
         dial.hot == Some(Spot::Picker),
         is_picking,
@@ -1414,6 +1520,26 @@ fn name(app: &App, on: &Drawn, items: &[Item; ICONS], fans: &Fans, dial: Dial) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_closes_from_how_far_it_was_open() {
+        let half = Unfolding {
+            since: Instant::now() - OPENS / 2,
+            closes: false,
+        };
+        let closing = half.closed();
+        assert!((half.part() - closing.part()).abs() < 0.05);
+        let open = Unfolding {
+            since: Instant::now() - 2 * OPENS,
+            closes: false,
+        };
+        assert!(open.part() >= 1.0 && open.closed().part() > 0.9);
+        let gone = Unfolding {
+            closes: true,
+            ..open
+        };
+        assert!(gone.part() <= 0.0);
+    }
 
     #[test]
     fn thrown_it_glides_slows_down_and_stays_in_the_window() {

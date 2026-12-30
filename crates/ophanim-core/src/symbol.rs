@@ -219,7 +219,13 @@ impl Figure {
     }
 }
 
-static PERSON_FIGURE: LazyLock<Figure> = LazyLock::new(|| Figure::new(&[STANDING]));
+static PERSON_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
+    let lines = front::lines(Gesture::default(), &DRAWN);
+    let lines = lines.iter().map(|l| l.iter().map(|p| (p.x, p.y)).collect());
+    let lines: Vec<Vec<_>> = lines.collect();
+    let lines: Vec<_> = lines.iter().map(Vec::as_slice).collect();
+    Figure::new(&lines)
+});
 static SITTING_FIGURE: LazyLock<Figure> = LazyLock::new(|| {
     let chair = CHAIR.iter().map(|line| {
         let line = line.iter().map(|(x, y)| (x - CHAIR_LEFT, *y));

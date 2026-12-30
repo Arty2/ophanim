@@ -11,11 +11,14 @@ use eframe::wgpu::{self, TextureFormat as Format, util::DeviceExt as _};
 const INKS: Format = Format::Rgba8Unorm;
 const FACES: Format = Format::Rg16Float;
 const NEARS: Format = Format::R32Float;
+/// Where on what a thing is made of each pixel is.
+const SKINS: Format = Format::Rg32Float;
 const DEPTH: Format = Format::Depth32Float;
-/// Where a corner is, what it faces, its ink and its place among all things.
-const CORNER: u64 = 32;
+/// Where a corner is, what it faces, its ink, its place among all things that on its skin, and how
+/// slim it is.
+const CORNER: u64 = 44;
 /// Two matrices of three columns, then the rest, each four bytes and in rows of 16.
-const VIEW: usize = 144;
+const VIEW: usize = 128;
 /// How far aside and down light goes on its way to the viewer's side, for each millimetre:
 /// `LIGHT` in `lit.wgsl` the other way round, by its last part.
 const SLANT: [f64; 2] = [-0.485 / 0.63, -0.606 / 0.63];
@@ -25,21 +28,34 @@ const CASTS: f64 = 1.25;
 const MOST_CASTS: u32 = 4096;
 
 /// All that's lit now, as the card takes it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Bodies {
     /// Another number for each, so that nothing is drawn again that's the same.
     pub number: u64,
     pub solid: Vec<u8>,
+    /// What's only partly there, as its ink's last part tells.
+    pub partly: Vec<u8>,
     pub glass: Vec<u8>,
 }
 
 impl Bodies {
-    pub fn add(to: &mut Vec<u8>, corner: &ophanim_core::solid::Corner, ink: [u8; 4], order: f32) {
+    /// `from` is where what the thing is made of begins.
+    pub fn add(
+        to: &mut Vec<u8>,
+        corner: &ophanim_core::solid::Corner,
+        from: [f32; 2],
+        ink: [u8; 4],
+        order: f32,
+    ) {
         for v in corner.at.iter().chain(&corner.faces) {
             to.extend(v.to_le_bytes());
         }
         to.extend(ink);
         to.extend(order.to_le_bytes());
+        for (at, from) in corner.skin.into_iter().zip(from) {
+            to.extend((at + from).to_le_bytes());
+        }
+        to.extend(corner.slim.to_le_bytes());
     }
 }
 
@@ -51,7 +67,6 @@ pub struct Sight {
     pub back: [f64; 9],
     pub size: [u32; 2],
     pub is_clay: bool,
-    pub pose: u64,
 }
 
 impl Sight {
@@ -106,9 +121,8 @@ impl Sight {
         all[24] = self.size[0] as f32;
         all[25] = self.size[1] as f32;
         all[26] = f32::from(u8::from(self.is_clay));
-        all[27] = (self.pose % 61) as f32;
-        all[28] = f32::from(u8::from(is_linear));
-        for (to, v) in all[32..].iter_mut().zip(casts) {
+        all[27] = f32::from(u8::from(is_linear));
+        for (to, v) in all[28..].iter_mut().zip(casts) {
             *to = v as f32;
         }
         let mut bytes = [0; VIEW];
@@ -129,12 +143,12 @@ struct Ends {
 }
 
 impl Ends {
-    fn of(corners: &[u8]) -> Self {
+    fn of<'a>(corners: impl Iterator<Item = &'a [u8]>) -> Self {
         let mut ends = Self {
             near: [0.0; 2],
             around: [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
         };
-        for corner in corners.chunks_exact(CORNER as usize) {
+        for corner in corners {
             let [x, y, near] = [0, 4, 8].map(|at| {
                 let bytes = std::array::from_fn(|i| corner[at + i]);
                 f64::from(f32::from_le_bytes(bytes))
@@ -152,7 +166,7 @@ impl Ends {
 
 struct Targets {
     size: [u32; 2],
-    seen: [wgpu::TextureView; 3],
+    seen: [wgpu::TextureView; 4],
     depth: wgpu::TextureView,
     /// How near what the light meets first is.
     casts: wgpu::TextureView,
@@ -163,8 +177,9 @@ struct Targets {
 }
 
 struct Pipelines {
-    cast: wgpu::RenderPipeline,
-    body: wgpu::RenderPipeline,
+    /// Of what's all there, and what's only partly there: that's slower.
+    cast: [wgpu::RenderPipeline; 2],
+    body: [wgpu::RenderPipeline; 2],
     light: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
@@ -183,7 +198,7 @@ struct Card {
     is_linear: bool,
     targets: Option<Targets>,
     /// Of the bodies with this number.
-    corners: Option<(u64, [wgpu::Buffer; 2], [u32; 2], Ends)>,
+    corners: Option<(u64, [wgpu::Buffer; 3], [u32; 3], Ends)>,
     /// What's in the targets now.
     drawn: Option<(u64, Sight)>,
     /// How long it takes, if it can tell.
@@ -207,7 +222,7 @@ pub fn start(render: &RenderState) -> bool {
         usages
             .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
     };
-    if ![INKS, FACES, NEARS].into_iter().all(can) {
+    if ![INKS, FACES, NEARS, SKINS].into_iter().all(can) {
         return false;
     }
     // What a driver doesn't take must not end the app: it's lines only then.
@@ -398,6 +413,7 @@ impl Card {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                texture_entry(5, false),
             ]),
             layout(&[
                 texture_entry(0, true),
@@ -469,12 +485,15 @@ impl Card {
         let most = device.limits().max_texture_dimension_2d.min(MOST_CASTS);
         let of_casts = size.map(|v| ((f64::from(v) * CASTS) as u32).clamp(1, most));
         let casts = textured(DEPTH, of_casts);
-        let seen = [INKS, FACES, NEARS].map(texture);
+        let seen = [INKS, FACES, NEARS, SKINS].map(texture);
         let lit = [INKS, INKS].map(texture);
-        let [inks, faces, nears] = &seen;
+        let [inks, faces, nears, skins] = &seen;
         let entries: Vec<_> = (0..)
             .zip([inks, faces, nears, &casts].map(wgpu::BindingResource::TextureView))
-            .chain([(4, wgpu::BindingResource::Sampler(&self.compares))])
+            .chain([
+                (4, wgpu::BindingResource::Sampler(&self.compares)),
+                (5, wgpu::BindingResource::TextureView(skins)),
+            ])
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
         let reads_seen = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -528,7 +547,8 @@ impl Card {
             let triangle = CORNER as usize * 3;
             let most = usize::try_from(device.limits().max_buffer_size).unwrap_or(usize::MAX);
             let most = most / triangle * triangle;
-            let of = [&bodies.solid, &bodies.glass].map(|b| &b[..b.len().min(most)]);
+            let of =
+                [&bodies.solid, &bodies.partly, &bodies.glass].map(|b| &b[..b.len().min(most)]);
             let buffers = of.map(|bytes| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("lit"),
@@ -538,7 +558,8 @@ impl Card {
                 })
             });
             let many = of.map(|bytes| (bytes.len() as u64 / CORNER) as u32);
-            self.corners = Some((bodies.number, buffers, many, Ends::of(of[0])));
+            let lit = of[..2].iter().flat_map(|b| b.chunks_exact(CORNER as usize));
+            self.corners = Some((bodies.number, buffers, many, Ends::of(lit)));
         }
         let (Some(targets), Some((_, buffers, many, ends))) = (&self.targets, &self.corners) else {
             return;
@@ -593,21 +614,24 @@ impl Card {
                 .forget_lifetime()
         };
         let p = &self.pipelines;
+        let both = |pass: &mut wgpu::RenderPass<'_>, by: &[wgpu::RenderPipeline; 2]| {
+            for (i, pipeline) in by.iter().enumerate().filter(|(i, _)| many[*i] > 0) {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, buffers[i].slice(..));
+                pass.draw(0..many[i], 0..1);
+            }
+        };
         {
             let casts = depth(&targets.casts, wgpu::LoadOp::Clear(0.0));
             let mut pass = pass(&[], casts, mark(Some(0), None));
-            pass.set_pipeline(&p.cast);
             pass.set_bind_group(0, &self.reads_view, &[]);
-            pass.set_vertex_buffer(0, buffers[0].slice(..));
-            pass.draw(0..many[0], 0..1)
+            both(&mut pass, &p.cast);
         };
         {
-            let seen = [0, 1, 2].map(|i| onto(&targets.seen[i], clear));
+            let seen = [0, 1, 2, 3].map(|i| onto(&targets.seen[i], clear));
             let mut pass = pass(&seen, depth(&targets.depth, wgpu::LoadOp::Clear(0.0)), None);
-            pass.set_pipeline(&p.body);
             pass.set_bind_group(0, &self.reads_view, &[]);
-            pass.set_vertex_buffer(0, buffers[0].slice(..));
-            pass.draw(0..many[0], 0..1)
+            both(&mut pass, &p.body);
         };
         {
             let mut pass = pass(&[onto(&targets.lit[0], clear)], None, None);
@@ -624,7 +648,7 @@ impl Card {
             pass.set_bind_group(2, &targets.reads_lit[0], &[]);
             pass.draw(0..3, 0..1)
         };
-        if many[1] > 0 {
+        if many[2] > 0 {
             let to = &targets.lit[1];
             let mut pass = pass(
                 &[onto(to, keep)],
@@ -633,8 +657,8 @@ impl Card {
             );
             pass.set_pipeline(&p.glass);
             pass.set_bind_group(0, &self.reads_view, &[]);
-            pass.set_vertex_buffer(0, buffers[1].slice(..));
-            pass.draw(0..many[1], 0..1);
+            pass.set_vertex_buffer(0, buffers[2].slice(..));
+            pass.draw(0..many[2], 0..1);
         }
         if let Some(clock) = clock {
             clock.read(encoder, sight);
@@ -669,7 +693,7 @@ impl Pipelines {
             array_stride: CORNER,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32
+                0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 3 => Float32, 4 => Float32x2, 5 => Float32
             ],
         });
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
@@ -700,7 +724,7 @@ impl Pipelines {
                         &[]
                     },
                 },
-                fragment: (!targets.is_empty()).then(|| wgpu::FragmentState {
+                fragment: (stages[0] != stages[1]).then(|| wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(stages[1]),
                     compilation_options: Default::default(),
@@ -720,7 +744,7 @@ impl Pipelines {
             })
         };
         let lit = [target(INKS, None)];
-        let seen = [INKS, FACES, NEARS].map(|f| target(f, None));
+        let seen = [INKS, FACES, NEARS, SKINS].map(|f| target(f, None));
         let show = |format| {
             let stages = ["window", "show"];
             make(
@@ -733,20 +757,12 @@ impl Pipelines {
         };
         Self {
             // Only how near it is.
-            cast: make(
-                ["casting", "casting"],
-                true,
-                [true, false, false],
-                &[],
-                Some(true),
-            ),
-            body: make(
-                ["body", "surface"],
-                true,
-                [true, false, false],
-                &seen,
-                Some(true),
-            ),
+            cast: [["casting"; 2], ["casting_partly", "cast_partly"]]
+                .map(|stages| make(stages, true, [true, false, false], &[], Some(true))),
+            body: ["surface", "surface_partly"].map(|stage| {
+                let stages = ["body", stage];
+                make(stages, true, [true, false, false], &seen, Some(true))
+            }),
             light: make(["whole", "light"], false, [true, true, false], &lit, None),
             blur: make(["whole", "blur"], false, [true, true, true], &lit, None),
             glass: make(
@@ -921,7 +937,6 @@ mod tests {
             back,
             size: [800, 600],
             is_clay: false,
-            pose: 0,
         };
         let ends = Ends {
             near: [0.0, 500.0],

@@ -9,11 +9,11 @@ use egui::{ViewportCommand, vec2};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
-use crate::notes;
 use crate::panels::Panel;
 use crate::screen::is_full_screen;
 use crate::theme;
 use crate::updater::Offer;
+use crate::{notes, playing};
 
 /// From the window's edges, points: past where they resize it.
 pub const MARGIN: f32 = 12.0;
@@ -178,10 +178,11 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     } else {
         (Icon::LeftPanelOpen, "notes-show")
     };
-    let (color, debug) = if app.last_run.crashed() {
-        (theme::WARNING, "debug-after-crash")
+    let has_crashed = app.last_run.crashed();
+    let settings_tip = if has_crashed {
+        "debug-after-crash"
     } else {
-        (theme::TEXT2, "debug")
+        "settings"
     };
     let is_calibrated = app.screen.is_calibrated();
     let calibrate = if is_calibrated {
@@ -192,7 +193,7 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
     let settings = Command::Panel(Panel::Settings);
     for (icon, color, tip, command) in [
         (list, theme::TEXT2, hides, Command::Notes),
-        (Icon::Settings, theme::TEXT2, "settings", settings),
+        (Icon::Settings, theme::TEXT2, settings_tip, settings),
         (Icon::Calibrate, theme::TEXT2, calibrate, Command::Calibrate),
         (
             Icon::Help,
@@ -200,16 +201,28 @@ fn toolbar(app: &App, ui: &mut Ui, asked: &mut Vec<Command>) {
             "shortcuts",
             Command::Panel(Panel::Keys),
         ),
-        (Icon::Debug, color, debug, Command::Debug),
     ] {
         let resp = button(ui, icon, color, &app.i18n.t(tip));
         if resp.clicked() {
             asked.push(command);
         }
-        if icon == Icon::Calibrate && !is_calibrated {
+        let has_dot = match icon {
+            Icon::Calibrate => !is_calibrated,
+            Icon::Settings => has_crashed,
+            _ => false,
+        };
+        if has_dot {
             let corner = resp.rect.center() + vec2(ICON, -ICON) / 2.0;
             ui.painter().circle_filled(corner, DOT, theme::WARNING);
         }
+    }
+}
+
+/// ◎, so wide: `assets/icon/ophanim.svg`, 32 wide, two circles.
+pub fn logo(painter: &egui::Painter, at: Pos2, wide: f32) {
+    let unit = wide / 32.0;
+    for radius in [12.8, 6.2] {
+        painter.circle_stroke(at, radius * unit, Stroke::new(2.2 * unit, theme::TEXT));
     }
 }
 
@@ -237,12 +250,7 @@ fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
     let width = LOGO + texts.iter().map(|t| gap + t.size().x).sum::<f32>();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW), Sense::click_and_drag());
     let painter = ui.painter();
-    // assets/icon/ophanim.svg: 32 wide, two circles.
-    let unit = LOGO / 32.0;
-    let logo = rect.left_center() + vec2(LOGO / 2.0, 0.0);
-    for radius in [12.8, 6.2] {
-        painter.circle_stroke(logo, radius * unit, Stroke::new(2.2 * unit, theme::TEXT));
-    }
+    logo(painter, rect.left_center() + vec2(LOGO / 2.0, 0.0), LOGO);
     let mut left = rect.left() + LOGO + gap;
     for text in texts {
         let size = text.size();
@@ -251,6 +259,30 @@ fn brand(ui: &mut Ui, asked: &mut Vec<Command>) {
         left += size.x + gap;
     }
     moves(&ctx, &resp, asked);
+}
+
+/// While it plays, in the place of the logo: a click has time stand still or go on, and two
+/// end it.
+pub fn timer(app: &mut App, ctx: &Context) {
+    let Some(is_paused) = app.playing.as_ref().map(|p| p.is_paused()) else {
+        return;
+    };
+    let covered = notes::covers(app, ctx, app.window);
+    // Around the middle of the logo's circles.
+    let left = MARGIN + covered + (LOGO - ROW) / 2.0;
+    let (color, tip) = if is_paused {
+        (theme::ACCENT, "play-goes-on")
+    } else {
+        (theme::TEXT, "play-pauses")
+    };
+    let tip = app.i18n.t(tip);
+    let area = Area::new(Id::unique("timer")).fixed_pos([left, MARGIN]);
+    let resp = area.show(ctx, |ui| button(ui, Icon::Timer, color, &tip));
+    if resp.inner.double_clicked() {
+        app.run(ctx, Command::Play);
+    } else if resp.inner.clicked() {
+        playing::pause(app);
+    }
 }
 
 /// What the window is moved by, as by a title bar.

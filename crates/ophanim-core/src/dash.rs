@@ -10,9 +10,10 @@ use crate::geom::Pt;
 pub enum Dash {
     #[default]
     Solid,
+    /// Up to 0.4 there was also a dash and a dot by turns, which is now this.
+    #[serde(alias = "dash_dot")]
     Dashed,
     Dotted,
-    DashDot,
 }
 
 /// The most repeats of a pattern: past it, the line is drawn whole.
@@ -23,13 +24,12 @@ impl Dash {
         *self == Self::Solid
     }
 
-    /// The next one round: solid, dashed, dotted, dash and dot.
+    /// The next one round: solid, dashed, dotted.
     pub fn next(self) -> Self {
         match self {
             Self::Solid => Self::Dashed,
             Self::Dashed => Self::Dotted,
-            Self::Dotted => Self::DashDot,
-            Self::DashDot => Self::Solid,
+            Self::Dotted => Self::Solid,
         }
     }
 
@@ -39,7 +39,6 @@ impl Dash {
             Self::Solid => &[],
             Self::Dashed => &[7.0, 4.0],
             Self::Dotted => &[0.0, 3.0],
-            Self::DashDot => &[8.0, 3.5, 0.0, 3.5],
         }
     }
 
@@ -124,14 +123,14 @@ mod tests {
 
     #[test]
     fn a_step_round_returns_to_solid() {
-        let all = Dash::Solid.next().next().next();
-        assert_eq!((all, all.next()), (Dash::DashDot, Dash::Solid));
+        let all = Dash::Solid.next().next();
+        assert_eq!((all, all.next()), (Dash::Dotted, Dash::Solid));
     }
 
     #[test]
     fn open_lines_end_as_they_start() {
         let line = [pt(0.0, 0.0), pt(130.0, 0.0), pt(130.0, 77.0)];
-        for dash in [Dash::Dashed, Dash::Dotted, Dash::DashDot] {
+        for dash in [Dash::Dashed, Dash::Dotted] {
             let parts = dash.parts(&line, 1.0);
             assert_eq!(parts[0][0], line[0]);
             let last = *parts.last().unwrap().last().unwrap();
@@ -162,6 +161,6 @@ mod tests {
     fn a_short_line_or_a_dot_is_drawn_whole() {
         assert_eq!(Dash::Dashed.parts(&[pt(1.0, 1.0)], 1.0).len(), 1);
         let short = [pt(0.0, 0.0), pt(5.0, 0.0)];
-        assert_eq!(Dash::DashDot.parts(&short, 1.0), vec![short.to_vec()]);
+        assert_eq!(Dash::Dashed.parts(&short, 1.0), vec![short.to_vec()]);
     }
 }

@@ -47,16 +47,25 @@ fn straight(shape: &Shape) -> Option<Shape> {
     Some(Shape::Model(model.clone().aimed(View::Front)))
 }
 
+/// Whether its size is written beside it with all others: notes are all as large, and what
+/// lives shows none.
+pub fn is_told(shape: &Shape) -> bool {
+    let is_alive = match shape.model() {
+        Some(model) => model.kind().is_known_by_height(),
+        None => shape.person().is_some(),
+    };
+    !is_alive && !matches!(shape, Shape::Note { .. })
+}
+
 /// A shape's size as written; `None` if it has none worth giving, as a pen stroke.
 pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
     if let Some(front) = straight(shape) {
         return of(&front, unit);
     }
     match shape {
-        Shape::Stroke { .. } => None,
+        // Words are read, not measured.
+        Shape::Stroke { .. } | Shape::Text { .. } => None,
         Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
-        // A text's height is what matters.
-        Shape::Text { .. } => Some(unit.text(shape.frame().height())),
         Shape::Screen { .. } => {
             let b = shape.frame();
             let size = pt(b.width(), b.height());
@@ -177,6 +186,15 @@ pub fn retyped(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
     Some(new.map(|p| p + by))
 }
 
+/// Of two factors the one that changes more, for what's only scaled as a whole.
+pub(crate) fn further(across: f64, up: f64) -> f64 {
+    if across.ln().abs() >= up.ln().abs() {
+        across
+    } else {
+        up
+    }
+}
+
 fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
     let text = text.trim().trim_start_matches(['Ø', 'ø', '⌀']);
     let b = shape.frame();
@@ -228,6 +246,12 @@ fn resized(shape: &Shape, text: &str, unit: Unit) -> Option<Shape> {
                 // Someone is known by their height, also from above, a table by its width.
                 (Some(h), Some(model)) if model.kind().is_known_by_height() => {
                     pt(b.width(), b.height()) * (h / model.size()[2].max(1e-9))
+                }
+                (None, Some(model)) if model.kind().keeps_proportions() => {
+                    let to = rect_end(Pt::default(), pt(b.width(), b.height()), text, unit)?;
+                    let across = to.x.abs() / b.width().max(1e-9);
+                    let up = to.y.abs() / b.height().max(1e-9);
+                    pt(b.width(), b.height()) * further(across, up)
                 }
                 (Some(w), Some(_)) => pt(w, b.height() * w / b.width().max(1e-9)),
                 (Some(h), None) => pt(b.width() * h / b.height().max(1e-9), h),
@@ -396,5 +420,22 @@ mod tests {
         assert_eq!(of(&slanted, Unit::Mm), of(&front, Unit::Mm));
         let [a, b] = [&slanted, &front].map(|s| retyped(s, "1200", Unit::Mm).unwrap());
         assert_eq!(of(&a, Unit::Mm), of(&b, Unit::Mm));
+    }
+
+    #[test]
+    fn a_fan_keeps_its_proportions_whatever_is_typed_and_a_table_does_not() {
+        let typed = |kind| {
+            let model = Model::new(kind, View::Front, Pt::default(), 0);
+            let b = model.frame();
+            let text = format!("{}x{}", b.width() / 10.0, b.height() / 5.0);
+            let new = retyped(&Shape::Model(model), &text, Unit::Cm)
+                .unwrap()
+                .frame();
+            pt(new.width() / b.width(), new.height() / b.height())
+        };
+        for (kind, k) in [(Kind::Fan, pt(2.0, 2.0)), (Kind::Table, pt(1.0, 2.0))] {
+            let is = typed(kind);
+            assert!(is.dist(k) < 0.01, "{kind:?} {is:?}");
+        }
     }
 }

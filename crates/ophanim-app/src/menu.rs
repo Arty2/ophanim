@@ -14,14 +14,13 @@ use ophanim_core::dial::{self, COLORS};
 use ophanim_core::drawing::{Motion, Object, Order, Rgb, Shape};
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::heads::Heads;
-use ophanim_core::model::Kind;
 use ophanim_core::play::Liven;
 use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
 use ophanim_core::size;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
-use crate::puck::{Drawn, Look, NAME, NAME_GAP, NAME_OFF, Placed, dash_name, rgb};
+use crate::puck::{Drawn, Look, NAME, NAME_GAP, NAME_OFF, Placed, Unfolding, dash_name, rgb};
 use crate::{canvas, theme};
 
 /// How far outside the icons a name begins, in the dial's units: they may have circles.
@@ -47,6 +46,18 @@ pub struct Open {
     pub at: Pos2,
     ring: Ring,
     press: Option<Press>,
+    unfolding: Unfolding,
+}
+
+/// How it looked last, to go in the way it came: what it was of may be gone.
+#[derive(Default)]
+pub struct Shown {
+    center: Pos2,
+    scale: f32,
+    lines: Vec<([f64; 2], f64, Color32)>,
+    placed: Vec<Placed>,
+    colors: Vec<(Color32, (f64, f64), Look)>,
+    unfolding: Option<Unfolding>,
 }
 
 /// A button that's down.
@@ -107,7 +118,8 @@ fn opens(icon: Icon, text: &'static str, fan: Vec<Item>) -> Item {
 }
 
 /// The places on the ring clockwise from the top, empty where there's nothing to do. Those
-/// every object has are always at the same place; what only some have is at the right.
+/// every object has are always at the same place; what only some have is at the top and the
+/// right.
 fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
     let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
         (Icon::Unlocked, "unlock")
@@ -116,6 +128,10 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
     };
     let similar = item(Icon::SelectWindow, "select-similar", Command::SelectSimilar);
     [
+        app.board.can_reroll().then(|| Item {
+            value: screen(app),
+            ..item(Icon::IbmDataProductExchange, "reroll", Command::Reroll)
+        }),
         Some(opens(Icon::BringToFront, "arrange", arrange(app))),
         app.board
             .can_scale()
@@ -130,6 +146,20 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
         Some(item(icon, text, Command::Lock)),
         motions(app),
     ]
+}
+
+/// How large the selected monitor is, if there are others, and which way up.
+fn screen(app: &App) -> Option<String> {
+    let way = if app.board.selected_portrait()? {
+        "portrait"
+    } else {
+        "landscape"
+    };
+    let way = app.i18n.t(way);
+    Some(match app.board.selected_inches() {
+        Some(inches) => format!("{inches}″ {way}"),
+        None => way,
+    })
 }
 
 fn arrange(app: &App) -> Vec<Item> {
@@ -231,7 +261,7 @@ fn draw(app: &App, is_spread: bool) -> Option<Item> {
     {
         all.push(Item {
             value: Some(app.i18n.t(dash_name(app.board.dash()))),
-            ..item(Icon::CircleDash, "line-style", Command::LineStyle)
+            ..item(Icon::Fade, "line-style", Command::LineStyle)
         });
     }
     all.push(Item {
@@ -275,12 +305,9 @@ fn motion(motion: Motion) -> (Icon, &'static str) {
     }
 }
 
-/// What's done with one press, often several times over: two at most.
+/// What's done with one press, often several times over: three at most.
 fn actions(app: &App) -> Vec<Item> {
     let mut all = Vec::new();
-    if app.board.can_reroll() {
-        all.push(item(Icon::Renew, "reroll", Command::Reroll));
-    }
     if let Some(next) = app.board.next_lift() {
         let (icon, text) = match next {
             Lifting::Raise => (Icon::ArrowUp, "raise"),
@@ -333,7 +360,7 @@ fn actions(app: &App) -> Vec<Item> {
         all.push(item(Icon::ProgressBarRound, "make-ball", command));
     }
     all.extend(app.board.only_selected().and_then(|o| deed(app, o)));
-    all.truncate(2);
+    all.truncate(3);
     all
 }
 
@@ -384,6 +411,7 @@ pub fn open(app: &mut App) {
         at,
         ring: Ring::default(),
         press: None,
+        unfolding: Unfolding::opens(),
     });
 }
 
@@ -400,7 +428,8 @@ pub fn open_held(app: &mut App) {
 }
 
 pub fn close(app: &mut App) {
-    if app.menu.take().is_some() {
+    if let Some(open) = app.menu.take() {
+        app.menu_shown.unfolding = Some(open.unfolding.closed());
         app.board.leave_selection();
     }
 }
@@ -596,14 +625,33 @@ fn stays(command: &Command) -> bool {
             | Command::NextHeads
             | Command::Color(_)
             | Command::Pause
-            | Command::Liven(_)
             | Command::Link
     )
 }
 
-pub fn show(app: &App, ui: &Ui, window: Rect) {
+pub fn show(app: &mut App, ui: &Ui, window: Rect) {
     link_icon(app, ui, window);
+    let on = |shown: &Shown, unfolding: Unfolding| {
+        let mut on = Drawn {
+            painter: ui
+                .ctx()
+                .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu"))),
+            center: shown.center,
+            scale: shown.scale,
+            turned: 0.0,
+        };
+        if !app.settings.calm {
+            on.unfold(unfolding.part());
+        }
+        on
+    };
     let Some(open) = app.menu else {
+        let goes = app.menu_shown.unfolding;
+        match goes.filter(|u| !app.settings.calm && u.part() > 0.0) {
+            Some(unfolding) => app.menu_shown.paint(&on(&app.menu_shown, unfolding)),
+            None if goes.is_some() => app.menu_shown = Shown::default(),
+            None => {}
+        }
         return;
     };
     ui.ctx().set_cursor_icon(CursorIcon::Default);
@@ -611,19 +659,26 @@ pub fn show(app: &App, ui: &Ui, window: Rect) {
         return;
     }
     let whole = Whole::of(app, &open, window);
-    let on = Drawn {
-        painter: ui
-            .ctx()
-            .layer_painter(LayerId::new(Layer::Middle, Id::unique("menu"))),
-        center: whole.center,
-        scale: whole.scale,
-        turned: 0.0,
-    };
-    icons(app, &on, &whole, &open.ring);
+    let shown = look(app, &whole, &open.ring);
+    let on = on(&shown, open.unfolding);
+    shown.paint(&on);
     name(app, &on, &whole, &open.ring);
+    app.menu_shown = shown;
 }
 
-fn icons(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
+impl Shown {
+    fn paint(&self, on: &Drawn) {
+        on.lines(&self.lines);
+        // All of the black first: no icon's then cuts into the next one.
+        self.placed.iter().for_each(|p| on.clear(p));
+        for (color, at, look) in &self.colors {
+            swatch(on, *color, on.at(at.0, at.1), *look);
+        }
+        self.placed.iter().for_each(|p| on.icon(p));
+    }
+}
+
+fn look(app: &App, whole: &Whole, ring: &Ring) -> Shown {
     let is_dim = matches!(ring.hot, Some(Spot::Place(_))) || ring.fan.is_some();
     let mut placed = Vec::new();
     let mut colors = Vec::new();
@@ -680,13 +735,14 @@ fn icons(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
             is_dim,
         },
     }));
-    on.lines(&lines);
-    // All of the black first: no icon's then cuts into the next one.
-    placed.iter().for_each(|p| on.clear(p));
-    for (color, at, look) in colors {
-        swatch(on, color, on.at(at.0, at.1), look);
+    Shown {
+        center: whole.center,
+        scale: whole.scale,
+        lines,
+        placed,
+        colors,
+        unfolding: None,
     }
-    placed.iter().for_each(|p| on.icon(p));
 }
 
 /// One of the colors, with a line around the one that's in use.
@@ -745,7 +801,7 @@ fn name(app: &App, on: &Drawn, whole: &Whole, ring: &Ring) {
 fn is_screen(o: &Object) -> bool {
     match &o.shape {
         Shape::Screen { .. } => true,
-        Shape::Model(model) => model.kind() == Kind::Monitor,
+        Shape::Model(model) => model.kind().is_monitor(),
         _ => false,
     }
 }

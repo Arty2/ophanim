@@ -87,7 +87,7 @@ draws only outlines and the few lines that say what a thing is, as now. The plac
   edge and what's in the room behind it. It's wide enough that no crumbs of the edge stay between an icon's lines: about a
   sixth of the icon's size to each side. It fades in and out with the icon.
 - **Resizing:** the icon at the bottom left is dragged. It stays under the pointer while the map's top right corner stays where it
-  is. It's in the accent color when it's pointed at, with the pointer for resizing. A double click goes back to 100 %. It's the
+  is. It's white when it's pointed at, never in the accent color, with the pointer for resizing. A double click goes back to 100 %. It's the
   same size as in Settings (`map_size`), with the same limits, and is saved when it's let go. By touch it needs no first tap.
 - Render and Lines turn about their middle by 120° each time, always onward, so that after all three they're as they were. With *Reduce
   motion* they're there at once.
@@ -191,7 +191,7 @@ Steps 1 to 3 give all that's in the sketch. Exact people and Play on the map nee
 ## 6. What to measure
 
 On the largest window, in Play with ten people and falling boxes: how long a frame takes with and without the map. If hidden
-lines cost too much, the map gets 12 poses a second, as Cell and Clay have. No figure is known yet.
+lines cost too much, the map gets 12 poses a second, as Cell has. No figure is known yet.
 
 Done when: a person who waves, sits or climbs, a door, and a box that tumbles are in the same pose at the same moment in
 the big view and on the map, from all six cameras, and the front hasn't moved by a pixel.

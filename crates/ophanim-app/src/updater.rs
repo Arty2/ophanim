@@ -26,8 +26,9 @@ type Found = Result<Option<Release>, String>;
 enum State {
     #[default]
     Idle,
-    /// Asking GitHub, and whether to say so when there's nothing newer.
-    Checking(Receiver<Found>, bool),
+    /// Asking GitHub, whether to say so when there's nothing newer, and the newer release
+    /// already known, for when there's no answer.
+    Checking(Receiver<Found>, bool, Option<Release>),
     Newer(Release),
     Downloading {
         job: Receiver<Downloading>,
@@ -76,6 +77,8 @@ pub enum News {
 pub struct Updates {
     /// Whether pre-releases count; `None` for a build that isn't a release, which never looks.
     prereleases: Option<bool>,
+    /// Whether they count, where the person has picked it.
+    picked: Option<bool>,
     /// The folder of the running app.
     folder: Option<PathBuf>,
     state: State,
@@ -88,8 +91,9 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// `look`: whether to look for a newer release once by itself.
-    pub fn new(look: bool) -> Self {
+    /// `look`: whether to look for a newer release once by itself; `picked`: whether
+    /// pre-releases count, where the person has said.
+    pub fn new(look: bool, picked: Option<bool>) -> Self {
         let prereleases = BuildKind::current().looks_for_prereleases();
         let exe = std::env::current_exe().ok();
         // Under another name it's not the copy an update would replace.
@@ -101,6 +105,7 @@ impl Updates {
             .and_then(|e| e.parent().map(Path::to_owned));
         let mut updates = Self {
             prereleases,
+            picked,
             folder,
             state: State::Idle,
             look_at: None,
@@ -114,6 +119,23 @@ impl Updates {
     /// Whether this build is one that can be updated.
     pub fn is_release(&self) -> bool {
         self.prereleases.is_some()
+    }
+
+    /// Whether pre-releases are offered too.
+    pub fn takes_pre_releases(&self) -> bool {
+        self.picked.or(self.prereleases).unwrap_or(false)
+    }
+
+    /// Takes pre-releases too, or releases only, from the next check on. What was found under
+    /// the other is no longer offered.
+    pub fn pick_channel(&mut self, picked: Option<bool>) {
+        if self.picked == picked {
+            return;
+        }
+        self.picked = picked;
+        if matches!(self.state, State::Newer(_)) {
+            self.state = State::Idle;
+        }
     }
 
     /// Turns the check at start on or off, from now on.
@@ -169,7 +191,7 @@ impl Updates {
         match &mut self.state {
             State::Idle | State::Newer(_) => self.ask(ctx, true),
             // The one at the start is under way: its answer is wanted now.
-            State::Checking(_, aloud) => *aloud = true,
+            State::Checking(_, aloud, _) => *aloud = true,
             _ => {}
         }
         None
@@ -177,9 +199,10 @@ impl Updates {
 
     fn ask(&mut self, ctx: &Context, aloud: bool) {
         self.look_at = None;
-        let Some(prereleases) = self.prereleases else {
+        if !self.is_release() {
             return;
-        };
+        }
+        let prereleases = self.takes_pre_releases();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -189,7 +212,11 @@ impl Updates {
             let _ = tx.send(found);
             ctx.request_repaint();
         });
-        self.state = State::Checking(rx, aloud);
+        let known = match std::mem::take(&mut self.state) {
+            State::Newer(release) => Some(release),
+            _ => None,
+        };
+        self.state = State::Checking(rx, aloud, known);
     }
 
     /// Downloads the newer release, checks it and unpacks it beside this copy.
@@ -288,13 +315,15 @@ impl Updates {
             }
         }
         match std::mem::take(&mut self.state) {
-            State::Checking(answer, aloud) => match answer.try_recv() {
+            State::Checking(answer, aloud, known) => match answer.try_recv() {
                 Err(TryRecvError::Empty) => {
-                    self.state = State::Checking(answer, aloud);
+                    self.state = State::Checking(answer, aloud, known);
                     None
                 }
-                Err(TryRecvError::Disconnected) => self.found(Err("no answer".to_owned()), aloud),
-                Ok(found) => self.found(found, aloud),
+                Err(TryRecvError::Disconnected) => {
+                    self.found(Err("no answer".to_owned()), aloud, known)
+                }
+                Ok(found) => self.found(found, aloud, known),
             },
             State::Downloading {
                 job,
@@ -337,12 +366,15 @@ impl Updates {
         }
     }
 
-    fn found(&mut self, found: Found, aloud: bool) -> Option<News> {
+    fn found(&mut self, found: Found, aloud: bool, known: Option<Release>) -> Option<News> {
         let current = update::current();
         let (last, say) = match found {
             Err(e) => {
                 // Without a connection, as on many a building site, that's no news.
                 tracing::info!("checking for updates: {e}");
+                if let Some(release) = known {
+                    self.state = State::Newer(release);
+                }
                 (format!("failed: {e}"), "update-check-failed")
             }
             Ok(Some(release)) if update::is_newer(&release.tag, &current) => {

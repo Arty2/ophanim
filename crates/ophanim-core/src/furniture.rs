@@ -2,19 +2,33 @@
 //! at the wall, z up, as they stand before they're turned.
 
 use crate::beast;
+use crate::body::mix;
+use crate::build::{self, Build, DRAWN};
+use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
-use crate::mesh::{Mesh, Spot, arc};
+use crate::mesh::{End, Mesh, Spot, arc};
 use crate::model::Kind;
-use crate::outline::triangles;
+use crate::outline::{outline, triangles, without_specks};
 use crate::symbol::Symbol;
 
 /// How far a lift goes, centimetres, and how high the middle of its screen is below: Vogel's
-/// RISE 5308.
+/// RISE 5205.
 pub(crate) const LIFTS: f64 = 98.0;
-const LOWEST: f64 = 89.3;
-/// How wide and high the monitor's screen itself is.
-const SCREEN: [f64; 2] = [189.1, 108.5];
+const LOWEST: f64 = 89.4;
+/// The screens the trolley comes with: inches across, then wide, high and deep. An 85″ Sony
+/// Bravia, and a 75″ one (FW-75BZ35L).
+const SCREENS: [(u32, [f64; 3]); 2] = [(85, [189.1, 108.5, 5.9]), (75, [168.6, 96.9, 7.2])];
+/// Of the edge around what they show.
+const EDGE: f64 = 1.3;
+/// How high the top of the trolley's foot is: a screen on its lift stays above it.
+const TROLLEY_FOOT: f64 = 18.8;
+/// Where the back of the trolley's screen is.
+const MOUNT: f64 = -2.4;
+/// A Samsung UD46C: wide, high and deep.
+const WALL_SCREEN: [f64; 3] = [102.37, 57.83, 9.55];
+/// Of the edge around what that shows, which is 101.8 × 57.3.
+const WALL_EDGE: f64 = 0.28;
 /// How wide a door's frame is, and how high the leaf in it.
 pub(crate) const DOOR_FRAME: f64 = 4.0;
 pub(crate) const DOOR_LEAF: f64 = 210.0 - DOOR_FRAME;
@@ -55,13 +69,13 @@ pub(crate) const CHILD: &[(f64, f64)] = &[
     (-14.0, 94.0),
     (-4.0, 97.0),
     (-4.0, 100.0),
-    (-9.0, 104.0),
-    (-11.0, 112.0),
-    (-7.0, 119.0),
-    (1.0, 122.0),
-    (8.0, 119.0),
-    (11.0, 112.0),
-    (9.0, 104.0),
+    (-8.0, 103.5),
+    (-9.2, 112.0),
+    (-7.5, 119.5),
+    (2.0, 122.0),
+    (8.5, 118.0),
+    (9.7, 109.5),
+    (8.0, 103.0),
     (4.0, 100.0),
     (4.0, 97.0),
     (13.0, 95.0),
@@ -136,10 +150,24 @@ pub(crate) fn front(kind: Kind, number: u64) -> Option<Grown> {
         }
         hiding(lines)
     };
+    let is_child = kind == Kind::Child;
+    let build = Build::drawn(is_child, number);
     match kind {
-        Kind::Person => Some(symbol(Symbol::Person)),
+        Kind::Person if build == DRAWN => Some(symbol(Symbol::Person)),
+        Kind::Child if build == build::CHILD => Some(hiding(drawn(&[CHILD]))),
+        Kind::Person | Kind::Child => {
+            let k = if is_child { 1.0 } else { build.tall };
+            let mut pieces: Vec<_> = front::drawn_pieces(is_child, &build)
+                .into_iter()
+                .map(|(_, piece)| piece)
+                .collect();
+            for p in pieces.iter_mut().flatten() {
+                *p = *p * k;
+            }
+            let lines = without_specks(outline(&[pieces.clone()]), k);
+            Some(Grown { lines, pieces })
+        }
         Kind::Sitting => Some(symbol(Symbol::Sitting)),
-        Kind::Child => Some(hiding(drawn(&[CHILD]))),
         Kind::Cat | Kind::Dog => beast::standing(kind),
         Kind::Tree => {
             let mut front = grown::tree(number);
@@ -181,6 +209,18 @@ pub(crate) fn cutout(kind: Kind, number: u64) -> Option<Cutout> {
     let lines = above.lines.len();
     let mut above = above;
     above.lines.extend(grown::head_above(kind));
+    if matches!(kind, Kind::Person | Kind::Child) {
+        let (build, usual) = (
+            Build::drawn(kind == Kind::Child, number),
+            Build::drawn(kind == Kind::Child, 0),
+        );
+        let tall = build.tall / usual.tall;
+        let wide = tall * mix(1.0, build.shoulders / usual.shoulders, 0.7);
+        let deep = tall * mix(1.0, build.waist / usual.waist, 0.4);
+        for p in above.lines.iter_mut().chain(&mut above.pieces).flatten() {
+            *p = pt(p.x * wide, p.y * deep);
+        }
+    }
     let mut above = placed(above, true);
     let marks = above.lines.split_off(lines);
     Some(Cutout {
@@ -249,7 +289,8 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Strelitzia => strelitzia(m, number),
         Kind::Monstera => monstera(m, number),
         Kind::Riser => riser(m),
-        Kind::Monitor => monitor(m, state),
+        Kind::Monitor => monitor(m, state, false, number),
+        Kind::WallMonitor => wall_monitor(m, false),
         Kind::Easel => easel(m),
         Kind::Stand => stand(m, state),
         Kind::Lounge => lounge(m),
@@ -646,27 +687,45 @@ fn inox(m: &mut Mesh, legs: &[f64], cushions: &[[f64; 2]]) {
     let (Some(&left), Some(&right)) = (legs.first(), legs.last()) else {
         return;
     };
-    // What doesn't end on a wheel ends in another tube.
-    let welded = |m: &mut Mesh, path: &[Spot]| {
-        let is_inside = |end: Option<&Spot>| end.is_some_and(|s| s[2] > WHEEL);
-        m.welded(path, TUBE, [path.first(), path.last()].map(is_inside));
-    };
-    for (y, top) in [(-40.0, TOP), (40.0, RAIL)] {
-        let around = [(left, WHEEL), (left, top), (right, top), (right, WHEEL)];
-        welded(m, &around.map(|(x, z)| [x, y, z]));
-        for &x in legs {
-            if x > left && x < right {
-                welded(m, &[[x, y, WHEEL], [x, y, top]]);
+    let welded = |m: &mut Mesh, path: &[Spot], ends| m.welded(path, TUBE, ends);
+    // In front the legs and rails meet by three, whose other two go these ways.
+    let [down, back] = [[0.0, 0.0, -1.0], [0.0, -1.0, 0.0]];
+    let inward = |x: f64| [if x > left { -1.0 } else { 1.0 }, 0.0, 0.0];
+    let post = [(left, WHEEL), (left, TOP), (right, TOP), (right, WHEEL)];
+    welded(m, &post.map(|(x, z)| [x, -40.0, z]), [End::Flat; 2]);
+    welded(
+        m,
+        &[[left, 40.0, RAIL], [right, 40.0, RAIL]],
+        [End::Corner([down, back]); 2],
+    );
+    welded(
+        m,
+        &[[left, -40.0, RAIL], [right, -40.0, RAIL]],
+        [End::Inside; 2],
+    );
+    for &x in legs {
+        let is_outer = x <= left || x >= right;
+        let corner = |other: Spot| {
+            if is_outer {
+                End::Corner([inward(x), other])
+            } else {
+                End::Inside
             }
+        };
+        let leg = |y: f64, top: f64| [[x, y, WHEEL], [x, y, top]];
+        welded(m, &leg(40.0, RAIL), [End::Flat, corner(back)]);
+        if !is_outer {
+            welded(m, &leg(-40.0, TOP), [End::Flat, End::Inside]);
+        }
+        let rail = [[x, -40.0, RAIL], [x, 40.0, RAIL]];
+        welded(m, &rail, [End::Inside, corner(down)]);
+        for y in [-40.0, 40.0] {
             swivelled_wheel(m, [x, y], WHEEL);
         }
     }
-    welded(m, &[[left, -40.0, RAIL], [right, -40.0, RAIL]]);
-    for &x in legs {
-        welded(m, &[[x, -40.0, RAIL], [x, 40.0, RAIL]]);
-    }
     for x in [left, right] {
-        welded(m, &[[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]]);
+        let arm = [[x, 26.0, RAIL], [x, 26.0, ARM], [x, -40.0, ARM]];
+        welded(m, &arm, [End::Inside; 2]);
     }
     for &x in cushions {
         m.block(x, [-40.0, 40.0], [RAIL, INOX_SEAT]);
@@ -1101,40 +1160,162 @@ fn riser(m: &mut Mesh) {
     }
 }
 
-/// An 85″ Sony Bravia, 189.1 × 108.5 × 5.9, on Vogel's motorized trolley RISE 5308, 95.5 wide
-/// and 84.6 deep.
-fn monitor(m: &mut Mesh, lift: f64) {
-    let middle = LOWEST + LIFTS * lift;
-    for x in [-1.0, 1.0] {
-        let x = x * 44.0;
-        m.block([x - 3.75, x + 3.75], [-42.3, 42.3], [7.4, 14.0]);
+/// The screen on the trolley with this number: inches across, then wide, high and deep. Any
+/// other number is the first: files may have those.
+pub(crate) fn screen(number: u64) -> (u32, [f64; 3]) {
+    let own = usize::try_from(number).ok().and_then(|n| SCREENS.get(n));
+    own.copied().unwrap_or(SCREENS[0])
+}
+
+/// The number of the screen after the one with this number.
+pub(crate) fn next_screen(number: u64) -> u64 {
+    let many = SCREENS.len() as u64;
+    if number < many {
+        (number + 1) % many
+    } else {
+        1
     }
-    m.block([-40.25, 40.25], [-16.0, -4.0], [7.4, 14.0]);
-    castors(m, [44.0, 37.0], 7.4);
-    // The column, and what comes out of it.
-    m.block([-14.0, 14.0], [-16.0, -4.0], [14.0, 112.0]);
-    m.block(
-        [-11.0, 11.0],
-        [-14.0, -5.0],
-        [112.0, f64::max(middle + 22.0, 113.0)],
-    );
-    for z in [-20.0, 14.0] {
-        let z = middle + z;
-        m.block([-38.0, 38.0], [-4.0, -1.0], [z, z + 6.0]);
+}
+
+/// A monitor with its screen upright, its lift so far up. Nothing for what's no monitor.
+pub(crate) fn upright(m: &mut Mesh, kind: Kind, lift: f64, number: u64) {
+    match kind {
+        Kind::Monitor => monitor(m, lift, true, number),
+        Kind::WallMonitor => wall_monitor(m, true),
+        _ => {}
     }
-    let (w, h) = (SCREEN[0] / 2.0, SCREEN[1] / 2.0);
-    m.block([-w, w], [-1.0, 4.9], [middle - h, middle + h]);
-    let [a, b, c, d] = glass(lift);
+}
+
+/// How wide and high something is that's `[long, short]`, on its long side or `portrait`.
+fn either_way([long, short]: [f64; 2], portrait: bool) -> [f64; 2] {
+    if portrait {
+        [short, long]
+    } else {
+        [long, short]
+    }
+}
+
+/// How high the middle of the trolley's screen is. Upright it's mounted higher, to stay clear
+/// of the trolley at the lowest.
+fn trolley_middle(lift: f64, portrait: bool, long: f64) -> f64 {
+    let lowest = if portrait {
+        LOWEST.max(TROLLEY_FOOT + long / 2.0)
+    } else {
+        LOWEST
+    };
+    lowest + LIFTS * lift
+}
+
+/// A quarter of a circle, counterclockwise from so many quarters round.
+fn quarter([x, y]: [f64; 2], r: f64, from: f64) -> impl Iterator<Item = (f64, f64)> {
+    const PARTS: u32 = 6;
+    (0..=PARTS).map(move |i| {
+        let turn = (from + f64::from(i) / f64::from(PARTS)) * std::f64::consts::FRAC_PI_2;
+        (x + r * turn.cos(), y + r * turn.sin())
+    })
+}
+
+/// A rectangle about the middle with round corners, half as wide and deep as given.
+fn rounded([x, y]: [f64; 2], r: f64) -> Vec<(f64, f64)> {
+    let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+    let corners = (0_u32..).zip(corners);
+    corners
+        .flat_map(|(i, (h, k))| quarter([h * (x - r), k * (y - r)], r, f64::from(i)))
+        .collect()
+}
+
+/// A screen on Vogel's motorized trolley RISE 5205, 95.3 wide and 84.4 deep, after its drawing:
+/// a frame on castors, and two columns with a beam between them that they lift. Its cables and
+/// fittings are left out.
+fn monitor(m: &mut Mesh, lift: f64, portrait: bool, number: u64) {
+    /// Half of the frame's width and depth, how wide its sides are, and how round it is
+    /// outside and inside.
+    const FRAME: [f64; 2] = [40.6, 35.1];
+    const SIDE: f64 = 9.8;
+    const ROUND: [f64; 2] = [9.8, 0.8];
+    /// Half of how wide and deep the plates over the castors reach, how round their corners
+    /// are, and how far along the edges they're straight and join the frame.
+    const PLATES: [f64; 2] = [47.65, 42.2];
+    const PLATE_ROUND: f64 = 4.2;
+    const STRAIGHT: f64 = 10.9;
+    const JOIN: f64 = 16.8;
+    /// How high the plates begin, and the castors end.
+    const PLATE: f64 = 12.4;
+    const CASTOR: f64 = 10.0;
+    /// How high the columns are, and how far the beam reaches below and above the middle.
+    const COLUMN: f64 = 79.6;
+    const BEAM: [f64; 2] = [-4.8, 8.7];
+    /// Half of how high the arms are that hold the screen.
+    const ARM: f64 = 31.5;
+
+    let (_, [long, short, deep]) = screen(number);
+    let middle = trolley_middle(lift, portrait, long);
+    let high = [13.4, TROLLEY_FOOT];
+    let inner = FRAME.map(|v| v - SIDE);
+    m.frame(&rounded(FRAME, ROUND[0]), &rounded(inner, ROUND[1]), high);
+    m.block([-inner[0], inner[0]], [-16.2, -1.5], high);
+    // One of the plates, at the right and in front.
+    let [x, y] = PLATES;
+    let mut plate = vec![
+        (x - JOIN, y - JOIN),
+        (FRAME[0], y - JOIN),
+        (x, y - STRAIGHT),
+    ];
+    plate.extend(quarter(
+        [x - PLATE_ROUND, y - PLATE_ROUND],
+        PLATE_ROUND,
+        0.0,
+    ));
+    plate.extend([(x - STRAIGHT, y), (x - JOIN, FRAME[1])]);
+    for k in [-1.0, 1.0] {
+        let side = |[from, to]: [f64; 2]| if k < 0.0 { [-to, -from] } else { [from, to] };
+        for front in [-1.0, 1.0] {
+            let plate: Vec<_> = plate.iter().map(|(x, y)| (x * k, y * front)).collect();
+            m.plate(&plate, [PLATE, high[0]]);
+            // The castors roll to and from the wall.
+            let ([from, to], y, r) = (side([43.7, 46.3]), front * 36.0, CASTOR / 2.0);
+            m.pipe([from, y, r], [to, y, r], r, 24);
+            m.round(k * 45.0, y, 16, &[(2.6, CASTOR, true), (2.6, PLATE, true)]);
+        }
+        // A column, and what comes out of it.
+        m.block(side([24.9, 30.0]), [-12.8, -4.9], [TROLLEY_FOOT, COLUMN]);
+        m.block(side([25.4, 29.4]), [-12.3, -9.0], [COLUMN, middle + 10.3]);
+        m.block(
+            side([38.4, 41.9]),
+            [-6.5, MOUNT],
+            [middle - ARM, middle + ARM],
+        );
+    }
+    m.block([-45.8, 45.8], [-9.0, -6.5], BEAM.map(|z| middle + z));
+    let [w, h] = either_way([long, short], portrait).map(|side| side / 2.0);
+    m.block([-w, w], [MOUNT, MOUNT + deep], [middle - h, middle + h]);
+    let [a, b, c, d] = glass(Kind::Monitor, portrait, lift, number);
     m.wire([a, b, c, d, a]);
 }
 
-/// The corners of what the monitor shows, from the top left clockwise.
-pub(crate) fn glass(lift: f64) -> [Spot; 4] {
-    /// Of the edge around it.
-    const EDGE: f64 = 1.3;
-    let [w, h] = SCREEN.map(|side| side / 2.0 - EDGE);
-    let middle = LOWEST + LIFTS * lift;
-    [(-w, h), (w, h), (w, -h), (-w, -h)].map(|(x, z)| [x, 4.95, middle + z])
+/// A video wall's screen, on the wall: it has no stand, and its foot is its lower edge.
+fn wall_monitor(m: &mut Mesh, portrait: bool) {
+    let [long, short, deep] = WALL_SCREEN;
+    let [w, h] = either_way([long, short], portrait);
+    m.block([-w / 2.0, w / 2.0], [-deep / 2.0, deep / 2.0], [0.0, h]);
+    let [a, b, c, d] = glass(Kind::WallMonitor, portrait, 0.0, 0);
+    m.wire([a, b, c, d, a]);
+}
+
+/// The corners of what a monitor shows, from the top left clockwise.
+pub(crate) fn glass(kind: Kind, portrait: bool, lift: f64, number: u64) -> [Spot; 4] {
+    let (size, edge, middle, front) = if kind == Kind::WallMonitor {
+        let [long, short, deep] = WALL_SCREEN;
+        let size = either_way([long, short], portrait);
+        (size, WALL_EDGE, size[1] / 2.0, deep / 2.0 + 0.05)
+    } else {
+        let (_, [long, short, deep]) = screen(number);
+        let size = either_way([long, short], portrait);
+        let middle = trolley_middle(lift, portrait, long);
+        (size, EDGE, middle, MOUNT + deep + 0.05)
+    };
+    let [w, h] = size.map(|side| side / 2.0 - edge);
+    [(-w, h), (w, h), (w, -h), (-w, -h)].map(|(x, z)| [x, front, middle + z])
 }
 
 /// The canvas on the easel: how high its lower and upper edges are, and half its width.
@@ -1143,8 +1324,17 @@ pub(crate) const HALF_CANVAS: f64 = 30.0;
 
 /// On castors: two posts and a taller one between them, on which a clamp comes down to hold the
 /// canvas on its tray. It all leans back.
+/// How far to the front the canvas's face is at this height, of the easel as it's made.
+pub(crate) fn canvas_face(z: f64) -> f64 {
+    lean(z) + 2.5
+}
+
+/// The easel's posts lean back.
+fn lean(z: f64) -> f64 {
+    8.0 - (z - 10.0) * 0.1
+}
+
 fn easel(m: &mut Mesh) {
-    let lean = |z: f64| 8.0 - (z - 10.0) * 0.1;
     for x in [-23.0, 23.0] {
         m.block([x - 2.5, x + 2.5], [-36.0, 30.0], [6.0, 11.0]);
         m.bar([x, lean(11.0), 11.0], [x, lean(148.0), 148.0], [4.0, 4.0]);
@@ -1276,10 +1466,10 @@ fn steps(m: &mut Mesh) {
     }
     for side in [-1.0, 1.0] {
         let y = side * half;
+        // Bent of one piece, and welded where they meet: no lines across them there.
         let mut bent = |points: &[(f64, f64)]| {
-            for w in points.windows(2) {
-                m.tube([w[0].0, y, w[0].1], [w[1].0, y, w[1].1], TUBE);
-            }
+            let path: Vec<Spot> = points.iter().map(|(x, z)| [*x, y, *z]).collect();
+            m.welded(&path, TUBE, [End::Inside; 2]);
         };
         // Along the floor and up the slope under the steps.
         bent(&[
@@ -1303,7 +1493,7 @@ fn steps(m: &mut Mesh) {
         bent(&[(43.5, 70.0), (76.5, 70.0)]);
     }
     for z in [70.0, 118.0, 162.0] {
-        m.tube([76.5, -half, z], [76.5, half, z], TUBE);
+        m.welded(&[[76.5, -half, z], [76.5, half, z]], TUBE, [End::Inside; 2]);
     }
     let r = 4.0;
     for x in [r, 78.0 - r] {
@@ -1542,7 +1732,6 @@ fn rocket(m: &mut Mesh) {
             vec![at(15.0, 10.0), at(30.0, 0.0)],
         ]);
     }
-    m.wire(arc(0.0, 15.3, 78.0, 8.0, [0.0, 360.0]));
 }
 
 /// A door from above is drawn open between the two sides of its frame, with its swing.

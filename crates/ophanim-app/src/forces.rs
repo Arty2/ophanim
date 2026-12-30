@@ -1,5 +1,6 @@
 //! Arrows for the forces: small ones for what pushes everywhere, larger ones for gravity and
-//! friction on what falls. The clearer an arrow, the stronger the force.
+//! friction on what falls, and in the accent's opposite for what makes other things move. The
+//! clearer an arrow, the stronger the force.
 
 use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use ophanim_core::drawing::{Drawing, Shape as Drawn};
@@ -76,7 +77,7 @@ pub fn field(app: &App, painter: &Painter, rect: Rect, map: &Map, drawing: &Draw
     painter.extend(shapes);
 }
 
-/// Shows gravity and friction on what falls and slides. Call it after the drawing is painted.
+/// Shows gravity and friction on what falls and slides, and what moves the rest. Call it after the drawing is painted.
 pub fn pulls(app: &App, painter: &Painter, map: &Map) {
     let Some(playing) = &app.playing else {
         return;
@@ -84,16 +85,20 @@ pub fn pulls(app: &App, painter: &Painter, map: &Map) {
     let long = map.length(PULL).max(SHORTEST);
     for pull in playing.pulls() {
         let at = map.pos(pull.at);
+        // Shorter if it goes to or from who looks.
+        let long = long * pull.way.len().min(1.0) as f32;
         let by = way(map, pull.at, pull.way) * long;
         let ends = [at, at + by];
-        let is_gravity = pull.what == Pulls::Gravity;
-        let much = if is_gravity {
-            pull.much
-        } else {
-            FAINTEST + pull.much
+        let color = match pull.what {
+            Pulls::Gravity => clear(pull.much),
+            Pulls::Friction => clear(FAINTEST + pull.much),
+            Pulls::Motion => {
+                let much = (FAINTEST + pull.much).min(1.0);
+                theme::OPPOSITE.gamma_multiply(much as f32)
+            }
         };
-        let line = Stroke::new(PULL_LINE, clear(much));
-        if is_gravity {
+        let line = Stroke::new(PULL_LINE, color);
+        if pull.what != Pulls::Friction {
             painter.circle_filled(at, PULL_LINE * 1.25, line.color);
             painter.line_segment(ends, line);
         } else {

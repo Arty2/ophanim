@@ -5,7 +5,7 @@ use rapier2d::prelude::{Collider, QueryFilter, Ray};
 
 use super::*;
 use crate::beast::{self, LANDS, Leap, STEP, Seen, Stance, TAKES_OFF};
-use crate::body::{eased, mix};
+use crate::body::{Rising, eased, mix};
 use crate::fear::Fear;
 use crate::solid::{Layer, Solid};
 
@@ -20,7 +20,7 @@ const PACE: f64 = 0.42;
 const SPEEDS_UP: f64 = 5.0;
 const WHIRLS: f64 = 2.2;
 /// How long a bark or a hiss is seen, seconds.
-const SAYS: f64 = 0.9;
+const SAYS: f64 = crate::body::HEARD;
 /// How near someone who looks at them, or another animal, must be to be noticed, metres.
 const NOTICES: f64 = 1.7;
 /// Where they stop before someone, from the middle of both, besides half their own length.
@@ -538,22 +538,20 @@ impl Animal {
 
     /// What it says, rising from its head at the end of its body: `shape` is where it is.
     pub(super) fn says(&self, shape: &Shape) -> Option<Said> {
-        let part = self.said / SAYS;
-        if part >= 1.0 {
-            return None;
-        }
         let b = shape.bounds();
-        let is_dog = self.kind == Kind::Dog;
-        let text = if is_dog { "WOOF" } else { "HISS" };
-        let long = f64::from(self.half.y) * 2000.0;
-        // As a thing in the air, it comes quickly and shrinks away.
-        let swells = (part / 0.12).min(1.0) * ((1.0 - part) / 0.3).min(1.0);
-        let size = long * if is_dog { 0.2 } else { 0.22 } * swells;
-        let shakes = 0.02 * long * (self.said * 70.0).sin() * (1.0 - part);
         let ahead = f64::from(self.half.x) * 1000.0 * self.facing;
-        let up = long * (0.16 + 0.3 * part);
-        let at = pt(b.center().x + ahead + shakes, b.min.y - up);
-        (size > 1.0).then_some(Said { text, at, size })
+        let word = Rising {
+            text: match self.kind {
+                Kind::Dog => "WOOF",
+                _ => "HISS",
+            },
+            from: pt(b.center().x + ahead, b.min.y),
+            part: self.said / SAYS,
+            aside: 0.0,
+            over: 0.0,
+            much: 1.0,
+        };
+        word.said(|p| p)
     }
 
     /// Whether it's drawn the other way round.
@@ -578,7 +576,15 @@ impl Animal {
         let kind = self.kind;
         let drawn = beast::standing(kind)?;
         let whole = Bounds::around(drawn.lines.into_iter().flatten())?;
-        let (across, up) = (b.width() / whole.width(), b.height() / whole.height());
+        // How large it is, not how much of it shows once it's pivoted.
+        let square = match shape.model() {
+            Some(m) if m.yaw() != 0.0 => Shape::Model(m.clone().spun(-m.yaw())).bounds(),
+            _ => b,
+        };
+        let (across, up) = (
+            square.width() / whole.width(),
+            square.height() / whole.height(),
+        );
         let leaps = match &self.leap {
             Some(jump) => Some((jump.part().min(1.0), Leap::Away)),
             None => (self.hops < GLAD).then(|| (self.hops / GLAD, Leap::Here)),

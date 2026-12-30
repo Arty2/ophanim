@@ -14,7 +14,7 @@ use ophanim_core::calibrate::Warp;
 use ophanim_core::dash::Dash;
 use ophanim_core::drawing::{self, Drawing, FADED, Object, ObjectId, Rgb, Style};
 use ophanim_core::export;
-use ophanim_core::eye::{Depth, Eye, Held, Perspective};
+use ophanim_core::eye::{Depth, Eye, Eyed, Held, Perspective};
 use ophanim_core::file::Fit;
 use ophanim_core::geom::{Bounds, Pt, pt};
 use ophanim_core::grown::{Leaves, until_breeze};
@@ -31,12 +31,14 @@ use ophanim_core::scene::{self, Covered, Seen};
 use ophanim_core::show::{self, Set};
 use ophanim_core::size;
 use ophanim_core::solid::{self, Shader};
+use ophanim_core::topology::{self, Net, STRONG, Topology};
 use ophanim_core::units::Unit;
 use ophanim_core::view::{View, grid_step};
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
 use crate::pictures::{self, Pictures, Read};
+use crate::playing::Playing;
 use crate::screen::is_full_screen;
 use crate::{burning, forces, graphics, happening, link, lit, sizes, sweeping, theme};
 
@@ -56,9 +58,14 @@ const TURN_SCROLL: f32 = 50.0;
 const PLACED: f64 = 0.5;
 /// The least side of a numbered square, pixels.
 const SQUARE_MIN_PX: f64 = 200.0;
+/// How near to something a right click picks it to go along with, pixels.
+const TRACKS_PX: f64 = 8.0;
 /// Taken off a round end's radius, points: egui softens a circle's edge outwards, which
 /// would make it look wider than its line.
 const CAP_INSET: f32 = 0.35;
+/// The smallest radius of a dotted line's dot, points: a thinner one's would hardly be seen
+/// beside the gaps, which are as wide as three lines.
+const DOT_LEAST: f32 = 0.75;
 /// The most a text is laid out at, points; larger ones are that one magnified, as egui keeps
 /// every letter of every size.
 const LARGEST_FONT: f32 = 128.0;
@@ -180,14 +187,33 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.eye = eye(app, &map);
     }
     draw(app, ui, &resp, &mut map, taken || is_aiming);
-    if app.playing.is_some() && !is_covered && !is_aiming {
+    if app.playing.is_some()
+        && !is_covered
+        && !is_aiming
+        && resp.secondary_clicked()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let at = pointer_at(&map, pos, egui::Modifiers::NONE);
+        if let Some(playing) = app.playing.as_mut() {
+            let picked = playing.drawing().seen_at(at.at, at.mm(TRACKS_PX));
+            playing.track(picked);
+        }
+    }
+    if let Some(playing) = app.playing.as_ref().filter(|_| !is_covered && !is_aiming) {
+        let at = resp.hover_pos().map(|p| map.world(p));
+        if playing.holds() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if at.is_some_and(|at| playing.is_useful_at(at)) {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         let from = ui.input(|i| {
             i.pointer
                 .primary_pressed()
                 .then(|| i.pointer.press_origin())
         });
-        if let Some(from) = from.flatten().filter(|_| resp.contains_pointer()) {
-            let map = map.at_depth(app.eye, app.near);
+        let from = from.flatten().filter(|_| !playing.is_paused());
+        if let Some(from) = from.filter(|_| resp.contains_pointer()) {
+            // Whoever's there says how near it is.
             app.pressed = Some(pointer_at(&map, from, egui::Modifiers::NONE));
         }
     }
@@ -214,7 +240,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         sectors(&painter, rect, &map);
     }
     let eye = eye(app, &still);
-    let wall = wall(side, eye);
+    let wall = wall(side, eye, Depth::of(app.board.drawing()).far);
     if side.is_level() {
         floor(&painter, rect, &map);
         if app.settings.ceiling > 0.0 && app.tipping.is_none() {
@@ -244,9 +270,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         app.lit.let_go();
     }
     let hand = app.board.hand;
-    let frame = if playing.is_some() {
-        let time = ui.input(|i| i.time);
-        (time * hand::PER_SECOND) as u64
+    let frame = if let Some(playing) = &app.playing {
+        (playing.clock() * hand::PER_SECOND) as u64
     } else {
         0
     };
@@ -254,7 +279,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if let Some(tipping) = &app.tipping {
         seen = tipping.tipped(&seen);
     }
+    // What's pointed at is looked for where it's seen.
+    let is_off = eye.is_some() && app.playing.is_none() && app.tipping.is_none();
+    app.board.see(is_off.then(|| seen.clone()));
     let drawing = playing.as_ref().unwrap_or(&seen);
+    let shows_under = shows_under(app);
     let depth = shows_depth(app).then(|| Depth::of(app.board.drawing()));
     // What's farther is darker, but for what's selected.
     let light = |o: &Object| {
@@ -268,7 +297,14 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             .get(o.id)
             .map_or(1.0, |o| depth.light(Depth::near_of(o, side)) as f32)
     };
-    let shade = |o: &Object| dimmed(o, o.style.color, light(o));
+    let tracked = app.playing.as_ref().and_then(Playing::tracked);
+    let shade = |o: &Object| {
+        if tracked == Some(o.id) {
+            theme::ACCENT
+        } else {
+            dimmed(o, o.style.color, light(o))
+        }
+    };
     let time = ui.input(|i| i.time);
     let sleepy = app.yawn.sleepy(
         drawing,
@@ -276,7 +312,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Only who was there when it opened.
         playing.is_some() || app.board.can_undo(),
     );
-    let dt = ui.input(|i| i.stable_dt).into();
+    let dt = app.passing(ui.ctx()).into();
     if let Some(liven) = &mut app.liven {
         liven.look_from(eye);
         liven.advance(dt);
@@ -305,7 +341,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         canvas: rect,
         map: &map,
         around,
-        dt: ui.input(|i| i.stable_dt).into(),
+        dt,
     };
     burning::advance(&mut app.burning, &mut app.events, &now);
     let place = (&map, rect);
@@ -375,17 +411,27 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
     if shader == Shader::Line {
         app.lit.rest();
     } else {
-        if playing.is_none() && !moved.is_empty() {
+        let changes = !moved.is_empty()
+            || app.burning.is_some()
+            || app.sweeping.is_some()
+            || returns.is_some();
+        if playing.is_none() && changes {
             pose = 1 + (time * shader.poses(false).unwrap_or(BREEZES)) as u64;
         }
-        let is_partly = |o: &&Arc<Object>| {
-            presence(o.id) < 1.0
-                || app
-                    .burning
-                    .as_ref()
-                    .is_some_and(|b| b.burned(o.id).is_some())
-        };
-        let partly = drawing.objects().iter().filter(is_partly);
+        let partly = drawing.objects().iter().filter_map(|o| {
+            let partly = lit::Partly {
+                id: o.id,
+                seen: presence(o.id),
+                burned: app.burning.as_ref().and_then(|b| b.burned(o.id)),
+            };
+            (partly.seen < 1.0 || partly.burned.is_some()).then_some(partly)
+        });
+        // One that's cut off is an ordinary monitor again.
+        let showing = drawing.objects().iter();
+        let showing: Vec<_> = showing
+            .filter(|o| app.links.is_shown(ui.ctx(), o))
+            .map(|o| o.id)
+            .collect();
         app.lit.make(&lit::Now {
             shader,
             side,
@@ -396,17 +442,59 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             swaying: &swaying,
             moved: &moved,
             pose,
-            partly: partly.map(|o| o.id).collect(),
+            partly: partly.collect(),
+            place: &|p| {
+                let at = map.pos(p) - rect.min;
+                pt(at.x.into(), at.y.into())
+            },
             pieces: &|id| match &app.playing {
                 Some(playing) => playing.pieces(id),
                 None => app.liven.as_ref().filter(|l| l.id() == id)?.pieces(),
             },
             body: &|id| app.liven.as_ref().filter(|l| l.id() == id)?.solid(),
+            showing: &showing,
         });
     }
     let bodies = app.lit.drawn();
+    // The hidden lines of what's in the room show too.
+    let has_hidden = app.settings.hidden_lines;
+    if has_hidden || app.settings.topology {
+        app.topology.tidy(drawing);
+    } else {
+        app.topology.rest();
+    }
+    let mut nets: HashMap<ObjectId, Net> = HashMap::new();
+    for o in drawing.objects().iter().filter(|_| app.settings.topology) {
+        // Someone who moves is made of other pieces each time, and is still in the room.
+        let is_there = app.board.drawing().get(o.id).is_some_and(is_in_room)
+            || (app.playing.as_ref()).is_some_and(|playing| playing.is_someone(o.id));
+        let posed = match &app.playing {
+            Some(_) if is_in_room(o) => None,
+            Some(playing) => match bodies.get(&o.id) {
+                // Held in its pose.
+                Some(body) if !body.pieces.is_empty() => Some(body.pieces.clone()),
+                _ => playing.pieces(o.id).or_else(|| Some(o.shape.pieces())),
+            },
+            None => {
+                let liven = app.liven.as_ref().filter(|l| l.id() == o.id);
+                liven.and_then(Liven::pieces)
+            }
+        };
+        let net = match posed.filter(|pieces| is_there && !pieces.is_empty()) {
+            Some(pieces) => Some(Net::of(&pieces)),
+            None => app.topology.net(o).map(|net| match swaying.get(&o.id) {
+                Some(to) => net.map(to),
+                None => net,
+            }),
+        };
+        nets.extend(net.map(|net| (o.id, net)));
+    }
     let covered = app.scene.take(
-        (app.lit.bodies().number, eye),
+        (
+            app.lit.bodies().number,
+            eye,
+            [has_hidden, app.settings.topology],
+        ),
         (drawing, side),
         app.board.selection(),
         &held,
@@ -417,10 +505,11 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let objects = drawing.objects().iter().map(|o| {
             if let Some(body) = bodies.get(&o.id) {
                 let is_selected = selected.contains(&o.id) && playing.is_none();
-                return body.seen(o, is_selected);
+                return body.seen(o, is_selected || has_hidden);
             }
             let mut seen = Seen::of(o);
             seen.shape = moved.get(&o.id).unwrap_or(seen.shape);
+            seen.is_ghost |= has_hidden && is_in_room(o);
             if let Some(to) = swaying.get(&o.id) {
                 seen.pieces.iter_mut().flatten().for_each(|p| *p = to(*p));
             }
@@ -429,7 +518,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     seen.pieces = pieces;
                 }
                 seen.is_ghost |= play.is_someone(o.id);
-                if play.presence(o.id) < HIDES {
+                if play.presence(o.id) < lit::HIDES {
                     seen.pieces.clear();
                 }
             } else {
@@ -440,7 +529,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 }
             }
             let is_going = burning::seen(app.burning.as_ref(), o.id) < 1.0
-                || sweeping::seen(app.sweeping.as_ref(), o.id) < HIDES;
+                || sweeping::seen(app.sweeping.as_ref(), o.id) < lit::HIDES;
             if is_going {
                 seen.pieces.clear();
             }
@@ -448,6 +537,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         });
         let mut seen: Vec<_> = objects.collect();
         solid::add_beside(&mut seen, &bodies);
+        topology::add_nets(&mut seen, &nets);
         // What's about to be placed hides what's there already.
         seen.extend(held.iter().map(|(shape, _)| Seen {
             id: HELD,
@@ -475,34 +565,74 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             painter.line(line, Stroke::new(1.0, theme::LINE));
         }
     }
+    if shows_under {
+        let kept = (&mut app.under, &mut app.pictures);
+        under(&app.board, kept, &painter, &map, eye);
+    }
     for i in solid::in_order(drawing.objects(), &bodies) {
         let Some(o) = i.and_then(|i| drawing.objects().get(i)) else {
+            // Seen through the holes in them.
+            let glasses = app.lit.glasses();
+            for o in drawing.objects() {
+                if let Some(glass) = glasses.get(&o.id) {
+                    let parts = (&mut app.links, &mut app.pictures, &app.i18n);
+                    link::paint(parts, &painter, &map, o, *glass);
+                }
+            }
             let shake = map.corner - still.corner;
-            let is_moving = playing.is_some();
-            let looks = (shader, if is_moving { pose } else { 0 });
-            painter.add(lit(app.lit.bodies(), rect, &map, shake, looks));
+            painter.add(lit(app.lit.bodies(), rect, &map, shake, shader));
             continue;
         };
         let hidden = covered.get(&o.id);
         if let Some(body) = bodies.get(&o.id) {
-            let own = shade(o);
+            let burned = app.burning.as_ref().and_then(|b| b.burned(o.id));
+            let there = presence(o.id).clamp(0.0, 1.0) as f32;
+            let seen = there * burned.map_or(1.0, |b| b.whole().part as f32);
+            let own = shade(o).gamma_multiply(seen);
             // What's faint has hardly a body: its lines are as they are without.
-            let dark = if o.traits.faded {
-                own
+            let dark = if tracked == Some(o.id) {
+                theme::ACCENT
+            } else if o.traits.faded {
+                dimmed(o, body.ink, light(o))
             } else {
-                theme::color(theme::OUTLINE).gamma_multiply(body.dark)
+                theme::color(body.ink)
             };
             let shown = hidden.map_or(&body.lines, |c| &c.shown);
-            object(&painter, &map, shown, o.style, dark, Look { hand, seed: 0 });
+            let style = body.style(o.style);
+            let look = Look { hand, seed: 0 };
+            let line = dark.gamma_multiply(there * body.strength);
+            if let Some(burned) = burned {
+                burning::object(&painter, (&map, rect), (shown, style), line, look, burned);
+            } else {
+                object(&painter, &map, shown, style, line, look);
+            }
+            // What's finer shows more of it.
+            let dark = dark.gamma_multiply(seen * body.strength.sqrt());
+            // On white, or on what's before all of it, only what's dark shows.
+            let ghostly = if has_hidden {
+                dark.gamma_multiply(STRONG)
+            } else if shader == Shader::Clay {
+                dark
+            } else {
+                own
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    own,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_hidden {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                hidden_lines(&mut app.topology, &painter, &map, o, bend, ghostly);
+            }
+            if let Some(made) = nets.get(&o.id) {
+                let covered = covered.get(&topology::net_of(o.id));
+                net(&painter, &map, o, made, covered, dark);
             }
             if let Some(shape) = &body.beside {
                 let shown = covered
@@ -517,7 +647,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                     Look::of(hand, o, frame),
                 );
             }
-            app.sprays.show(&painter, &map, o, hidden, (1.0, light(o)));
+            app.sprays.show(&painter, &map, o, hidden, (seen, light(o)));
             continue;
         }
         if let drawing::Shape::Picture { .. } = o.shape {
@@ -527,6 +657,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             app.sprays.show(&painter, &map, o, hidden, (seen, light(o)));
         } else {
             let mut color = shade(o);
+            // On a canvas that's filled, a painting takes the ink the easel is drawn with.
+            let easel = app.playing.as_ref().and_then(|p| p.painting_on(o.id));
+            if let Some(body) = easel.and_then(|id| bodies.get(&id))
+                && shader != Shader::Line
+            {
+                color = theme::color(body.ink);
+            }
             let mut seen = app.playing.as_ref().map_or(1.0, |p| p.presence(o.id));
             if let Some((_, since)) = returns.filter(|(id, _)| *id == o.id) {
                 seen = (time - since) / RETURNS;
@@ -555,7 +692,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let mut moved = moved.remove(&o.id);
             let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-            if link::paint(parts, &painter, &map, o) {
+            let glass = o.shape.glass();
+            if glass.is_some_and(|glass| link::paint(parts, &painter, &map, o, glass)) {
                 if let drawing::Shape::Screen { a, b, turn } = o.shape {
                     // Without the test pattern.
                     moved = Some(drawing::Shape::Rect { a, b, turn });
@@ -589,15 +727,28 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
                 };
                 object(&painter, &map, &heads, style, color, look);
             }
+            let ghostly = if has_hidden && is_in_room(o) {
+                color.gamma_multiply(STRONG)
+            } else {
+                color
+            };
             if let Some(behind) = hidden.and_then(|c| c.hidden.as_ref()) {
                 object(
                     &painter,
                     &map,
                     behind,
                     scene::ghost(o.style),
-                    color,
+                    ghostly,
                     Look::default(),
                 );
+            }
+            if has_hidden {
+                let bend = swaying.get(&o.id).map(|to| &**to);
+                hidden_lines(&mut app.topology, &painter, &map, o, bend, ghostly);
+            }
+            if let Some(made) = nets.get(&o.id) {
+                let covered = covered.get(&topology::net_of(o.id));
+                net(&painter, &map, o, made, covered, color);
             }
             app.sprays
                 .show(&painter, &map, o, hidden, (seen as f32, light(o)));
@@ -610,6 +761,9 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         let color = drawing.get(id).map_or(theme::TEXT, shade);
         said(&painter, &map, &word, color);
     }
+    let tails = app.playing.as_ref().map(Playing::tails).unwrap_or_default();
+    let passed = app.passing(ui.ctx()).into();
+    burning::exhaust(&mut app.exhaust, &painter, (&map, rect), &tails, passed);
     if let Some(burning) = &mut app.burning {
         burning.show(&painter, rect);
     }
@@ -665,6 +819,13 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         return map;
     }
     if taken {
+        // The open ring takes the pointer, but beside it the pen still shows its size.
+        let beside = resp
+            .hover_pos()
+            .filter(|p| app.puck.is_beside(*p, app.window));
+        if let Some(at) = beside.filter(|_| app.board.tool() == Tool::Pen) {
+            pen_ring(app, &painter, &map, at);
+        }
         return map;
     }
     let Some(pointer) = resp.hover_pos().or_else(|| {
@@ -702,9 +863,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
         // Over a size it was set already.
         Tool::Select => return map,
         Tool::Pen => {
-            let around = (map.length(app.board.style.width) / 2.0).max(PEN_RING);
-            let color = theme::color(app.board.style.color);
-            painter.circle_stroke(pointer, around, Stroke::new(1.0, color));
+            pen_ring(app, &painter, &map, pointer);
             CursorIcon::Crosshair
         }
         _ => CursorIcon::Crosshair,
@@ -727,8 +886,7 @@ fn shows_depth(app: &App) -> bool {
     app.settings.depth && is_flat
 }
 
-/// The eye it's seen from now, before or over the middle of the window. In Play the whole room
-/// doesn't recede: people are flat, and each thing has its own perspective.
+/// The eye it's seen from now, before or over the middle of the window.
 fn eye(app: &App, map: &Map) -> Option<Eye> {
     let middle = map.world(app.window.center());
     let off = if app.settings.remote_eye {
@@ -740,9 +898,7 @@ fn eye(app: &App, map: &Map) -> Option<Eye> {
         (Side::Isometric, _) => return None,
         (Side::Above, _) => app.settings.plan_perspective.then(|| Eye::over(middle))?,
         (_, Perspective::Off) => return None,
-        (_, Perspective::Receding) if app.playing.is_none() => {
-            Eye::receding(middle.x, off, app.front)
-        }
+        (_, Perspective::Receding) => Eye::receding(middle.x, off, app.front),
         _ => Eye::flat(middle.x, off),
     };
     // On the way to another side it goes far away and comes back.
@@ -776,7 +932,7 @@ fn follow_depth(app: &mut App, map: &Map, pos: Pos2) {
         let held = held_map(app, map);
         let slack = held.view.to_mm(f64::from(HANDLE) * map.ppp);
         let at = held.world(pos);
-        let is_held = app.board.selection_bounds();
+        let is_held = app.board.selection_frame();
         if is_held.is_some_and(|b| b.meets(&Bounds::of(at, at), slack)) {
             return held_near(app).unwrap_or(on_wall);
         }
@@ -833,7 +989,7 @@ fn lit(
     rect: Rect,
     map: &Map,
     shake: egui::Vec2,
-    (shader, pose): (Shader, u64),
+    shader: Shader,
 ) -> Shape {
     let size = [rect.width(), rect.height()].map(|v| f64::from(v) * map.ppp);
     let shake = [shake.x, shake.y].map(|v| f64::from(v) * map.ppp);
@@ -844,7 +1000,6 @@ fn lit(
         back,
         size: size.map(|v| (v.round() as u32).max(1)),
         is_clay: shader == Shader::Clay,
-        pose,
     };
     // Clay is soft, so it can be worked out a little coarser where there's a lot of it.
     let most = if sight.is_clay { CLAY_MOST } else { CELL_MOST };
@@ -881,7 +1036,10 @@ fn pointer_at(map: &Map, at: Pos2, modifiers: egui::Modifiers) -> Pointer {
 
 /// Where the pointer is on the canvas, with no keys held.
 pub fn pointer(app: &App, ctx: &egui::Context) -> Option<Pointer> {
-    let map = Map::new(app, app.window, ctx.pixels_per_point()).at_depth(app.eye, app.near);
+    let map = Map::new(app, app.window, ctx.pixels_per_point());
+    // In Play, what's there says how near it is.
+    let eye = app.eye.filter(|_| app.playing.is_none());
+    let map = map.at_depth(eye, app.near);
     Some(pointer_at(&map, app.pointer?, egui::Modifiers::NONE))
 }
 
@@ -1056,17 +1214,69 @@ fn dimmed(o: &Object, color: Rgb, light: f32) -> egui::Color32 {
     }
 }
 
+/// Whether it's a thing in the room, and not drawn by hand.
+fn is_in_room(o: &Object) -> bool {
+    o.shape.model().is_some()
+}
+
+/// The lines of a thing that it hides itself, bent as its leaves are.
+fn hidden_lines(
+    known: &mut Topology,
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    bend: Option<&dyn Fn(Pt) -> Pt>,
+    color: egui::Color32,
+) {
+    let Some(hidden) = known.hidden(o) else {
+        return;
+    };
+    let hidden = match bend {
+        Some(to) => hidden.map(to),
+        None => hidden,
+    };
+    let style = scene::ghost(o.style);
+    object(painter, map, &hidden, style, color, Look::default());
+}
+
+/// The edges and corners a thing is made of, where nothing is before them.
+fn net(
+    painter: &egui::Painter,
+    map: &Map,
+    o: &Object,
+    net: &Net,
+    covered: Option<&Covered>,
+    color: egui::Color32,
+) {
+    let edges = covered.map_or(&net.edges, |c| &c.shown);
+    // Where there are many it's not to become one spot of color.
+    let dense = (map.length(net.grain()) / LOOSE).clamp(FAINTEST, 1.0);
+    let strong = color.gamma_multiply(STRONG * dense);
+    let style = topology::edge(o.style);
+    object(painter, map, edges, style, strong, Look::default());
+    let least = f64::from(SMALLEST_CORNER / map.length(1.0));
+    let radius = map.length(net.dot(o.style.width, least));
+    // One mesh: there can be thousands.
+    let mut mesh = egui::Mesh::default();
+    for p in &net.corners {
+        if !covered.is_some_and(|c| c.hides(*p)) {
+            add_dot(&mut mesh, map.pos(*p), radius, color);
+        }
+    }
+    painter.add(mesh);
+}
+
 /// Takes what's in front of a monitor out of what it shows.
 fn clear(painter: &egui::Painter, map: &Map, o: &Object, covered: &Covered) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(map.rect(o.shape.bounds())));
     for piece in covered.pieces() {
         let points = piece.iter().map(|p| map.pos(*p)).collect();
-        painter.add(Shape::convex_polygon(points, theme::CANVAS, Stroke::NONE));
+        // The line closes the seams between pieces, whose edges are smoothed.
+        let seam = Stroke::new(1.0, theme::CANVAS);
+        painter.add(Shape::convex_polygon(points, theme::CANVAS, seam));
     }
 }
 
-/// From this much of it seen on, something that comes or goes hides what's behind it.
-const HIDES: f64 = 0.5;
 /// How many pictures of a breeze there are in a second: it's slow, and nothing else moves.
 const BREEZES: f64 = 24.0;
 /// The most pixels that are lit, so that a usual graphics card keeps up; what's more is shown
@@ -1078,21 +1288,71 @@ const HELD: ObjectId = ObjectId(u64::MAX - 1);
 /// Nor is where the wall meets the floor.
 const WALL: ObjectId = ObjectId(u64::MAX - 2);
 
+/// Whether the previous version is shown under this one.
+pub fn shows_under(app: &App) -> bool {
+    app.onionskin == Some(true) && app.playing.is_none() && app.board.shown().1 > 1
+}
+
+/// What's kept of the version that's under the one shown.
+#[derive(Debug, Default)]
+pub struct Under {
+    eyed: Eyed,
+    scene: Scene,
+}
+
+/// How light the lines of the version under the one shown are.
+const UNDER: f32 = 0.4;
+
+/// Draws the previous version under the one shown, darker, to compare them.
+fn under(
+    board: &Board,
+    (kept, pictures): (&mut Under, &mut Pictures),
+    painter: &egui::Painter,
+    map: &Map,
+    eye: Option<Eye>,
+) {
+    let Some((_, previous)) = board.previous() else {
+        return;
+    };
+    let drawing = kept.eyed.see(previous, eye);
+    let of = (&drawing, board.view());
+    let covered = kept.scene.take((0, eye, [false; 2]), of, &[], &[], true);
+    let covered = covered.unwrap_or_else(|| {
+        let seen: Vec<_> = drawing.objects().iter().map(|o| Seen::of(o)).collect();
+        Rc::new(scene::cover(&seen))
+    });
+    kept.scene.covered = Rc::clone(&covered);
+    for o in drawing.objects() {
+        if let drawing::Shape::Note { .. } = o.shape {
+            continue;
+        }
+        if let drawing::Shape::Picture { .. } = o.shape {
+            picture(pictures, board, painter, map, o, UNDER);
+            continue;
+        }
+        let shown = covered.get(&o.id).map_or(&o.shape, |c| &c.shown);
+        let color = dimmed(o, o.style.color, UNDER);
+        let look = Look::of(board.hand, o, 0);
+        object(painter, map, shown, o.style, color, look);
+    }
+}
+
 /// What's hidden by what, kept while nothing changes.
 #[derive(Debug, Default)]
 pub struct Scene {
     /// Of this drawing, seen from there, with these selected and this held.
     of: Option<(Drawing, Side, Vec<ObjectId>, Vec<drawing::Shape>)>,
     covered: Rc<HashMap<ObjectId, Covered>>,
-    /// With these bodies, seen from there.
-    from: (u64, Option<Eye>),
+    /// With these bodies, seen from there, and whether all that's hidden and how it's
+    /// made shows.
+    from: (u64, Option<Eye>, [bool; 2]),
 }
 
 impl Scene {
     /// What's kept, if it's still that. Nothing is kept while things move.
     fn take(
         &mut self,
-        from: (u64, Option<Eye>),
+        from: (u64, Option<Eye>, [bool; 2]),
         (drawing, side): (&Drawing, Side),
         selected: &[ObjectId],
         held: &[(drawing::Shape, Style)],
@@ -1207,6 +1467,11 @@ fn add_dot(mesh: &mut egui::Mesh, at: Pos2, radius: f32, color: egui::Color32) {
 /// The smallest dot of paint, and the smallest that's round, points.
 const FINEST: f32 = 0.5;
 const ROUND: f32 = 1.5;
+/// The smallest dot at a corner of what something is made of, points.
+const SMALLEST_CORNER: f32 = 1.8;
+/// Edges are fainter if they're shorter than this, points, and how faint they get, of 1.
+const LOOSE: f32 = 8.0;
+const FAINTEST: f32 = 0.35;
 
 /// A picture, or its outline until it can be shown.
 fn picture(
@@ -1730,18 +1995,21 @@ fn floor(painter: &egui::Painter, rect: Rect, map: &Map) {
 }
 
 /// Where wall and floor meet, where it's seen: at a slant, and where the room recedes. From above
-/// it says how high things are only with perspective.
-fn wall(side: Side, eye: Option<Eye>) -> Option<drawing::Shape> {
+/// it says how high things are only with perspective. From the other sides the wall isn't behind
+/// things, and the floor ends behind the farthest of them, at `far`.
+fn wall(side: Side, eye: Option<Eye>, far: f64) -> Option<drawing::Shape> {
     /// To both sides, millimetres: farther than any window sees.
     const FAR: f64 = 1e5;
     let is_seen = match side {
         Side::Isometric => true,
-        Side::Above | Side::Front => eye.is_some_and(|eye| eye.plane.is_some()),
-        _ => false,
+        _ => eye.is_some_and(|eye| eye.plane.is_some()),
     };
     let [a, b] = [-FAR, FAR].map(|x| {
-        let at = side.see([x, 0.0, 0.0]).0;
-        eye.map_or(at, |eye| eye.at + (at - eye.at) * eye.shrinks(0.0))
+        let (at, near) = match side {
+            Side::Isometric | Side::Above | Side::Front => (side.see([x, 0.0, 0.0]).0, 0.0),
+            _ => (pt(x, 0.0), far),
+        };
+        eye.map_or(at, |eye| eye.sees(at, near))
     });
     is_seen.then_some(drawing::Shape::Line { a, b })
 }
@@ -1959,10 +2227,21 @@ fn text_at(
 
 /// A line with round ends, which also make a single point a dot.
 pub fn open_line(painter: &egui::Painter, points: Vec<Pos2>, stroke: Stroke) {
+    let mut radius = stroke.width / 2.0 - CAP_INSET;
+    if points.windows(2).all(|w| w[0] == w[1]) {
+        radius = radius.max(DOT_LEAST);
+    }
     for end in [points.first(), points.last()].into_iter().flatten() {
-        painter.circle_filled(*end, stroke.width / 2.0 - CAP_INSET, stroke.color);
+        painter.circle_filled(*end, radius, stroke.color);
     }
     painter.add(Shape::line(points, stroke));
+}
+
+/// A ring as large as the pen's line at the pointer.
+fn pen_ring(app: &App, painter: &egui::Painter, map: &Map, at: Pos2) {
+    let around = (map.length(app.board.style.width) / 2.0).max(PEN_RING);
+    let color = theme::color(app.board.style.color);
+    painter.circle_stroke(at, around, Stroke::new(1.0, color));
 }
 
 fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
@@ -1979,12 +2258,12 @@ fn selection(app: &App, painter: &egui::Painter, map: &Map, held: &Map) {
         // Only what was drawn: it closes by itself when it's let go.
         painter.add(Shape::line(points, thin));
     }
-    let Some(b) = app.board.selection_bounds() else {
+    let Some(b) = app.board.selection_frame() else {
         return;
     };
     outline(held, b);
     if let Some((_, at)) = app.board.pivot() {
-        let at = held.pos(at);
+        let at = held.pos(at + app.board.seen_off());
         painter.circle(at, PIVOT, theme::ACCENT, Stroke::new(2.0, theme::CANVAS));
     }
     if !app.board.can_scale() || app.board.tool() == Tool::SelectRect {
@@ -2016,7 +2295,8 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
             let long = app.board.unit.text(a.dist(b));
             format!("{long} @ {:.0}°", size::angle(a, b))
         }
-        Some(drawing::Shape::Stroke { .. }) => return,
+        // Words have no size to tell.
+        Some(drawing::Shape::Stroke { .. } | drawing::Shape::Text { .. }) => return,
         Some(s) => size_of(s.bounds(), size::is_round(&s), app.board.unit),
         None if app.board.held_turn().is_some() => {
             let turn = app.board.held_turn().unwrap_or_default();
@@ -2025,6 +2305,12 @@ fn size_label(app: &App, painter: &egui::Painter, pointer: Pos2) {
         }
         None => match app.board.selection_bounds() {
             Some(b) if app.board.marquee().is_none() && app.board.can_scale() => {
+                if let [id] = app.board.selection() {
+                    let o = app.board.drawing().get(*id);
+                    if o.is_some_and(|o| matches!(o.shape, drawing::Shape::Text { .. })) {
+                        return;
+                    }
+                }
                 let is_round = match app.board.selection() {
                     [id] => {
                         let o = app.board.drawing().get(*id);

@@ -11,7 +11,7 @@ use crate::geom::{Bounds, Pt, pt};
 use crate::hand::hash;
 
 /// Cells in all: as fine as a PC does easily sixty times a second.
-const CELLS: f64 = 72_000.0;
+const CELLS: f64 = 40_000.0;
 /// The speeds and times below suit a canvas this many cells high.
 const USUAL: f32 = 200.0;
 /// The longest step, seconds: after a hitch the fire goes on, rather than leaps.
@@ -28,7 +28,7 @@ const CURLS: f32 = 13.0;
 /// And what makes it tremble, cells a second in a second.
 const TREMBLES: f32 = 900.0;
 /// How often the pressure is evened out in a step.
-const EVENS: usize = 14;
+const EVENS: usize = 10;
 
 /// Between two places on an object that burn, cells, and the most of them on one.
 const APART: f64 = 1.7;
@@ -102,6 +102,8 @@ struct Spot {
 #[derive(Debug, Clone)]
 struct Burning {
     spots: Vec<Spot>,
+    /// The spots from left to right, to find the nearest of them quickly.
+    order: Vec<u32>,
     is_here: bool,
 }
 
@@ -118,6 +120,7 @@ pub struct Spark {
 #[derive(Debug, Clone, Copy)]
 pub struct Burned<'a> {
     spots: &'a [Spot],
+    order: &'a [u32],
     /// How far it has come back, once the fire is over.
     back: f64,
 }
@@ -127,39 +130,74 @@ pub struct Burned<'a> {
 pub struct Left {
     /// From 1, as it was, to 0, gone.
     pub part: f64,
+    /// How much of what it's made of is there: something charred is, until it falls apart.
+    pub there: f64,
     /// How much it glows.
     pub glows: f64,
 }
 
 impl Burned<'_> {
     pub fn at(&self, p: Pt) -> Left {
-        let far = |s: &&Spot| (s.at.x - p.x).powi(2) + (s.at.y - p.y).powi(2);
-        let near = self.spots.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-        near.map_or(
+        self.nearest(p).map_or(
             Left {
                 part: 1.0,
+                there: 1.0,
                 glows: 0.0,
             },
             |s| self.left(s),
         )
     }
 
+    /// The spot nearest to `p`, looked for outwards from where `p` is from left to right.
+    fn nearest(&self, p: Pt) -> Option<&Spot> {
+        let spot = |i: &u32| &self.spots[*i as usize];
+        let split = self.order.partition_point(|i| spot(i).at.x < p.x);
+        let mut best: Option<(f64, &Spot)> = None;
+        let mut look = |i: &u32| {
+            let s = spot(i);
+            let aside = (s.at.x - p.x).powi(2);
+            if best.is_some_and(|(far, _)| aside >= far) {
+                return false;
+            }
+            let far = aside + (s.at.y - p.y).powi(2);
+            if best.is_none_or(|(best, _)| far < best) {
+                best = Some((far, s));
+            }
+            true
+        };
+        for i in &self.order[split..] {
+            if !look(i) {
+                break;
+            }
+        }
+        for i in self.order[..split].iter().rev() {
+            if !look(i) {
+                break;
+            }
+        }
+        best.map(|(_, s)| s)
+    }
+
     /// All of it, evened out.
     pub fn whole(&self) -> Left {
         let many = self.spots.len().max(1) as f64;
-        let sum = self.spots.iter().map(|s| self.left(s));
-        let (part, glows) = sum.fold((0.0, 0.0), |(p, g), l| (p + l.part, g + l.glows));
+        let mean =
+            |of: fn(Left) -> f64| self.spots.iter().map(|s| of(self.left(s))).sum::<f64>() / many;
         Left {
-            part: part / many,
-            glows: glows / many,
+            part: mean(|l| l.part),
+            there: mean(|l| l.there),
+            glows: mean(|l| l.glows),
         }
     }
 
     fn left(&self, s: &Spot) -> Left {
+        /// It falls apart once less than this is left to burn.
+        const FALLS: f64 = 0.45;
         let left = f64::from(s.left);
         // What has begun to burn is black already.
         let charred = if left < 1.0 { 0.25 + 0.3 * left } else { 1.0 };
         let part = if left <= 0.0 { 0.0 } else { charred };
+        let there = (left / FALLS).min(1.0);
         let glows = if s.is_lit {
             f64::from((s.since * 3.0).min(1.0)) * (left * 4.0).min(1.0)
         } else {
@@ -167,6 +205,7 @@ impl Burned<'_> {
         };
         Left {
             part: part + (1.0 - part) * self.back,
+            there: there + (1.0 - there) * self.back,
             glows,
         }
     }
@@ -238,6 +277,71 @@ impl Gas {
                 }
             }
         }
+    }
+
+    /// Dust comes out of the nozzle, spreads where it's aimed at, and settles.
+    fn spray(&mut self, at: Pt, nozzle: Pt, dt: f32, mut random: impl FnMut() -> f32) {
+        let from = at + nozzle;
+        let (cell, k) = (self.cell, self.scale());
+        let long = from.dist(at).max(1.0);
+        let way = (at - from) * (1.0 / long);
+        let speed = 260.0 * k;
+        let steps = 14;
+        for i in 0..=steps {
+            let part = f64::from(i) / f64::from(steps);
+            let sways = f64::from(random() - 0.5) * 2.0;
+            let wide = (1.0 + 7.0 * part * part) * f64::from(k);
+            let aside = pt(-way.y, way.x) * (sways * wide * 0.7 * cell);
+            let more = 0.5 + random();
+            self.around(from.lerp(at, part) + aside, wide + 1.2, |c, near, by| {
+                let pull = (near * dt * 30.0).min(1.0);
+                // At the end it goes every way.
+                let out = by * (1.0 / by.len().max(0.5) * 0.9 * part * part);
+                let (x, y) = (way.x + out.x, way.y + out.y);
+                let slows = 1.0 - 0.6 * part as f32;
+                c[0] += (x as f32 * speed * slows - c[0]) * pull;
+                c[1] += (y as f32 * speed * slows - c[1]) * pull;
+                c[3] = (c[3] + 11.0 * more * near * dt).min(1.1);
+            });
+        }
+    }
+
+    fn pictures(&self) -> Pictures {
+        let (w, h) = (self.wide, self.high);
+        let mut flames = Vec::with_capacity(w * h);
+        let (gw, gh) = (w.div_ceil(GLOWS) + 1, h.div_ceil(GLOWS) + 1);
+        let mut glow = vec![[0.0_f32; 3]; gw * gh];
+        for (i, [_, _, heat, dust]) in self.air.iter().enumerate() {
+            let light = shine(*heat);
+            if light[0] > 0.0 {
+                let of = &mut glow[(i / w / GLOWS) * gw + i % w / GLOWS];
+                for (sum, v) in of.iter_mut().zip(light) {
+                    *sum += v / (GLOWS * GLOWS) as f32;
+                }
+            }
+            let dust = (dust * 1.1).clamp(0.0, 0.92);
+            let of = |v: f32| ((v * (1.0 - dust) + 0.86 * dust).clamp(0.0, 1.0) * 255.0) as u8;
+            // Bright flames hide some of what's behind them.
+            let hides = dust.max(0.55 * light[1]);
+            flames.push([
+                of(light[0]),
+                of(light[1]),
+                of(light[2]),
+                (hides * 255.0) as u8,
+            ]);
+        }
+        for _ in 0..3 {
+            glow = softened(&glow, gw, gh);
+        }
+        let of = |v: f32| ((v * 0.75).clamp(0.0, 1.0) * 255.0) as u8;
+        let glow = glow
+            .into_iter()
+            .map(|[r, g, b]| [of(r), of(g * 0.8), of(b * 0.7), 0]);
+        [([w, h], flames), ([gw, gh], glow.collect())]
+    }
+
+    fn cells(&self) -> [f64; 2] {
+        [self.cell, self.cell * GLOWS as f64]
     }
 
     fn step(&mut self, dt: f32, wind: f32, time: f64, cools: f32) {
@@ -415,6 +519,7 @@ impl Fire {
         let has_begun = b.spots.iter().any(|s| s.left < 1.0);
         has_begun.then_some(Burned {
             spots: &b.spots,
+            order: &b.order,
             back: ((self.out - REMAINS) / RETURNS).clamp(0.0, 1.0),
         })
     }
@@ -449,7 +554,11 @@ impl Fire {
         let lit = spots.filter(|s| s.is_lit).count() as f32;
         let cools = 1.0 + (SMALL - 1.0) * (1.0 - lit / LARGE).max(0.0);
         if let Some(at) = around.sprayed {
-            self.spray(at, around.nozzle, dt as f32);
+            let (seed, count) = (self.seed, &mut self.count);
+            self.gas.spray(at, around.nozzle, dt as f32, || {
+                *count += 1;
+                hash(seed ^ count.wrapping_mul(0x9e37)) as f32
+            });
         }
         self.gas
             .step(dt as f32, around.wind as f32, self.time, cools);
@@ -487,11 +596,16 @@ impl Fire {
                 let within = if thing.is_full { many / 2 } else { 0 };
                 Burning {
                     spots: vec![new; many + within],
+                    order: Vec::new(),
                     is_here: true,
                 }
             });
             its.is_here = true;
             settle(&mut its.spots, thing);
+            let spots = &its.spots;
+            its.order = (0..spots.len() as u32).collect();
+            its.order
+                .sort_by(|a, b| spots[*a as usize].at.x.total_cmp(&spots[*b as usize].at.x));
         }
         // What's no longer there doesn't burn.
         for b in self.burning.values_mut().filter(|b| !b.is_here) {
@@ -604,34 +718,6 @@ impl Fire {
         }
     }
 
-    /// Dust comes out of the nozzle, spreads where it's aimed at, and settles.
-    fn spray(&mut self, at: Pt, nozzle: Pt, dt: f32) {
-        let from = at + nozzle;
-        let (cell, k) = (self.gas.cell, self.gas.scale());
-        let long = from.dist(at).max(1.0);
-        let way = (at - from) * (1.0 / long);
-        let speed = 260.0 * k;
-        let steps = 14;
-        for i in 0..=steps {
-            let part = f64::from(i) / f64::from(steps);
-            let sways = f64::from(self.random() - 0.5) * 2.0;
-            let wide = (1.0 + 7.0 * part * part) * f64::from(k);
-            let aside = pt(-way.y, way.x) * (sways * wide * 0.7 * cell);
-            let more = 0.5 + self.random();
-            self.gas
-                .around(from.lerp(at, part) + aside, wide + 1.2, |c, near, by| {
-                    let pull = (near * dt * 30.0).min(1.0);
-                    // At the end it goes every way.
-                    let out = by * (1.0 / by.len().max(0.5) * 0.9 * part * part);
-                    let (x, y) = (way.x + out.x, way.y + out.y);
-                    let slows = 1.0 - 0.6 * part as f32;
-                    c[0] += (x as f32 * speed * slows - c[0]) * pull;
-                    c[1] += (y as f32 * speed * slows - c[1]) * pull;
-                    c[3] = (c[3] + 11.0 * more * near * dt).min(1.1);
-                });
-        }
-    }
-
     fn fly(&mut self, dt: f32) {
         let mut sparks = std::mem::take(&mut self.sparks);
         for (at, from, light) in &mut sparks {
@@ -660,43 +746,77 @@ impl Fire {
     /// The picture of the flames and dust, and the light around them: each its size, and its
     /// pixels from the left top, whose colors are added to what's behind them as far as their
     /// alpha lets that through. One pixel is [`Self::cell`] pixels of the canvas.
-    pub fn pictures(&self) -> [([usize; 2], Vec<[u8; 4]>); 2] {
-        let (w, h) = (self.gas.wide, self.gas.high);
-        let mut flames = Vec::with_capacity(w * h);
-        let (gw, gh) = (w.div_ceil(GLOWS) + 1, h.div_ceil(GLOWS) + 1);
-        let mut glow = vec![[0.0_f32; 3]; gw * gh];
-        for (i, [_, _, heat, dust]) in self.gas.air.iter().enumerate() {
-            let light = shine(*heat);
-            if light[0] > 0.0 {
-                let of = &mut glow[(i / w / GLOWS) * gw + i % w / GLOWS];
-                for (sum, v) in of.iter_mut().zip(light) {
-                    *sum += v / (GLOWS * GLOWS) as f32;
-                }
-            }
-            let dust = (dust * 1.1).clamp(0.0, 0.92);
-            let of = |v: f32| ((v * (1.0 - dust) + 0.86 * dust).clamp(0.0, 1.0) * 255.0) as u8;
-            // Bright flames hide some of what's behind them.
-            let hides = dust.max(0.55 * light[1]);
-            flames.push([
-                of(light[0]),
-                of(light[1]),
-                of(light[2]),
-                (hides * 255.0) as u8,
-            ]);
-        }
-        for _ in 0..3 {
-            glow = softened(&glow, gw, gh);
-        }
-        let of = |v: f32| ((v * 0.75).clamp(0.0, 1.0) * 255.0) as u8;
-        let glow = glow
-            .into_iter()
-            .map(|[r, g, b]| [of(r), of(g * 0.8), of(b * 0.7), 0]);
-        [([w, h], flames), ([gw, gh], glow.collect())]
+    pub fn pictures(&self) -> Pictures {
+        self.gas.pictures()
     }
 
     /// The side of a pixel of the flames, and of the glow, pixels of the canvas.
     pub fn cells(&self) -> [f64; 2] {
-        [self.gas.cell, self.gas.cell * GLOWS as f64]
+        self.gas.cells()
+    }
+}
+
+/// Two pictures, each its size and its pixels: the gas, and the light around it.
+pub type Pictures = [([usize; 2], Vec<[u8; 4]>); 2];
+
+/// How long a jet's gas stays after nothing blows any more, seconds.
+const LINGERS: f64 = 3.0;
+
+/// The gas that rockets throw out under them: the extinguisher's dust.
+#[derive(Debug, Clone)]
+pub struct Jet {
+    gas: Gas,
+    size: Pt,
+    count: u64,
+    time: f64,
+    idle: f64,
+}
+
+impl Jet {
+    pub fn new(size: Pt) -> Self {
+        Self {
+            gas: Gas::new(size),
+            size,
+            count: 0,
+            time: 0.0,
+            idle: 0.0,
+        }
+    }
+
+    /// Lets time pass, with gas going from the first place of each of `tails` to the second.
+    pub fn advance(&mut self, dt: f64, size: Pt, tails: &[[Pt; 2]]) {
+        if size != self.size {
+            self.gas = Gas::new(size);
+            self.size = size;
+        }
+        let dt = dt.clamp(0.0, STEP);
+        self.time += dt;
+        self.idle = if tails.is_empty() {
+            self.idle + dt
+        } else {
+            0.0
+        };
+        for [from, to] in tails {
+            let count = &mut self.count;
+            self.gas.spray(*to, *from - *to, dt as f32, || {
+                *count += 1;
+                hash(count.wrapping_mul(0x9e37)) as f32
+            });
+        }
+        self.gas.step(dt as f32, 0.0, self.time, SMALL);
+    }
+
+    /// Whether the last of it is gone.
+    pub fn is_over(&self) -> bool {
+        self.idle >= LINGERS
+    }
+
+    pub fn pictures(&self) -> Pictures {
+        self.gas.pictures()
+    }
+
+    pub fn cells(&self) -> [f64; 2] {
+        self.gas.cells()
     }
 }
 
@@ -838,6 +958,27 @@ mod tests {
         burn(&mut fire, REMAINS + RETURNS + 0.5, &Around::default());
         assert!(fire.is_over());
         assert_eq!((left(&fire, 1), left(&fire, 2)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn it_is_black_before_it_falls_apart() {
+        let mut fire = Fire::new(SIZE, ObjectId(1), 7, 1.0);
+        let mut was_black = false;
+        // All is back at the end.
+        let mut least = 1.0_f64;
+        for _ in 0..60 {
+            burn(&mut fire, 0.5, &Around::default());
+            let Some(b) = fire.burned(ObjectId(1)) else {
+                continue;
+            };
+            least = least.min(b.whole().there);
+            for left in b.spots.iter().map(|s| b.left(s)) {
+                assert!(left.there >= left.part - 0.56 && left.there <= 1.0);
+                was_black |= left.part < 0.6 && left.there == 1.0;
+            }
+        }
+        assert!(was_black);
+        assert!(least < 0.1);
     }
 
     #[test]

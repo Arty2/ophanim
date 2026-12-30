@@ -9,6 +9,8 @@ use crate::units::{MM_PER_INCH, Unit};
 /// How wide the arms are, and how long their marks, of the long arm.
 const WIDE: f64 = 0.054;
 const MARK: f64 = 0.026;
+/// An end is at most this part of the long arm.
+const END: f64 = 8.0;
 /// How much of the paper's corner is folded over.
 const FOLD: f64 = 50.0;
 
@@ -42,6 +44,15 @@ impl Measure {
         let arms = self.arms();
         let fits = |long: &f64| *long <= room.x && *long / 2.0 <= room.y;
         arms.into_iter().find(fits).unwrap_or(arms[5])
+    }
+
+    /// The arm nearest to this length that fits in this much room, or else the shortest.
+    pub fn nearest(self, long: f64, room: Pt) -> f64 {
+        let most = self.longest(room);
+        let off = |arm: &f64| (arm - long).abs();
+        let arms = self.arms().into_iter().filter(|arm| *arm <= most);
+        arms.min_by(|a, b| off(a).total_cmp(&off(b)))
+            .unwrap_or(most)
     }
 
     /// As many parts the long arm is marked in: 100 mm each for the one of 1 m, 3 inches each
@@ -111,6 +122,45 @@ pub fn is_on(long: f64, p: Pt, near: f64) -> bool {
         .any(|end| Bounds::of(Pt::default(), *end).meets(&spot, near))
 }
 
+/// An arm's end, which can be dragged for a larger or a smaller square.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// The long, level arm's.
+    Long,
+    /// The upright one's.
+    Upright,
+}
+
+impl End {
+    pub const ALL: [Self; 2] = [Self::Long, Self::Upright];
+
+    /// The middle of it, on a square with a long arm of this length.
+    pub fn middle(self, long: f64) -> Pt {
+        let half = width(long) / 2.0;
+        match self {
+            Self::Long => pt(long - half, -half),
+            Self::Upright => pt(half, half - long / 2.0),
+        }
+    }
+
+    /// The long arm's length with this end's middle moved to `p`.
+    pub fn long_for(self, p: Pt) -> f64 {
+        match self {
+            Self::Long => p.x / (1.0 - WIDE / 2.0),
+            Self::Upright => -p.y / (0.5 - WIDE / 2.0),
+        }
+    }
+
+    /// Which end a point is on, or this near to the middle of. Most of a small square is
+    /// left to drag it by.
+    pub fn at(long: f64, p: Pt, near: f64) -> Option<Self> {
+        let reach = near.max(width(long)).min(long / END);
+        Self::ALL
+            .into_iter()
+            .find(|end| end.middle(long).dist(p) <= reach)
+    }
+}
+
 /// The outline of a sheet of this size with its top left at 0, 0, and the line of its fold.
 pub fn sheet(paper: Pt) -> ([Pt; 5], [Pt; 3]) {
     let Pt { x, y } = paper;
@@ -141,6 +191,24 @@ mod tests {
                 assert_eq!(marks.len(), count);
                 assert!(marks.iter().flatten().all(|p| is_on(long, *p, 0.0)));
             }
+        }
+    }
+
+    #[test]
+    fn an_end_drags_it_to_a_size_that_fits() {
+        let (metric, room) = (Measure::Metric, pt(700.0, 700.0));
+        assert_eq!(metric.nearest(2000.0, room), 500.0);
+        assert_eq!(metric.nearest(190.0, room), 200.0);
+        assert_eq!(metric.nearest(-5.0, room), 20.0);
+        assert_eq!(metric.nearest(500.0, pt(1.0, 1.0)), 20.0);
+        for long in metric.arms() {
+            for end in End::ALL {
+                let middle = end.middle(long);
+                assert!(is_on(long, middle, 0.0));
+                assert!((end.long_for(middle) - long).abs() < 1e-9);
+                assert_eq!(End::at(long, middle, 5.0), Some(end));
+            }
+            assert_eq!(End::at(long, pt(0.0, 0.0), 5.0), None);
         }
     }
 

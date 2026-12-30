@@ -1,7 +1,7 @@
 //! 1. Generates `icons.rs` in OUT_DIR: an `Icon` enum with one variant per SVG in
 //!    `assets/icons/carbon/`, each made white so it can be tinted at draw time.
 //! 2. On Windows, embeds the icon, the manifest (per-monitor-v2 DPI) and version
-//!    info.
+//!    info, and has the exe load Windows' libraries from Windows' own folder only.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,16 @@ fn main() {
     let assets = manifest_dir.join("../../assets");
     generate_icons(&assets);
     embed_windows_resources(&manifest_dir, &assets);
+    load_from_windows_only();
+}
+
+/// Windows looks beside an exe first for the libraries it needs, but for a few. Ophanim is run
+/// from wherever it was unpacked, as in Downloads, where a web page may have put a file with
+/// such a name: 0x800 is `LOAD_LIBRARY_SEARCH_SYSTEM32`, for all that the exe names itself.
+fn load_from_windows_only() {
+    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|v| v == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
 }
 
 fn generate_icons(assets: &Path) {
@@ -59,11 +69,17 @@ fn generate_icons(assets: &Path) {
         &angle[after..].replace("</svg>", "</g></svg>"),
     ]
     .concat();
+    // Only its two arrows: the small circle between them is drawn on the line it's on.
+    let scroll = carbon("auto-scroll");
+    let ring = scroll.find("<path d=\"M12,16").expect("the circle");
+    let after = ring + scroll[ring..].find("/>").expect("its end") + 2;
+    let ends = [&scroll[..ring], &scroll[after..]].concat();
     let arrows =
         carbon("arrows--horizontal").replace("<path ", "<path transform=\"rotate(-45 16 16)\" ");
     let made = [
         ("arrows--diagonal", arrows),
         ("angle-plain", angle),
+        ("auto-scroll--ends", ends),
         ("sitting", sitting),
         ("diagonal-line--solid", diagonal("horizontal-line--solid")),
         ("left-panel--close", mirrored("right-panel--close")),

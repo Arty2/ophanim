@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::beast;
+use crate::eye::Depth;
 use crate::mesh::View;
 use crate::sight::Sight;
 use crate::solid::{Layer, Solid};
@@ -20,6 +21,8 @@ pub struct Elsewhere {
     layers: HashMap<ObjectId, Vec<Layer>>,
     /// How near those are that are only lines from there, as they move or open.
     near: HashMap<ObjectId, f64>,
+    /// What those hide who have no layers, where that isn't what their shape does.
+    pieces: HashMap<ObjectId, Vec<Vec<Pt>>>,
 }
 
 /// Someone, or an animal, as they're seen from there.
@@ -34,6 +37,9 @@ struct Moving {
 impl Elsewhere {
     /// What someone or an animal hides; `None` for what hides what its shape does.
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
+        if let Some(pieces) = self.pieces.get(&id) {
+            return Some(pieces.clone());
+        }
         let layers = self.layers.get(&id)?.iter();
         Some(layers.flat_map(|l| l.pieces.iter().cloned()).collect())
     }
@@ -71,25 +77,124 @@ impl Play {
         Some(self.view().unsee(at, near))
     }
 
+    /// Where someone or something is in the room, to go along with it.
+    pub fn spot_of_thing(&self, id: ObjectId) -> Option<[f64; 3]> {
+        let mut figures = self.figures.iter().flatten();
+        if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            let at = to_mm(self.world.bodies.get(figure.body)?.translation());
+            let near = if self.is_plan {
+                figure.height() * 500.0
+            } else {
+                self.near_of(figure)
+            };
+            return Some(self.view().unsee(at, near));
+        }
+        let o = self.one_moved(id)?;
+        let at = o.shape.bounds().center();
+        Some(self.view().unsee(at, self.near_now(id).unwrap_or_default()))
+    }
+
     /// The words that are heard, where they're seen from there.
-    pub fn words_from(&self, view: View) -> Vec<(ObjectId, Said)> {
+    pub fn words_from(&self, view: View, eye: Option<Eye>) -> Vec<(ObjectId, Said)> {
         let mut words = self.words();
-        if view == self.view() {
+        let eye = eye.and_then(|eye| eye.recedes(view));
+        if view == self.view() && eye.is_none() {
             return words;
         }
         for (id, said) in &mut words {
-            let figure = self.figures.iter().flatten().find(|f| f.seen_as == *id);
-            let near = figure.map(|f| self.near_of(f));
-            let model = || Some(self.before.get(*id)?.shape.model()?.stands()[2]);
-            let near = near.or_else(model).unwrap_or_default();
-            said.at = self.seen_at(view, said.at, near).0;
+            let (at, near) = self.seen_at(view, said.at, self.near_now(*id).unwrap_or_default());
+            said.at = eye.map_or(at, |eye| eye.sees(at, near));
+            said.size *= eye.map_or(1.0, |eye| eye.shrinks(near));
         }
         words
     }
 
-    /// Where something is that was pointed at from another side, on the side it's played on.
-    pub fn there(&self, id: Option<ObjectId>, view: View, at: Pt) -> Pt {
+    /// How near something is now, on the side it's played on; `None` for what's flat.
+    pub(super) fn near_now(&self, id: ObjectId) -> Option<f64> {
+        let figure = self.figures.iter().flatten().find(|f| f.seen_as == id);
+        let figure = figure.map(|f| self.near_of(f));
+        let held = || self.held().find(|(held, _)| *held == id).map(|(_, n)| n);
+        let model = |o: &Object| Some(o.shape.model()?.stands()[2]);
+        let perched = || {
+            let animal = self.animals.iter().find(|a| a.id == id)?;
+            model(self.perch(animal)?)
+        };
+        let own = || model(self.before.get(id)?);
+        figure.or_else(held).or_else(perched).or_else(own)
+    }
+
+    /// What an animal is up on.
+    fn perch(&self, animal: &Animal) -> Option<&Object> {
+        let body = animal.perched()?;
+        let used = self.uses.iter().find(|(_, b, ..)| *b == body);
+        let moved = || self.movers.iter().find(|m| m.body == body).map(|m| m.id);
+        self.before.get(used.map(|(id, ..)| *id).or_else(moved)?)
+    }
+
+    /// As it's [posed](Self::posed), in a room that gets smaller towards its back. The eye it's
+    /// [looked at](Self::look_from) with must be none then. `was` is how it was seen last.
+    pub fn receded(&self, eye: Eye, was: &Elsewhere) -> Elsewhere {
         let own = self.view();
+        let mut drawing = self.posed();
+        let held: HashMap<_, _> = self.held().collect();
+        let mut near = HashMap::new();
+        let mut pieces = HashMap::new();
+        drawing.repose(|o| {
+            let at = self.near_now(o.id);
+            if let Some(model) = o.shape.model() {
+                let brought = model.clone().brought(own, *held.get(&o.id)?);
+                return Some((Shape::Model(brought), o.traits, o.paint.clone()));
+            }
+            let painted = || self.painted_near(o.id, &self.before);
+            let at = at
+                .or_else(painted)
+                .unwrap_or_else(|| Depth::near_of(o, own));
+            near.insert(o.id, at);
+            let to = |p| eye.sees(p, at);
+            Some((o.shape.map(to), o.traits, o.painted(to)))
+        });
+        for o in drawing.objects() {
+            let Some(mut own) = self.pieces(o.id) else {
+                continue;
+            };
+            let at = self.near_now(o.id).unwrap_or_default();
+            own.iter_mut().flatten().for_each(|p| *p = eye.sees(*p, at));
+            pieces.insert(o.id, own);
+        }
+        drawing.replace_each(|o| seen_as(o, Some(eye), was));
+        Elsewhere {
+            drawing,
+            layers: HashMap::new(),
+            near,
+            pieces,
+        }
+    }
+
+    /// The bodies of those who move, for the shaders, in such a room.
+    pub fn solids_receded(&self, eye: Eye) -> HashMap<ObjectId, Solid> {
+        let mut solids = self.solids();
+        for (id, solid) in &mut solids {
+            let near = self.near_now(*id).unwrap_or_default();
+            solid.bend(|p| eye.sees(p, near));
+        }
+        solids
+    }
+
+    /// Where something is that was pointed at from another side, on the side it's played on.
+    pub fn there(&self, id: Option<ObjectId>, view: View, eye: Option<Eye>, at: Pt) -> Pt {
+        let own = self.view();
+        let mut at = at;
+        if let Some(eye) = eye.and_then(|eye| eye.recedes(view)) {
+            // As near as it is from there, or as the first player.
+            let who = self.figures[0].as_ref().map(|f| f.seen_as);
+            let id = id.or(who);
+            let near = id.and_then(|id| self.near_now(id)).unwrap_or_default();
+            let spot = id.and_then(|id| self.one_moved(id));
+            let spot = spot.map(|o| o.shape.bounds().center());
+            let spot = spot.or_else(|| Some(own.see(self.spot_of(0)?).0));
+            let near = self.seen_at(view, spot.unwrap_or_default(), near).1;
+            at = eye.unsees(at, near);
+        }
         if own == view {
             return at;
         }
@@ -218,20 +323,36 @@ impl Play {
                 _ => {}
             }
         }
-        drawing.replace_each(|o| {
-            let new = looked_at(o, eye);
-            let now = new.as_ref().unwrap_or(o);
-            let before = was.drawing.get(o.id)?.shape.model()?;
-            let model = now.shape.model()?.clone().looks_as(before);
-            let mut new = Object::clone(now);
-            new.shape = Shape::Model(model);
-            Some(Arc::new(new))
-        });
+        drawing.replace_each(|o| seen_as(o, eye, was));
         let layers = moving.into_iter().map(|(id, now)| (id, now.layers));
+        let mut layers: HashMap<_, _> = layers.collect();
+        if let Some(eye) = eye.and_then(|eye| eye.recedes(view)) {
+            // What's only lines gets smaller as a whole.
+            let near: &HashMap<ObjectId, f64> = &near;
+            drawing.repose(|o| {
+                if o.shape.model().is_some() {
+                    return None;
+                }
+                let near = *near.get(&o.id)?;
+                let to = |p| eye.sees(p, near);
+                Some((o.shape.map(to), o.traits, o.painted(to)))
+            });
+            for (id, layers) in &mut layers {
+                let near = near.get(id).copied().unwrap_or_default();
+                let k = eye.shrinks(near);
+                for layer in layers {
+                    let pieces = layer.pieces.iter_mut().flatten();
+                    pieces.for_each(|p| *p = eye.sees(*p, near));
+                    layer.near *= k;
+                    layer.deep *= k;
+                }
+            }
+        }
         Elsewhere {
             drawing,
-            layers: layers.collect(),
+            layers,
             near,
+            pieces: HashMap::new(),
         }
     }
 
@@ -246,7 +367,7 @@ impl Play {
     }
 
     /// Where a place in the drawing it's played on, so near, is seen from there.
-    fn seen_at(&self, view: View, p: Pt, near: f64) -> (Pt, f64) {
+    pub(super) fn seen_at(&self, view: View, p: Pt, near: f64) -> (Pt, f64) {
         view.see(self.view().unsee(p, near))
     }
 
@@ -288,11 +409,7 @@ impl Play {
         let own = self.view().round();
         let sight = |way: f64| Sight::of(view, way + own - view.round());
         let seen = beast::seen_from(kind, &now, sight)?;
-        let on = animal.perched().and_then(|body| {
-            let used = self.uses.iter().find(|(_, b, ..)| *b == body);
-            let moved = || self.movers.iter().find(|m| m.body == body).map(|m| m.id);
-            self.before.get(used.map(|(id, ..)| *id).or_else(moved)?)
-        });
+        let on = self.perch(animal);
         let near = on.and_then(|o| o.shape.model()).unwrap_or(model).stands()[2];
         let (at, near) = self.seen_at(view, about.at, near);
         let (middle, scale) = (beast::middle(kind)?, sight(0.0).scale());
@@ -362,6 +479,21 @@ impl Play {
         }
         Some(now)
     }
+}
+
+/// An object as `eye` sees it. How a thing looks that only went elsewhere since it `was` seen
+/// last isn't worked out again.
+fn seen_as(o: &Arc<Object>, eye: Option<Eye>, was: &Elsewhere) -> Option<Arc<Object>> {
+    let new = looked_at(o, eye);
+    let now = new.as_ref().unwrap_or(o);
+    let known = || {
+        let before = was.drawing.get(o.id)?.shape.model()?;
+        let model = now.shape.model()?.clone().looks_as(before);
+        let mut new = Object::clone(now);
+        new.shape = Shape::Model(model);
+        Some(Arc::new(new))
+    };
+    known().or(new)
 }
 
 fn lines(all: &[Vec<Pt>], place: impl Fn(&Pt) -> Pt) -> Vec<Vec<Pt>> {
@@ -481,7 +613,7 @@ mod tests {
         for view in View::ALL {
             let there = from(&play, view);
             let at = bounds(&there, ids[0]).center();
-            let own = play.there(Some(ids[0]), view, at);
+            let own = play.there(Some(ids[0]), view, None, at);
             let ball = was.get(ids[0]).unwrap().shape.bounds();
             assert!(
                 own.dist(ball.center()) < 1.0 || view == View::Above,
@@ -489,5 +621,33 @@ mod tests {
             );
         }
         assert_eq!(play.posed(), was);
+    }
+
+    #[test]
+    fn in_a_receding_room_people_get_smaller_as_things_do() {
+        let (play, ids) = scene(&[("chair", 0.0), ("person", 2000.0)], None);
+        let was = play.posed();
+        let eye = Eye::receding(1000.0, crate::eye::Held::default(), 3000.0);
+        let there = play.receded(eye, &Elsewhere::default());
+        // Of what's drawn: a thing is as large as it is from anywhere.
+        let drawn = |d: &Drawing, id| {
+            let lines = d.get(id).unwrap().shape.lines();
+            Bounds::around(lines.into_iter().flatten()).unwrap()
+        };
+        let part = |id| drawn(&there.drawing, id).height() / drawn(&was, id).height();
+        for id in &ids {
+            assert!((0.5..0.98).contains(&part(*id)), "{}", part(*id));
+            // A place on it is found again on the side it's played on.
+            let at = drawn(&there.drawing, *id).center();
+            let own = play.there(Some(*id), play.view(), Some(eye), at);
+            let was = drawn(&was, *id);
+            assert!(own.dist(was.center()) < 60.0, "{own:?} {was:?}");
+        }
+        assert!((part(ids[0]) - part(ids[1])).abs() < 0.1);
+        // Whoever moves has a body there, as large as they're seen.
+        let solids = play.solids_receded(eye);
+        let low = solids[&ids[1]].corners.iter().map(|c| c.at[1]);
+        let low = f64::from(low.fold(f32::MIN, f32::max));
+        assert!((low - drawn(&there.drawing, ids[1]).max.y).abs() < 30.0);
     }
 }

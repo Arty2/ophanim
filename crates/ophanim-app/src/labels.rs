@@ -9,7 +9,7 @@ use crate::chrome::{self, MARGIN};
 use crate::icons::Icon;
 use crate::notes;
 use crate::screen::is_full_screen;
-use crate::{dialog, theme};
+use crate::{canvas, dialog, theme};
 
 /// Under the top row.
 pub const TOP: f32 = MARGIN + chrome::ROW + 4.0;
@@ -69,7 +69,8 @@ impl Usage {
 }
 
 /// The version shown, at the top left, and in the middle whether it's calibrated, and what
-/// Ophanim takes of the PC. In full screen only the version, if there are several.
+/// Ophanim takes of the PC. In full screen only the version, if there are several, and that
+/// last if it's asked for.
 pub fn show(app: &mut App, ctx: &Context) {
     let is_full = is_full_screen(ctx);
     let top = if is_full { MARGIN } else { UNDER_TOOLBAR };
@@ -80,11 +81,17 @@ pub fn show(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             ui.set_width(400.0);
             let (shown, of) = app.board.shown();
+            let under = app.board.previous().map(|(i, _)| i);
+            let under = under.filter(|_| canvas::shows_under(app));
             if of > 1 {
                 ui.horizontal(|ui| {
                     for i in 0..of {
                         let name = char::from(b'A' + i as u8);
-                        let color = if i == shown { theme::TEXT } else { theme::LINE };
+                        let color = match i {
+                            _ if i == shown => theme::TEXT,
+                            _ if Some(i) == under => theme::TEXT2,
+                            _ => theme::LINE,
+                        };
                         ui.label(egui::RichText::new(name).size(VERSION).color(color));
                     }
                 });
@@ -99,10 +106,11 @@ pub fn show(app: &mut App, ctx: &Context) {
                 ui.colored_label(theme::TEXT2, app.i18n.t("removing-background"));
             }
         });
-    if is_full {
+    // Under the drawing's name, how busy the PC is with it: in full screen and while it plays
+    // only if that's asked for.
+    if (is_full || app.playing.is_some()) && !app.settings.stats {
         return;
     }
-    // Under the drawing's name, how busy the PC is with it.
     app.usage.look();
     app.usage.count(ctx.cumulative_frame_nr());
     let shown = Area::new(Id::unique("usage"))
@@ -122,7 +130,9 @@ pub fn show(app: &mut App, ctx: &Context) {
         });
     // It's looked at again even if nothing else changes.
     ctx.request_repaint_after(LOOKS);
-    app.top = shown.response.rect.bottom() + BETWEEN;
+    if !is_full {
+        app.top = shown.response.rect.bottom() + BETWEEN;
+    }
 }
 
 /// How long who came is named, and the end of it in which that fades, seconds.

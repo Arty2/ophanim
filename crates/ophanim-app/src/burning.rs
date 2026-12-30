@@ -7,7 +7,7 @@ use egui::{
 };
 use ophanim_core::drawing::{Drawing, Object, ObjectId, Shape, Style, Use};
 use ophanim_core::events::{Event, Kind};
-use ophanim_core::fire::{Around, Burned, EXTINGUISHER, Fire, NOZZLE, Thing};
+use ophanim_core::fire::{Around, Burned, EXTINGUISHER, Fire, Jet, NOZZLE, Pictures, Thing};
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::model::Kind as Model;
 use ophanim_core::pen;
@@ -20,7 +20,7 @@ use crate::icons::guard_transparent;
 use crate::theme;
 
 /// A burning line is drawn in pieces this long, points: each has its own color.
-const PIECE: f32 = 5.0;
+const PIECE: f32 = 8.0;
 /// The extinguisher is as high as a real one, but at least so many points, to be seen at a small
 /// scale.
 const LEAST: f32 = 40.0;
@@ -43,33 +43,94 @@ impl Burning {
 
     /// Paints the flames, over what burns.
     pub fn show(&mut self, painter: &Painter, canvas: Rect) {
-        let ctx = painter.ctx();
-        let cells = self.fire.cells();
-        let pictures = self.fire.pictures();
-        for (i, (size, pixels)) in pictures.into_iter().enumerate().rev() {
-            let color = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_premultiplied(r, g, b, a);
-            let mut image = ColorImage::new(size, pixels.into_iter().map(color).collect());
-            guard_transparent(&mut image);
-            match &mut self.textures[i] {
-                Some(texture) => texture.set(image, TextureOptions::LINEAR),
-                empty => {
-                    let name = ["flames", "glow"][i];
-                    *empty = Some(ctx.load_texture(name, image, TextureOptions::LINEAR));
-                }
-            }
-            let Some(texture) = &self.textures[i] else {
-                continue;
-            };
-            let far = vec2(size[0] as f32, size[1] as f32) * cells[i] as f32;
-            let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-            let place = Rect::from_min_size(canvas.min, far);
-            painter.image(texture.id(), place, all, Color32::WHITE);
-        }
+        let (cells, pictures) = (self.fire.cells(), self.fire.pictures());
+        paint_gas(
+            painter,
+            canvas,
+            &mut self.textures,
+            cells,
+            pictures,
+            ["flames", "glow"],
+        );
         let at = |p: Pt| canvas.min + vec2(p.x as f32, p.y as f32);
         for spark in self.fire.sparks() {
             let color = theme::EMBER.gamma_multiply(spark.light as f32);
             painter.line_segment([at(spark.from), at(spark.at)], Stroke::new(1.5, color));
         }
+    }
+}
+
+/// The pictures of some gas over the canvas, the glow under what glows.
+fn paint_gas(
+    painter: &Painter,
+    canvas: Rect,
+    textures: &mut [Option<TextureHandle>; 2],
+    cells: [f64; 2],
+    pictures: Pictures,
+    names: [&str; 2],
+) {
+    let ctx = painter.ctx();
+    for (i, (size, pixels)) in pictures.into_iter().enumerate().rev() {
+        let color = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_premultiplied(r, g, b, a);
+        let mut image = ColorImage::new(size, pixels.into_iter().map(color).collect());
+        guard_transparent(&mut image);
+        match &mut textures[i] {
+            Some(texture) => texture.set(image, TextureOptions::LINEAR),
+            empty => *empty = Some(ctx.load_texture(names[i], image, TextureOptions::LINEAR)),
+        }
+        let Some(texture) = &textures[i] else {
+            continue;
+        };
+        let far = vec2(size[0] as f32, size[1] as f32) * cells[i] as f32;
+        let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        let place = Rect::from_min_size(canvas.min, far);
+        painter.image(texture.id(), place, all, Color32::WHITE);
+    }
+}
+
+/// The gas under rockets that are off.
+pub struct Exhaust {
+    jet: Jet,
+    textures: [Option<TextureHandle>; 2],
+}
+
+/// Lets the rockets' gas go on for `dt` seconds, with `tails` in the drawing, and paints it.
+pub fn exhaust(
+    exhaust: &mut Option<Exhaust>,
+    painter: &Painter,
+    (map, canvas): (&Map, Rect),
+    tails: &[[Pt; 2]],
+    dt: f64,
+) {
+    if exhaust.is_none() && tails.is_empty() {
+        return;
+    }
+    let size = pt(canvas.width().into(), canvas.height().into());
+    let place = |p: Pt| {
+        let at = map.pos(p) - canvas.min;
+        pt(at.x.into(), at.y.into())
+    };
+    let tails: Vec<_> = tails.iter().map(|t| t.map(place)).collect();
+    let e = exhaust.get_or_insert_with(|| Exhaust {
+        jet: Jet::new(size),
+        textures: [None, None],
+    });
+    if dt > 0.0 {
+        e.jet.advance(dt, size, &tails);
+    }
+    let (cells, pictures) = (e.jet.cells(), e.jet.pictures());
+    paint_gas(
+        painter,
+        canvas,
+        &mut e.textures,
+        cells,
+        pictures,
+        ["jet", "jet-glow"],
+    );
+    if e.jet.is_over() {
+        *exhaust = None;
+    } else {
+        painter.ctx().request_repaint();
     }
 }
 
@@ -157,6 +218,10 @@ pub fn advance(burning: &mut Option<Burning>, events: &mut [Event], now: &Now<'_
         event.into_iter().for_each(Event::stop);
         return;
     };
+    if now.dt <= 0.0 {
+        // Frozen: it stays as it is.
+        return;
+    }
     let reach = b.fire.reach();
     let place = |p: Pt| {
         let at = now.map.pos(p) - now.canvas.min;
@@ -225,6 +290,16 @@ pub fn object(
             points.extend(points.first().copied());
         }
         let width = (width * line.weight as f32).max(THINNEST);
+        // Pieces that look the same are one line: where two meet, one that's seen through would
+        // be darker.
+        let mut run: Vec<Pos2> = Vec::new();
+        let mut was = Color32::TRANSPARENT;
+        let end = |run: &mut Vec<Pos2>, shade: Color32| {
+            let run = std::mem::take(run);
+            if run.len() > 1 && shade != Color32::TRANSPARENT {
+                painter.line(run, Stroke::new(width, shade));
+            }
+        };
         for ends in points.windows(2) {
             let [from, to] = [ends[0], ends[1]];
             let many = (from.distance(to) / PIECE).ceil().clamp(1.0, 2000.0) as u32;
@@ -234,15 +309,22 @@ pub fn object(
                 let middle = a.lerp(b, 0.5) - canvas.min;
                 let left = burned.at(pt(middle.x.into(), middle.y.into()));
                 let (part, glows) = (left.part as f32, left.glows as f32);
-                if part <= 0.0 && glows <= 0.0 {
-                    continue;
+                let shade = if part <= 0.0 && glows <= 0.0 {
+                    Color32::TRANSPARENT
+                } else {
+                    color
+                        .gamma_multiply(part)
+                        .lerp_to_gamma(theme::EMBER, glows)
+                };
+                if shade != was || run.is_empty() {
+                    end(&mut run, was);
+                    run.push(a);
+                    was = shade;
                 }
-                let shade = color
-                    .gamma_multiply(part)
-                    .lerp_to_gamma(theme::EMBER, glows);
-                painter.line_segment([a, b], Stroke::new(width, shade));
+                run.push(b);
             }
         }
+        end(&mut run, was);
     }
 }
 

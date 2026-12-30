@@ -20,11 +20,11 @@ shows black as nothing.
 
 | Line | Cell | Clay |
 | --- | --- | --- |
-| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as if made of clay, in soft light"></a> |
+| <a href="./docs/screenshots/style-line.webp"><img src="./docs/screenshots/style-line.webp" width="270" alt="A cat, a person and an easel, in white lines"></a> | <a href="./docs/screenshots/style-cell.webp"><img src="./docs/screenshots/style-cell.webp" width="270" alt="The same with bodies in a few flat tones, with dark lines and hard shadows"></a> | <a href="./docs/screenshots/style-clay.webp"><img src="./docs/screenshots/style-clay.webp" width="270" alt="The same as an architect's white model, rough as plaster, with soft light and fine gray lines"></a> |
 
-| Action Ring | Contextual Options | Minimap |
+| Action Ring | Context Ring | Minimap |
 | --- | --- | --- |
-| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="250" alt="The Action Ring: two colors, the line, 13 more colors, the last tool and a color picker in the middle, twelve icons and a handle to resize it by on a ring around them, and three more icons fanned out of the pen"></a> | <a href="./docs/screenshots/contextual-options.png"><img src="./docs/screenshots/contextual-options.png" width="250" alt="The Contextual Options of an object: eight icons on a ring, two in the middle that lower it halfway and connect it to Seraphim, and its motions fanned out, with the one it has in color"></a> | <a href="./docs/screenshots/minimap.png"><img src="./docs/screenshots/minimap.png" width="250" alt="The round minimap with the room seen isometrically. On its edge are the four sides to look from, the kind of view, perspective, render, lines, and a handle to resize it by"></a> |
+| <a href="./docs/screenshots/dial.png"><img src="./docs/screenshots/dial.png" width="250" alt="The Action Ring: two colors, the line, 13 more colors, the last tool and a color picker in the middle, twelve icons and a handle to resize it by on a ring around them, and three more icons fanned out of the pen"></a> | <a href="./docs/screenshots/context-ring.png"><img src="./docs/screenshots/context-ring.png" width="250" alt="The Context Ring of an object: nine icons on a ring, two in the middle that raise it halfway and connect it to Seraphim, and its motions fanned out, with the one it has in color"></a> | <a href="./docs/screenshots/minimap.png"><img src="./docs/screenshots/minimap.png" width="250" alt="The round minimap with the room seen isometrically. On its edge are the four sides to look from, the kind of view, perspective, render, lines, and a handle to resize it by"></a> |
 
 Ophanim is fully usable with just a mouse and keyboard, or with a gamepad. A Wii Remote is optional.
 
@@ -41,10 +41,11 @@ left.
 Before calibration, sizes on the wall are not real. The calibrate button at the top left shows a grid and an L-shaped square
 over the whole display.
 
-1. **Square the grid.** Drag its corners until the grid is square on the wall. This also corrects a projector that stands at
+1. **Square the grid.** Its corners start at those of the screen. Drag them until the grid is square on the wall. This also corrects a projector that stands at
    an angle.
-2. **Set the size.** Hold a tape measure against the lit arm of the square, and drag the arm's end until it is as long as the
-   screen says. Either arm changes both, as pixels are square.
+2. **Set the size.** Type the width or height of the picture, or hold a tape measure against the lit arm of the square and
+   drag the arm's end until it is as long as the screen says. Width and height keep the shape of the screen. The link
+   button beside them sets them apart, for a picture whose pixels are not square.
 3. **Check it.** After saving, a sheet of A4 and the same square are shown over the drawing at real size, to compare with a
    tape measure and a real sheet of paper. With feet and inches as the unit, they are a Letter sheet and a square in inches.
    Until **Exit calibration**, dragging with the middle button, with X on a gamepad or with A and B on the Wii Remote
@@ -59,7 +60,7 @@ person holding it stands somewhere else.
 ## What it does
 
 Lines and shapes can be drawn freehand or made regular, and their sizes are shown beside them. Exact lengths can also be
-typed. The app comes with ready-made objects at usual sizes, such as furniture, plants, cars and people. Pictures, videos,
+typed. The distances from a selected object to what is around it are shown too. The app comes with ready-made objects at usual sizes, such as furniture, plants, cars and people. Pictures, videos,
 3D models and PDF plans can be placed too. A drawing can have several versions, and can be exported as
 SVG or PNG. It can be seen from the front, left, back and right, from above and isometrically, with or without perspective.
 

@@ -156,6 +156,18 @@ struct Edge {
     is_sharp: bool,
 }
 
+/// How a bar of [`Mesh::welded`] ends.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum End {
+    /// Flat, with a line around it.
+    Flat,
+    /// In the side of another bar as thick, without a line.
+    Inside,
+    /// Where it meets two others as thick, each square to both others: cut to fit them. These
+    /// are the ways they go from there.
+    Corner([Spot; 2]),
+}
+
 /// What a thing is made of.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Mesh {
@@ -165,6 +177,8 @@ pub(crate) struct Mesh {
     wires: Vec<Vec<Spot>>,
     /// Read from a file: its thin sheets are flat, and may be right behind each other.
     is_read: bool,
+    /// Some of it is [`Self::welded`].
+    is_welded: bool,
     /// Glass: seen through, and drawn only where it's shaded.
     panes: Vec<Vec<Spot>>,
     /// The lines along its leaves, from the stem to the tip.
@@ -309,6 +323,32 @@ impl Mesh {
         self.solid(&spots, &sides);
     }
 
+    /// A level plate with this outline, x and y, from one height to another. It has no hollows,
+    /// and what's round in it has no lines.
+    pub(crate) fn plate(&mut self, corners: &[(f64, f64)], z: [f64; 2]) {
+        let ring = |z: f64| corners.iter().map(|(x, y)| [*x, *y, z]).collect();
+        self.rings(&z.map(|z| (ring(z), true)), true);
+    }
+
+    /// A level frame between two outlines of as many corners, x and y, which go round
+    /// counterclockwise from above. What's round in it has no lines.
+    pub(crate) fn frame(&mut self, outer: &[(f64, f64)], inner: &[(f64, f64)], z: [f64; 2]) {
+        let n = outer.len().min(inner.len());
+        let from = self.spots.len();
+        for (outline, z) in [(outer, z[0]), (outer, z[1]), (inner, z[1]), (inner, z[0])] {
+            self.spots
+                .extend(outline[..n].iter().map(|(x, y)| [*x, *y, z]));
+        }
+        for k in 0..4 {
+            let [a, b] = [k, (k + 1) % 4].map(|line| from + line * n);
+            for i in 0..n {
+                let next = (i + 1) % n;
+                let corners = vec![a + i, a + next, b + next, b + i];
+                self.side(corners, false, |edge| edge % 2 == 0);
+            }
+        }
+    }
+
     /// A square bar, so thick, that ends level.
     pub(crate) fn bar(&mut self, a: Spot, b: Spot, [wide, deep]: [f64; 2]) {
         let end = |[x, y, z]: Spot| {
@@ -350,11 +390,14 @@ impl Mesh {
     }
 
     /// Round bars from one spot to the next, welded where they turn: cut aslant, without a line
-    /// between them. An end that's `inside` another bar as thick has none around it either.
-    pub(crate) fn welded(&mut self, path: &[Spot], r: f64, inside: [bool; 2]) {
-        const SIDES: u32 = 12;
+    /// between them.
+    pub(crate) fn welded(&mut self, path: &[Spot], r: f64, ends: [End; 2]) {
+        /// With corners at the very top and sides, where the outline is, and halfway between
+        /// those, where three bars that meet all touch.
+        const SIDES: u32 = 16;
         /// How thick the end of one is that's inside another, so that it doesn't show.
         const THIN: f64 = 0.9;
+        self.is_welded = true;
         let ways: Vec<Spot> = path.windows(2).map(|w| unit(less(w[1], w[0]))).collect();
         let (Some(first), Some(last)) = (ways.first(), ways.last()) else {
             return;
@@ -378,14 +421,26 @@ impl Mesh {
             around.iter().map(corner).collect()
         };
         let [from, to] = [path[0], path[path.len() - 1]];
-        let mut rings = Vec::with_capacity(path.len() + 2);
-        if inside[0] {
-            rings.push((ring(from, &around, THIN), false));
-            let on = std::array::from_fn(|k| from[k] + first[k] * r * 2.0);
-            rings.push((ring(on, &around, 1.0), false));
-        } else {
-            rings.push((ring(from, &around, 1.0), true));
-        }
+        // From the very end on, along the bar.
+        let end = |at: Spot, way: Spot, around: &[Spot], end: End| match end {
+            End::Flat => vec![(ring(at, around, 1.0), true)],
+            End::Inside => {
+                let on = std::array::from_fn(|k| at[k] + way[k] * r * 2.0);
+                vec![
+                    (ring(at, around, THIN), false),
+                    (ring(on, around, 1.0), false),
+                ]
+            }
+            End::Corner(others) => {
+                let cut = |a: &Spot| {
+                    let far = dot(*a, others[0]).max(dot(*a, others[1]));
+                    std::array::from_fn(|k| a[k] + way[k] * far)
+                };
+                let cut: Vec<Spot> = around.iter().map(cut).collect();
+                vec![(ring(at, &cut, 1.0), false)]
+            }
+        };
+        let mut rings = end(from, *first, &around, ends[0]);
         let mut around = around;
         for (w, at) in ways.windows(2).zip(&path[1..]) {
             // Along the first bar, to the plane both are cut in, which faces between them.
@@ -401,14 +456,11 @@ impl Mesh {
                 *a = std::array::from_fn(|k| a[k] - w[1][k] * far);
             }
         }
-        if inside[1] {
-            let on = std::array::from_fn(|k| to[k] - last[k] * r * 2.0);
-            rings.push((ring(on, &around, 1.0), false));
-            rings.push((ring(to, &around, THIN), false));
-        } else {
-            rings.push((ring(to, &around, 1.0), true));
-        }
-        self.rings(&rings, true);
+        let back = last.map(|v| -v);
+        rings.extend(end(to, back, &around, ends[1]).into_iter().rev());
+        // At a corner it goes on in the others.
+        let is_closed = ends.map(|e| !matches!(e, End::Corner(_)));
+        self.skin(&rings, is_closed, false);
     }
 
     /// What's round about an upright line: how wide it is, and where, from below. Where a
@@ -451,39 +503,64 @@ impl Mesh {
 
     /// The skin around rings of as many corners each, closed at its ends or not.
     fn rings(&mut self, rings: &[(Vec<Spot>, bool)], is_closed: bool) {
-        let Some(n) = rings.first().map(|r| r.0.len()) else {
+        self.skin(rings, [is_closed; 2], !is_closed);
+    }
+
+    /// The same, closed at either end. An end of a solid that isn't goes on in what has corners
+    /// at the same spots.
+    fn skin(&mut self, rings: &[(Vec<Spot>, bool)], is_closed: [bool; 2], is_sheet: bool) {
+        let (Some(n), Some(last)) = (rings.first().map(|r| r.0.len()), rings.len().checked_sub(1))
+        else {
             return;
         };
-        let from = self.spots.len();
-        let first = self.sides.len();
-        for (ring, _) in rings {
-            self.spots.extend(ring);
+        let (from, first) = (self.spots.len(), self.sides.len());
+        let mut at: Vec<Vec<usize>> = Vec::with_capacity(rings.len());
+        for (i, (ring, _)) in rings.iter().enumerate() {
+            let goes_on = !is_sheet && (i == 0 && !is_closed[0] || i == last && !is_closed[1]);
+            let corner = |spot: &Spot| {
+                let is_there = |s: &Spot| less(*s, *spot).iter().all(|v| v.abs() < SAME / 2.0);
+                let there = goes_on.then(|| self.spots[..from].iter().position(is_there));
+                there.flatten().unwrap_or_else(|| {
+                    self.spots.push(*spot);
+                    self.spots.len() - 1
+                })
+            };
+            at.push(ring.iter().map(corner).collect());
         }
-        for (i, pair) in rings.windows(2).enumerate() {
+        for (pair, on) in rings.windows(2).zip(at.windows(2)) {
+            let sharp = [pair[0].1, false, pair[1].1, false];
             for k in 0..n {
                 let next = (k + 1) % n;
-                let [a, b] = [from + i * n, from + (i + 1) * n];
-                let sharp = [pair[0].1, false, pair[1].1, false];
                 self.side(
-                    vec![a + k, a + next, b + next, b + k],
-                    !is_closed,
+                    vec![on[0][k], on[0][next], on[1][next], on[1][k]],
+                    is_sheet,
                     move |i| sharp[i],
                 );
             }
         }
-        if is_closed {
-            let last = from + (rings.len() - 1) * n;
-            self.side((from..from + n).rev().collect(), false, |_| false);
-            self.side((last..last + n).collect(), false, |_| false);
-            // Which way they go round depends on how the rings were given.
-            let volume: f64 = self.sides[first..]
-                .iter()
-                .map(|s| dot(self.normal(&s.corners), self.spots[s.corners[0]]))
-                .sum();
-            if volume < 0.0 {
-                for side in &mut self.sides[first..] {
-                    side.corners.reverse();
-                }
+        if is_sheet {
+            return;
+        }
+        if is_closed[0] {
+            self.side(at[0].iter().rev().copied().collect(), false, |_| false);
+        }
+        if is_closed[1] {
+            self.side(at[last].clone(), false, |_| false);
+        }
+        // Which way they go round depends on how the rings were given.
+        let count = (n * rings.len()) as f64;
+        let spots = || rings.iter().flat_map(|r| &r.0);
+        let middle: Spot = std::array::from_fn(|k| spots().map(|s| s[k]).sum::<f64>() / count);
+        let volume: f64 = self.sides[first..]
+            .iter()
+            .map(|s| {
+                let out = less(self.spots[s.corners[0]], middle);
+                dot(self.normal(&s.corners), out)
+            })
+            .sum();
+        if volume < 0.0 {
+            for side in &mut self.sides[first..] {
+                side.corners.reverse();
             }
         }
     }
@@ -682,12 +759,21 @@ impl Mesh {
 
     /// Its lines, and the pieces of what it hides, all without hollows.
     pub(crate) fn seen(&self, view: View) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
-        // How much each side faces who looks, from -1 to 1.
-        let faces: Vec<f64> = self
-            .sides
-            .iter()
-            .map(|s| view.see(unit(self.normal(&s.corners))).1)
-            .collect();
+        let (lines, _, pieces) = self.look(view, false);
+        (joined(&lines), fewer(pieces))
+    }
+
+    /// The way it's made, where it's seen: every edge of its sides, each on its own, and the
+    /// corners they meet in.
+    pub(crate) fn net(&self, view: View) -> (Vec<Vec<Pt>>, Vec<Pt>) {
+        let (lines, corners, _) = self.look(view, true);
+        (lines.iter().map(|l| l.to_vec()).collect(), corners)
+    }
+
+    /// What's seen of its edges, or only of those that are its lines; which of their ends are,
+    /// and the sides that hide.
+    fn look(&self, view: View, is_all: bool) -> (Vec<[Pt; 2]>, Vec<Pt>, Vec<Vec<Pt>>) {
+        let faces = self.faces(view);
         let is_seen = |i: usize| faces[i] > EDGE_ON || self.sides[i].is_sheet;
         let mut hiding = Vec::new();
         for (i, side) in self.sides.iter().enumerate() {
@@ -700,9 +786,11 @@ impl Mesh {
         for side in &hiding {
             cells.add(side.around);
         }
-        let keep = |a: Spot, b: Spot, own: &[usize], out: Pt, lines: &mut Vec<[Pt; 2]>| {
+        let mut corners = Vec::new();
+        let mut keep = |a: Spot, b: Spot, own: &[usize], out: Pt, lines: &mut Vec<[Pt; 2]>| {
             let ((p, near), (q, far)) = (view.see(a), view.see(b));
             if p.dist(q) > SAME {
+                let ends = [p, q];
                 let (p, q) = (p + out, q + out);
                 let by = cells.near(Bounds::of(p, q));
                 let by = by.into_iter().filter_map(|i| hiding.get(i));
@@ -710,6 +798,11 @@ impl Mesh {
                 shown(p, q, [near, far], by, own, lines);
                 for p in lines[from..].iter_mut().flatten() {
                     *p = *p - out;
+                }
+                if is_all {
+                    let mut seen = lines[from..].iter().flatten();
+                    let is_seen = |end: &Pt| seen.any(|p| p.dist(*end) < SAME);
+                    corners.extend(ends.into_iter().filter(is_seen));
                 }
             }
         };
@@ -734,24 +827,18 @@ impl Mesh {
         // Always in the same order.
         edges.sort_by_key(|(ends, _)| **ends);
         for ((a, b), edge) in edges {
-            let is_outline = || match edge.sides[..] {
-                [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
-                // Where more meet, or one's gone as it was made coarser, it's as between two.
-                _ if self.is_read && !edge.is_sharp => {
-                    let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
-                    let first = sides.next();
-                    sides.any(|is| Some(is) != first)
-                }
-                _ => true,
-            };
+            let is_outline = || self.is_outline(edge, &faces);
             // The outline of a wall that's nearly flat is between two sides seen from their edge.
             let is_wall = self.is_read && edge.sides.iter().any(|s| faces[*s] > 0.0);
             let is_there = is_wall || edge.sides.iter().any(|s| is_seen(*s));
-            if is_there && (edge.is_sharp || is_outline()) {
-                let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
-                let is_fold = !edge.is_sharp && edge.sides.iter().all(is_curve);
-                let lines = if is_fold { &mut folds } else { &mut lines };
-                let out = if self.is_read && is_outline() {
+            if is_there && (is_all || edge.is_sharp || is_outline()) {
+                let lines = if !is_all && self.is_fold(edge) {
+                    &mut folds
+                } else {
+                    &mut lines
+                };
+                let is_round = self.is_read || self.is_welded && !edge.is_sharp;
+                let out = if is_round && is_outline() {
                     beside(*a, *b, &edge.sides)
                 } else {
                     Pt::default()
@@ -770,8 +857,60 @@ impl Mesh {
                 lines.extend(fold.windows(2).map(|w| [w[0], w[1]]));
             }
         }
-        let pieces: Vec<_> = hiding.into_iter().map(|s| s.corners).collect();
-        (joined(&once(lines)), fewer(pieces))
+        let pieces = hiding.into_iter().map(|s| s.corners).collect();
+        (once(lines), apart(corners), pieces)
+    }
+
+    /// How much each side faces who looks, from -1 to 1.
+    fn faces(&self, view: View) -> Vec<f64> {
+        let sides = self.sides.iter();
+        let faces = sides.map(|s| view.see(unit(self.normal(&s.corners))).1);
+        faces.collect()
+    }
+
+    /// Whether an edge is where the thing turns away from who looks.
+    fn is_outline(&self, edge: &Edge, faces: &[f64]) -> bool {
+        match edge.sides[..] {
+            [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
+            // Where more meet, or one's gone as it was made coarser, it's as between two.
+            _ if self.is_read && !edge.is_sharp => {
+                let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
+                let first = sides.next();
+                sides.any(|is| Some(is) != first)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether an edge is only the way a curved sheet is made.
+    fn is_fold(&self, edge: &Edge) -> bool {
+        let is_curve = |s: &usize| self.sides[*s].is_sheet && !self.sides[*s].is_hoop;
+        !edge.is_sharp && edge.sides.iter().all(is_curve)
+    }
+
+    /// The lines that its own sides hide: all of its edges, but for where [`Self::seen`] has a
+    /// line already.
+    pub(crate) fn hidden(&self, view: View) -> Vec<Vec<Pt>> {
+        let faces = self.faces(view);
+        let mut edges: Vec<_> = self
+            .edges
+            .iter()
+            .filter(|(_, e)| e.is_sharp || !self.is_fold(e) && self.is_outline(e, &faces))
+            .map(|(ends, _)| *ends)
+            .collect();
+        // Always in the same order.
+        edges.sort_unstable();
+        let see = |spot: Spot| view.see(spot).0;
+        let edges = edges
+            .into_iter()
+            .map(|(a, b)| [see(self.spots[a]), see(self.spots[b])]);
+        let wires = self.wires.iter().flat_map(|wire| wire.windows(2));
+        let wires = wires.map(|w| [see(w[0]), see(w[1])]);
+        let all = edges.chain(wires).filter(|[p, q]| p.dist(*q) > SAME);
+        let (seen, _) = self.seen(view);
+        let seen = seen.iter().flat_map(|line| line.windows(2));
+        let seen = seen.map(|w| [w[0], w[1]]).collect();
+        joined(&without(seen, all.collect()))
     }
 
     fn seen_side(&self, i: usize, side: &Side, view: View) -> Option<Seen> {
@@ -1063,10 +1202,30 @@ fn shown<'a>(
     }
 }
 
+/// Points without those that are there already, always in the same order.
+pub(crate) fn apart(mut points: Vec<Pt>) -> Vec<Pt> {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup_by(|a, b| a.dist(*b) < SAME);
+    points
+}
+
 /// The lines without the parts that are there already.
 fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
-    let mut kept: Vec<[Pt; 2]> = Vec::with_capacity(lines.len());
-    let mut cells = Cells::new(lines.iter().map(|[p, q]| Bounds::of(*p, *q)));
+    without(Vec::new(), lines)
+}
+
+/// The same, and without the parts that are in `kept`.
+fn without(mut kept: Vec<[Pt; 2]>, lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
+    let first = kept.len();
+    let around = |lines: &[[Pt; 2]]| -> Vec<Bounds> {
+        lines.iter().map(|[p, q]| Bounds::of(*p, *q)).collect()
+    };
+    let there = around(&kept);
+    let all = [there.as_slice(), &around(&lines)].concat();
+    let mut cells = Cells::new(all.into_iter());
+    for b in there {
+        cells.add(b);
+    }
     for [p, q] in lines {
         let d = q - p;
         let long = d.len();
@@ -1091,7 +1250,7 @@ fn once(lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
             from = f64::max(from, end);
         }
     }
-    kept
+    kept.split_off(first)
 }
 
 /// Pieces of lines that meet, as whole lines, each going on as straight as it can.
@@ -1220,6 +1379,42 @@ mod tests {
     }
 
     #[test]
+    fn what_a_block_hides_is_what_is_not_seen_of_it() {
+        let mut m = Mesh::default();
+        m.block([0.0, 10.0], [0.0, 5.0], [0.0, 8.0]);
+        // Its back is right behind its front.
+        assert_eq!(m.hidden(View::Front), Vec::<Vec<Pt>>::new());
+        // At a slant three of its twelve edges are behind it, and meet in one corner.
+        let of = |m: &Mesh| {
+            (
+                long(&m.seen(View::Isometric).0),
+                long(&m.hidden(View::Isometric)),
+            )
+        };
+        let (seen, hidden) = of(&m);
+        assert!(hidden > 0.0);
+        assert!((seen - hidden * 3.0).abs() < 0.1, "{seen} {hidden}");
+        // Another one behind it shows there too.
+        m.block([2.0, 4.0], [-4.0, -2.0], [2.0, 4.0]);
+        assert!((long(&m.hidden(View::Front)) - 8.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_net_has_every_edge_and_corner_that_is_seen() {
+        let mut m = Mesh::default();
+        m.block([0.0, 10.0], [0.0, 5.0], [0.0, 8.0]);
+        let (lines, corners) = m.net(View::Isometric);
+        // All but the three edges that meet in the corner behind it, and that.
+        assert_eq!((lines.len(), corners.len()), (9, 7));
+        // A round one has lines that aren't drawn otherwise.
+        let mut m = Mesh::default();
+        m.pipe([0.0; 3], [0.0, 0.0, 10.0], 5.0, 12);
+        let (lines, _) = m.net(View::Front);
+        let lines = long(&lines);
+        assert!(lines > long(&m.seen(View::Front).0) + 30.0, "{lines}");
+    }
+
+    #[test]
     fn a_line_on_a_side_is_seen_only_from_there() {
         let mut m = Mesh::new(0.0);
         m.block([0.0, 10.0], [0.0, 5.0], [0.0, 10.0]);
@@ -1244,5 +1439,38 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!((long(&lines) - 36.0 - 2.0 * 30.07).abs() < 0.1);
         assert!((long(&m.seen(View::Above).0) - 62.8).abs() < 0.3);
+    }
+
+    #[test]
+    fn a_bar_has_both_its_outlines_however_its_turned_and_ends() {
+        let three = End::Corner([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]);
+        for turn in 0..720 {
+            for end in [End::Flat, End::Inside, three] {
+                let mut m = Mesh::default();
+                let bar = [[0.0, -40.0, 28.0], [0.0, 40.0, 28.0]];
+                m.welded(&bar, 1.6, [End::Inside, end]);
+                let (sin, cos) = (f64::from(turn) * 0.25 + 0.1).to_radians().sin_cos();
+                m.map(|[x, y, z]| [x * cos - y * sin, x * sin + y * cos, z], false);
+                let lines = m.seen(View::Above).0;
+                assert!(long(&lines) > 2.0 * 76.0, "{turn} {end:?} {lines:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn three_bars_that_meet_are_closed_at_their_corner() {
+        let [left, back, down] = [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+        let mut m = Mesh::default();
+        for (way, others) in [
+            (left, [back, down]),
+            (back, [left, down]),
+            (down, [left, back]),
+        ] {
+            let bar = [[0.0; 3], way.map(|v| v * 30.0)];
+            m.welded(&bar, 1.6, [End::Corner(others), End::Flat]);
+        }
+        assert!(m.edges.values().all(|e| e.sides.len() == 2));
+        // Each has its end, and nothing else is seen of where they meet.
+        assert_eq!(m.edges.values().filter(|e| e.is_sharp).count(), 3 * 16);
     }
 }

@@ -61,7 +61,7 @@ Built.
 
 - Fire starts on an object, not at a random place. Nothing invisible is left after it or any other effect.
 - Rain and snow land on outlines, not on bounding boxes (`Scene::tops` in `core/events.rs`).
-- **Clay** is an architect's white model: grayscale, smooth, no claymotion.
+- Built: **Clay** is an architect's model: white or in each thing's color, rough as plaster, with fine outlines in a darker shade of what they're on. In it and in Cell, what burns or comes and goes crumbles.
 
 ## 7. Hen
 
@@ -74,7 +74,7 @@ A new animal (`core/beast.rs`, `core/play/animals.rs`, a stencil and words in En
 
 ## 8. Readme
 
-Done: the Action Ring, Contextual Options (an object's menu) and the Minimap are side by side, at the
+Done: the Action Ring, Context Ring (an object's menu) and the Minimap are side by side, at the
 same size. Left: another way to show the Dictionary, whose picture is still in `docs/screenshots/`, and new pictures where the look changes.
 
 ## Not in this list

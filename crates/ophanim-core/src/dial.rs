@@ -29,15 +29,16 @@ pub const FAN: f64 = 153.0;
 /// An icon's side.
 pub const ICON: f64 = 35.0;
 /// Where the line and the colors around the middle are.
-pub const BAND: f64 = 69.0;
+pub const BAND: f64 = 64.5;
 /// What's behind the middle.
 pub const GROUND: f64 = BAND + 11.0;
-/// The two colors in the middle: their radius, and how far each is from the center.
-pub const DISC: f64 = ICON * 0.68 + ICON / 32.0;
-pub const DISC_AT: f64 = 19.0;
+/// The two colors in the middle: their radius, that of a button with a circle around it, and
+/// how far each is from the center.
+pub const DISC: f64 = SMALL_WITHIN;
+pub const DISC_AT: f64 = 14.5;
 /// The last tool and the color picker, beside the colors: how far each is from
 /// the center, their icons' side, and what they keep within, with a circle around them.
-pub const ASIDE: f64 = 43.5;
+pub const ASIDE: f64 = 39.0;
 pub const SMALL: f64 = 30.0;
 pub const SMALL_WITHIN: f64 = 19.0;
 /// How far the middle is turned, so that the color in use is toward the last icon and the
@@ -56,7 +57,7 @@ pub const EDGES: [f64; 2] = [134.0, 179.0];
 
 // How far each part goes for the pointer.
 const ASIDE_NEAR: f64 = 20.0;
-const DISCS_TO: f64 = 56.0;
+const DISCS_TO: f64 = 51.5;
 const BAND_TO: f64 = 82.0;
 const RING_TO: f64 = 150.0;
 const FAN_FROM: f64 = (RING + FAN) / 2.0;
@@ -70,9 +71,13 @@ const HALFWAY: f64 = 0.62;
 /// Turning this far along the line is one step of its width.
 const STEP_TURN: f64 = 12.0;
 /// Moves shorter than this don't tell where a pointer is heading, as hands shake.
-const HEADING: f64 = 6.0;
+pub(crate) const HEADING: f64 = 9.0;
+/// How far beside a choice a pointer may head and still be on its way there, degrees: hands
+/// go round rather than straight. Less than between the way to the last choice and to the
+/// next icon.
+const BESIDE: f64 = 10.0;
 /// A pointer that has gone no farther for so long has arrived, seconds.
-const RESTS: f64 = 0.25;
+pub(crate) const RESTS: f64 = 0.3;
 
 /// Line widths, millimetres: a fine line on a desk to a thick one on a big wall.
 const WIDTHS: [f64; 17] = [
@@ -190,17 +195,14 @@ impl Dial {
         None
     }
 
-    /// Whether going from `from` to `to` heads for one of the fan's choices: in a triangle
-    /// from there to both sides of it.
+    /// Whether going from `from` to `to` heads for one of the fan's choices.
     fn is_toward(&self, fans: &Fans, from: Pt, to: Pt) -> bool {
         let Some(icon) = self.fan else {
             return false;
         };
         let fan = fans[icon];
-        (0..fan.count).any(|i| {
-            let side = |way: f64| place(fan.turn(icon, i) + way * STEP / 2.0, FAN);
-            is_within([from, side(-1.0), side(1.0)], to)
-        })
+        let mut choices = (0..fan.count).map(|i| place(fan.turn(icon, i), FAN));
+        choices.any(|at| heads_for([from, to], at, ICON / 2.0))
     }
 
     fn at(&mut self, fans: &Fans, v: Pt) -> Option<Spot> {
@@ -246,11 +248,11 @@ impl Dial {
     }
 }
 
-/// Whether `p` is in the triangle with these corners, or on its edge.
-pub fn is_within([a, b, c]: [Pt; 3], p: Pt) -> bool {
-    let side = |a: Pt, b: Pt| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-    let sides = [side(a, b), side(b, c), side(c, a)];
-    sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)
+/// Whether a move from one place to another heads for something at `at` that's so large to
+/// each side.
+pub(crate) fn heads_for([from, to]: [Pt; 2], at: Pt, half: f64) -> bool {
+    let room = half.atan2(from.dist(at)).to_degrees() + BESIDE;
+    apart(turn_of(at - from), turn_of(to - from)).abs() < room
 }
 
 /// What's in the middle, which is turned.
@@ -498,12 +500,12 @@ mod tests {
         pressed.point(&fans(), on, 1.0);
         assert_eq!(pressed.hot, Some(Spot::Icon(7)));
         // A shaking hand rests too.
-        dial.follow(&fans(), on + pt(1.0, 1.0), 1.0, time + 0.2);
+        dial.follow(&fans(), on + pt(1.0, 1.0), 1.0, time + 0.25);
         assert!(
-            dial.rest(&fans(), time + 0.2)
+            dial.rest(&fans(), time + 0.25)
                 .is_some_and(|left| left < 0.06)
         );
-        assert_eq!(dial.rest(&fans(), time + 0.26), None);
+        assert_eq!(dial.rest(&fans(), time + 0.31), None);
         assert_eq!((dial.fan, dial.hot), (None, Some(Spot::Icon(7))));
     }
 
@@ -543,6 +545,10 @@ mod tests {
         // Beside the colors, and clear of them.
         assert_eq!(pointed(&mut dial, 60.0, ASIDE), Some(Spot::Last));
         assert_eq!(pointed(&mut dial, 240.0, ASIDE), Some(Spot::Picker));
+        let from_disc = place(TILT, DISC_AT).dist(place(90.0 + TILT, ASIDE));
+        assert!(from_disc > DISC + SMALL_WITHIN + 2.0, "{from_disc}");
+        // And of the colors around them, which are 10 wide.
+        const { assert!(ASIDE + SMALL_WITHIN < BAND - 5.0) };
     }
 
     #[test]
