@@ -13,8 +13,8 @@ shows black as nothing.
 [Project page](https://heracl.es/ophanim)
 
 > [!IMPORTANT]
-> Ophanim is in early development. It has not been tested on Windows yet, and neither calibration
-> nor the Wii Remote has been tried with a real projector and a real remote.
+> Ophanim is in early development. Neither calibration nor the Wii Remote has been tried with a
+> real projector and a real remote.
 
 <p align="center"><a href="./docs/screenshots/window.png"><img src="./docs/screenshots/window.png" width="820" alt="The whole window with the first drawing, in white lines on black: a fan, a plant with a ball before its pot, a person sitting on a chair, a cat, and a person with a raised hand before an easel. The map and the dial's button are at the top right"></a></p>
 
