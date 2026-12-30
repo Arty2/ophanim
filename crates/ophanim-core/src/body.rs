@@ -909,7 +909,8 @@ fn nearly_drawn(
     let whole: Vec<_> = whole.iter().map(|points| hull(points)).collect();
     // Hair, and then a bun or tails.
     let (loose, own_tied) = hair.split_at(hair.len().saturating_sub(tied.len()));
-    let loose: Vec<_> = loose.iter().map(all).collect();
+    // Each piece of it, as the ends of long hair stand off the neck.
+    let loose: Vec<_> = loose.iter().flat_map(Part::flat).collect();
     let mut pieces = Vec::with_capacity(drawn.len() + hair.len());
     for (number, to) in drawn {
         pieces.extend(whole.get(number).map(|from| between(from, &to, part)));
@@ -953,8 +954,10 @@ fn flat(parts: &[Part], of: &[usize]) -> Vec<Vec<Pt>> {
 /// Where a layer of [`over`] grows out of the body, in parts of their height: an arm or a leg
 /// that's a layer of its own.
 fn joint(parts: &[Part], of: &[usize]) -> Option<Joint> {
-    /// How far a limb is all its own, of its thigh or upper arm.
-    const FAR: f64 = 0.8;
+    /// How far a limb is one with the body, of how large it is there, and how much farther it
+    /// goes until it's all its own, of its thigh or upper arm.
+    const ONE: f64 = 0.65;
+    const FAR: f64 = 0.68;
     let [i @ 1..=4] = of else {
         return None;
     };
@@ -964,11 +967,17 @@ fn joint(parts: &[Part], of: &[usize]) -> Option<Joint> {
         let sum = piece.iter().fold(Pt::default(), |a, b| a + *b);
         sum * (1.0 / (piece.len() as f64 * front::TALL))
     };
-    let (first, leaves) = (middle(part.flat().next()?), middle(part.flat().nth(1)?));
+    let (first, second) = (part.flat().next()?, part.flat().nth(1)?);
+    let (first, leaves) = (middle(first), middle(second));
+    let large = second
+        .iter()
+        .map(|p| (*p * (1.0 / front::TALL)).dist(leaves));
+    let one = large.fold(0.0, f64::max) * ONE;
     Some(Joint {
         // From the end of the first piece on.
         at: [first + first - leaves, leaves],
-        far: long * FAR,
+        one,
+        far: one + long * FAR,
         many: rig::upper(*i),
     })
 }
@@ -2047,6 +2056,7 @@ mod tests {
     use super::*;
     use crate::build::{BUILDS, KIDS};
     use crate::geom::{Bounds, segment_distance};
+    use crate::outline::is_in;
 
     fn width(lines: &[Vec<Pt>], from: f64) -> f64 {
         let x = lines.iter().flatten().filter(|p| p.y > from).map(|p| p.x);
@@ -2100,7 +2110,7 @@ mod tests {
             let seen = pose.seen(Sight::level(-90.0), 0.0, Some((rest, 1.0)), &DRAWN);
             let parts = limbs(&seen);
             let hand = Bounds::around(parts[3][5..].iter().flatten().copied()).unwrap();
-            let thigh = Bounds::around(parts[1][3..6].iter().flatten().copied()).unwrap();
+            let thigh = Bounds::around(parts[1][5..8].iter().flatten().copied()).unwrap();
             let gap = hand.min.y - thigh.max.y;
             assert!((-0.06..0.012).contains(&gap), "{up}: {gap}");
             assert!(hand.center().x > thigh.center().x && hand.max.x < thigh.max.x + 0.05);
@@ -2503,6 +2513,76 @@ mod tests {
             let mut pose = Pose::standing(at * 4.0);
             pose.turn_palms();
             assert!(pose.palms.iter().all(|p| *p < 1e-9), "{:?}", pose.palms);
+        }
+    }
+
+    #[test]
+    fn who_crouches_has_round_knees_and_a_round_bottom() {
+        /// How much the outline turns at one corner at most, degrees.
+        const MOST: f64 = 55.0;
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            let mut pose = Pose::crouching(0.0, 0.0);
+            pose.turn_palms();
+            let seen = pose.seen(Sight::level(-90.0), 0.0, None, build);
+            // The largest turn of what's around some pieces, on one side of their middle.
+            let sharpest = |pieces: &[Vec<Pt>], way: f64| {
+                let around = hull(&pieces.concat());
+                let many = around.len();
+                let xs = || around.iter().map(|p| p.x * way);
+                let end = xs().fold(f64::MIN, f64::max);
+                let turns = (0..many)
+                    .filter(|k| around[*k].x * way > end - 0.03)
+                    .map(|k| {
+                        let [a, b, c] = [k + many - 1, k, k + 1].map(|k| around[k % many]);
+                        let (from, to) = (b - a, c - b);
+                        let across = from.x * to.y - from.y * to.x;
+                        across.atan2(from.dot(to)).to_degrees().abs()
+                    });
+                turns.fold(0.0, f64::max)
+            };
+            for leg in [1, 2] {
+                let pieces = flat(&seen, &[leg]);
+                let knee = rig::upper(leg);
+                let turns = sharpest(&pieces[knee - 2..knee + 2], 1.0);
+                assert!(turns < MOST, "{i}, the knee: {turns}");
+            }
+            let mut hips = flat(&seen, &[0])[..2].to_vec();
+            hips.extend(
+                [1, 2]
+                    .iter()
+                    .flat_map(|leg| flat(&seen, &[*leg])[..6].to_vec()),
+            );
+            let turns = sharpest(&hips, -1.0);
+            assert!(turns < MOST, "{i}, the bottom: {turns}");
+            // Nothing of the body is behind the thighs, or it'd be a bump.
+            let back = |pieces: &[Vec<Pt>]| {
+                let xs = pieces.iter().flatten().map(|p| p.x);
+                xs.fold(f64::MAX, f64::min)
+            };
+            let (body, legs) = hips.split_at(2);
+            assert!(back(&body[..1]) > back(legs) - 0.002, "{i}");
+        }
+    }
+
+    #[test]
+    fn long_hair_flicks_out_at_its_ends() {
+        let mut pose = STANDING;
+        pose.turn_palms();
+        for angle in [0.0, -90.0] {
+            let seen = pose.seen(Sight::level(angle), 0.0, None, &BUILDS[1]);
+            let hair: Vec<Vec<Pt>> = flat(&seen, &[5]);
+            // How far back or to the side it is so high up.
+            let ys = || hair.iter().flatten().map(|p| p.y);
+            let (low, high) = (ys().fold(f64::MAX, f64::min), ys().fold(f64::MIN, f64::max));
+            let out = |part: f64| {
+                let y = mix(low, high, part);
+                let at = (0..400).map(|n| pt(f64::from(n - 200) * 0.001, y));
+                let mut on = at.filter(|p| hair.iter().any(|h| is_in(h, *p)));
+                on.next().expect("hair").x
+            };
+            let ends = (0..8).map(|n| out(f64::from(n) * 0.04 + 0.02));
+            let ends = ends.fold(f64::MAX, f64::min);
+            assert!(ends < out(0.4) - 0.01, "{angle}: {ends} {}", out(0.4));
         }
     }
 

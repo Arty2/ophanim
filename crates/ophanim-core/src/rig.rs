@@ -4,7 +4,7 @@
 //!
 //! Centimetres of the drawing: to their left, up, and before them.
 
-use crate::body::eased;
+use crate::body::{eased, mix};
 use crate::build::Build;
 use crate::figure::{Figure, Limb, Part, Seen};
 use crate::flesh::Spot;
@@ -33,7 +33,10 @@ const ABOVE_HIP: f64 = 3.0;
 /// The slices of a leg above its foot.
 const ABOVE_FOOT: usize = 9;
 /// How many slices of an arm or a leg are one with the body.
-const JOINTS: [usize; 2] = [2, 3];
+const JOINTS: [usize; 2] = [2, 5];
+/// How far on from one bone to the next each slice is that's at a hip or a knee, for those to
+/// be round however far they bend.
+const ROUND: [f64; 3] = [0.2, 0.5, 0.8];
 /// How far in and up a shoulder goes with an arm that's right up.
 const SHRUGS: Pt = pt(3.5, 3.0);
 /// How much higher the top of a shoulder gets at most, for it to go straight on into an arm
@@ -43,6 +46,9 @@ const RISES: f64 = 7.0;
 const OPENS: Pt = pt(2.5, 4.0);
 /// How much the lowest slices of the body go along when it leans.
 const PELVIS: [f64; 3] = [0.5, 0.7, 0.9];
+/// How much less far back those go, of how far they do, to be within the legs: with the legs
+/// down, and how much less still with both thighs up, for the bottom to be round.
+const TUCKED: [[f64; 2]; 2] = [[0.16, 0.34], [0.1, 0.05]];
 /// The first slice of the body that goes up with a breath, that in the throat, and the head's.
 const BREATHES: usize = 4;
 const NECK: usize = 8;
@@ -168,10 +174,10 @@ impl Bone {
     }
 
     /// The slice where it goes on from something else that's turned so and hangs so in the
-    /// drawing: half as far as both, so that it's as thick there.
-    fn bend(&self, ring: &Ring, turn: [f64; 2], hangs: f64) -> Ring {
-        let turn = [mid(self.turn[0], turn[0]), mid(self.turn[1], turn[1])];
-        self.placed(ring, turn, mid(self.hangs, hangs))
+    /// drawing, a part of the way from that: halfway it's as thick there.
+    fn bend(&self, ring: &Ring, turn: [f64; 2], hangs: f64, part: f64) -> Ring {
+        let turn = std::array::from_fn(|i| mix(turn[i], self.turn[i], part));
+        self.placed(ring, turn, mix(hangs, self.hangs, part))
     }
 
     fn placed(&self, ring: &Ring, [ahead, aside]: [f64; 2], hangs: f64) -> Ring {
@@ -202,7 +208,16 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         let place = |[x, y, before]: &Spot| frame.at(throat, [*x, y - THROAT, *before]);
         ring.iter().map(place).collect()
     };
-    let [rings, _] = made.body().chains();
+    let [mut rings, _] = made.body().chains();
+    let up = stance
+        .legs
+        .map(|[[ahead, _], _]| eased((ahead + stance.lean) / 90.0));
+    let up = mid(up[0], up[1]);
+    for (ring, [down, more]) in rings.iter_mut().zip(TUCKED) {
+        for [_, _, before] in ring {
+            *before -= before.min(0.0) * (down + more * up);
+        }
+    }
     let body = rings.iter().enumerate().map(|(i, ring)| {
         if i > NECK {
             on_head(ring, stance.tilt)
@@ -249,26 +264,35 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         // The leg has its hip twice.
         let (inner, goes, bends) = (IN_BODY[which], IN_BODY[which] + which, BENDS[which]);
         let up = if which == 0 { stance.breath } else { 0.0 };
-        let rings = rings.iter().enumerate().map(|(n, ring)| {
+        let round: &[f64] = if which == 0 { &[0.5] } else { &ROUND };
+        let rings = rings.iter().enumerate().flat_map(|(n, ring)| {
             // As far out as the hip, or that would end in a ledge.
             let beside = |ring: &Ring| -> Ring {
                 let aside = |[x, y, before]: &Spot| [x + out, *y, *before];
                 ring.iter().map(aside).collect()
             };
-            if n < inner {
+            if n == goes {
+                let turn = [-stance.lean, first.hangs];
+                let bent = round
+                    .iter()
+                    .map(|part| first.bend(ring, turn, first.hangs, *part));
+                return bent.collect();
+            }
+            if n == bends {
+                let bent = round.iter();
+                let bent = bent.map(|part| second.bend(ring, first.turn, first.hangs, *part));
+                return bent.collect();
+            }
+            vec![if n < inner {
                 on_body(&beside(ring), &upper, up)
             } else if n < goes {
                 on_body(&beside(ring), &lean(PELVIS[1]), ABOVE_HIP)
-            } else if n == goes {
-                first.bend(ring, [-stance.lean, first.hangs], first.hangs)
             } else if n < bends {
                 first.carry(ring)
-            } else if n == bends {
-                second.bend(ring, first.turn, first.hangs)
             } else {
                 let part = if n == WRIST { 0.5 } else { 1.0 };
                 second.carry(&second.rolled(ring, 90.0 * palms * part * sides[i]))
-            }
+            }]
         });
         (rings.collect::<Vec<Ring>>(), second.end(b, c))
     };
@@ -410,15 +434,20 @@ impl Posed {
     }
 }
 
+/// The first piece of a leg that's below its knee.
+const KNEE: usize = 9;
+
 /// How many pieces a leg or an arm has down to its knee or elbow, by which part of
 /// [`Posed::seen`] it is.
 pub(crate) fn upper(part: usize) -> usize {
-    BENDS[usize::from(part < 3)]
+    if part < 3 { KNEE } else { BENDS[0] }
 }
 
 /// The number that [`front::pieces`] gives to what's between two slices, by which part of
 /// [`Posed::seen`] it's in: the piece of the drawing it becomes.
 pub(crate) fn number(part: usize, piece: usize) -> usize {
+    /// The first piece of a leg that's its foot.
+    const FOOT: usize = 12;
     let among = |from: usize, ends: [usize; 2]| from + ends.iter().filter(|e| piece >= **e).count();
     /// The piece of an arm that's its thumb.
     const THUMB: usize = 9;
@@ -430,8 +459,8 @@ pub(crate) fn number(part: usize, piece: usize) -> usize {
             7 => 2,
             _ => front::HEAD_PART,
         },
-        1 => among(4, [6, 8]),
-        2 => among(7, [6, 8]),
+        1 => among(4, [KNEE, FOOT]),
+        2 => among(7, [KNEE, FOOT]),
         3 if piece < IN_BODY[0] => front::HANGING_SHOULDER,
         4 if piece < IN_BODY[0] => front::LIFTED_SHOULDER,
         3 if piece == THUMB => front::HANGING_THUMB,

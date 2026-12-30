@@ -159,7 +159,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`). The short person's cropped hair is a part of the
   figure in every view but from above, which is drawn on its own.
   How arms and legs go over into the body in Cell and Clay (`Layer::joint`), the hanging hands and the line between the legs: unit tested, and looked
-  at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core.
+  at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round
+  knees and bottoms: unit tested, and looked at for all ten in pictures made by the core.
 - Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
   shapes. From above, from the sides, in perspective and with a ceiling only in unit tests or not at all; not with the remote.
 - Dimensions in exports, and inverted ones: unit tested, and SVGs made by the core were looked at in a browser. The row in the Export

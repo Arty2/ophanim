@@ -788,31 +788,40 @@ fn crop(build: &Build) -> Limb {
     on_head(slices.collect())
 }
 
-/// Hair down to the neck, as it's drawn, between that and the head.
+/// Hair down to the jaw, as it's drawn, between that and the head.
 fn hair(is_child: bool, build: &Build) -> Option<Limb> {
     /// Each slice on the head, and of the hair.
     const PERSON: &[[Slice; 2]] = &[
+        // Its ends flick outwards, and farthest at the back.
         [
-            [-8.0, 164.0, 8.0, 164.0, 0.0, 7.0],
-            [-13.0, 156.0, 12.0, 160.0, -5.5, 5.0],
+            [-7.0, 163.0, 7.0, 163.0, 0.0, 6.0],
+            [-7.0, 158.8, 6.0, 160.2, -5.0, 6.5],
         ],
         [
-            [-8.3, 168.0, 8.0, 168.0, 0.5, 8.0],
-            [-12.2, 165.0, 11.6, 167.0, -4.5, 6.5],
+            [-8.0, 164.0, 8.0, 164.0, 0.0, 7.0],
+            [-13.4, 160.4, 13.2, 162.4, -7.0, 9.0],
+        ],
+        [
+            [-8.0, 165.0, 8.0, 165.0, 0.0, 7.2],
+            [-14.6, 161.8, 14.6, 165.0, -7.4, 9.4],
         ],
         // Beside the face it's behind that.
         [
+            [-8.3, 168.0, 8.0, 168.0, 0.5, 8.0],
+            [-11.4, 166.6, 10.2, 169.0, -3.9, 8.3],
+        ],
+        [
             [-8.8, 173.0, 8.0, 174.0, 0.5, 8.5],
-            [-11.4, 172.5, 10.8, 174.0, -3.5, 7.5],
+            [-10.0, 173.0, 9.5, 174.0, -3.4, 8.6],
         ],
         // The fringe is before it.
         [
             [-8.7, 176.0, 8.0, 177.0, 0.5, 9.0],
-            [-10.2, 175.0, 10.0, 176.0, -0.2, 10.6],
+            [-9.2, 177.0, 9.0, 177.6, -0.2, 10.4],
         ],
         [
             [-5.0, 182.0, 2.0, 183.0, 0.0, 4.5],
-            [-6.0, 183.5, 3.0, 184.5, -0.5, 6.0],
+            [-6.6, 182.6, 2.7, 184.5, -0.5, 6.0],
         ],
     ];
     const KID: &[[Slice; 2]] = &[
@@ -841,7 +850,11 @@ fn hair(is_child: bool, build: &Build) -> Option<Limb> {
     let slices = slices.iter().enumerate().map(|(i, [head, hair])| {
         let part = build.long_hair;
         // Between which corners of the head's outline it is, from the jaw up to the top.
-        let at: f64 = [0.0, 0.5, 1.0, 1.0, 2.0][i];
+        let at: f64 = if is_child {
+            [0.0, 0.5, 1.0, 1.0, 2.0][i]
+        } else {
+            [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 2.0][i]
+        };
         let own = [0, 5].map(|jaw: usize| {
             let corner = |up: f64| front::skull(jaw.abs_diff(up as usize), build);
             corner(at.floor()).lerp(corner(at.ceil()), at.fract())
@@ -1120,6 +1133,8 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
     /// How much nearer one leg is than the other for a line between them where they begin: with
     /// less they're beside each other, and the line would go up into the belly.
     const BEFORE: f64 = 14.0;
+    /// How far below the body a line between the legs begins at least.
+    const BELOW: f64 = 6.0;
     /// How deep the notch between the tops of the legs is at most.
     const NOTCH: f64 = 3.0;
     let mut segments = Vec::new();
@@ -1154,7 +1169,8 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
                     let on_other = (1..=2).contains(&i)
                         && k <= part.joined + 1
                         && chair.is_none()
-                        && is_beside(&parts[3 - i]);
+                        && (is_beside(&parts[3 - i])
+                            || parts[3 - i].is_at(p) && parts[0].is_at(p + pt(0.0, BELOW)));
                     on_other || k <= part.joined && parts[0].is_at(part.pieces[k].beyond(p))
                 };
                 if goes_over {

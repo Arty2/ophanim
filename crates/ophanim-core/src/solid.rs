@@ -117,6 +117,8 @@ pub struct Layer {
 pub struct Joint {
     /// Where it begins in the body, and where it leaves that.
     pub at: [Pt; 2],
+    /// How far from between those it's one with the body.
+    pub one: f64,
     /// How far from between those it's all on its own.
     pub far: f64,
     /// How many of its first pieces go on from the body.
@@ -136,6 +138,7 @@ impl Layer {
             deep: self.deep * larger,
             joint: self.joint.map(|joint| Joint {
                 at: joint.at.map(&place),
+                one: joint.one * larger,
                 far: joint.far * larger,
                 many: self.pieces.iter().take(joint.many).filter(is_there).count(),
             }),
@@ -552,8 +555,6 @@ impl Solid {
     /// Swells a layer as it's one with the `whole` of a body at some joints, and on its own away
     /// from those.
     fn swell_out(&mut self, layer: &Layer, body: &Layer, whole: &Grid, joints: &[Joint]) {
-        /// About its joint it's one with the body as far as this, of how far it's on its own.
-        const ONE: f64 = 0.15;
         let Some(grid) = Grid::of(&layer.pieces) else {
             return;
         };
@@ -572,9 +573,11 @@ impl Solid {
             )
         };
         let place = |p: Pt| {
-            let off = |j: &Joint| segment_distance(p, j.at[0], j.at[1]) / j.far.max(1e-6);
+            let off = |j: &Joint| {
+                let off = segment_distance(p, j.at[0], j.at[1]) - j.one;
+                off.max(0.0) / (j.far - j.one).max(1e-6)
+            };
             let part = joints.iter().map(off).fold(1.0, f64::min);
-            let part = ((part - ONE) / (1.0 - ONE)).max(0.0);
             let part = part * part * (3.0 - 2.0 * part);
             let (near, slope, high_own) = high(&grid, layer, p);
             let (near_whole, slope_whole, high_whole) = high(whole, body, p);
@@ -1412,6 +1415,7 @@ mod tests {
         assert!(step(None) > 80.0, "{}", step(None));
         let joined = step(Some(Joint {
             at,
+            one: 30.0,
             far: 200.0,
             many: 1,
         }));

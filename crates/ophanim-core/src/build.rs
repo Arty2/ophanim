@@ -139,15 +139,6 @@ pub const BUILDS: [Build; 6] = [
         limbs: 0.9,
         breast: 1.0,
         long_hair: 1.0,
-        // It falls wide.
-        skull: [
-            [-0.8, 0.0],
-            [-0.4, 0.0],
-            [-1.2, -1.0],
-            [0.0, 0.3],
-            [0.4, 0.5],
-            [0.3, 0.0],
-        ],
         // A softer one.
         face: Face {
             flat: 0.8,
