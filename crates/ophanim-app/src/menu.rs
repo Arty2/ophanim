@@ -131,15 +131,15 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
         app.board
             .can_scale()
             .then(|| opens(Icon::AreaCustom, "transform", transform())),
+        own(app),
         app.board.can_reroll().then(|| Item {
             // How large a monitor is, which has others in other sizes.
             value: app
                 .board
                 .selected_inches()
                 .map(|inches| format!("{inches}″")),
-            ..item(Icon::Renew, "reroll", Command::Reroll)
+            ..item(Icon::IbmDataProductExchange, "reroll", Command::Reroll)
         }),
-        own(app),
         draw(app, is_spread),
         Some(item(Icon::TrashCan, "delete", Command::Delete)),
         Some(Item {
