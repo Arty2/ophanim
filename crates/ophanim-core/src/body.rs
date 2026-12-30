@@ -2565,6 +2565,59 @@ mod tests {
     }
 
     #[test]
+    fn the_chest_has_its_line_before_the_far_arm_from_either_side() {
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            for way in [-1.0, 1.0] {
+                // The far arm goes past the chest, and the near one is out of the way.
+                let far = if way < 0.0 { 4 } else { 3 };
+                let mut pose = STANDING;
+                pose.arms = [[-40.0, 0.0]; 2];
+                pose.arms[far - 3] = [80.0, 0.0];
+                let seen = pose.seen(Sight::level(90.0 * way), 0.0, None, build);
+                let lines = sized(figure::lines(&seen, None));
+                let (body, arm) = (flat(&seen, &[0]), flat(&seen, &[far]));
+                let on = |pieces: &[Vec<Pt>], p: Pt| pieces.iter().any(|h| is_in(h, p));
+                // Where the arm comes out from behind the chest, halfway up it.
+                let ys = arm[3].iter().map(|p| p.y);
+                let (low, high) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+                let y = f64::midpoint(low, high);
+                let at = (0..300).map(|n| pt(f64::from(n) * -0.001 * way, y));
+                let chest = at.rev().find(|p| on(&body, *p)).expect("a chest");
+                assert!(on(&arm, chest), "{i}: no arm there");
+                let sides = lines.iter().flat_map(|line| line.windows(2));
+                let near = sides.map(|w| segment_distance(chest, w[0], w[1]));
+                let near = near.fold(f64::MAX, f64::min);
+                assert!(near < 0.003, "{i} from {way}: {near}");
+            }
+        }
+    }
+
+    #[test]
+    fn shoulders_show_from_the_side_under_the_neck() {
+        let mut pose = STANDING;
+        // Out of the way.
+        pose.arms = [[0.0; 2]; 2];
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            let seen = pose.seen(Sight::level(-90.0), 0.0, None, build);
+            let body = flat(&seen, &[0]);
+            // How deep the body is where two of its pieces meet.
+            let deep = |piece: usize| {
+                let [below, above] = [&body[piece - 1], &body[piece]];
+                let shared = below
+                    .iter()
+                    .filter(|p| above.iter().any(|q| q.dist(**p) < 1e-9));
+                let xs = shared.map(|p| p.x);
+                let (from, to) = xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+                to - from
+            };
+            let (chest, shoulders) = (deep(5), deep(6));
+            // A breast makes it deeper.
+            let least = if build.breast > 0.0 { 0.65 } else { 0.8 };
+            assert!(shoulders > chest * least, "{i}: {shoulders} {chest}");
+        }
+    }
+
+    #[test]
     fn long_hair_flicks_out_at_its_ends() {
         let mut pose = STANDING;
         pose.turn_palms();

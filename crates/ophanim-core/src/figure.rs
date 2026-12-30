@@ -67,8 +67,9 @@ static STANDING: Figure = Figure {
             [-11.0, 113.0, 11.0, 113.0, 0.5, 8.5],
             [-15.5, 127.0, 17.5, 126.5, 0.5, 10.5],
             [-19.0, 139.0, 23.0, 137.0, 0.5, 11.0],
-            [-22.0, 150.5, 18.0, 153.5, 0.0, 8.0],
-            [-5.0, 156.0, 5.0, 156.0, 0.0, 5.0],
+            // Nearly as deep as the chest, for shoulders to show from aside under the neck.
+            [-22.0, 150.5, 18.0, 153.5, -0.3, 9.3],
+            [-5.0, 156.0, 5.0, 156.0, 0.0, 5.6],
             [-4.0, 161.0, 4.0, 161.0, 0.5, 5.0],
             [-8.0, 165.0, 8.0, 166.0, 1.5, 8.0],
             [-9.0, 175.0, 8.0, 178.0, 0.5, 9.0],
@@ -638,8 +639,13 @@ impl Figure {
 
     /// Someone of another build, as their drawing is made out of the usual one, and as high.
     pub(crate) fn built(is_child: bool, build: &Build) -> Self {
-        /// How much deeper a breast is, centimetres, and how high it is on the usual person.
-        const BREAST: (f64, f64) = (2.7, 127.0);
+        /// How much deeper a breast is, centimetres, how high the slice of the usual person is
+        /// that it's in, and how much higher that is with it.
+        const BREAST: (f64, f64, f64) = (2.7, 127.0, 6.5);
+        /// How high the slice above that is, which goes over into it, and how much of it.
+        const OVER: (f64, f64) = (139.0, 0.5);
+        /// How much wider the chest gets on each side as it's higher.
+        const WIDENS: f64 = 0.35;
         let mut new = if is_child { &CHILD } else { &STANDING }.clone();
         let regions = [
             Region::Body,
@@ -661,16 +667,19 @@ impl Figure {
             for (i, slice) in slices.enumerate() {
                 let region = if i < inner { Region::Body } else { region };
                 let to = |x: f64, y: f64| front::moved(is_child, region, pt(x, y), build);
-                let [ax, ay, bx, by, before, half] = *slice;
+                let [mut ax, mut ay, mut bx, mut by, before, half] = *slice;
+                let is_breast = !is_child && region == Region::Body && ay == BREAST.1;
+                if is_breast {
+                    let up = BREAST.2 * build.breast;
+                    (ax, bx) = (ax - up * WIDENS, bx + up * WIDENS);
+                    (ay, by) = (ay + up, by + up);
+                }
                 let (a, b) = (to(ax, ay), to(bx, by));
                 // As much thicker as it's wider.
                 let k = a.dist(b) / pt(ax, ay).dist(pt(bx, by));
-                let is_breast = !is_child && region == Region::Body && ay == BREAST.1;
-                let more = if is_breast {
-                    BREAST.0 * build.breast
-                } else {
-                    0.0
-                };
+                let is_over = !is_child && region == Region::Body && slice[1] == OVER.0;
+                let part = f64::from(u8::from(is_breast)) + OVER.1 * f64::from(u8::from(is_over));
+                let more = BREAST.0 * build.breast * part;
                 *slice = [a.x, a.y, b.x, b.y, before + more, half * k + more];
             }
             if let Some(foot) = &mut limb.foot {
@@ -1137,7 +1146,14 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
     const BELOW: f64 = 6.0;
     /// How deep the notch between the tops of the legs is at most.
     const NOTCH: f64 = 3.0;
+    /// How far behind the middle between both shoulders one is that's seen past the body.
+    const BEHIND: f64 = 11.0;
     let mut segments = Vec::new();
+    let shoulders = [3, 4].map(|i| parts.get(i).and_then(|arm| arm.joint));
+    let past = match shoulders {
+        [Some(a), Some(b)] if chair.is_none() => f64::midpoint(a, b) - BEHIND,
+        _ => f64::MIN,
+    };
     for (i, part) in parts.iter().enumerate() {
         let flat: Vec<_> = part.pieces.iter().map(|p| p.flat.clone()).collect();
         for (k, [a, b]) in contour(&flat) {
@@ -1151,7 +1167,8 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
                 let goes_over = if i == 0 {
                     let near = part.pieces[k].edge(p);
                     let is_near = |at: f64| (near - at).abs() < AT_JOINT;
-                    let mut limbs = parts.iter();
+                    // But the chest has its line before an arm at the far side.
+                    let mut limbs = parts.iter().filter(|limb| limb.joint > Some(past));
                     // Its lower end shows only between the legs, never on one, nor in the notch
                     // above where they meet.
                     let mut legs = parts.iter().skip(1).take(2);
