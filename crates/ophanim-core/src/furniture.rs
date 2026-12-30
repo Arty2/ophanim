@@ -1206,15 +1206,41 @@ fn trolley_middle(lift: f64, portrait: bool, long: f64) -> f64 {
     lowest + LIFTS * lift
 }
 
+/// A quarter of a circle, counterclockwise from so many quarters round.
+fn quarter([x, y]: [f64; 2], r: f64, from: f64) -> impl Iterator<Item = (f64, f64)> {
+    const PARTS: u32 = 6;
+    (0..=PARTS).map(move |i| {
+        let turn = (from + f64::from(i) / f64::from(PARTS)) * std::f64::consts::FRAC_PI_2;
+        (x + r * turn.cos(), y + r * turn.sin())
+    })
+}
+
+/// A rectangle about the middle with round corners, half as wide and deep as given.
+fn rounded([x, y]: [f64; 2], r: f64) -> Vec<(f64, f64)> {
+    let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)];
+    let corners = (0_u32..).zip(corners);
+    corners
+        .flat_map(|(i, (h, k))| quarter([h * (x - r), k * (y - r)], r, f64::from(i)))
+        .collect()
+}
+
 /// A screen on Vogel's motorized trolley RISE 5205, 95.3 wide and 84.4 deep, after its drawing:
 /// a frame on castors, and two columns with a beam between them that they lift. Its cables and
 /// fittings are left out.
 fn monitor(m: &mut Mesh, lift: f64, portrait: bool, number: u64) {
-    /// Half of the frame's width and depth, and how wide its sides are.
+    /// Half of the frame's width and depth, how wide its sides are, and how round it is
+    /// outside and inside.
     const FRAME: [f64; 2] = [40.6, 35.1];
     const SIDE: f64 = 9.8;
-    /// Half of how wide and deep the plates over the castors reach.
-    const CORNERS: [f64; 2] = [47.65, 42.2];
+    const ROUND: [f64; 2] = [9.8, 0.8];
+    /// Half of how wide and deep the plates over the castors reach, how round their corners
+    /// are, and how far along the edges they're straight and join the frame.
+    const PLATES: [f64; 2] = [47.65, 42.2];
+    const PLATE_ROUND: f64 = 4.2;
+    const STRAIGHT: f64 = 10.9;
+    const JOIN: f64 = 16.8;
+    /// How high the plates begin, and the castors end.
+    const PLATE: f64 = 12.4;
     const CASTOR: f64 = 10.0;
     /// How high the columns are, and how far the beam reaches below and above the middle.
     const COLUMN: f64 = 79.6;
@@ -1224,20 +1250,32 @@ fn monitor(m: &mut Mesh, lift: f64, portrait: bool, number: u64) {
 
     let (_, [long, short, deep]) = screen(number);
     let middle = trolley_middle(lift, portrait, long);
-    let [x, y] = FRAME;
     let high = [13.4, TROLLEY_FOOT];
+    let inner = FRAME.map(|v| v - SIDE);
+    m.frame(&rounded(FRAME, ROUND[0]), &rounded(inner, ROUND[1]), high);
+    m.block([-inner[0], inner[0]], [-16.2, -1.5], high);
+    // One of the plates, at the right and in front.
+    let [x, y] = PLATES;
+    let mut plate = vec![
+        (x - JOIN, y - JOIN),
+        (FRAME[0], y - JOIN),
+        (x, y - STRAIGHT),
+    ];
+    plate.extend(quarter(
+        [x - PLATE_ROUND, y - PLATE_ROUND],
+        PLATE_ROUND,
+        0.0,
+    ));
+    plate.extend([(x - STRAIGHT, y), (x - JOIN, FRAME[1])]);
     for k in [-1.0, 1.0] {
         let side = |[from, to]: [f64; 2]| if k < 0.0 { [-to, -from] } else { [from, to] };
-        m.block(side([x - SIDE, x]), [-y, y], high);
-        m.block([SIDE - x, x - SIDE], side([y - SIDE, y]), high);
-        for ends in [[-CORNERS[1], SIDE - y], [y - SIDE, CORNERS[1]]] {
-            m.block(side([x - SIDE, CORNERS[0]]), ends, [CASTOR, high[0]]);
-        }
-        // The castors roll to and from the wall.
-        for y in [-37.2, 37.2] {
-            let [from, to] = side([43.7, 46.3]);
-            let r = CASTOR / 2.0;
+        for front in [-1.0, 1.0] {
+            let plate: Vec<_> = plate.iter().map(|(x, y)| (x * k, y * front)).collect();
+            m.plate(&plate, [PLATE, high[0]]);
+            // The castors roll to and from the wall.
+            let ([from, to], y, r) = (side([43.7, 46.3]), front * 36.0, CASTOR / 2.0);
             m.pipe([from, y, r], [to, y, r], r, 24);
+            m.round(k * 45.0, y, 16, &[(2.6, CASTOR, true), (2.6, PLATE, true)]);
         }
         // A column, and what comes out of it.
         m.block(side([24.9, 30.0]), [-12.8, -4.9], [TROLLEY_FOOT, COLUMN]);
@@ -1248,7 +1286,6 @@ fn monitor(m: &mut Mesh, lift: f64, portrait: bool, number: u64) {
             [middle - ARM, middle + ARM],
         );
     }
-    m.block([SIDE - x, x - SIDE], [-16.2, -1.5], high);
     m.block([-45.8, 45.8], [-9.0, -6.5], BEAM.map(|z| middle + z));
     let [w, h] = either_way([long, short], portrait).map(|side| side / 2.0);
     m.block([-w, w], [MOUNT, MOUNT + deep], [middle - h, middle + h]);
