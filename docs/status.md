@@ -81,6 +81,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The row under the logo, the dial's opening, Minimap and Action sounds in its fans, the lasso, the extinguisher, Ctrl+W and what's asked
   before closing: looked at with a scripted mouse and keys on Linux. The two new choices weren't clicked, and the floor in
   an export, jittery lines and Reduce motion were only in unit tests or not checked at all.
+- Moving the view until Exit calibration with the middle button, X or A and B without Ctrl: unit tests of the board only.
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.

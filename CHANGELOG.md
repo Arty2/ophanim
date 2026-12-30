@@ -2,6 +2,11 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
+## v0.4.9 · unreleased
+
+### New
+- Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
+
 ## v0.4.8 · 2026-12-30
 
 ### New
