@@ -1,6 +1,6 @@
 //! What can be done with an object, in a ring around where it was asked for.
 //!
-//! There's a place each 45°, whose choices fan out, and one to three actions in the middle. This
+//! There's a place each 40°, whose choices fan out, and one to three actions in the middle. This
 //! is what's pointed at, and where a fan and a name have room in the window.
 //!
 //! Distances are in the dial's units, and directions as there: degrees clockwise from straight
@@ -10,7 +10,7 @@ use crate::dial::{self, HEADING, RESTS, apart, heads_for, turn_of};
 use crate::geom::{Bounds, Pt};
 
 /// How many places there are, and how far apart.
-pub const PLACES: usize = 8;
+pub const PLACES: usize = 9;
 const APART: f64 = 360.0 / PLACES as f64;
 /// How far the icons are from the middle: the ring's and those that fan out.
 pub const RING: f64 = 74.0;
@@ -278,8 +278,8 @@ mod tests {
     /// The first fans out into five, the fourth into two, and the third is only a dot.
     fn layout() -> Layout {
         Layout {
-            fans: [5, 0, 0, 2, 0, 0, 0, 6],
-            has: [true, true, false, true, true, true, true, true],
+            fans: [5, 0, 0, 2, 0, 0, 0, 0, 6],
+            has: [true, true, false, true, true, true, true, true, true],
             middle: 2,
             window: Bounds::of(pt(-900.0, -500.0), pt(900.0, 500.0)),
         }
@@ -293,7 +293,7 @@ mod tests {
     fn places_are_pointed_at_by_direction() {
         let layout = layout();
         for i in 0..PLACES {
-            for off in [-20.0, 0.0, 20.0] {
+            for off in [-19.0, 0.0, 19.0] {
                 for far in [RING - INSIDE + 0.1, RING, RING + OUTSIDE - 0.1] {
                     let mut ring = Ring::default();
                     ring.point(&layout, at(place_turn(i) + off, far));
@@ -341,7 +341,7 @@ mod tests {
             ring.point(&layout, at(turns.at(i), FAN));
             assert_eq!(ring.hot, Some(Spot::Choice(i)));
         }
-        ring.point(&layout, at(135.0, RING));
+        ring.point(&layout, at(place_turn(3), RING));
         ring.is_spread = true;
         layout.fans[3] = 13;
         let turns = layout.turns(&ring).unwrap();
@@ -351,7 +351,7 @@ mod tests {
         ring.point(&layout, at(turns.at(7), FAN));
         assert_eq!((ring.hot, ring.is_spread), (Some(Spot::Choice(7)), true));
         // Back at its place there are the choices again.
-        ring.point(&layout, at(135.0, RING));
+        ring.point(&layout, at(place_turn(3), RING));
         assert_eq!((ring.fan, ring.is_spread), (Some(3), false));
     }
 
@@ -367,7 +367,7 @@ mod tests {
             let middle = center(corner, size);
             let mut layout = layout();
             layout.window = Bounds::of(pt(-middle.x, -middle.y), size - middle);
-            for i in [0, 3, 7] {
+            for i in [0, 3, 8] {
                 assert!(holds(&layout.window, place_turn(i), RING + ROOM - 1e-9));
                 let mut ring = Ring::default();
                 ring.point(&layout, at(place_turn(i), RING));
@@ -407,7 +407,7 @@ mod tests {
         other.follow(&layout, at(0.0, RING), 1.0);
         other.follow(&layout, at(20.0, RING - 10.0), 1.1);
         other.follow(&layout, at(90.0, RING - 10.0), 1.2);
-        other.follow(&layout, at(135.0, RING), 1.3);
+        other.follow(&layout, at(place_turn(3), RING), 1.3);
         assert_eq!((other.fan, other.hot), (Some(3), Some(Spot::Place(3))));
     }
 
