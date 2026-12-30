@@ -8,7 +8,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
 
 ### Fixed
-- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
+- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a hanging hand has its thumb towards the body, a raised arm comes down with the elbow first as they walk off, and hips have no corners. In Cell and Clay, arms and legs go over into the body with no ledge or line between
 
 ## v0.4.7 · 2026-12-29
 

@@ -15,7 +15,7 @@ use crate::hand::hash;
 use crate::outline::{between, hull, outline};
 use crate::rig::{self, Posed, Stance};
 use crate::sight::Sight;
-use crate::solid::Layer;
+use crate::solid::{Joint, Layer};
 use crate::still::Still;
 
 const THIGH: f64 = 0.245;
@@ -62,6 +62,10 @@ const ARM_AT: [f64; 2] = [0.17, 0.03];
 const LEG_AT: [f64; 2] = [0.075, 0.05];
 const BODY: f64 = 0.08;
 
+/// How far an elbow is bent, or a forearm is from straight down, as the thumb begins to turn
+/// from the body, and once the palm is along the way they go, degrees.
+const HANGS: [f64; 2] = [26.0, 46.0];
+
 /// How someone holds themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Pose {
@@ -89,7 +93,7 @@ const STANDING: Pose = Pose {
     nod: 0.0,
     breath: 0.0,
     legs: [[-3.0, 2.0, 0.0], [6.0, 5.0, 0.0]],
-    arms: [[-4.0, 14.0], [6.0, 16.0]],
+    arms: [[-10.0, 14.0], [-6.0, 12.0]],
     aside: [[[0.0; 2]; 2]; 2],
     palms: [1.0; 2],
     drawn: 0.0,
@@ -256,6 +260,16 @@ impl Pose {
             palms: std::array::from_fn(|i| mix(self.palms[i], other.palms[i], part)),
             drawn: mix(self.drawn, other.drawn, part),
         }
+    }
+
+    /// Turns the palms as the arms are held: the thumb of a hand that hangs is towards the body,
+    /// and a palm goes along the way they go as its arm bends or swings up.
+    fn turn_palms(&mut self) {
+        self.palms = self.arms.map(|[forward, bent]| {
+            let hangs = forward - self.lean * ALONG + bent;
+            let much = bent.abs().max(hangs.abs());
+            eased((much - HANGS[0]) / (HANGS[1] - HANGS[0]))
+        });
     }
 
     /// At a part of a stride, from the near heel coming down.
@@ -936,9 +950,34 @@ fn flat(parts: &[Part], of: &[usize]) -> Vec<Vec<Pt>> {
     sized(pieces.cloned().collect())
 }
 
+/// Where a layer of [`over`] grows out of the body, in parts of their height: an arm or a leg
+/// that's a layer of its own.
+fn joint(parts: &[Part], of: &[usize]) -> Option<Joint> {
+    /// How far a limb is all its own, of its thigh or upper arm.
+    const FAR: f64 = 0.8;
+    let [i @ 1..=4] = of else {
+        return None;
+    };
+    let long = if *i < 3 { THIGH } else { UPPER_ARM };
+    let part = parts.get(*i)?;
+    let middle = |piece: &Vec<Pt>| {
+        let sum = piece.iter().fold(Pt::default(), |a, b| a + *b);
+        sum * (1.0 / (piece.len() as f64 * front::TALL))
+    };
+    let (first, leaves) = (middle(part.flat().next()?), middle(part.flat().nth(1)?));
+    Some(Joint {
+        // From the end of the first piece on.
+        at: [first + first - leaves, leaves],
+        far: long * FAR,
+        many: rig::upper(*i),
+    })
+}
+
 /// Someone's parts, the nearest last.
 struct Layers {
     parts: Vec<Vec<Vec<Pt>>>,
+    /// Where each of those grows out of the body.
+    joints: Vec<Option<Joint>>,
     /// The same as they're seen, for their lines; none if those go around all of `parts`.
     seen: Vec<Part>,
     /// Which way they look, degrees.
@@ -1583,28 +1622,39 @@ impl Body {
 
     /// Its parts for the shaders, each with how near its middle is and how thick it's at
     /// most to each side: first who's farthest.
-    pub(crate) fn parts(&self) -> Vec<(Vec<Vec<Pt>>, [f64; 2])> {
+    pub(crate) fn parts(&self) -> Vec<Layer> {
         /// The far arm and leg, the body with the leg before it, and the near arm.
         const APART: [[f64; 2]; 4] = [[-0.13, 0.03], [-0.06, 0.05], [0.0, THICK[0]], [0.1, 0.03]];
         const HELD_OUT: [f64; 2] = [0.09, 0.01];
-        let Some(Layers { mut parts, .. }) = self.layers() else {
-            return vec![(self.pieces(), [0.0, THICK[1]])];
+        let Some(Layers { parts, joints, .. }) = self.layers() else {
+            return vec![Layer {
+                pieces: self.pieces(),
+                near: 0.0,
+                deep: THICK[1],
+                joint: None,
+            }];
         };
         let mirror = self.mirror();
-        for p in parts.iter_mut().flatten().flatten() {
-            p.x *= mirror;
-        }
         let places: &[[f64; 2]] = match parts.len() {
             1 => &APART[2..3],
             2 => &[APART[2], HELD_OUT],
             4 => &APART,
             _ => &[APART[0], APART[1], APART[2], HELD_OUT, APART[3]],
         };
-        let mut parts: Vec<_> = parts.into_iter().zip(places.iter().copied()).collect();
-        if let [(_, [_, deep])] = &mut *parts {
-            *deep = mix(THICK[0], THICK[1], self.drawn());
+        let placed = parts.into_iter().zip(joints).zip(places);
+        let mut layers: Vec<_> = placed
+            .map(|((pieces, joint), [near, deep])| Layer {
+                pieces,
+                near: *near,
+                deep: *deep,
+                joint,
+            })
+            .map(|layer| layer.placed(|p| pt(p.x * mirror, p.y), 1.0))
+            .collect();
+        if let [layer] = &mut *layers {
+            layer.deep = mix(THICK[0], THICK[1], self.drawn());
         }
-        parts
+        layers
     }
 
     /// What it hides, in pieces without hollows, where its lines are.
@@ -1687,6 +1737,7 @@ impl Body {
         let sight = Sight::level(-angle);
         let mut seen = pose.seen(sight, self.in_air, rest, &self.build);
         let order = over(angle.to_radians().sin(), seen.len());
+        let mut joints: Vec<_> = order.iter().map(|of| joint(&seen, of)).collect();
         let (parts, seen) = if order.len() == 1 && self.drawn() > 0.0 {
             let gesture = gesture.risen(eased(self.lifted));
             let to = front::pieces(gesture, &self.build);
@@ -1700,12 +1751,14 @@ impl Body {
                 // Behind the arm that's nearer to us.
                 let last = parts.len() - usize::from(parts.len() > 1);
                 parts.insert(last, flat(&phone, &[0, 1]));
+                joints.insert(last, None);
                 seen.extend(phone);
             }
             (parts, seen)
         };
         Some(Layers {
             parts,
+            joints,
             seen,
             angle,
             rest,
@@ -1757,6 +1810,7 @@ impl Body {
                 pieces: flat(&seen, &of),
                 near: sight.see(left, 0.0, 0.0).1,
                 deep,
+                joint: joint(&seen, &of),
             }
         };
         let mut layers: Vec<_> = order.drain(..).map(layer).collect();
@@ -1771,6 +1825,7 @@ impl Body {
                 pieces: flat(&phone, &[0, 1]),
                 near,
                 deep: 0.01,
+                joint: None,
             };
             // Before them, or behind them if they look away.
             layers.insert(if near < 0.0 { 0 } else { layers.len() }, layer);
@@ -1892,6 +1947,7 @@ impl Body {
         if fear > 0.0 {
             pose = pose.mixed(self.frightened(), fear);
         }
+        pose.turn_palms();
         let faces = eased(self.front);
         let front = Pose::front(gesture);
         // The arm that goes up to how it's drawn, or comes down, in its own time.
@@ -1972,6 +2028,7 @@ impl Body {
                 }
                 rests.nod += (8.0 + 3.0 * trembles) * fear;
             }
+            rests.turn_palms();
             pose = pose.mixed(rests, part);
             // What they're on doesn't turn with them.
             let on_it = match rest.how {
@@ -2227,12 +2284,17 @@ mod tests {
 
     #[test]
     fn a_shoulder_goes_straight_on_into_an_arm_that_is_out() {
-        for (i, build) in BUILDS.iter().enumerate() {
+        // As it's just out, and on its way down: how far it's up, from where to where along the
+        // shoulder, and how far it may dip there.
+        let down = |lifted: f64| (lifted, [0.14, 0.215], 0.005);
+        let held = [(0.62, [0.11, 0.19], 0.008), down(0.54), down(0.46)];
+        let all = BUILDS.iter().enumerate();
+        for ((i, build), (lifted, [from, to], most)) in all.flat_map(|b| held.map(|h| (b, h))) {
             let body = Body {
                 build: *build,
                 // Turned to us, and not the drawing yet.
                 front: TURNED - 0.001,
-                lifted: 0.62,
+                lifted,
                 waved: front::WAVE,
                 ..Body::default()
             };
@@ -2246,11 +2308,10 @@ mod tests {
                 });
                 ys.next().expect("a shoulder")
             };
-            let [from, to] = [0.11, 0.19];
             let ends = [top(from), top(to)];
             for part in (1..10).map(|n| f64::from(n) * 0.1) {
                 let dips = mix(ends[0], ends[1], part) - top(mix(from, to, part));
-                assert!(dips < 0.008, "{i} at {part}: {dips}");
+                assert!(dips < most, "{i}, {lifted} at {part}: {dips}");
             }
         }
     }
@@ -2422,7 +2483,7 @@ mod tests {
     }
 
     #[test]
-    fn palms_and_thumbs_show_from_the_side_however_they_move() {
+    fn a_palm_goes_along_their_way_and_a_hanging_thumb_is_towards_the_body() {
         // How far a hand goes along the way they go and across it, from above.
         let wide = |pose: &Pose, arm: usize, turn: f64| {
             let parts = pose.seen(Sight::level(turn), 0.0, None, &BUILDS[0]);
@@ -2432,16 +2493,40 @@ mod tests {
         };
         for step in 0..20 {
             let at = f64::from(step) / 20.0;
-            for pose in [
-                STANDING,
-                Pose::walking(at, 0.0),
-                Pose::walking(at, 1.0),
-                Pose::crouching(at, 1.0),
-            ] {
+            for mut pose in [Pose::walking(at, 1.0), Pose::crouching(at, 1.0)] {
+                pose.turn_palms();
                 for arm in [3, 4] {
                     let (across, along) = (wide(&pose, arm, 0.0), wide(&pose, arm, 90.0));
                     assert!(across < 9.0 && along > 13.0, "{at}: {across} {along}");
                 }
+            }
+            let mut pose = Pose::standing(at * 4.0);
+            pose.turn_palms();
+            assert!(pose.palms.iter().all(|p| *p < 1e-9), "{:?}", pose.palms);
+        }
+    }
+
+    #[test]
+    fn who_stands_aside_has_no_hand_before_their_hips() {
+        /// How far one may be, parts of their height.
+        const MOST: f64 = 0.01;
+        for build in BUILDS.iter().chain(&KIDS) {
+            let mut pose = STANDING;
+            pose.turn_palms();
+            let seen = pose.seen(Sight::level(-90.0), 0.0, None, build);
+            let ahead = |of: &[usize], from: f64, to: f64| {
+                let points = flat(&seen, of).into_iter().flatten();
+                let there = points.filter(|p| p.y >= from && p.y <= to);
+                there.map(|p| p.x).fold(f64::MIN, f64::max)
+            };
+            for arm in [3, 4] {
+                let points = flat(&seen, &[arm]).into_iter().flatten();
+                let low = points.map(|p| p.y).fold(f64::MAX, f64::min);
+                let (hand, hips) = (
+                    ahead(&[arm], low, low + 0.1),
+                    ahead(&[0, 1, 2], low, low + 0.1),
+                );
+                assert!(hand < hips + MOST, "{arm}: {hand} {hips}");
             }
         }
     }

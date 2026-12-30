@@ -289,6 +289,9 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
             RISES * eased((up + 0.5) / 0.6),
             pt(-sides[i] * OPENS.x, -OPENS.y) * eased((up - 0.2) / 0.6),
         );
+        // Straight out, the arm has no dent where it leaves the shoulder.
+        let is_out = eased((up + 1.0) / 0.4) * (1.0 - eased((up - 0.3) / 0.4));
+        fill_dent(&mut rings[IN_BODY[0] - 1..=IN_BODY[0] + 1], is_out);
         rings
     });
     let legs = [0, 1].map(|i| {
@@ -366,6 +369,26 @@ fn fill_shoulder(arm: &mut [Ring], most: f64, armpit: Pt) {
     }
 }
 
+/// Raises the middle one of three slices by a part of how far its top is below the line from
+/// that of the one before it to that of the one after it.
+fn fill_dent(rings: &mut [Ring], part: f64) {
+    let [before, ring, after] = rings else {
+        return;
+    };
+    let top = |ring: &Ring| ring.iter().copied().max_by(|a, b| a[1].total_cmp(&b[1]));
+    let (Some(a), Some(p), Some(b)) = (top(before), top(ring), top(after)) else {
+        return;
+    };
+    let level = |to: Spot| pt(to[0] - a[0], to[2] - a[2]);
+    let (along, off) = (level(b), level(p));
+    let at = (off.dot(along) / along.dot(along).max(1.0)).clamp(0.0, 1.0);
+    let more = (a[1] + (b[1] - a[1]) * at - p[1]).max(0.0) * part;
+    let low = ring.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+    for spot in ring.iter_mut() {
+        spot[1] += more * (spot[1] - low) / (p[1] - low).max(1.0);
+    }
+}
+
 impl Posed {
     /// How far below the hips their feet go.
     pub(crate) fn lowest(&self) -> f64 {
@@ -385,6 +408,12 @@ impl Posed {
         all.map(|(rings, joined)| Part::around(rings, joined, see))
             .collect()
     }
+}
+
+/// How many pieces a leg or an arm has down to its knee or elbow, by which part of
+/// [`Posed::seen`] it is.
+pub(crate) fn upper(part: usize) -> usize {
+    BENDS[usize::from(part < 3)]
 }
 
 /// The number that [`front::pieces`] gives to what's between two slices, by which part of

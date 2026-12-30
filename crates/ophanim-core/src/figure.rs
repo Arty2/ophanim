@@ -1098,6 +1098,7 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
         pieces: part.pieces.into_iter().map(|p| p.flat).collect(),
         near: 0.0,
         deep,
+        joint: None,
     });
     Still {
         lines,
@@ -1116,6 +1117,11 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
     const BESIDE: f64 = 0.5;
     /// How near a joint a line of the body is that it goes over.
     const AT_JOINT: f64 = 20.0;
+    /// How much nearer one leg is than the other for a line between them where they begin: with
+    /// less they're beside each other, and the line would go up into the belly.
+    const BEFORE: f64 = 14.0;
+    /// How deep the notch between the tops of the legs is at most.
+    const NOTCH: f64 = 3.0;
     let mut segments = Vec::new();
     for (i, part) in parts.iter().enumerate() {
         let flat: Vec<_> = part.pieces.iter().map(|p| p.flat.clone()).collect();
@@ -1131,13 +1137,25 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
                     let near = part.pieces[k].edge(p);
                     let is_near = |at: f64| (near - at).abs() < AT_JOINT;
                     let mut limbs = parts.iter();
-                    // Its lower end shows only between the legs, never on one.
+                    // Its lower end shows only between the legs, never on one, nor in the notch
+                    // above where they meet.
+                    let mut legs = parts.iter().skip(1).take(2);
                     let on_leg = k == 0
                         && chair.is_none()
-                        && parts.iter().skip(1).take(2).any(|leg| leg.is_at(p));
+                        && (legs.clone().any(|leg| leg.is_at(p))
+                            || legs.all(|leg| leg.is_at(p - pt(0.0, NOTCH))));
                     on_leg || limbs.any(|limb| limb.joint.is_some_and(is_near) && limb.is_joint(p))
                 } else {
-                    k <= part.joined && parts[0].is_at(part.pieces[k].beyond(p))
+                    let is_beside = |leg: &Part| {
+                        let middle = leg.pieces.iter().find(|piece| piece.is_at(p));
+                        let own = part.pieces[k].edge(p);
+                        middle.is_some_and(|piece| (piece.edge(p) - own).abs() < BEFORE)
+                    };
+                    let on_other = (1..=2).contains(&i)
+                        && k <= part.joined + 1
+                        && chair.is_none()
+                        && is_beside(&parts[3 - i]);
+                    on_other || k <= part.joined && parts[0].is_at(part.pieces[k].beyond(p))
                 };
                 if goes_over {
                     return false;
@@ -1202,6 +1220,29 @@ mod tests {
                 assert!(off < 30.0, "{kind:?} {number}: {off}");
                 let corners = |view, yaw| Solid::of(&of(view, yaw)).corners.len();
                 assert_eq!(corners(View::Front, 70.0), corners(View::Isometric, 200.0));
+            }
+        }
+    }
+
+    #[test]
+    fn no_line_goes_up_into_the_belly_of_who_looks_at_us() {
+        // Turned a little, with the legs beside each other.
+        for number in 0..BUILDS.len() as u64 {
+            for turn in [-15.0, -8.0, 8.0, 15.0] {
+                let figure = Figure::of(Kind::Person, number).unwrap();
+                let sight = Sight::level(turn);
+                let see = |[x, y, before]: Spot| sight.see(x, y, before);
+                let parts: Vec<_> = figure.parts().map(|limb| Part::of(limb, &see)).collect();
+                let legs = [1, 2].map(|i| parts[i].flat().cloned().collect::<Vec<_>>());
+                let on = |leg: &[Vec<Pt>], p: Pt| leg.iter().any(|piece| is_in(piece, p));
+                let lines = lines(&parts, None);
+                let inner = lines
+                    .iter()
+                    .flat_map(|l| l.windows(2))
+                    .map(|w| w[0].lerp(w[1], 0.5));
+                let up = inner.filter(|p| p.y > 85.0 && p.y < 100.0);
+                let up = up.filter(|p| legs.iter().all(|leg| on(leg, *p))).count();
+                assert_eq!(up, 0, "{number} from {turn}");
             }
         }
     }
