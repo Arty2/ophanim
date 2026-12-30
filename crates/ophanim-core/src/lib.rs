@@ -55,6 +55,7 @@ pub mod plan;
 pub mod play;
 pub mod recognize;
 pub mod remote;
+mod rig;
 pub mod ring;
 pub mod scene;
 pub mod seats;

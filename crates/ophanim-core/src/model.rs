@@ -162,7 +162,7 @@ impl Kind {
 
     /// Whether there are others of its kind to have in its place.
     pub fn has_others(self) -> bool {
-        self.varies() || matches!(self, Self::Person | Self::Child)
+        self.varies() || self.is_monitor() || matches!(self, Self::Person | Self::Child)
     }
 
     /// Whether it has a screen, which can show something and stand either way up.
@@ -560,7 +560,7 @@ impl Model {
                 return natural(self.kind, self.number);
             }
             let mut mesh = Mesh::new(0.0);
-            furniture::upright(&mut mesh, self.kind, 0.0);
+            furniture::upright(&mut mesh, self.kind, 0.0, self.number);
             return Natural::between(mesh.extent());
         };
         let mut ends = [[f64::MAX; 3], [f64::MIN; 3]];
@@ -609,6 +609,11 @@ impl Model {
     /// Whether it has a lift, and how far up that is, of 1.
     pub fn lift(&self) -> Option<f64> {
         matches!(self.kind, Kind::Monitor | Kind::Stand).then_some(self.lift)
+    }
+
+    /// How large its screen is, inches across, if there are others to have in its place.
+    pub fn inches(&self) -> Option<u32> {
+        (self.kind == Kind::Monitor).then(|| furniture::screen(self.number).0)
     }
 
     /// Whether its screen stands upright, if it's a monitor.
@@ -675,13 +680,24 @@ impl Model {
     }
 
     /// Another of its kind in its place, turned as it is. A tree is just as high; whoever it
-    /// is and what's in a pot are as large as they are, and the pot stays as it stands.
+    /// is and what's in a pot are as large as they are, and the pot stays as it stands. A
+    /// monitor on its trolley has the other screen or that turned, one after the other, and one
+    /// on the wall is turned.
     pub fn another(&self) -> Self {
+        if let Some(portrait) = self.portrait() {
+            let is_first = furniture::screen(self.number) == furniture::screen(0);
+            if self.kind != Kind::Monitor || is_first == portrait {
+                return self.with_portrait(!portrait);
+            }
+        }
         let number = match self.kind {
             Kind::Person | Kind::Child => build::next(self.kind == Kind::Child, self.number),
+            Kind::Monitor => furniture::next_screen(self.number),
             _ => self.number.wrapping_add(1),
         };
-        let (was, is) = (self.natural(), natural(self.kind, number));
+        let mut new = self.clone();
+        new.number = number;
+        let (was, is) = (self.natural(), new.natural());
         let scale: [f64; 3] = std::array::from_fn(|i| self.size[i] / was.size[i]);
         let k = if self.kind == Kind::Tree {
             // Stretched as this one was, not to its width: a thin tree stays thin.
@@ -689,8 +705,6 @@ impl Model {
         } else {
             1.0
         };
-        let mut new = self.clone();
-        new.number = number;
         new.size = std::array::from_fn(|i| is.size[i] * scale[i] * k);
         if self.pot().is_some() {
             // The middle of the leaves is elsewhere now, but that of the pot isn't.
@@ -1159,7 +1173,7 @@ impl Model {
         match self.solid() {
             Some((form, way)) => mesh.read(form, way),
             // A form that isn't read yet makes nothing.
-            None if self.portrait => furniture::upright(&mut mesh, self.kind, state),
+            None if self.portrait => furniture::upright(&mut mesh, self.kind, state, self.number),
             None => furniture::build(&mut mesh, self.kind, state, self.number),
         }
         let place = self.place(&natural);
@@ -1588,7 +1602,7 @@ impl Model {
         let place = self.place(&natural);
         let (foot, middle) = (self.foot(), self.frame().center());
         let (eye, k) = self.shrunk().unwrap_or((Pt::default(), 1.0));
-        let glass = furniture::glass(self.kind, self.portrait, self.lift);
+        let glass = furniture::glass(self.kind, self.portrait, self.lift, self.number);
         let about = {
             let front = self.clone().eyed(None).aimed(View::Front);
             front.middle() - front.foot()
@@ -2038,7 +2052,10 @@ mod tests {
             let tall = wide.with_portrait(true);
             let [a, b] = [&wide, &tall].map(|m| m.glass().unwrap().size);
             assert!((a.x - b.y).abs() < 1.0 && (a.y - b.x).abs() < 1.0);
-            assert_eq!(tall.with_portrait(false), wide);
+            let back = tall.with_portrait(false);
+            assert_eq!(back.portrait(), Some(false));
+            let off = |i: usize| (back.size()[i] - wide.size()[i]).abs();
+            assert!((0..3).all(|i| off(i) < 1e-6));
         }
         // The screen on the wall turns about its middle.
         let hung = model(Kind::WallMonitor, View::Front);
@@ -2094,6 +2111,52 @@ mod tests {
             assert_eq!(seen.len(), 1, "{yaw}");
             assert!(seen.iter().all(|g| g.down.y > 0.5 && g.quarter == 0));
         }
+    }
+
+    #[test]
+    fn the_trolley_has_one_of_two_screens() {
+        for portrait in [false, true] {
+            // Files may have any number.
+            for number in [0, 123_456] {
+                let large = Model::new(Kind::Monitor, View::Front, pt(100.0, 0.0), number)
+                    .with_portrait(portrait);
+                // Upright it's the smaller one that's turned.
+                let small = if portrait {
+                    large.with_portrait(false).another().another()
+                } else {
+                    large.another()
+                };
+                assert_eq!(small.portrait(), Some(portrait));
+                assert_eq!([large.inches(), small.inches()], [Some(85), Some(75)]);
+                for m in [&large, &small] {
+                    let size = m.glass().unwrap().size;
+                    let across = size.x.hypot(size.y) / 25.4;
+                    assert!((across - f64::from(m.inches().unwrap())).abs() < 1.0);
+                    // The trolley is where it was.
+                    assert!((m.size()[1] - 844.0).abs() < 1.0);
+                    assert!(m.foot().dist(large.foot()) < 1e-6);
+                }
+                let mut now = large.clone().lifted(1.0);
+                let mut seen = Vec::new();
+                for _ in 0..4 {
+                    now = now.another();
+                    seen.push((now.inches().unwrap(), now.portrait().unwrap()));
+                }
+                let (last, first) = (seen.pop(), (85, portrait));
+                assert_eq!(last, Some(first));
+                assert!(!seen.contains(&first) && seen.len() == 3);
+                assert_eq!(now.lift(), Some(1.0));
+                assert!((0..3).all(|i| (now.size()[i] - large.size()[i]).abs() < 1e-6));
+            }
+        }
+        // In the drawing its middle goes from 894 to 1874.
+        let low = Model::new(Kind::Monitor, View::Front, Pt::default(), 0);
+        for (lift, high) in [(0.0, 894.0), (1.0, 1874.0)] {
+            let glass = low.clone().lifted(lift).glass().unwrap();
+            let middle = glass.corner.y + glass.down.y * glass.size.y / 2.0;
+            assert!((middle + high).abs() < 1.0, "{middle}");
+        }
+        assert_eq!(model(Kind::WallMonitor, View::Front).inches(), None);
     }
 
     #[test]

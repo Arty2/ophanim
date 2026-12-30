@@ -1286,25 +1286,18 @@ impl Board {
         monitors::portrait(&o.shape)
     }
 
-    /// Turns the selected monitor's screen upright, or back on its long side.
-    pub fn turn_screen(&mut self) {
-        self.cancel();
-        let (Some(_), [id]) = (self.selected_portrait(), &*self.selection) else {
-            return;
-        };
-        let (id, before) = (*id, self.drawing.clone());
-        let model = before.get(id).and_then(|o| o.shape.model());
-        if let Some((model, portrait)) = model.and_then(|m| Some((m, m.portrait()?))) {
-            let shape = Shape::Model(model.with_portrait(!portrait));
-            self.drawing.reshape(id, shape);
-        }
-        self.keep(before);
-    }
-
     /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
         selected.any(|o| !o.traits.locked && o.shape.model().is_some_and(|m| m.kind().has_others()))
+    }
+
+    /// How large the one selected monitor's screen is, inches across, if there are others.
+    pub fn selected_inches(&self) -> Option<u32> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        self.drawing.get(id)?.shape.model()?.inches()
     }
 
     /// Takes another one of what there are others of: same place and turn.
@@ -3723,7 +3716,7 @@ mod tests {
         let id = board.drawing.add(board.style, shape);
         board.selection = vec![id];
         assert_eq!(board.selected_portrait(), Some(true));
-        board.turn_screen();
+        board.reroll_selection();
         assert_eq!(board.selected_portrait(), Some(false));
         board.set_ratio(id, size::PORTRAIT);
         assert_eq!(board.selected_portrait(), Some(true));
@@ -5217,6 +5210,40 @@ mod tests {
         let (b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
         let wall = b.drawing().get(ids[0]).unwrap();
         assert_eq!(wall.traits.motion, Motion::Fixed);
+    }
+
+    #[test]
+    fn a_monitor_gets_the_other_screen() {
+        let (mut b, ids) = room(false, &[("monitor", 0.0, 0.0)]);
+        b.join_screen(ids[0], 7);
+        b.selection = ids.clone();
+        assert!(b.can_reroll());
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            seen.push((b.selected_inches().unwrap(), b.selected_portrait().unwrap()));
+            b.reroll_selection();
+        }
+        let all = [
+            (85, false),
+            (75, false),
+            (75, true),
+            (85, true),
+            (85, false),
+        ];
+        assert_eq!(seen, all);
+        assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
+        b.undo();
+        assert_eq!(b.selected_inches(), Some(85));
+        // The one on the wall only turns.
+        let (mut b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
+        b.selection = ids;
+        b.reroll_selection();
+        assert_eq!(
+            (b.selected_inches(), b.selected_portrait()),
+            (None, Some(true))
+        );
+        b.reroll_selection();
+        assert_eq!(b.selected_portrait(), Some(false));
     }
 
     #[test]

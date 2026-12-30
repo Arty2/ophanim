@@ -189,9 +189,18 @@ pub(crate) fn outline_behind(layer: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<
 
 /// The sides of that outline, each with which piece it's of.
 pub(crate) fn contour(layer: &[Vec<Pt>]) -> Vec<(usize, [Pt; 2])> {
+    /// What's farther apart than this part of where they are doesn't touch.
+    const APART: f64 = 1e-6;
     let mut segments = Vec::new();
+    let around = layer.iter().map(|p| Bounds::around(p.iter().copied()));
+    let around: Vec<_> = around.collect();
+    let meets = |k: usize, n: usize| match (&around[k], &around[n]) {
+        (Some(a), Some(b)) => a.meets(b, APART * (a.min.len() + a.max.len() + b.max.len())),
+        _ => false,
+    };
     for (k, piece) in layer.iter().enumerate() {
-        let beside = layer.iter().enumerate().filter(|(n, _)| *n != k);
+        let beside = layer.iter().enumerate();
+        let beside = beside.filter(|(n, _)| *n != k && meets(k, *n));
         // Of two with the same side the first has it, and where two only meet there's no
         // line at all.
         let own: Vec<_> = beside.map(|(n, p)| (p, n < k)).collect();

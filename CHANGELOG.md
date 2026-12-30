@@ -11,10 +11,12 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - A monitor in portrait, or a screen turned on its side, is a portrait one in Seraphim too, and its picture stays upright. Needs Seraphim 0.6.7
 - A monitor's nickname is what Seraphim lists it as. A nickname given in Seraphim shows here at once, and then can't be changed here. Needs Seraphim 0.6.7
 - A disconnected monitor keeps its place in Seraphim, and connects again without the PIN. It asks for the PIN only if Seraphim no longer knows it, and for the address too if nothing answers there
+- The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
 
 ### Fixed
 - The scale no longer changes between a window, maximized and full screen on a calibrated display: a larger window only shows more
 - A copy of a joined monitor is a monitor of its own, no longer the same one in Seraphim
+- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
 
 ## v0.4.7 · 2026-12-29
 
