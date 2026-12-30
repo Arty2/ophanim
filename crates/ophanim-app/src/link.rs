@@ -98,6 +98,9 @@ struct Seen {
     revealed: Option<Instant>,
     /// The name it was given here, until Seraphim has it.
     wants: Option<String>,
+    /// Whether it stands upright, and what Seraphim knows of that.
+    portrait: Option<bool>,
+    portrait_told: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -122,6 +125,8 @@ impl Shared {
                 desktop: None,
                 revealed: None,
                 wants: None,
+                portrait: None,
+                portrait_told: None,
             }),
             news: Condvar::new(),
         }
@@ -342,6 +347,16 @@ fn look(shared: &Shared, token: &Token, ctx: &Context) {
                 give_name(shared, token, &name, ctx);
                 continue;
             }
+            if let Some(portrait) = seen.portrait.filter(|p| seen.portrait_told != Some(*p)) {
+                drop(seen);
+                if shared.fetch(token, Ask::Stand(portrait)).is_some() {
+                    // An older Seraphim answers too, that it doesn't know this.
+                    shared.seen().portrait_told = Some(portrait);
+                } else {
+                    shared.rest(RETRY);
+                }
+                continue;
+            }
             let screen = seen.told.show.watched().cloned().unwrap_or_default();
             let needed: Vec<String> = screen.stills().map(str::to_owned).collect();
             seen.stills.retain(|id, _| needed.contains(id));
@@ -447,8 +462,8 @@ pub struct Links {
     frames: Frames,
     live: HashMap<u64, Live>,
     joining: Option<Joining>,
-    /// The one that's connected again, until it's known whether Seraphim still lets it in.
-    returning: Option<(ObjectId, u64)>,
+    /// Those that are connected again, until it's known whether Seraphim still lets them in.
+    returning: Vec<(ObjectId, u64)>,
     address: String,
     pin: String,
 }
@@ -461,7 +476,7 @@ impl Links {
             frames: Frames::default(),
             live: HashMap::new(),
             joining: None,
-            returning: None,
+            returning: Vec::new(),
             address: "127.0.0.1".to_owned(),
             pin: String::new(),
         };
@@ -552,8 +567,26 @@ impl Links {
             return None;
         }
         let me = &seen.told.me;
+        let frame = o.traits.joined.and_then(|id| self.frames.get(id));
+        if o.nickname.is_none() && me.may_rename && frame.is_some_and(|f| f.name == me.name) {
+            // Only what it joined as, for want of a nickname.
+            return None;
+        }
         let wants = seen.wants.as_ref().filter(|_| me.may_rename);
         monitors::tidy(wants.unwrap_or(&me.name))
+    }
+
+    /// Has Seraphim know how this monitor stands, while it's listened for.
+    pub fn stand(&self, o: &Object) {
+        let live = o.traits.joined.and_then(|id| self.live.get(&id));
+        if let Some(live) = live {
+            let portrait = monitors::portrait(&o.shape);
+            let mut seen = live.shared.seen();
+            if seen.portrait != portrait {
+                seen.portrait = portrait;
+                live.shared.news.notify_all();
+            }
+        }
     }
 
     /// Asks Seraphim to call this monitor so. It says what it's called then.
@@ -577,17 +610,46 @@ impl Links {
         });
     }
 
+    /// Whether some that joined are disconnected, and whether any are connected.
+    pub fn standings<'a>(&self, monitors: impl IntoIterator<Item = &'a Object>) -> (bool, bool) {
+        let mut found = (false, false);
+        for o in monitors {
+            let frame = o.traits.joined.and_then(|id| self.frames.get(id));
+            found.0 |= frame.is_some_and(|f| f.is_off);
+            found.1 |= self.is_on(o);
+        }
+        found
+    }
+
+    /// Connects one that joined before, without the PIN.
+    fn come_back(&mut self, ctx: &Context, o: &Object, frame: u64) {
+        if self.frames.turn_on(frame) {
+            self.save();
+            self.returning.push((o.id, frame));
+            if let (Some(live), Some(name)) = (self.live(ctx, frame), &o.nickname) {
+                // It may have been changed meanwhile.
+                live.shared.seen().wants = Some(name.clone());
+            }
+        } else {
+            let most = Some(("link-most", link::MOST_FRAMES as u64));
+            self.ask_for(o.id, Some(frame), most);
+        }
+    }
+
     /// Opens the box after all for one that Seraphim doesn't let in again, or that nobody
     /// answers. Only what still holds is filled in.
-    fn follow_return(&mut self) {
-        let Some((object, id)) = self.returning else {
-            return;
-        };
-        let stands = self.live.get(&id).map(|live| live.shared.seen().stands);
-        if stands == Some(Stands::Connecting) {
-            return;
+    fn follow_returns(&mut self) {
+        for (object, id) in std::mem::take(&mut self.returning) {
+            let stands = self.live.get(&id).map(|live| live.shared.seen().stands);
+            if stands == Some(Stands::Connecting) {
+                self.returning.push((object, id));
+            } else {
+                self.follow_return(object, id, stands);
+            }
         }
-        self.returning = None;
+    }
+
+    fn follow_return(&mut self, object: ObjectId, id: u64, stands: Option<Stands>) {
         let is_lost = stands == Some(Stands::Lost);
         if !is_lost && !stands.is_some_and(Stands::is_final) {
             return;
@@ -605,7 +667,7 @@ impl Links {
     /// Another drawing is shown: nothing is asked for this one's monitors any more.
     pub fn forget_asking(&mut self) {
         self.joining = None;
-        self.returning = None;
+        self.returning.clear();
     }
 
     /// Stops listening for those that are no longer seen.
@@ -635,17 +697,7 @@ pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
     match joined {
         Some(id) if is_on => links.leave(id),
         Some(frame) if links.frames.get(frame).is_some_and(|f| f.is_off) => {
-            if links.frames.turn_on(frame) {
-                links.save();
-                links.returning = Some((id, frame));
-                if let (Some(live), Some(name)) = (links.live(ctx, frame), &o.nickname) {
-                    // It may have been changed meanwhile.
-                    live.shared.seen().wants = Some(name.clone());
-                }
-            } else {
-                let most = Some(("link-most", link::MOST_FRAMES as u64));
-                links.ask_for(id, joined, most);
-            }
+            links.come_back(ctx, o, frame);
         }
         _ => {
             links.ask_for(id, joined, None);
@@ -653,6 +705,28 @@ pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
                 // It's no longer let in.
                 links.pin.clear();
             }
+        }
+    }
+    ctx.request_repaint();
+}
+
+/// Connects all monitors again that are disconnected, or else disconnects all. Those that
+/// never joined stay as they are.
+pub fn toggle_all(app: &mut App, ctx: &Context) {
+    let links = &mut app.links;
+    links.load();
+    let all = monitors::all(app.board.drawing());
+    let (are_off, _) = links.standings(all.iter().copied());
+    for o in all {
+        let Some(id) = o.traits.joined else {
+            continue;
+        };
+        if !are_off {
+            if links.is_on(o) {
+                links.leave(id);
+            }
+        } else if links.frames.get(id).is_some_and(|f| f.is_off) {
+            links.come_back(ctx, o, id);
         }
     }
     ctx.request_repaint();
@@ -772,7 +846,7 @@ enum Answer {
 
 /// The box that asks where Seraphim is.
 pub fn show(app: &mut App, ctx: &Context) {
-    app.links.follow_return();
+    app.links.follow_returns();
     let Some(mut joining) = app.links.joining.take() else {
         return;
     };
@@ -944,6 +1018,7 @@ pub fn paint(
     let Some(live) = links.live(ctx, id) else {
         return false;
     };
+    let glass = glass.upright();
     let size = glass.size;
     let brush = Brush::new(painter, map, o, glass);
     let all = Bounds::of(pt(0.0, 0.0), size);

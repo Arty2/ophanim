@@ -2,10 +2,11 @@
 //! connection to Seraphim; and showing on each what it's called, to tell which is which.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use egui::{
-    Button, ComboBox, Context, FontId, Key, Painter, Rect, RichText, ScrollArea, TextEdit, Ui,
-    Vec2, vec2,
+    Button, Color32, ComboBox, Context, FontId, Galley, Key, Painter, Pos2, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, vec2,
 };
 use ophanim_core::drawing::{Object, ObjectId};
 use ophanim_core::monitors::{self, LONGEST};
@@ -28,9 +29,14 @@ const HIGH: f32 = 0.2;
 const LEAST: f32 = 12.0;
 /// egui keeps every letter of every size: no larger ones than this.
 const MOST: f32 = 128.0;
-/// How much of the glass's width it may take, and the room around it, as parts of its height.
+/// How much of the glass's width it may take.
 const WIDE: f32 = 0.8;
-const AROUND: Vec2 = vec2(0.5, 0.25);
+/// The side of a number's square, for the height of its letters, and how much of it they fill.
+const SQUARE: f32 = 1.8;
+const FILLS: f32 = 0.8;
+/// Between the square and the nickname, and at both sides of that, as parts of the side.
+const GAP: f32 = 0.1;
+const AROUND: f32 = 0.3;
 
 #[derive(Debug, Default)]
 pub struct Monitors {
@@ -41,14 +47,8 @@ pub struct Monitors {
     typing: HashMap<ObjectId, String>,
 }
 
-/// What a monitor is called, or else its number among them.
-fn name(app: &App, o: &Object, i: usize) -> String {
-    let number = || (app.i18n).t_args("monitors-number", &[("n", (i + 1).into())]);
-    o.nickname.clone().unwrap_or_else(number)
-}
-
-/// Has every monitor be called what Seraphim says. Only those that are listened for are known.
-pub fn follow_names(app: &mut App) {
+/// Has every monitor be called what Seraphim says, and tells it how each stands. Only those that are listened for are known.
+pub fn follow(app: &mut App) {
     if app.board.is_dragging() {
         return;
     }
@@ -57,13 +57,15 @@ pub fn follow_names(app: &mut App) {
         (o.nickname.as_ref() != Some(&name)).then_some((o.id, name))
     };
     let objects = app.board.drawing().objects().iter();
+    objects.clone().for_each(|o| app.links.stand(o));
     let news: Vec<_> = objects.filter_map(|o| told(o)).collect();
     for (id, name) in news {
         app.board.follow_name(id, &name);
     }
 }
 
-/// Paints on each monitor what it's called, always upright and towards who looks.
+/// Paints on each monitor its number, and beside it its nickname if it has one, always upright
+/// and towards who looks.
 pub fn identify(app: &App, ctx: &Context, painter: &Painter) {
     if !app.monitors.identifies {
         return;
@@ -71,33 +73,94 @@ pub fn identify(app: &App, ctx: &Context, painter: &Painter) {
     let drawing = app.shown_drawing();
     for (i, o) in monitors::all(drawing).into_iter().enumerate() {
         let place = canvas::screen_place(app, ctx, o);
-        let text = name(app, o, i);
-        let laid = |high: f32| {
-            let font = FontId::proportional(high);
-            painter.layout_no_wrap(text.clone(), font, theme::CANVAS)
-        };
+        let laid = |high: f32| Label::new(painter, i, o.nickname.as_deref(), high);
         let high = (place.height() * HIGH).clamp(LEAST, MOST);
-        let mut galley = laid(high);
-        let fits = place.width() * WIDE / galley.size().x.max(1.0);
+        let mut label = laid(high);
+        let fits = place.width() * WIDE / label.size().x.max(1.0);
         if fits < 1.0 && high > LEAST {
-            galley = laid((high * fits).max(LEAST));
+            label = laid((high * fits).max(LEAST));
         }
-        let around = AROUND * galley.size().y;
-        let card = Rect::from_center_size(place.center(), galley.size() + 2.0 * around);
-        painter.rect_filled(card, f32::from(theme::RADIUS), theme::ACCENT);
-        painter.galley(card.min + around, galley, theme::CANVAS);
+        label.paint(painter, place.center());
+    }
+}
+
+/// A number in a square, and a nickname on a card beside it.
+struct Label {
+    number: Arc<Galley>,
+    side: f32,
+    name: Option<Arc<Galley>>,
+}
+
+impl Label {
+    fn new(painter: &Painter, i: usize, nickname: Option<&str>, high: f32) -> Self {
+        let laid = |text: String, high: f32| {
+            let font = FontId::proportional(high);
+            painter.layout_no_wrap(text, font, theme::CANVAS)
+        };
+        let number = numeral(painter, i, high, theme::CANVAS);
+        let side = high * SQUARE;
+        let name = nickname.map(|name| laid(name.to_owned(), high));
+        Self { number, side, name }
+    }
+
+    fn name_width(&self) -> f32 {
+        let around = 2.0 * AROUND * self.side;
+        (self.name.as_ref()).map_or(0.0, |name| name.size().x + around)
+    }
+
+    fn size(&self) -> Vec2 {
+        let gap = if self.name.is_some() {
+            GAP * self.side
+        } else {
+            0.0
+        };
+        vec2(self.side + gap + self.name_width(), self.side)
+    }
+
+    fn paint(self, painter: &Painter, middle: Pos2) {
+        let all = Rect::from_center_size(middle, self.size());
+        let card = |rect: Rect, text: Arc<Galley>| {
+            painter.rect_filled(rect, f32::from(theme::RADIUS), theme::ACCENT);
+            painter.galley(rect.center() - text.size() / 2.0, text, theme::CANVAS);
+        };
+        let wide = self.name_width();
+        card(
+            Rect::from_min_size(all.min, Vec2::splat(self.side)),
+            self.number,
+        );
+        if let Some(name) = self.name {
+            let size = vec2(wide, self.side);
+            card(Rect::from_min_size(all.max - size, size), name);
+        }
+    }
+}
+
+/// The number of the monitor `i`, for a square that suits letters as `high`: a long one is
+/// smaller.
+fn numeral(painter: &Painter, i: usize, high: f32, color: Color32) -> Arc<Galley> {
+    let laid = |high: f32| {
+        let font = FontId::proportional(high);
+        painter.layout_no_wrap(monitors::numeral(i + 1), font, color)
+    };
+    let number = laid(high);
+    let fits = high * SQUARE * FILLS / number.size().x.max(1.0);
+    if fits < 1.0 {
+        laid(high * fits)
+    } else {
+        number
     }
 }
 
 pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
-    let close = Buttons::new(app.i18n.t("close"), Press::Close);
+    let mut buttons = Buttons::new(app.i18n.t("close"), Press::Close);
     // A copy, as the rows change the drawing.
     let drawing = app.board.drawing().clone();
     let all = monitors::all(&drawing);
     if all.is_empty() {
         ui.colored_label(theme::TEXT2, app.i18n.t("monitors-none"));
-        return close;
+        return buttons;
     }
+    let (are_off, are_on) = app.links.standings(all.iter().copied());
     let most = ui.ctx().content_rect().height() * PART;
     // What plays is a copy: what's changed meanwhile would be lost with it.
     let is_still = app.playing.is_none();
@@ -109,7 +172,14 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
             ui.push_id(o.id.0, |ui| row(app, ui, o, i));
         }
     });
-    close.pick(
+    let text = if are_off {
+        "monitors-reconnect-all"
+    } else {
+        "monitors-disconnect-all"
+    };
+    let can = is_still && (are_off || are_on);
+    buttons = buttons.then_if(app.i18n.t(text), Press::ConnectAll, can);
+    buttons.pick(
         app.i18n.t("monitors-identify"),
         Press::Identify,
         app.monitors.identifies,
@@ -120,10 +190,11 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
     let stands = app.links.stands(ui.ctx(), o);
     ui.separator();
     dialog::row(ui, |ui| {
+        number(ui, i);
         let gaps = 2.0 * ui.spacing().item_spacing.x;
         let wide = ui.available_width() - RATIO - CONNECT - gaps;
         let may_name = stands.as_ref().is_none_or(|s| s.may_rename);
-        nickname(app, ui, o, (name(app, o, i), wide, may_name));
+        nickname(app, ui, o, (wide, may_name));
         ratio(app, ui, o);
         let text = if stands.as_ref().is_some_and(|s| s.is_on) {
             "monitors-disconnect"
@@ -146,13 +217,25 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
     }
 }
 
-/// The field of a nickname, `wide`, with `shown` where there's none. What's typed counts once
-/// it's left, but for Esc.
-fn nickname(app: &mut App, ui: &mut Ui, o: &Object, (shown, wide, may_name): (String, f32, bool)) {
+/// Its number in a square, as Identify shows it.
+fn number(ui: &mut Ui, i: usize) {
+    let side = ui.spacing().interact_size.y;
+    let (square, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+    let stroke = Stroke::new(1.0, theme::EDGE);
+    let radius = f32::from(theme::RADIUS);
+    ui.painter()
+        .rect_stroke(square, radius, stroke, StrokeKind::Inside);
+    let text = numeral(ui.painter(), i, side / SQUARE, theme::TEXT);
+    let at = square.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, theme::TEXT);
+}
+
+/// The field of a nickname, `wide`. What's typed counts once it's left, but for Esc.
+fn nickname(app: &mut App, ui: &mut Ui, o: &Object, (wide, may_name): (f32, bool)) {
     let mut text = (app.monitors.typing.get(&o.id).cloned())
         .unwrap_or_else(|| o.nickname.clone().unwrap_or_default());
     let field = TextEdit::singleline(&mut text)
-        .hint_text(shown)
+        .hint_text(app.i18n.t("monitors-nickname"))
         .char_limit(LONGEST);
     let high = ui.spacing().interact_size.y;
     let resp = ui.add_enabled_ui(may_name, |ui| ui.add_sized(vec2(wide, high), field));

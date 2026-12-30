@@ -319,6 +319,44 @@ pub struct Glass {
     pub size: Pt,
 }
 
+impl Glass {
+    /// The same one with its picture as near to upright as quarter turns get it: a screen
+    /// that's turned on its side is a portrait one.
+    #[must_use]
+    pub fn upright(self) -> Self {
+        let Self {
+            corner,
+            across,
+            down,
+            size,
+        } = self;
+        let (wide, high) = (across * size.x, down * size.y);
+        let on_side = pt(size.y, size.x);
+        let turned = |corner, across, down, size| Self {
+            corner,
+            across,
+            down,
+            size,
+        };
+        let ways = [
+            self,
+            turned(corner + high, down * -1.0, across, on_side),
+            turned(corner + wide + high, across * -1.0, down * -1.0, size),
+            turned(corner + wide, down, across * -1.0, on_side),
+        ];
+        let falls = |g: &Self| g.down.y / g.down.len().max(1e-9);
+        // As it is, where another one is no better.
+        ways.into_iter()
+            .reduce(|a, b| if falls(&b) > falls(&a) + 1e-6 { b } else { a })
+            .unwrap_or(self)
+    }
+}
+
+/// Whether what's turned so far, degrees, lies on its side.
+pub fn is_on_side(turn: f64) -> bool {
+    (turn / 90.0).round().rem_euclid(2.0) > 0.5
+}
+
 /// How a model is seen, from its foot, before it's tilted.
 #[derive(Debug)]
 struct Look {
@@ -570,6 +608,11 @@ impl Model {
     /// Whether its screen stands upright, if it's a monitor.
     pub fn portrait(&self) -> Option<bool> {
         self.kind.is_monitor().then_some(self.portrait)
+    }
+
+    /// Whether it's tumbled over onto a side, from wherever it's seen.
+    pub fn is_on_side(&self) -> bool {
+        is_on_side(self.tilt)
     }
 
     /// The same one with its screen upright or not, as large as it was. A trolley stays as it

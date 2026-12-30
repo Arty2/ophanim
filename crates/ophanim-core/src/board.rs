@@ -3223,10 +3223,19 @@ impl Board {
                     turn: *turn,
                 },
                 Some(Shape::Screen { a, b, turn }) => {
-                    let frame = Bounds::of(*a, *b);
-                    let now = Ratio::of(pt(frame.width(), frame.height()));
-                    let next = now.map_or(size::LANDSCAPE, Ratio::next);
-                    screen_like(frame, *turn, next)
+                    // As it stands: its own are the other way round on its side.
+                    let its = Shape::Screen {
+                        a: *a,
+                        b: *b,
+                        turn: *turn,
+                    };
+                    let next = monitors::ratio(&its).map_or(size::LANDSCAPE, Ratio::next);
+                    let next = if monitors::is_on_side(&its) {
+                        next.on_side()
+                    } else {
+                        next
+                    };
+                    screen_like(Bounds::of(*a, *b), *turn, next)
                 }
                 _ => continue,
             };
@@ -3242,6 +3251,12 @@ impl Board {
         let before = self.drawing.clone();
         let Some(o) = before.get(id).filter(|o| !o.traits.locked) else {
             return;
+        };
+        // As it stands: its own are the other way round on its side.
+        let ratio = if monitors::is_on_side(&o.shape) {
+            ratio.on_side()
+        } else {
+            ratio
         };
         let shape = match &o.shape {
             Shape::Screen { a, b, turn } => screen_like(Bounds::of(*a, *b), *turn, ratio),

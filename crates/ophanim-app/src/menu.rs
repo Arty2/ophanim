@@ -17,7 +17,6 @@ use ophanim_core::heads::Heads;
 use ophanim_core::monitors;
 use ophanim_core::play::Liven;
 use ophanim_core::ring::{self, FAN, Layout, PLACES, RING, Ring, Spot};
-use ophanim_core::size::Ratio;
 
 use crate::app::{App, Command};
 use crate::icons::Icon;
@@ -205,9 +204,8 @@ fn own(app: &App) -> Option<Item> {
         return Some(item(Icon::Software3D, "make-solid", command));
     }
     let shape = &app.board.only_selected()?.shape;
-    let b = shape.frame();
     matches!(shape, Shape::Screen { .. }).then(|| Item {
-        value: Ratio::of(pt(b.width(), b.height())).map(|r| r.to_string()),
+        value: monitors::ratio(shape).map(|r| r.to_string()),
         ..item(Icon::Screen, "next-proportions", Command::Screen)
     })
 }

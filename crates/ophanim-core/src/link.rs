@@ -109,6 +109,8 @@ pub enum Ask<'a> {
     Leave,
     /// To be listed as this from now on.
     Name(&'a str),
+    /// To have a screen that's upright, or not, from now on.
+    Stand(bool),
     /// Whether the token is still good.
     Me,
     /// The PC's clock.
@@ -140,6 +142,10 @@ impl Ask<'_> {
             Self::Name(name) => {
                 let body = serde_json::json!({ "name": name });
                 ("/name".to_owned(), Some(body.to_string()))
+            }
+            Self::Stand(portrait) => {
+                let body = serde_json::json!({ "portrait": portrait });
+                ("/stand".to_owned(), Some(body.to_string()))
             }
             Self::Me => ("/me".to_owned(), None),
             Self::Time => ("/time".to_owned(), None),

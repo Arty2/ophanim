@@ -44,6 +44,7 @@ pub enum Press {
     RemoveBackground,
     /// Shows on each monitor what it's called, or no more.
     Identify,
+    ConnectAll,
 }
 
 pub fn show(app: &mut App, ctx: &Context) {
@@ -110,6 +111,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Some(Press::Export) => exporting::start(app, ctx),
         Some(Press::RemoveBackground) => app.board.remove_background(),
+        Some(Press::ConnectAll) => crate::link::toggle_all(app, ctx),
         Some(Press::Identify) => app.monitors.identifies = !app.monitors.identifies,
     }
 }

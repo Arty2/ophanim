@@ -3,6 +3,7 @@
 
 use crate::drawing::{Drawing, Object, Shape};
 use crate::geom::pt;
+use crate::model;
 use crate::size::{self, Ratio};
 
 /// The longest nickname, characters: as in Seraphim.
@@ -23,6 +24,31 @@ pub fn all(drawing: &Drawing) -> Vec<&Object> {
     let mut all: Vec<_> = objects.filter(|o| is_one(&o.shape)).collect();
     all.sort_by_key(|o| o.id.0);
     all
+}
+
+/// The number of a monitor among [`all`], in small Latin numerals: `iv`.
+pub fn numeral(mut n: usize) -> String {
+    const PARTS: [(usize, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    let mut text = String::new();
+    for (worth, letters) in PARTS {
+        text += &letters.repeat(n / worth);
+        n %= worth;
+    }
+    text
 }
 
 /// A nickname as it's kept: one line, not too long. `None` if nothing's left.
@@ -57,21 +83,43 @@ pub fn ratios(shape: &Shape) -> &'static [Ratio] {
     }
 }
 
-/// Those it has, if they're usual ones.
+/// Whether it's turned onto a side.
+pub fn is_on_side(shape: &Shape) -> bool {
+    match shape {
+        Shape::Model(model) => model.is_on_side(),
+        shape => model::is_on_side(shape.turn()),
+    }
+}
+
+/// Whether it stands upright, taller than wide, if it's a monitor.
+pub fn portrait(shape: &Shape) -> Option<bool> {
+    let is_tall = match shape {
+        Shape::Screen { .. } => shape.frame().height() > shape.frame().width(),
+        Shape::Model(model) => model.portrait()?,
+        _ => return None,
+    };
+    Some(is_tall != is_on_side(shape))
+}
+
+/// Those it has as it stands, if they're usual ones.
 pub fn ratio(shape: &Shape) -> Option<Ratio> {
     match shape {
         Shape::Screen { .. } => {
             let b = shape.frame();
-            Ratio::of(pt(b.width(), b.height()))
+            let size = if is_on_side(shape) {
+                pt(b.height(), b.width())
+            } else {
+                pt(b.width(), b.height())
+            };
+            Ratio::of(size)
         }
-        Shape::Model(model) => model.portrait().map(|is_upright| {
+        _ => portrait(shape).map(|is_upright| {
             if is_upright {
                 size::PORTRAIT
             } else {
                 size::LANDSCAPE
             }
         }),
-        _ => None,
     }
 }
 
@@ -85,6 +133,36 @@ mod tests {
         let name = |others: &[&str]| free_name(&drawing, others, "Ophanim");
         assert_eq!(name(&["Stage"]), "Ophanim");
         assert_eq!(name(&["Ophanim", "Ophanim 2"]), "Ophanim 3");
+    }
+
+    #[test]
+    fn one_on_its_side_is_a_portrait_one() {
+        let screen = |turn| Shape::Screen {
+            a: pt(0.0, 0.0),
+            b: pt(1600.0, 900.0),
+            turn,
+        };
+        for (turn, is_upright) in [(0.0, false), (90.0, true), (180.0, false), (-80.0, true)] {
+            let shape = screen(turn);
+            assert_eq!(portrait(&shape), Some(is_upright), "{turn}");
+            let glass = shape.glass().unwrap().upright();
+            assert_eq!(glass.size.y > glass.size.x, is_upright, "{turn}");
+            // Its picture stands, isn't mirrored, and is on the same place.
+            assert!(glass.down.y > 0.9 && glass.across.x > 0.9, "{turn}");
+            let middle =
+                glass.corner + (glass.across * glass.size.x + glass.down * glass.size.y) * 0.5;
+            assert!(middle.dist(pt(800.0, 450.0)) < 1e-6, "{turn}");
+        }
+        assert_eq!(ratio(&screen(90.0)), Some(size::PORTRAIT));
+        assert_eq!(ratio(&screen(5.0)), Some(size::LANDSCAPE));
+    }
+
+    #[test]
+    fn numbers_are_latin() {
+        let first: Vec<_> = (1..=10).map(numeral).collect();
+        let latin = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
+        assert_eq!(first, latin);
+        assert_eq!([14, 49, 1994].map(numeral), ["xiv", "xlix", "mcmxciv"]);
     }
 
     #[test]

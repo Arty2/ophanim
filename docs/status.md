@@ -65,7 +65,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   recordings of its messages (`OPHANIM_REMOTE=file`, debug builds only): drawing, aligning, the Nunchuk's laser, walking, sitting and calling both players, and writing with the keys on the screen.
 - Monitors: on Linux against Seraphim's `demo` server, with a scripted mouse and keys: three monitors joined at once, nicknames given
   before and after joining, one given in Seraphim that then can't be changed here, disconnecting one and connecting it again without the PIN
-  (renamed here meanwhile, named in Seraphim, with a Seraphim that no longer knew it, and with none that answered), turning one to portrait, a restart, and Identify from the front, a side and behind. Not with Seraphim itself.
+  (renamed here meanwhile, named in Seraphim, with a Seraphim that no longer knew it, and with none that answered), turning one to portrait, a restart, Identify from the front, a side and behind, Disconnect all and Reconnect all, and a screen on its side that's a portrait
+  one in the `demo` server. Not with Seraphim itself.
 - The scale in a window, maximized and full screen: a window that's resized without a calibration was seen on Linux to keep it. With
   one, only unit tests (`a_window_shows_its_part_of_the_squared_up_display`), as displays are only told apart on Windows.
 - The dial: looked at beside the mockup on Linux, at 1× and 2×; its line, colors and some of its fans were used with a mouse,

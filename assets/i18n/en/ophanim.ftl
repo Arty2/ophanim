@@ -250,9 +250,11 @@ link-paused = Paused
 # The list of monitors
 monitors = Monitors
 monitors-none = There are no monitors. Take one from the Stencil, or draw a rectangle and make it a screen.
-monitors-number = Monitor { $n }
+monitors-nickname = Nickname
 monitors-identify = Identify
 monitors-disconnect = Disconnect
+monitors-disconnect-all = Disconnect all
+monitors-reconnect-all = Reconnect all
 monitors-named = Named in Seraphim.
 
 # The Dictionary

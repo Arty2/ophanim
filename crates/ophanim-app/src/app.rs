@@ -2000,7 +2000,7 @@ impl eframe::App for App {
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
             || minimap::input(self, ui, window)
             || real::input(self, ui, window);
-        monitors::follow_names(self);
+        monitors::follow(self);
         monitors::follow_panel(self, &ctx);
         let map = canvas::show(self, ui, taken);
         monitors::identify(self, &ctx, ui.painter());

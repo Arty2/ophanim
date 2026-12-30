@@ -3,6 +3,7 @@
 use crate::drawing::Shape;
 use crate::geom::{Pt, pt};
 use crate::mesh::View;
+use crate::monitors;
 use crate::outline::hull;
 use crate::units::{Unit, inches};
 
@@ -40,6 +41,12 @@ impl Ratio {
     /// How wide it is for its height.
     pub fn wide(self) -> f64 {
         f64::from(self.0) / f64::from(self.1)
+    }
+
+    /// The same on its side.
+    #[must_use]
+    pub fn on_side(self) -> Self {
+        Self(self.1, self.0)
     }
 
     /// A size with these proportions and the diagonal of `size`.
@@ -87,9 +94,8 @@ pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
         Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
         Shape::Screen { .. } => {
             let b = shape.frame();
-            let size = pt(b.width(), b.height());
-            let diagonal = inches(size.len());
-            Some(match Ratio::of(size) {
+            let diagonal = inches(pt(b.width(), b.height()).len());
+            Some(match monitors::ratio(shape) {
                 Some(wide) => format!("{diagonal} · {wide}"),
                 None => diagonal,
             })

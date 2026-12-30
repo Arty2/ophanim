@@ -6,7 +6,9 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 
 ### New
 - Monitors, a panel at the right from the icon under the logo or the dial's fan of Stencil, lists every monitor in the scene. Each has its own nickname, proportions and connection to Seraphim
-- Identify there shows each monitor's nickname on it, facing you from any side, until it's pressed again
+- Each monitor has a number there (i, ii, iii). Identify shows it on the monitor, with the nickname beside it if it has one, facing you from any side, until it's pressed again
+- Disconnect all there disconnects every monitor, and becomes Reconnect all once any is disconnected
+- A monitor in portrait, or a screen turned on its side, is a portrait one in Seraphim too, and its picture stays upright. Needs Seraphim 0.6.7
 - A monitor's nickname is what Seraphim lists it as. A nickname given in Seraphim shows here at once, and then can't be changed here. Needs Seraphim 0.6.7
 - A disconnected monitor keeps its place in Seraphim, and connects again without the PIN. It asks for the PIN only if Seraphim no longer knows it, and for the address too if nothing answers there
 

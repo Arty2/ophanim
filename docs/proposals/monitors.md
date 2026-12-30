@@ -30,7 +30,12 @@ Asked for on 2026-12-29, after a [sketch](../../design/mockups/monitors.html): e
   last are kept. If Seraphim forgot it meanwhile, the box opens with the address and no PIN; if nothing answers, with
   neither. A name given in Seraphim stays locked
   while it's disconnected; another one can be changed, and is sent once it's connected again.
-- **Identify** shows the nicknames on the monitors, upright from any side, until it's pressed again or the panel closes.
+- **Disconnect all**, or Reconnect all once any is disconnected. Those that never joined stay as they are.
+- **How it stands**: Ophanim says whether a monitor is upright (`POST /stand`), and Seraphim turns the virtual screen that only
+  this one shows. A screen that's turned on its side counts, and keeps its picture upright. Turned in Seraphim, it stays that way
+  until the monitor is turned again. Seen from the side a picture is still narrower, as a real one.
+- **Numbers**, i, ii, iii, in the order the monitors were made.
+- **Identify** shows the number on each monitor, and the nickname beside it, upright from any side, until it's pressed again or the panel closes.
 
 ## Left out
 
