@@ -317,6 +317,8 @@ pub struct Glass {
     pub down: Pt,
     /// How wide and high it is itself.
     pub size: Pt,
+    /// The [`quarter`] it's turned by.
+    pub quarter: u8,
 }
 
 impl Glass {
@@ -329,32 +331,41 @@ impl Glass {
             across,
             down,
             size,
+            quarter,
         } = self;
         let (wide, high) = (across * size.x, down * size.y);
         let on_side = pt(size.y, size.x);
-        let turned = |corner, across, down, size| Self {
+        let (corner, across, down, size) = match quarter {
+            1 => (corner + high, down * -1.0, across, on_side),
+            2 => (corner + wide + high, across * -1.0, down * -1.0, size),
+            3 => (corner + wide, down, across * -1.0, on_side),
+            _ => (corner, across, down, size),
+        };
+        Self {
             corner,
             across,
             down,
             size,
-        };
-        let ways = [
-            self,
-            turned(corner + high, down * -1.0, across, on_side),
-            turned(corner + wide + high, across * -1.0, down * -1.0, size),
-            turned(corner + wide, down, across * -1.0, on_side),
-        ];
-        let falls = |g: &Self| g.down.y / g.down.len().max(1e-9);
-        // As it is, where another one is no better.
-        ways.into_iter()
-            .reduce(|a, b| if falls(&b) > falls(&a) + 1e-6 { b } else { a })
-            .unwrap_or(self)
+            quarter: 0,
+        }
+    }
+}
+
+/// How many quarter turns clockwise are nearest to `turn`, degrees. Halfway it's still upright
+/// or upside down, not on a side.
+pub fn quarter(turn: f64) -> u8 {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    match (sin.abs() > cos.abs() + 1e-6, sin > 0.0, cos > 0.0) {
+        (true, true, _) => 1,
+        (true, false, _) => 3,
+        (false, _, true) => 0,
+        (false, _, false) => 2,
     }
 }
 
 /// Whether what's turned so far, degrees, lies on its side.
 pub fn is_on_side(turn: f64) -> bool {
-    (turn / 90.0).round().rem_euclid(2.0) > 0.5
+    quarter(turn) % 2 == 1
 }
 
 /// How a model is seen, from its foot, before it's tilted.
@@ -1557,7 +1568,17 @@ impl Model {
         const NARROWEST: f64 = 0.05;
         // It faces the viewer of the wall before it's turned.
         let (sin, cos) = self.yaw.to_radians().sin_cos();
-        let is_seen = self.view != View::Above && self.view.see([-sin, cos, 0.0]).1 > NARROWEST;
+        let is_flat = matches!(self.view, View::Front | View::Back | View::Above);
+        // From elsewhere it's tumbled as its body is.
+        let tumbled = |[x, y, z]: Spot, about: Pt| {
+            if is_flat || self.tilt == 0.0 {
+                return [x, y, z];
+            }
+            let p = pt(x, -z).turned(self.tilt, about);
+            [p.x, y, -p.y]
+        };
+        let faces = tumbled([-sin, cos, 0.0], Pt::default());
+        let is_seen = self.view != View::Above && self.view.see(faces).1 > NARROWEST;
         if !self.kind.is_monitor() || !is_seen {
             return None;
         }
@@ -1566,8 +1587,12 @@ impl Model {
         let (foot, middle) = (self.foot(), self.frame().center());
         let (eye, k) = self.shrunk().unwrap_or((Pt::default(), 1.0));
         let glass = furniture::glass(self.kind, self.portrait, self.lift);
+        let about = {
+            let front = self.clone().eyed(None).aimed(View::Front);
+            front.middle() - front.foot()
+        };
         let mut corners = glass.map(|spot| {
-            let p = eye + (self.view.see(place(spot)).0 - eye) * k;
+            let p = eye + (self.view.see(tumbled(place(spot), about)).0 - eye) * k;
             (foot + p).turned(self.tilt(), middle)
         });
         if self.mirrored {
@@ -1576,12 +1601,14 @@ impl Model {
         }
         let [corner, right, _, low] = corners;
         let wide = self.size[0] / natural.size[0] * (glass[1][0] - glass[0][0]);
-        let size = pt(wide, corner.dist(low) / k);
+        let [top, .., bottom] = glass.map(|spot| self.view.see(place(spot)).0);
+        let size = pt(wide, top.dist(bottom));
         Some(Glass {
             corner,
             across: (right - corner) * (1.0 / size.x),
             down: (low - corner) * (1.0 / size.y),
             size,
+            quarter: quarter(if is_flat { self.tilt() } else { self.tilt }),
         })
     }
 
@@ -2019,6 +2046,32 @@ mod tests {
         let tall = model(Kind::Monitor, View::Front).with_portrait(true);
         assert!((tall.frame().max.y - model(Kind::Monitor, View::Front).frame().max.y).abs() < 1.0);
         assert_eq!(model(Kind::Chair, View::Front).portrait(), None);
+    }
+
+    #[test]
+    fn a_tumbled_monitors_glass_is_on_its_body_from_anywhere() {
+        for view in [View::Front, View::Back, View::Isometric] {
+            for tilt in [0.0, 30.0, 90.0, 180.0, 270.0] {
+                let mut monitor = Model::new(Kind::WallMonitor, View::Front, pt(100.0, 0.0), 0);
+                monitor.tilt = tilt;
+                if view == View::Back {
+                    monitor.yaw = 180.0;
+                }
+                let body = monitor.aimed(view);
+                let glass = body.glass().unwrap();
+                let bounds = crate::drawing::Shape::Model(body.clone()).bounds();
+                let (wide, high) = (glass.across * glass.size.x, glass.down * glass.size.y);
+                for p in [Pt::default(), wide, high, wide + high] {
+                    let p = glass.corner + p;
+                    let out = (bounds.min.x - p.x).max(p.x - bounds.max.x);
+                    let out = out.max(bounds.min.y - p.y).max(p.y - bounds.max.y);
+                    assert!(out < 1.0, "{view:?} {tilt}: {out}");
+                }
+                let middle = glass.corner + (wide + high) * 0.5;
+                assert!(middle.dist(bounds.center()) < 60.0, "{view:?} {tilt}");
+                assert!(glass.upright().down.y > 0.5, "{view:?} {tilt}");
+            }
+        }
     }
 
     #[test]

@@ -74,6 +74,14 @@ pub fn free_name(drawing: &Drawing, others: &[&str], base: &str) -> String {
     names.find(|n| !is_taken(n)).unwrap_or_default()
 }
 
+/// Whether [`free_name`] makes such a name of `base`.
+pub fn is_free_name(name: &str, base: &str) -> bool {
+    name.strip_prefix(base).is_some_and(|rest| {
+        let n = rest.strip_prefix(' ').and_then(|n| n.parse::<u32>().ok());
+        rest.is_empty() || n.is_some_and(|n| n > 1)
+    })
+}
+
 /// The proportions it can be given: a real monitor is only turned.
 pub fn ratios(shape: &Shape) -> &'static [Ratio] {
     match shape {
@@ -133,6 +141,9 @@ mod tests {
         let name = |others: &[&str]| free_name(&drawing, others, "Ophanim");
         assert_eq!(name(&["Stage"]), "Ophanim");
         assert_eq!(name(&["Ophanim", "Ophanim 2"]), "Ophanim 3");
+        let is_made = |name: &str| is_free_name(name, "Ophanim");
+        assert!(is_made("Ophanim") && is_made("Ophanim 3"));
+        assert!(!is_made("Ophanim 1") && !is_made("Ophanimal") && !is_made("Stage"));
     }
 
     #[test]
@@ -142,7 +153,8 @@ mod tests {
             b: pt(1600.0, 900.0),
             turn,
         };
-        for (turn, is_upright) in [(0.0, false), (90.0, true), (180.0, false), (-80.0, true)] {
+        let turns = [(0.0, false), (90.0, true), (180.0, false), (-80.0, true)];
+        for (turn, is_upright) in turns {
             let shape = screen(turn);
             assert_eq!(portrait(&shape), Some(is_upright), "{turn}");
             let glass = shape.glass().unwrap().upright();
@@ -155,6 +167,23 @@ mod tests {
         }
         assert_eq!(ratio(&screen(90.0)), Some(size::PORTRAIT));
         assert_eq!(ratio(&screen(5.0)), Some(size::LANDSCAPE));
+        // Halfway, what's told and what's painted agree.
+        for turn in (0..24).map(|n| f64::from(n) * 15.0) {
+            let glass = screen(turn).glass().unwrap().upright();
+            let is_upright = glass.size.y > glass.size.x;
+            assert_eq!(portrait(&screen(turn)), Some(is_upright), "{turn}");
+            assert!(glass.down.y > 0.7, "{turn}");
+        }
+        let shown = |b| {
+            let shape = Shape::Screen {
+                a: pt(0.0, 0.0),
+                b,
+                turn: 90.0,
+            };
+            ratio(&shape).map(|r| r.to_string())
+        };
+        assert_eq!(shown(pt(1600.0, 1000.0)).as_deref(), Some("10:16"));
+        assert_eq!(shown(pt(1000.0, 1600.0)).as_deref(), Some("16:10"));
     }
 
     #[test]

@@ -24,17 +24,19 @@ pub const RATIOS: [Ratio; 5] = [
 const ALIKE: f64 = 0.01;
 
 impl Ratio {
-    /// The usual one that a size has.
+    /// The usual one that a size has, upright too: a monitor may be on its side.
     pub fn of(size: Pt) -> Option<Self> {
         let ratio = size.x / size.y.max(1e-9);
         let is_near = |r: &Self| (ratio / r.wide() - 1.0).abs() < ALIKE;
-        RATIOS.into_iter().find(is_near)
+        let upright = RATIOS.into_iter().map(Self::on_side);
+        RATIOS.into_iter().chain(upright).find(is_near)
     }
 
     /// The one after it.
     #[must_use]
     pub fn next(self) -> Self {
-        let now = RATIOS.iter().position(|r| *r == self);
+        let place = |of: Self| RATIOS.iter().position(|r| *r == of);
+        let now = place(self).or_else(|| place(self.on_side()));
         RATIOS[now.map_or(0, |i| i + 1) % RATIOS.len()]
     }
 

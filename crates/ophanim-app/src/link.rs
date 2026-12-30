@@ -282,6 +282,8 @@ fn hear(shared: &Shared, token: &Token, ctx: &Context) -> Stands {
     if stream.set_wait(LOOK_UP).is_err() {
         return Stands::Lost;
     }
+    // Another version may answer now, or one that was told something else.
+    shared.seen().portrait_told = None;
     let mut events = Events::default();
     events.add(&first);
     let mut heard = Instant::now();
@@ -567,13 +569,14 @@ impl Links {
             return None;
         }
         let me = &seen.told.me;
-        let frame = o.traits.joined.and_then(|id| self.frames.get(id));
-        if o.nickname.is_none() && me.may_rename && frame.is_some_and(|f| f.name == me.name) {
+        if let Some(wants) = seen.wants.as_ref().filter(|_| me.may_rename) {
+            return monitors::tidy(wants);
+        }
+        if o.nickname.is_none() && me.may_rename && monitors::is_free_name(&me.name, NAME) {
             // Only what it joined as, for want of a nickname.
             return None;
         }
-        let wants = seen.wants.as_ref().filter(|_| me.may_rename);
-        monitors::tidy(wants.unwrap_or(&me.name))
+        monitors::tidy(&me.name)
     }
 
     /// Has Seraphim know how this monitor stands, while it's listened for.
@@ -710,18 +713,17 @@ pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
     ctx.request_repaint();
 }
 
-/// Connects all monitors again that are disconnected, or else disconnects all. Those that
-/// never joined stay as they are.
-pub fn toggle_all(app: &mut App, ctx: &Context) {
+/// Connects all monitors again that are disconnected, or disconnects all. Those that never
+/// joined stay as they are.
+pub fn connect_all(app: &mut App, ctx: &Context, connects: bool) {
     let links = &mut app.links;
+    // Another copy of Ophanim may have changed some.
     links.load();
-    let all = monitors::all(app.board.drawing());
-    let (are_off, _) = links.standings(all.iter().copied());
-    for o in all {
+    for o in monitors::all(app.board.drawing()) {
         let Some(id) = o.traits.joined else {
             continue;
         };
-        if !are_off {
+        if !connects {
             if links.is_on(o) {
                 links.leave(id);
             }

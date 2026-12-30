@@ -1,7 +1,7 @@
 //! The panel of all monitors in the drawing: what each is called, its proportions, and its
 //! connection to Seraphim; and showing on each what it's called, to tell which is which.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{
@@ -48,7 +48,8 @@ pub struct Monitors {
     typing: HashMap<ObjectId, String>,
 }
 
-/// Has every monitor be called what Seraphim says, and tells it how each stands. Only those that are listened for are known.
+/// Has every monitor be called what Seraphim says, and tells it how each stands. Only those
+/// that are listened for are known.
 pub fn follow(app: &mut App) {
     if app.board.is_dragging() {
         return;
@@ -58,7 +59,13 @@ pub fn follow(app: &mut App) {
         (o.nickname.as_ref() != Some(&name)).then_some((o.id, name))
     };
     let objects = app.board.drawing().objects().iter();
-    objects.clone().for_each(|o| app.links.stand(o));
+    // In older drawings a copy shares its connection: the first one counts.
+    let mut said = HashSet::new();
+    for o in monitors::all(app.board.drawing()) {
+        if o.traits.joined.is_some_and(|id| said.insert(id)) {
+            app.links.stand(o);
+        }
+    }
     let news: Vec<_> = objects.filter_map(|o| told(o)).collect();
     for (id, name) in news {
         app.board.follow_name(id, &name);
@@ -181,7 +188,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         "monitors-disconnect-all"
     };
     let can = is_still && (are_off || are_on);
-    buttons = buttons.then_if(app.i18n.t(text), Press::ConnectAll, can);
+    buttons = buttons.then_if(app.i18n.t(text), Press::ConnectAll(are_off), can);
     buttons.pick(
         app.i18n.t("monitors-identify"),
         Press::Identify,

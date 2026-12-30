@@ -553,6 +553,7 @@ impl Shape {
                     across: side(pt(1.0, 0.0)),
                     down: side(pt(0.0, 1.0)),
                     size: pt(frame.width(), frame.height()),
+                    quarter: crate::model::quarter(*turn),
                 })
             }
             _ => None,
