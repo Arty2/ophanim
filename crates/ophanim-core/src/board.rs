@@ -599,6 +599,8 @@ pub const MAX_VERSIONS: usize = 26;
 struct Saved {
     versions: Vec<Drawing>,
     background: Option<Background>,
+    shader: Shader,
+    hand: Hand,
 }
 
 /// A drawing being worked on, in one or several versions to compare, with its tools,
@@ -791,6 +793,7 @@ impl Board {
         }
         self.aim_all();
         self.saved.background = self.background;
+        (self.saved.shader, self.saved.hand) = (self.shader, self.hand);
     }
 
     pub fn drawing(&self) -> &Drawing {
@@ -943,6 +946,7 @@ impl Board {
     pub fn is_unsaved(&self) -> bool {
         self.versions.len() != self.saved.versions.len()
             || self.background != self.saved.background
+            || (self.shader, self.hand) != (self.saved.shader, self.saved.hand)
             || (0..self.versions.len()).any(|i| *self.version(i) != self.saved.versions[i])
     }
 
@@ -961,6 +965,8 @@ impl Board {
         self.saved = Saved {
             versions: document.versions,
             background: document.background,
+            shader: document.shader,
+            hand: document.hand,
         };
         self.aim_all();
     }
@@ -2535,7 +2541,8 @@ impl Board {
     }
 
     /// Takes notes from a table, as one step: those that are here say what it says and are
-    /// where it says, and others are put down. How many there are that changed.
+    /// where it says, and others are put down. One of which both differ is another drawing's
+    /// with the same number. How many there are that changed.
     pub fn take_notes(&mut self, told: &[notes::Told]) -> usize {
         /// A table's lengths are rounded: this near it's where it was, millimetres.
         const NEAR: f64 = 10.0;
@@ -2546,6 +2553,12 @@ impl Board {
             let new = notes::tidy(&note.text);
             let here = note.id.and_then(|id| self.drawing.get(id));
             let here = here.map(|o| (o.id, o.shape.clone()));
+            let is_it = |shape: &Shape| {
+                let is_there = |at: &Pt| note.at.is_none_or(|to| to.dist(*at) <= NEAR);
+                matches!(shape, Shape::Note { text, at, .. }
+                    if text.is_empty() || *text == new || is_there(at))
+            };
+            let here = here.filter(|(_, shape)| is_it(shape));
             if let Some((id, Shape::Note { text, at, on, side })) = here {
                 let to = note.at.filter(|to| to.dist(at) > NEAR);
                 if to.is_none() && text == new {
@@ -3706,6 +3719,22 @@ mod tests {
         drag(&mut b, at(0.0, 0.0), at(100.0, 50.0));
         b.set_tool(Tool::Select);
         b
+    }
+
+    #[test]
+    fn how_its_rendered_is_saved_too() {
+        let mut b = with_rect();
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
+        b.shader = Shader::Clay;
+        assert!(b.is_unsaved());
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
+        b.hand = Hand::Wobbly;
+        assert!(b.is_unsaved());
+        let document = b.document();
+        b.replace(document);
+        assert!(!b.is_unsaved());
     }
 
     #[test]
@@ -5386,6 +5415,11 @@ mod tests {
         assert_eq!(note(&b, id), (middle, Some(rect), "same place".to_owned()));
         assert_eq!(notes::all(b.drawing()).len(), 2);
         assert_eq!(b.take_notes(&all[..1]), 0);
+        // Another drawing's note with that number is one more.
+        assert_eq!(b.take_notes(&[told(Some(id), "else", pt(-9000.0, 0.0))]), 1);
+        assert_eq!(note(&b, id).2, "same place");
+        assert_eq!(notes::all(b.drawing()).len(), 3);
+        b.undo();
         b.undo();
         assert_eq!(note(&b, id).2, "");
         assert_eq!(notes::all(b.drawing()).len(), 1);

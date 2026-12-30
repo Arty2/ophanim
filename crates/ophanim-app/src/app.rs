@@ -1249,7 +1249,7 @@ impl App {
 
     /// Whether a file is being written that ending now would lose.
     fn is_writing(&self) -> bool {
-        self.exporting.is_writing()
+        self.exporting.is_writing() || self.files.is_saving()
     }
 
     /// Something wasn't written: says so, and stays open if it was about to close.
@@ -1527,7 +1527,13 @@ impl App {
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
-                    self.board.mark_saved(document);
+                    if let Err(e) = &document {
+                        tracing::warn!("comparing a drawing: {e}");
+                        self.message = Some(self.open_message(&path, e));
+                        // Never saved over what couldn't be read: the next Save asks where.
+                        self.path = None;
+                    }
+                    self.board.mark_saved(document.unwrap_or_default());
                     // As the board's were.
                     self.has_new_texts = true;
                 }
@@ -1553,7 +1559,11 @@ impl App {
             Done::SaveFailed(path, e) => {
                 tracing::warn!("saving a drawing: {e}");
                 let name = stem(&path);
-                self.message = Some(self.i18n.t_args("save-failed", &[("name", name.into())]));
+                let id = match e.kind() {
+                    std::io::ErrorKind::FileTooLarge => "save-failed-large",
+                    _ => "save-failed",
+                };
+                self.message = Some(self.i18n.t_args(id, &[("name", name.into())]));
             }
         }
     }

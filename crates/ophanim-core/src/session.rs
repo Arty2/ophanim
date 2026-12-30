@@ -84,7 +84,7 @@ impl Session {
         let unread = document.link();
         for (drawing, unread) in document.versions.iter_mut().zip(unread) {
             lost += unread.len();
-            drawing.remove(&unread);
+            drawing.remove_only(&unread);
             let gone: Vec<_> = drawing
                 .objects()
                 .iter()
@@ -95,7 +95,7 @@ impl Session {
                 .map(|o| o.id)
                 .collect();
             lost += gone.len();
-            drawing.remove(&gone);
+            drawing.remove_only(&gone);
         }
         Ok(Some(Self {
             path: kept.path,

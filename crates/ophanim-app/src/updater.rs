@@ -133,8 +133,14 @@ impl Updates {
             return;
         }
         self.picked = picked;
-        if matches!(self.state, State::Newer(_)) {
-            self.state = State::Idle;
+        match self.state {
+            State::Newer(_) => self.state = State::Idle,
+            State::Checking(..) => {
+                // That one's answer is for the other: asked again.
+                self.state = State::Idle;
+                self.look_at = Some(Instant::now());
+            }
+            _ => {}
         }
     }
 

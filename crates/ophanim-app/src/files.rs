@@ -27,8 +27,8 @@ pub enum Done {
     /// A plan was chosen, which isn't read here.
     Plan(PathBuf),
     Saved(PathBuf, Document),
-    /// What's in the file now, or nothing if it can't be read.
-    Compared(PathBuf, Document),
+    /// What's in the file now: nothing if it's gone.
+    Compared(PathBuf, Result<Document, OpenError>),
     OpenFailed(PathBuf, OpenError),
     SaveFailed(PathBuf, std::io::Error),
 }
@@ -37,11 +37,18 @@ pub enum Done {
 #[derive(Debug, Default)]
 pub struct Files {
     job: Option<Receiver<Done>>,
+    /// Whether that job writes.
+    is_saving: bool,
 }
 
 impl Files {
     pub fn is_busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Whether a drawing is being saved.
+    pub fn is_saving(&self) -> bool {
+        self.job.is_some() && self.is_saving
     }
 
     /// The job's end, once.
@@ -104,7 +111,12 @@ impl Files {
     /// Reads the file at `path`, to tell whether what's on the canvas is what's in it.
     pub fn compare(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.run(ctx, move || {
-            let document = file::open(&path).unwrap_or_default();
+            let document = match file::open(&path) {
+                Err(OpenError::Read(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(Document::default())
+                }
+                read => read,
+            };
             Done::Compared(path, document)
         });
     }
@@ -118,6 +130,9 @@ impl Files {
         kind: String,
         name: String,
     ) {
+        if self.is_busy() {
+            return;
+        }
         self.run(ctx, move || {
             let ask = || {
                 dialog(&kind)
@@ -132,6 +147,7 @@ impl Files {
                 Err(e) => Done::SaveFailed(path, e),
             }
         });
+        self.is_saving = true;
     }
 
     fn run(&mut self, ctx: &egui::Context, job: impl FnOnce() -> Done + Send + 'static) {
@@ -146,6 +162,7 @@ impl Files {
             ctx.request_repaint();
         });
         self.job = Some(rx);
+        self.is_saving = false;
     }
 }
 

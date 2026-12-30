@@ -1373,6 +1373,12 @@ impl Drawing {
         });
     }
 
+    /// Takes these out, and leaves the notes that are on them.
+    pub fn remove_only(&mut self, ids: &[ObjectId]) {
+        self.objects.retain(|o| !ids.contains(&o.id));
+        self.tidy_notes();
+    }
+
     /// Has the notes on what isn't there be on nothing.
     fn tidy_notes(&mut self) {
         let all = self.objects.iter();
