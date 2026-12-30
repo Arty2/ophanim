@@ -4,6 +4,7 @@
 //!
 //! Centimetres of the drawing: to their left, up, and before them.
 
+use crate::body::eased;
 use crate::build::Build;
 use crate::figure::{Figure, Limb, Part, Seen};
 use crate::flesh::Spot;
@@ -35,6 +36,11 @@ const ABOVE_FOOT: usize = 9;
 const JOINTS: [usize; 2] = [2, 3];
 /// How far in and up a shoulder goes with an arm that's right up.
 const SHRUGS: Pt = pt(3.5, 3.0);
+/// How much higher the top of a shoulder gets at most, for it to go straight on into an arm
+/// that's up.
+const RISES: f64 = 7.0;
+/// How far in and down an armpit goes under an arm that's right up, to the side of the body.
+const OPENS: Pt = pt(2.5, 4.0);
 /// How much the lowest slices of the body go along when it leans.
 const PELVIS: [f64; 3] = [0.5, 0.7, 0.9];
 /// The first slice of the body that goes up with a breath, that in the throat, and the head's.
@@ -62,9 +68,9 @@ pub(crate) struct Stance {
     /// How far up the toes are, and how much they are so with the heel on the floor.
     pub(crate) toes: [f64; 2],
     pub(crate) sits: f64,
-    /// How far their palms are turned inwards with straight forearms, from 0 to 1: along the
-    /// way they go.
-    pub(crate) palms: f64,
+    /// How far each palm is turned from how it hangs in the drawing, in quarters: at 1 it's along
+    /// the way they go, with a straight forearm, and at 2 the thumb of a raised arm is inwards.
+    pub(crate) palms: [f64; 2],
     /// How much they stand as they're drawn, from 0 to 1.
     pub(crate) drawn: f64,
 }
@@ -238,8 +244,8 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         let long = lengths[which];
         let first = Bone::new([a, b], at, turns[0], sides[i], long[0]);
         let mut second = Bone::new([b, c], first.end(a, b), turns[1], sides[i], long[1]);
-        let palms = if which == 0 { stance.palms } else { 0.0 };
-        second.turn[1] *= 1.0 - palms;
+        let palms = if which == 0 { stance.palms[i] } else { 0.0 };
+        second.turn[1] -= second.hangs * (1.0 - (1.0 - palms).abs());
         // The leg has its hip twice.
         let (inner, goes, bends) = (IN_BODY[which], IN_BODY[which] + which, BENDS[which]);
         let up = if which == 0 { stance.breath } else { 0.0 };
@@ -277,7 +283,13 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
             0.0,
         ];
         let at = upper.at([0.0; 3], at);
-        limb(&mirrored(&arm, sides[i]), 0, joints, at, i).0
+        let mut rings = limb(&mirrored(&arm, sides[i]), 0, joints, at, i).0;
+        fill_shoulder(
+            &mut rings,
+            RISES * eased((up + 0.5) / 0.6),
+            pt(-sides[i] * OPENS.x, -OPENS.y) * eased((up - 0.2) / 0.6),
+        );
+        rings
     });
     let legs = [0, 1].map(|i| {
         let way = sides[i];
@@ -329,6 +341,31 @@ fn foot(ring: &Ring, was: Pt, at: Spot, toes: Pt, way: f64, drawn: f64) -> Ring 
     ring.iter().map(place).collect()
 }
 
+/// Has the top of the shoulder go straight on from the neck to an arm that's up, and not dip
+/// between them, by raising it so far at most; and has the side of the body go on
+/// into it, by moving the armpit so far to their left and up.
+fn fill_shoulder(arm: &mut [Ring], most: f64, armpit: Pt) {
+    let [from, joints @ .., to] = &mut arm[..=IN_BODY[0] + 1] else {
+        return;
+    };
+    for ring in joints {
+        let ys = || ring.iter().map(|p| p[1]);
+        let (low, high) = (ys().fold(f64::MAX, f64::min), ys().fold(f64::MIN, f64::max));
+        for (p, (a, b)) in ring.iter_mut().zip(from.iter().zip(to.iter())) {
+            let level = |to: &Spot| pt(to[0] - a[0], to[2] - a[2]);
+            let (along, off) = (level(b), level(p));
+            let far = along.x * along.x + along.y * along.y;
+            let part = (off.x * along.x + off.y * along.y) / far.max(1.0);
+            let line = a[1] + (b[1] - a[1]) * part.clamp(0.0, 1.0);
+            // How far up the slice, from -1 to 1.
+            let height = (2.0 * p[1] - low - high) / (high - low).max(1.0);
+            let low = armpit * (-height).max(0.0);
+            p[0] += low.x;
+            p[1] += (line - p[1]).clamp(0.0, most) * height.max(0.0) + low.y;
+        }
+    }
+}
+
 impl Posed {
     /// How far below the hips their feet go.
     pub(crate) fn lowest(&self) -> f64 {
@@ -354,6 +391,8 @@ impl Posed {
 /// [`Posed::seen`] it's in: the piece of the drawing it becomes.
 pub(crate) fn number(part: usize, piece: usize) -> usize {
     let among = |from: usize, ends: [usize; 2]| from + ends.iter().filter(|e| piece >= **e).count();
+    /// The piece of an arm that's its thumb.
+    const THUMB: usize = 9;
     match part {
         0 => match piece {
             0..=2 => 0,
@@ -363,6 +402,8 @@ pub(crate) fn number(part: usize, piece: usize) -> usize {
         },
         1 => among(4, [6, 8]),
         2 => among(7, [6, 8]),
+        3 if piece == THUMB => front::HANGING_THUMB,
+        4 if piece == THUMB => front::LIFTED_THUMB,
         // The left arm is the one that's raised in the drawing.
         3 => among(13, [4, 5]),
         4 => among(10, [4, 5]),

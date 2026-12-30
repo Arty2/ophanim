@@ -28,18 +28,21 @@ const RAISED: f64 = 165.0;
 /// The raised arm hanging down, as a [`Gesture`] has it: out as far as the other one, with the
 /// elbow a little bent.
 const LOWERED: [f64; 2] = [-151.0, -20.0];
-/// How much more the elbow bends halfway down, degrees: the forearm hangs from it.
-const DROOPS: f64 = 30.0;
+/// How much lower the upper arm is halfway down, and how much higher the forearm, degrees: the
+/// elbow comes down first, with the hand still up, and the forearm follows.
+const FOLDS: [f64; 2] = [-20.0, 80.0];
 
 /// The raised arm by a part of the way down.
 fn lowered(part: f64) -> [f64; 2] {
     let [turn, bend] = LOWERED;
-    [turn * part, bend * part - drooping(part)]
+    let [leads, follows] = folded(part);
+    [turn * part + leads, bend * part + follows - leads]
 }
 
-/// How much more the elbow of an arm bends that's by a part of the way up or down, degrees.
-pub(crate) fn drooping(part: f64) -> f64 {
-    DROOPS * (part.clamp(0.0, 1.0) * std::f64::consts::PI).sin()
+/// How much further up the upper arm and the forearm are of an arm that's by a part of the way up
+/// or down, degrees.
+pub(crate) fn folded(part: f64) -> [f64; 2] {
+    FOLDS.map(|by| by * (part.clamp(0.0, 1.0) * std::f64::consts::PI).sin())
 }
 
 /// The corners of `STANDING`: the arm that hangs, the head, the arm that's raised.
@@ -166,8 +169,9 @@ impl Gesture {
     /// The same with the raised arm only a part of the way up, from 0 to 1.
     pub(crate) fn risen(mut self, part: f64) -> Self {
         let [turn, bend] = &mut self.arms[1];
-        *turn = mix(LOWERED[0], *turn, part);
-        *bend = mix(LOWERED[1], *bend, part) - drooping(part);
+        let [leads, follows] = folded(part);
+        *turn = mix(LOWERED[0], *turn, part) + leads;
+        *bend = mix(LOWERED[1], *bend, part) + follows - leads;
         self
     }
 
@@ -657,8 +661,8 @@ const PARTS: [(usize, &[usize]); 21] = [
     (10, &[36, 37, 47, 48, 49]),
     (11, &[37, 38, 46, 47]),
     (12, &[38, 41, 43, 46]),
-    (12, &[38, 39, 41]),
-    (12, &[39, 40, 41]),
+    (LIFTED_THUMB, &[38, 39, 41]),
+    (LIFTED_THUMB, &[39, 40, 41]),
     (12, &[41, 42, 43]),
     (12, &[43, 44, 45]),
     (12, &[43, 45, 46]),
@@ -830,8 +834,10 @@ pub(crate) fn drawn_pieces(is_child: bool, build: &Build) -> Vec<Numbered> {
     all
 }
 
-/// The number of the hand that hangs in [`PARTS`].
-const HANGING_HAND: usize = 15;
+/// The numbers of the thumbs, which are apart from their hands: of the one that hangs, which isn't
+/// in [`PARTS`], and of the raised one.
+pub(crate) const HANGING_THUMB: usize = 16;
+pub(crate) const LIFTED_THUMB: usize = 17;
 /// The number of the head in [`PARTS`].
 pub(crate) const HEAD_PART: usize = 3;
 
@@ -855,7 +861,7 @@ pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec
         .map(|(part, t)| (*part, t.map(corner).to_vec()));
     let mut pieces: Vec<Numbered> = pieces.collect();
     let [tip, side, back] = thumb;
-    pieces.push((HANGING_HAND, vec![corner(KNUCKLE), tip, side, back]));
+    pieces.push((HANGING_THUMB, vec![corner(KNUCKLE), tip, side, back]));
     if is_cropped {
         let head = cropped_head(corner, &crop);
         let head = CROPPED_TRIANGLES
@@ -925,7 +931,7 @@ mod tests {
             let (all, _) = pieces(gesture, &DRAWN);
             let sum: f64 = all
                 .iter()
-                .filter(|(p, _)| *p == 12)
+                .filter(|(p, _)| [12, LIFTED_THUMB].contains(p))
                 .map(|(_, t)| area(t))
                 .sum();
             // One further on, past the raised shoulder.

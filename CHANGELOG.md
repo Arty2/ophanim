@@ -13,7 +13,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Freeze also stops fire and other effects, and fire in Play is faster
 
 ### Fixed
-- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, elbows bend as an arm comes down, and hips have no corners
+- People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
 - What is behind something is picked where it shows, and selection frames fit what is drawn
 - People walk past loose things, and dragging in side and top views of Play moves objects
 - Pivoted animals are no longer stretched, and paintings stay on their easel in perspective

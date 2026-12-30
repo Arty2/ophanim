@@ -36,7 +36,12 @@ const ALONG: f64 = 0.4;
 const HOLD: f64 = 1.2;
 /// How long they take to turn to the front, seconds, and back.
 const TO_FRONT: f64 = 1.1;
-const FROM_FRONT: f64 = 0.16;
+const FROM_FRONT: f64 = 0.4;
+/// How long the arm that's raised in the drawing takes to come down as they go, seconds, and with
+/// something else to do: a little less than they turn, or it would come down behind their head.
+const LOWERS: [f64; 2] = [0.36, 0.25];
+/// How much faster than they turn to the front it goes up, until it's as far.
+const CATCHES_UP: f64 = 2.5;
 /// The part of that they turn in; in the rest they become the person as it's drawn.
 const TURNED: f64 = 0.5;
 /// How thick they are to each side: the body while they move, and as it's drawn.
@@ -73,8 +78,8 @@ pub(crate) struct Pose {
     /// How far each part of them is out to its side: the thigh and the calf, the upper arm
     /// and the forearm. From how they hang in the drawing.
     aside: [[[f64; 2]; 2]; 2],
-    /// How far their palms are turned inwards, from 0 to 1.
-    palms: f64,
+    /// How far each palm is turned, as [`Stance::palms`].
+    palms: [f64; 2],
     /// How much their feet stand as they're drawn, from 0 to 1.
     drawn: f64,
 }
@@ -86,7 +91,7 @@ const STANDING: Pose = Pose {
     legs: [[-3.0, 2.0, 0.0], [6.0, 5.0, 0.0]],
     arms: [[-4.0, 14.0], [6.0, 16.0]],
     aside: [[[0.0; 2]; 2]; 2],
-    palms: 1.0,
+    palms: [1.0; 2],
     drawn: 0.0,
 };
 
@@ -248,7 +253,7 @@ impl Pose {
                     std::array::from_fn(|n| mix(self.aside[i][k][n], other.aside[i][k][n], part))
                 })
             }),
-            palms: mix(self.palms, other.palms, part),
+            palms: std::array::from_fn(|i| mix(self.palms[i], other.palms[i], part)),
             drawn: mix(self.drawn, other.drawn, part),
         }
     }
@@ -305,7 +310,7 @@ impl Pose {
                     [168.0 + left[0], 174.5 + left[0] + left[1]],
                 ],
             ],
-            palms: 0.0,
+            palms: [0.0, 2.0 * gesture.raised()],
             drawn: 1.0,
         }
     }
@@ -977,6 +982,9 @@ pub struct Body {
     facing: f64,
     /// How far they turned to the front, from 0 to 1.
     front: f64,
+    /// How far the raised arm is where it is as they look at us: it comes down in its
+    /// own time.
+    lifted: f64,
     /// Seconds they stood to the front.
     rested: f64,
     /// Seconds since they began to wave.
@@ -1056,6 +1064,7 @@ impl Default for Body {
             facing: 1.0,
             // As it's drawn.
             front: 1.0,
+            lifted: 1.0,
             rested: 0.0,
             waved: 0.0,
             rest: None,
@@ -1115,7 +1124,7 @@ impl Body {
     /// They're on something already.
     pub fn settle(&mut self, rest: Rest, looks_left: bool) {
         (self.rest, self.rests) = (Some(rest), 1.0);
-        (self.front, self.still) = (0.0, 0.0);
+        (self.front, self.lifted, self.still) = (0.0, 0.0, 0.0);
         self.facing = if looks_left { -1.0 } else { 1.0 };
     }
 
@@ -1419,12 +1428,26 @@ impl Body {
         }
         if self.still < HOLD {
             self.front = (self.front - dt / FROM_FRONT).max(0.0);
+            let is_needed = self.is_busy()
+                || doing.is_carrying
+                || doing.is_pushing
+                || self.is_painting
+                || doing.rest.is_some()
+                || is_scared;
+            let lowers = LOWERS[usize::from(is_needed)];
+            self.lifted = (self.lifted - dt / lowers).max(0.0);
         } else if self.front < 1.0 {
             if self.front == 0.0 {
+                // From where the arm is now to where it's drawn.
+                self.lifted *= self.gesture().raised();
                 self.rested = 0.0;
                 self.times += 1;
             }
             self.front = (self.front + dt / TO_FRONT).min(1.0);
+            if self.lifted < self.front {
+                let up = self.lifted + CATCHES_UP * dt / TO_FRONT;
+                self.lifted = up.min(self.front);
+            }
         } else {
             self.rested += dt;
         }
@@ -1665,7 +1688,7 @@ impl Body {
         let mut seen = pose.seen(sight, self.in_air, rest, &self.build);
         let order = over(angle.to_radians().sin(), seen.len());
         let (parts, seen) = if order.len() == 1 && self.drawn() > 0.0 {
-            let gesture = gesture.risen(eased(self.front));
+            let gesture = gesture.risen(eased(self.lifted));
             let to = front::pieces(gesture, &self.build);
             let parts = vec![sized(nearly_drawn(&seen, to, self.drawn()))];
             (parts, Vec::new())
@@ -1717,6 +1740,7 @@ impl Body {
             pose.arms.swap(0, 1);
             pose.aside[0].swap(0, 1);
             pose.aside[1].swap(0, 1);
+            pose.palms.swap(0, 1);
         }
         let sight = to(-angle * self.mirror());
         let mut seen = pose.seen(sight, self.in_air, rest, &self.build);
@@ -1869,9 +1893,16 @@ impl Body {
             pose = pose.mixed(self.frightened(), fear);
         }
         let faces = eased(self.front);
-        pose = pose.mixed(Pose::front(gesture), faces);
-        // The arm that goes up to how it's drawn, or comes down.
-        pose.aside[1][1][1] -= gesture.raised() * front::drooping(faces);
+        let front = Pose::front(gesture);
+        // The arm that goes up to how it's drawn, or comes down, in its own time.
+        let arm = pose.mixed(front, eased(self.lifted));
+        pose = pose.mixed(front, faces);
+        (pose.arms[1], pose.aside[1][1], pose.palms[1]) =
+            (arm.arms[1], arm.aside[1][1], arm.palms[1]);
+        let folds = front::folded(eased(self.lifted));
+        for (out, folds) in pose.aside[1][1].iter_mut().zip(folds) {
+            *out += gesture.raised() * folds;
+        }
         let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let about = self.fear.looks() * mirror;
         let mut angle = mix(ahead, self.looks_about() * about, fear);
@@ -2192,6 +2223,65 @@ mod tests {
             }
             assert_eq!(body.front, 1.0);
         }
+    }
+
+    #[test]
+    fn a_shoulder_goes_straight_on_into_an_arm_that_is_out() {
+        for (i, build) in BUILDS.iter().enumerate() {
+            let body = Body {
+                build: *build,
+                // Turned to us, and not the drawing yet.
+                front: TURNED - 0.001,
+                lifted: 0.62,
+                waved: front::WAVE,
+                ..Body::default()
+            };
+            let pieces = body.pieces();
+            // How high their shoulder is there, between the head and the elbow, under the hand.
+            let top = |x: f64| {
+                let ys = (500..930).rev().map(|y| f64::from(y) * 0.001);
+                let mut ys = ys.filter(|y| {
+                    let p = pt(x, *y);
+                    pieces.iter().any(|h| crate::outline::is_in(h, p))
+                });
+                ys.next().expect("a shoulder")
+            };
+            let [from, to] = [0.11, 0.19];
+            let ends = [top(from), top(to)];
+            for part in (1..10).map(|n| f64::from(n) * 0.1) {
+                let dips = mix(ends[0], ends[1], part) - top(mix(from, to, part));
+                assert!(dips < 0.008, "{i} at {part}: {dips}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_walks_off_never_jumps_into_another_pose() {
+        /// Parts of their height a point goes in a frame at most: a hand comes all the way down.
+        const MOST: f64 = 0.09;
+        let mut body = Body {
+            waved: front::WAVE,
+            ..Body::default()
+        };
+        let walks = Doing {
+            gone: 0.8 / 60.0,
+            is_moving: true,
+            is_grounded: true,
+            ..Doing::default()
+        };
+        let mut before = body.lines();
+        for step in 0..60 {
+            body.advance(1.0 / 60.0, walks);
+            let lines = body.lines();
+            for p in lines.iter().flatten() {
+                let sides = before.iter().flat_map(|line| line.windows(2));
+                let far = sides.map(|s| segment_distance(*p, s[0], s[1]));
+                let far = far.fold(f64::MAX, f64::min);
+                assert!(far < MOST, "{step}, {}: {far} {p:?}", body.front);
+            }
+            before = lines;
+        }
+        assert!(body.front == 0.0 && body.lifted == 0.0);
     }
 
     #[test]
