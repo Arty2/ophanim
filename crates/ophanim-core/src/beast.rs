@@ -35,15 +35,32 @@ const SUPPLE: f64 = 3.0;
 /// This near the middle of a paw, centimetres, its corners stay.
 const PAW: f64 = 3.5;
 /// A sitting cat's near hind leg from its pelvis: where its profile starts on the thigh, the
-/// knee it goes up to, the heel, and on into the paw.
-const HAUNCH_LINE: [Pt; 4] = [pt(-0.5, 5.5), pt(5.6, 8.0), pt(4.2, -2.4), pt(7.5, -3.3)];
+/// knee it goes up to, and the heel.
+const HAUNCH_LINE: [Pt; 3] = [pt(-0.5, 5.5), pt(5.6, 8.0), pt(4.2, -2.4)];
+/// That leg's paw, on from the heel: over its top, round the toes and back along the floor.
+const HIND_PAW: [Pt; 8] = [
+    pt(4.2, -2.4),
+    pt(4.9, -3.6),
+    pt(7.9, -3.7),
+    pt(8.9, -4.4),
+    pt(8.9, -5.6),
+    pt(7.7, -6.2),
+    pt(3.5, -6.2),
+    pt(0.2, -5.1),
+];
 /// How high a sitting cat's front leg shows before its body.
 const ELBOW: f64 = 17.0;
-/// Where a sitting cat's thigh and rump meet, from its pelvis.
-const NOTCH: Pt = pt(-6.2, -1.0);
+/// Where a standing cat's front legs meet, seen from the front, from its chest.
+const CROTCH: [Pt; 2] = [pt(-1.1, -5.8), pt(1.3, -5.8)];
+/// What a sitting cat sits on, from its pelvis.
+const SEAT: Pt = pt(-2.0, -4.4);
+/// The small of a sitting cat's back, from its pelvis.
+const SMALL: Pt = pt(-6.6, 5.0);
 /// How far around the root of a standing cat's tail its back and rump run on into it: more,
 /// and the tail grows thick there.
-const HAUNCH: f64 = 8.0;
+const HAUNCH: f64 = 6.0;
+/// From the root of the tail to the crook between it and the back.
+const CROOK: Pt = pt(0.5, 2.6);
 
 /// How they hold themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -903,7 +920,10 @@ impl Beast {
             let mut low = ring(at(pose.pelvis, 0.0), pt(1.0, 1.0) * (hips / 2.0), 16);
             low.extend(trunk[..=half].iter().flatten());
             let high: Vec<Pt> = trunk[half..CURVES as usize].concat();
-            trunk.extend([hull(&low), hull(&high)]);
+            let seat = pose.pelvis + SEAT;
+            let mut rump = ring(at(pose.pelvis, 0.0), pt(1.0, 1.0) * (hips / 2.0), 16);
+            rump.extend(ring(at(seat, 0.0), pt(1.8, 1.8), 16));
+            trunk.extend([hull(&low), hull(&high), hull(&rump)]);
         }
         let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
         let near = |p: Pt| place(p, 0.0).1;
@@ -947,7 +967,7 @@ impl Beast {
                 if let Some(body) = layers.last_mut() {
                     body.extend(tail);
                 }
-                flows = Some(at(self.tail_root(&pose), 0.0));
+                flows = Some(at(self.tail_root(&pose) + CROOK, 0.0));
             }
         }
         let mut lines = Grown::of(&layers).lines;
@@ -963,10 +983,9 @@ impl Beast {
                 // to its elbow.
                 let side = if is_right_near { 1.0 } else { -1.0 };
                 let on_side = |p: Pt| at(pose.pelvis + p, self.aside[0] * side);
-                let [start, knee, heel, toe] = HAUNCH_LINE;
+                let [start, knee, heel] = HAUNCH_LINE;
                 let mut haunch = arc(start, knee, pt(-0.8, 1.2)).to_vec();
                 haunch.extend(arc(knee, heel, pt(2.2, 0.0)).into_iter().skip(1));
-                haunch.push(toe);
                 let haunch: Vec<Pt> = haunch.into_iter().map(on_side).collect();
                 // What's behind the thigh doesn't show through it.
                 let thigh = hull(&haunch);
@@ -975,8 +994,17 @@ impl Beast {
                 lines.extend(parts[4].pieces.last().cloned());
                 let front = Grown::of(std::slice::from_ref(&parts[5].pieces)).lines;
                 lines.extend(opened(front, |p| p.y > ELBOW));
-                let rump = at(pose.pelvis, 0.0) + NOTCH;
-                lines = flowing(lines, rump, 4.0);
+                // One paw, in place of all that crosses there.
+                let paw: Vec<Pt> = HIND_PAW.into_iter().map(on_side).collect();
+                if let Some(b) = Bounds::around(paw.iter().copied()) {
+                    let off = pt(0.3, 0.3);
+                    let (min, max) = (b.min - off, b.max + off);
+                    lines = opened(lines, |p| {
+                        (min.x..max.x).contains(&p.x) && (min.y..max.y).contains(&p.y)
+                    });
+                }
+                lines.push(paw);
+                lines = flowing(lines, at(pose.pelvis, 0.0) + SMALL, 4.0);
             }
             // The last piece of each leg.
             let paws = [1, 2, 4, 5].map(|leg: usize| {
@@ -1013,13 +1041,19 @@ impl Beast {
         };
         let (head, chest) = (at(pose.head, 0.0), at(pose.chest, 0.0));
         let [trunk, own] = [3, 6].map(|i: usize| &parts[i]);
-        opened(lines, |p| {
+        let is_standing = pose.pelvis.y > 0.8 * self.stands.pelvis.y;
+        let mut lines = opened(lines, |p| {
             let jaw = p - head;
             let side = p - chest;
             let is_jaw = (-6.0..-0.8).contains(&jaw.x) && jaw.y < -5.5 && is_edge(own, p);
             let is_side = side.x > 2.5 && (-4.2..1.0).contains(&side.y) && is_edge(trunk, p);
-            is_jaw || (is_side && pose.pelvis.y > 0.8 * self.stands.pelvis.y)
-        })
+            let is_under = side.x > -1.0 && side.y < -4.0 && is_edge(trunk, p);
+            is_jaw || (is_standing && (is_side || is_under))
+        });
+        if is_standing {
+            lines.push(CROTCH.map(|p| chest + p).to_vec());
+        }
+        lines
     }
 
     /// From its root on, each piece a little further round than the one before, and what it
