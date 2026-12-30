@@ -87,6 +87,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The Wall monitor, and turning monitors to portrait: the trolley's was turned from its ring with a scripted mouse on Linux,
   and the wall one's ring looked at. Seraphim on an upright screen, and both in Play, the other views and the other styles,
   weren't tried.
+- 0.4.8: three reviews of the whole app, not only what changed, found lost work round opening, saving, notes tables and
+  updates cut short; all fixed with tests where Linux can run them. A video whose size changes part-way
+  (`ophanim-win/src/video.rs`) and updating itself (`update/install.rs`) want a try on Windows.
 - 0.4.8: the Monitor's new trolley was looked at on Linux from the front, back, left, above and isometrically, in Line and
   Clay, beside its drawing. That has no view from above: its round corners are read from the lines where they begin, and how
   wide the frame's sides are is a guess. Metamorphose was clicked at its new

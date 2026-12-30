@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.8 · unreleased
+## v0.4.8 · 2026-12-30
 
 ### New
 - Monitors, a panel at the right from the icon under the logo or the dial's fan of Stencil, lists every monitor in the scene. Each has its own nickname, proportions and connection to Seraphim
@@ -16,6 +16,10 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ### Fixed
 - The scale no longer changes between a window, maximized and full screen on a calibrated display: a larger window only shows more
 - A copy of a joined monitor is a monitor of its own, no longer the same one in Seraphim
+- Opening a drawing asks first about what was drawn while the file box was up, instead of dropping it
+- Closing while a save fails no longer loses the drawing, and a drawing that can't be compared with its file is never saved over it
+- Notes from another drawing's table no longer write over notes here
+- An update cut short, by a power cut say, is finished or undone at the next start
 - People and children keep their shape and height when they walk, run, sit or turn: whoever moves is the person as drawn from the front, and their outline has no gaps from any side. Each has a head of their own, and the short one has cropped hair. Palms and thumbs show from the side, a raised arm comes down with the elbow first as they walk off, and hips have no corners
 
 ## v0.4.7 · 2026-12-29

@@ -2541,24 +2541,43 @@ impl Board {
     }
 
     /// Takes notes from a table, as one step: those that are here say what it says and are
-    /// where it says, and others are put down. One of which both differ is another drawing's
-    /// with the same number. How many there are that changed.
+    /// where it says, and others are put down, once. Where most of a table's numbers are for
+    /// other notes, it's another drawing's: then only those that say or are the same are taken
+    /// for the ones here. How many there are that changed.
     pub fn take_notes(&mut self, told: &[notes::Told]) -> usize {
         /// A table's lengths are rounded: this near it's where it was, millimetres.
         const NEAR: f64 = 10.0;
         self.cancel();
         let before = self.drawing.clone();
+        let is_near = |note: &notes::Told, at: Pt| note.at.is_some_and(|to| to.dist(at) <= NEAR);
+        let (mut known, mut other) = (0, 0);
+        for note in told {
+            let here = note.id.and_then(|id| before.get(id));
+            if let Some(Shape::Note { text, at, .. }) = here.map(|o| &o.shape) {
+                if *text == notes::tidy(&note.text) || is_near(note, *at) {
+                    known += 1;
+                } else {
+                    other += 1;
+                }
+            }
+        }
+        let is_own = known > 0 && known >= other;
         let mut count = 0;
         for note in told {
             let new = notes::tidy(&note.text);
             let here = note.id.and_then(|id| self.drawing.get(id));
             let here = here.map(|o| (o.id, o.shape.clone()));
             let is_it = |shape: &Shape| {
-                let is_there = |at: &Pt| note.at.is_none_or(|to| to.dist(*at) <= NEAR);
                 matches!(shape, Shape::Note { text, at, .. }
-                    if text.is_empty() || *text == new || is_there(at))
+                    if is_own || text.is_empty() || *text == new
+                        || note.at.is_none() || is_near(note, *at))
             };
             let here = here.filter(|(_, shape)| is_it(shape));
+            // Put down by an earlier import.
+            let is_down = |o: &Object| matches!(&o.shape, Shape::Note { text, at, .. } if *text == new && is_near(note, *at));
+            if here.is_none() && self.drawing.objects().iter().any(|o| is_down(o)) {
+                continue;
+            }
             if let Some((id, Shape::Note { text, at, on, side })) = here {
                 let to = note.at.filter(|to| to.dist(at) > NEAR);
                 if to.is_none() && text == new {
@@ -2811,10 +2830,15 @@ impl Board {
     }
 
     fn snapped(&mut self, p: Pointer, at: Pt) -> Pt {
+        self.snapped_past(p, at, self.tool.selects())
+    }
+
+    /// As [`Self::snapped`]; `selected`: not to what's selected, which moves along.
+    fn snapped_past(&mut self, p: Pointer, at: Pt, selected: bool) -> Pt {
         let Some(how) = self.snapping(p) else {
             return at;
         };
-        let skip = if self.tool.selects() {
+        let skip = if selected {
             self.selection.as_slice()
         } else {
             &[]
@@ -3445,7 +3469,8 @@ impl Board {
         let to = if p.constrain {
             p.at
         } else {
-            self.snapped(p, p.at)
+            // The right button scales with any tool.
+            self.snapped_past(p, p.at, true)
         };
         let size = corner - fixed;
         // A flat selection (a level line) has no size that way to scale.
@@ -5415,14 +5440,54 @@ mod tests {
         assert_eq!(note(&b, id), (middle, Some(rect), "same place".to_owned()));
         assert_eq!(notes::all(b.drawing()).len(), 2);
         assert_eq!(b.take_notes(&all[..1]), 0);
-        // Another drawing's note with that number is one more.
-        assert_eq!(b.take_notes(&[told(Some(id), "else", pt(-9000.0, 0.0))]), 1);
+        // Another drawing's note with that number is one more, once.
+        let other = [told(Some(id), "else", pt(-9000.0, 0.0))];
+        assert_eq!(b.take_notes(&other), 1);
+        assert_eq!(b.take_notes(&other), 0);
         assert_eq!(note(&b, id).2, "same place");
         assert_eq!(notes::all(b.drawing()).len(), 3);
         b.undo();
         b.undo();
         assert_eq!(note(&b, id).2, "");
         assert_eq!(notes::all(b.drawing()).len(), 1);
+    }
+
+    #[test]
+    fn a_note_rewritten_and_moved_in_its_own_table_is_the_same_one() {
+        let (mut b, _) = rect_board();
+        let far = pt(-9000.0, 0.0);
+        let one = put_down(&mut b, -5000.0, 0.0);
+        let two = put_down(&mut b, -7000.0, 0.0);
+        b.write_note(one, "one");
+        b.write_note(two, "two");
+        let told = |id, text: &str, at| notes::Told {
+            id: Some(id),
+            text: text.to_owned(),
+            at: Some(at),
+        };
+        let table = [told(one, "one", note(&b, one).0), told(two, "2", far)];
+        assert_eq!(b.take_notes(&table), 1);
+        assert_eq!(note(&b, two).2, "2");
+        assert_eq!(notes::all(b.drawing()).len(), 2);
+    }
+
+    #[test]
+    fn a_corner_pulled_with_a_pen_in_hand_isnt_held_by_itself() {
+        let (mut b, rect) = rect_board();
+        (b.snap_objects, b.snap_grid) = (true, false);
+        b.set_tool(Tool::Pen);
+        let edge = at(500.0, 0.0);
+        b.button(Button::Select, true, edge);
+        b.button(Button::Select, false, edge);
+        assert_eq!(b.selection(), [rect]);
+        let was = b.drawing().get(rect).unwrap().shape.bounds();
+        let corner = at(was.max.x, was.max.y);
+        b.button(Button::Select, true, corner);
+        b.moved(at(corner.at.x + 100.0, corner.at.y + 100.0));
+        b.moved(at(corner.at.x + 103.0, corner.at.y + 103.0));
+        let now = b.drawing().get(rect).unwrap().shape.bounds();
+        assert!((now.max.x - corner.at.x - 103.0).abs() < 1e-6, "{now:?}");
+        assert!((now.min.x - was.min.x).abs() < 1e-6, "scaled, not moved");
     }
 
     #[test]

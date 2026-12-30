@@ -328,6 +328,8 @@ pub struct App {
     leaving_later: Option<(Leaving, Document)>,
     /// What to do once the save under way is done.
     after_save: Option<Leaving>,
+    /// What was on the canvas when another drawing was asked for.
+    opening_over: Option<Document>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
     title: String,
@@ -467,6 +469,7 @@ impl App {
             asking: None,
             is_dropped: false,
             after_save: None,
+            opening_over: None,
             leaving_later: None,
             quit: false,
             title: String::new(),
@@ -1271,6 +1274,7 @@ impl App {
             Leaving::New => self.show(None, start::scene()),
             Leaving::Open(path) => {
                 let kinds = ["file-kind", "plan-kind"].map(|id| self.i18n.t(id));
+                self.opening_over = Some(self.board.document());
                 self.files.open(ctx, path, kinds);
             }
             Leaving::Quit => {
@@ -1502,13 +1506,32 @@ impl App {
     }
 
     fn finish_file_job(&mut self, ctx: &Context) {
+        let was_saving = self.files.is_saving();
         let Some(done) = self.files.poll() else {
             return;
         };
-        let after_save = self.after_save.take();
+        let mut after_save = self.after_save.take();
+        // Closing was only waiting for the dialog; a save that wasn't made keeps it open.
+        let left_undone = matches!(
+            done,
+            Done::Cancelled
+                | Done::Import(_)
+                | Done::Replace(..)
+                | Done::Plan(_)
+                | Done::OpenFailed(..)
+        );
+        let close = after_save.take_if(|_| left_undone && !was_saving);
+        let opening_over = self.opening_over.take();
         let is_of_this = self.file_job_of == self.drawing_number;
         match done {
             Done::Cancelled => {}
+            // Drawn on while the dialog was up: that's asked about first.
+            Done::Opened(path, _)
+                if opening_over.is_some_and(|was| was != self.board.document())
+                    && self.board.is_unsaved() =>
+            {
+                self.leave(ctx, after_save.unwrap_or(Leaving::Open(Some(path))));
+            }
             Done::Opened(path, document) => {
                 self.show(Some(path), document);
                 // Closing was asked for meanwhile.
@@ -1564,7 +1587,14 @@ impl App {
                     _ => "save-failed",
                 };
                 self.message = Some(self.i18n.t_args(id, &[("name", name.into())]));
+                if self.leaving_later.take().is_some() {
+                    // It was about to close: it goes on, so it's kept again.
+                    self.is_dropped = false;
+                }
             }
+        }
+        if let Some(to) = close {
+            self.leave(ctx, to);
         }
     }
 

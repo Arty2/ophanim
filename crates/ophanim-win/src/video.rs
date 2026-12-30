@@ -8,9 +8,10 @@ use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaType, IMFSourceReader, MF_API_VERSION, MF_MT_DEFAULT_STRIDE,
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SDK_VERSION,
     MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
-    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
-    MF_VERSION, MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromURL,
-    MFMediaType_Video, MFSTARTUP_LITE, MFShutdown, MFStartup, MFVideoFormat_RGB32,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFCreateAttributes,
+    MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video, MFSTARTUP_LITE, MFShutdown,
+    MFStartup, MFVideoFormat_RGB32,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
@@ -56,7 +57,10 @@ impl Drop for Started {
 #[derive(Debug)]
 pub struct Video {
     reader: IMFSourceReader,
+    /// The size frames are given in.
     size: [u32; 2],
+    /// The size they come in, which may change on the way.
+    comes: [u32; 2],
     /// Bytes from one row to the next; below 0 if the last comes first.
     stride: i32,
     /// Last, so that it's dropped after the reader.
@@ -98,16 +102,11 @@ impl Video {
         // Where Windows can't make them smaller, they come as they are.
         ask_for(&reader, Some(small)).or_else(|_why| ask_for(&reader, None))?;
         // What it is in the end may be something else.
-        // SAFETY: the stream was just given a type.
-        let now = unsafe { reader.GetCurrentMediaType(VIDEO) }?;
-        let size = size_of_frames(&now)?;
-        // SAFETY: reads a number, or gives an error.
-        let stride = unsafe { now.GetUINT32(&MF_MT_DEFAULT_STRIDE) };
-        // It's a signed number, kept as one without a sign.
-        let stride = stride.map_or(size[0] as i32 * 4, u32::cast_signed);
+        let (size, stride) = layout(&reader)?;
         Ok(Self {
             reader,
             size,
+            comes: size,
             stride,
             _started: started,
         })
@@ -143,6 +142,9 @@ impl Video {
             if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                 return Err(Error::empty());
             }
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                (self.comes, self.stride) = layout(&self.reader)?;
+            }
             let Some(sample) = sample else {
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                     return Ok(None);
@@ -172,7 +174,7 @@ impl Video {
 
     /// The rows from the top, without what's between them.
     fn pixels(&self, bytes: &[u8]) -> Option<Vec<u8>> {
-        let [w, h] = self.size.map(|v| v as usize);
+        let [w, h] = self.comes.map(|v| v as usize);
         let stride = self.stride.unsigned_abs() as usize;
         let mut out = Vec::with_capacity(w * h * 4);
         for row in 0..h {
@@ -182,7 +184,18 @@ impl Video {
                 out.extend([p[2], p[1], p[0], 255]);
             }
         }
-        Some(out)
+        if self.comes == self.size {
+            return Some(out);
+        }
+        let [to_w, to_h] = self.size.map(|v| v as usize);
+        let mut fitted = Vec::with_capacity(to_w * to_h * 4);
+        for y in 0..to_h {
+            for x in 0..to_w {
+                let at = (y * h / to_h * w + x * w / to_w) * 4;
+                fitted.extend_from_slice(out.get(at..at + 4)?);
+            }
+        }
+        Some(fitted)
     }
 
     /// Goes back to the first frame.
@@ -217,6 +230,18 @@ fn ask_for(reader: &IMFSourceReader, size: Option<[u32; 2]>) -> Result<()> {
     }
     // SAFETY: the reader takes what it needs of the type during the call.
     unsafe { reader.SetCurrentMediaType(VIDEO, None, &wanted) }
+}
+
+/// The size its frames come in now, and the bytes from one row to the next.
+fn layout(reader: &IMFSourceReader) -> Result<([u32; 2], i32)> {
+    // SAFETY: the type of a stream that was given one, or an error.
+    let now = unsafe { reader.GetCurrentMediaType(VIDEO) }?;
+    let size = size_of_frames(&now)?;
+    // SAFETY: reads a number, or gives an error.
+    let stride = unsafe { now.GetUINT32(&MF_MT_DEFAULT_STRIDE) };
+    // It's a signed number, kept as one without a sign.
+    let stride = stride.map_or(size[0] as i32 * 4, u32::cast_signed);
+    Ok((size, stride))
 }
 
 fn size_of_frames(kind: &IMFMediaType) -> Result<[u32; 2]> {
