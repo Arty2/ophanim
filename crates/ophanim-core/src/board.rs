@@ -20,17 +20,17 @@ use crate::history::History;
 use crate::letters;
 use crate::mesh::View;
 use crate::model::{Kind, Model};
-use crate::notes;
 use crate::paint::{APART, Paint, SPREAD};
 use crate::picture::{PictureId, Pictures};
 use crate::recognize::{recognize, stair};
 use crate::settings::GRID;
-use crate::size;
+use crate::size::{self, Ratio};
 use crate::snap::{Guide, Snapping, beside, snap, snap_any, targets};
 use crate::solid::Shader;
 use crate::symbol::Symbol;
 use crate::units::Unit;
 use crate::view::grid_step;
+use crate::{monitors, notes};
 
 /// How far from an outline a press still picks it, pixels.
 const PICK_PX: f64 = 8.0;
@@ -599,6 +599,8 @@ pub const MAX_VERSIONS: usize = 26;
 struct Saved {
     versions: Vec<Drawing>,
     background: Option<Background>,
+    shader: Shader,
+    hand: Hand,
 }
 
 /// A drawing being worked on, in one or several versions to compare, with its tools,
@@ -794,6 +796,7 @@ impl Board {
         }
         self.aim_all();
         self.saved.background = self.background;
+        (self.saved.shader, self.saved.hand) = (self.shader, self.hand);
     }
 
     pub fn drawing(&self) -> &Drawing {
@@ -946,6 +949,7 @@ impl Board {
     pub fn is_unsaved(&self) -> bool {
         self.versions.len() != self.saved.versions.len()
             || self.background != self.saved.background
+            || (self.shader, self.hand) != (self.saved.shader, self.saved.hand)
             || (0..self.versions.len()).any(|i| *self.version(i) != self.saved.versions[i])
     }
 
@@ -964,6 +968,8 @@ impl Board {
         self.saved = Saved {
             versions: document.versions,
             background: document.background,
+            shader: document.shader,
+            hand: document.hand,
         };
         self.aim_all();
     }
@@ -1285,7 +1291,8 @@ impl Board {
             return None;
         };
         let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
-        o.shape.model()?.portrait()
+        o.shape.model()?;
+        monitors::portrait(&o.shape)
     }
 
     /// Whether something is selected that there are others of, as a tree or a person.
@@ -2448,7 +2455,12 @@ impl Board {
             .filter(|o| self.selection.contains(&o.id) || before.is_on(o, &self.selection))
             .map(|o| {
                 let f = |p| p + by;
-                (o.id, o.style, o.shape.map(f), o.traits.map(f), o.painted(f))
+                // Each that joins Seraphim does so by itself, to be given its own screen.
+                let traits = Traits {
+                    joined: None,
+                    ..o.traits.map(f)
+                };
+                (o.id, o.style, o.shape.map(f), traits, o.painted(f))
             })
             .collect();
         let copied: Vec<_> = copies
@@ -2544,17 +2556,43 @@ impl Board {
     }
 
     /// Takes notes from a table, as one step: those that are here say what it says and are
-    /// where it says, and others are put down. How many there are that changed.
+    /// where it says, and others are put down, once. Where most of a table's numbers are for
+    /// other notes, it's another drawing's: then only those that say or are the same are taken
+    /// for the ones here. How many there are that changed.
     pub fn take_notes(&mut self, told: &[notes::Told]) -> usize {
         /// A table's lengths are rounded: this near it's where it was, millimetres.
         const NEAR: f64 = 10.0;
         self.cancel();
         let before = self.drawing.clone();
+        let is_near = |note: &notes::Told, at: Pt| note.at.is_some_and(|to| to.dist(at) <= NEAR);
+        let (mut known, mut other) = (0, 0);
+        for note in told {
+            let here = note.id.and_then(|id| before.get(id));
+            if let Some(Shape::Note { text, at, .. }) = here.map(|o| &o.shape) {
+                if *text == notes::tidy(&note.text) || is_near(note, *at) {
+                    known += 1;
+                } else {
+                    other += 1;
+                }
+            }
+        }
+        let is_own = known > 0 && known >= other;
         let mut count = 0;
         for note in told {
             let new = notes::tidy(&note.text);
             let here = note.id.and_then(|id| self.drawing.get(id));
             let here = here.map(|o| (o.id, o.shape.clone()));
+            let is_it = |shape: &Shape| {
+                matches!(shape, Shape::Note { text, at, .. }
+                    if is_own || text.is_empty() || *text == new
+                        || note.at.is_none() || is_near(note, *at))
+            };
+            let here = here.filter(|(_, shape)| is_it(shape));
+            // Put down by an earlier import.
+            let is_down = |o: &Object| matches!(&o.shape, Shape::Note { text, at, .. } if *text == new && is_near(note, *at));
+            if here.is_none() && self.drawing.objects().iter().any(|o| is_down(o)) {
+                continue;
+            }
             if let Some((id, Shape::Note { text, at, on, side })) = here {
                 let to = note.at.filter(|to| to.dist(at) > NEAR);
                 if to.is_none() && text == new {
@@ -2807,10 +2845,15 @@ impl Board {
     }
 
     fn snapped(&mut self, p: Pointer, at: Pt) -> Pt {
+        self.snapped_past(p, at, self.tool.selects())
+    }
+
+    /// As [`Self::snapped`]; `selected`: not to what's selected, which moves along.
+    fn snapped_past(&mut self, p: Pointer, at: Pt, selected: bool) -> Pt {
         let Some(how) = self.snapping(p) else {
             return at;
         };
-        let skip = if self.tool.selects() {
+        let skip = if selected {
             self.selection.as_slice()
         } else {
             &[]
@@ -2923,6 +2966,10 @@ impl Board {
             .at(at)
             .map(|(shape, traits, style, paint)| {
                 let style = style.unwrap_or(self.style);
+                let traits = Traits {
+                    joined: None,
+                    ..traits
+                };
                 let id = self.drawing.add_with(style, shape, traits);
                 self.drawing.set_paint(id, paint);
                 id
@@ -3223,22 +3270,72 @@ impl Board {
                     turn: *turn,
                 },
                 Some(Shape::Screen { a, b, turn }) => {
-                    let frame = Bounds::of(*a, *b);
-                    let size = pt(frame.width(), frame.height());
-                    let ratio = size::next_aspect(size);
-                    let high = size.len() / ratio.hypot(1.0);
-                    let half = pt(high * ratio, high) * 0.5;
-                    Shape::Screen {
-                        a: frame.center() - half,
-                        b: frame.center() + half,
+                    // As it stands: its own are the other way round on its side.
+                    let its = Shape::Screen {
+                        a: *a,
+                        b: *b,
                         turn: *turn,
-                    }
+                    };
+                    let next = monitors::ratio(&its).map_or(size::LANDSCAPE, Ratio::next);
+                    let next = if monitors::is_on_side(&its) {
+                        next.on_side()
+                    } else {
+                        next
+                    };
+                    screen_like(Bounds::of(*a, *b), *turn, next)
                 }
                 _ => continue,
             };
             self.drawing.reshape(*id, shape);
         }
         self.keep(before);
+    }
+
+    /// Gives one monitor these proportions, whatever is selected: a screen keeps its diagonal,
+    /// and a real monitor is turned. A locked one stays as it is.
+    pub fn set_ratio(&mut self, id: ObjectId, ratio: Ratio) {
+        self.cancel();
+        let before = self.drawing.clone();
+        let Some(o) = before.get(id).filter(|o| !o.traits.locked) else {
+            return;
+        };
+        // As it stands: its own are the other way round on its side.
+        let ratio = if monitors::is_on_side(&o.shape) {
+            ratio.on_side()
+        } else {
+            ratio
+        };
+        let shape = match &o.shape {
+            Shape::Screen { a, b, turn } => screen_like(Bounds::of(*a, *b), *turn, ratio),
+            Shape::Model(model) if model.kind().is_monitor() => {
+                Shape::Model(model.with_portrait(ratio == size::PORTRAIT))
+            }
+            _ => return,
+        };
+        self.drawing.reshape(id, shape);
+        self.keep(before);
+    }
+
+    /// Gives a monitor a nickname, or none.
+    pub fn name_monitor(&mut self, id: ObjectId, name: &str) {
+        self.cancel();
+        let before = self.drawing.clone();
+        self.drawing.set_nickname(id, monitors::tidy(name));
+        self.keep(before);
+    }
+
+    /// A monitor is called what Seraphim says. That's no step to undo, and undoing another one
+    /// doesn't bring an older name back.
+    pub fn follow_name(&mut self, id: ObjectId, name: &str) {
+        let name = monitors::tidy(name);
+        let joined = |d: &Drawing| d.get(id).and_then(|o| o.traits.joined);
+        let its = joined(&self.drawing);
+        self.drawing.set_nickname(id, name.clone());
+        self.history.amend(|d| {
+            if its.is_some() && joined(d) == its {
+                d.set_nickname(id, name.clone());
+            }
+        });
     }
 
     /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
@@ -3251,7 +3348,7 @@ impl Board {
         };
         if let Shape::Rect { a, b, turn } = o.shape {
             self.drawing.reshape(id, Shape::Screen { a, b, turn });
-        } else if !matches!(o.shape, Shape::Screen { .. }) && !is_monitor(&o.shape) {
+        } else if !monitors::is_one(&o.shape) {
             return;
         }
         let traits = Traits {
@@ -3387,7 +3484,8 @@ impl Board {
         let to = if p.constrain {
             p.at
         } else {
-            self.snapped(p, p.at)
+            // The right button scales with any tool.
+            self.snapped_past(p, p.at, true)
         };
         let size = corner - fixed;
         // A flat selection (a level line) has no size that way to scale.
@@ -3515,8 +3613,14 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 }
 
 /// Whether it can show something, however it's turned now.
-fn is_monitor(shape: &Shape) -> bool {
-    shape.model().is_some_and(|m| m.kind().is_monitor())
+/// A screen in the middle of `frame`, with its diagonal and these proportions.
+fn screen_like(frame: Bounds, turn: f64, ratio: Ratio) -> Shape {
+    let half = ratio.sized(pt(frame.width(), frame.height())) * 0.5;
+    Shape::Screen {
+        a: frame.center() - half,
+        b: frame.center() + half,
+        turn,
+    }
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
@@ -3655,6 +3759,36 @@ mod tests {
         drag(&mut b, at(0.0, 0.0), at(100.0, 50.0));
         b.set_tool(Tool::Select);
         b
+    }
+
+    #[test]
+    fn how_its_rendered_is_saved_too() {
+        let mut b = with_rect();
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
+        b.shader = Shader::Clay;
+        assert!(b.is_unsaved());
+        b.mark_saved(b.document());
+        assert!(!b.is_unsaved());
+        b.hand = Hand::Wobbly;
+        assert!(b.is_unsaved());
+        let document = b.document();
+        b.replace(document);
+        assert!(!b.is_unsaved());
+    }
+
+    #[test]
+    fn a_monitor_on_its_side_is_turned_by_how_it_stands() {
+        let mut board = Board::default();
+        let model = Model::new(Kind::WallMonitor, View::Front, pt(0.0, 0.0), 0);
+        let shape = Shape::Model(model).turned(90.0, pt(0.0, 0.0));
+        let id = board.drawing.add(board.style, shape);
+        board.selection = vec![id];
+        assert_eq!(board.selected_portrait(), Some(true));
+        board.reroll_selection();
+        assert_eq!(board.selected_portrait(), Some(false));
+        board.set_ratio(id, size::PORTRAIT);
+        assert_eq!(board.selected_portrait(), Some(true));
     }
 
     #[test]
@@ -5218,6 +5352,76 @@ mod tests {
         assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
     }
 
+    #[test]
+    fn each_monitor_is_its_own() {
+        let (mut b, ids) = room(
+            false,
+            &[("monitor", 0.0, 0.0), ("wall monitor", 5000.0, 0.0)],
+        );
+        let named = |b: &Board| -> Vec<Option<String>> {
+            let all = monitors::all(b.drawing()).into_iter();
+            all.map(|o| o.nickname.clone()).collect()
+        };
+        b.join_screen(ids[0], 7);
+        b.join_screen(ids[1], 8);
+        b.name_monitor(ids[0], " Lectern ");
+        // A copy joins for itself, under a name of its own.
+        b.selection = vec![ids[0]];
+        b.duplicate_selection(pt(2000.0, 0.0));
+        let all = monitors::all(b.drawing());
+        let joined: Vec<_> = all.iter().map(|o| o.traits.joined).collect();
+        assert_eq!(joined, [Some(7), Some(8), None]);
+        assert_eq!(named(&b), [Some("Lectern".to_owned()), None, None]);
+        assert_eq!(
+            monitors::free_name(b.drawing(), &[], "Lectern"),
+            "Lectern 2"
+        );
+        assert_eq!(monitors::free_name(b.drawing(), &[], "Ophanim"), "Ophanim");
+        // One is turned, and the others stay as they were.
+        b.set_ratio(ids[1], size::PORTRAIT);
+        let ratios: Vec<_> = monitors::all(b.drawing())
+            .iter()
+            .map(|o| monitors::ratio(&o.shape))
+            .collect();
+        let (wide, high) = (Some(size::LANDSCAPE), Some(size::PORTRAIT));
+        assert_eq!(ratios, [wide, high, wide]);
+        // What Seraphim says isn't undone, and is kept in the file.
+        b.follow_name(ids[1], "Stage left");
+        b.undo();
+        let nickname = |b: &Board| b.drawing().get(ids[1]).unwrap().nickname.clone();
+        assert_eq!(nickname(&b).as_deref(), Some("Stage left"));
+        assert_eq!(
+            monitors::ratio(&b.drawing().get(ids[1]).unwrap().shape),
+            wide
+        );
+        b.follow_name(ids[1], "Stage left");
+        let saved = serde_json::to_string(b.drawing().get(ids[1]).unwrap()).unwrap();
+        let read: Object = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.nickname.as_deref(), Some("Stage left"));
+    }
+
+    #[test]
+    fn a_screen_keeps_its_diagonal_in_other_proportions() {
+        let mut b = Board::default();
+        let id = b.drawing.add(
+            b.style,
+            Shape::Screen {
+                a: pt(0.0, 0.0),
+                b: pt(1600.0, 900.0),
+                turn: 0.0,
+            },
+        );
+        let long = pt(1600.0, 900.0).len();
+        for ratio in size::RATIOS {
+            b.set_ratio(id, ratio);
+            let shape = &b.drawing.get(id).unwrap().shape;
+            assert_eq!(monitors::ratio(shape), Some(ratio));
+            let frame = shape.frame();
+            assert!((pt(frame.width(), frame.height()).len() - long).abs() < 1e-6);
+            assert!(frame.center().dist(pt(800.0, 450.0)) < 1e-6);
+        }
+    }
+
     fn note(b: &Board, id: ObjectId) -> (Pt, Option<ObjectId>, String) {
         match b.drawing().get(id).map(|o| &o.shape) {
             Some(Shape::Note { text, at, on, .. }) => (*at, *on, text.clone()),
@@ -5274,9 +5478,54 @@ mod tests {
         assert_eq!(note(&b, id), (middle, Some(rect), "same place".to_owned()));
         assert_eq!(notes::all(b.drawing()).len(), 2);
         assert_eq!(b.take_notes(&all[..1]), 0);
+        // Another drawing's note with that number is one more, once.
+        let other = [told(Some(id), "else", pt(-9000.0, 0.0))];
+        assert_eq!(b.take_notes(&other), 1);
+        assert_eq!(b.take_notes(&other), 0);
+        assert_eq!(note(&b, id).2, "same place");
+        assert_eq!(notes::all(b.drawing()).len(), 3);
+        b.undo();
         b.undo();
         assert_eq!(note(&b, id).2, "");
         assert_eq!(notes::all(b.drawing()).len(), 1);
+    }
+
+    #[test]
+    fn a_note_rewritten_and_moved_in_its_own_table_is_the_same_one() {
+        let (mut b, _) = rect_board();
+        let far = pt(-9000.0, 0.0);
+        let one = put_down(&mut b, -5000.0, 0.0);
+        let two = put_down(&mut b, -7000.0, 0.0);
+        b.write_note(one, "one");
+        b.write_note(two, "two");
+        let told = |id, text: &str, at| notes::Told {
+            id: Some(id),
+            text: text.to_owned(),
+            at: Some(at),
+        };
+        let table = [told(one, "one", note(&b, one).0), told(two, "2", far)];
+        assert_eq!(b.take_notes(&table), 1);
+        assert_eq!(note(&b, two).2, "2");
+        assert_eq!(notes::all(b.drawing()).len(), 2);
+    }
+
+    #[test]
+    fn a_corner_pulled_with_a_pen_in_hand_isnt_held_by_itself() {
+        let (mut b, rect) = rect_board();
+        (b.snap_objects, b.snap_grid) = (true, false);
+        b.set_tool(Tool::Pen);
+        let edge = at(500.0, 0.0);
+        b.button(Button::Select, true, edge);
+        b.button(Button::Select, false, edge);
+        assert_eq!(b.selection(), [rect]);
+        let was = b.drawing().get(rect).unwrap().shape.bounds();
+        let corner = at(was.max.x, was.max.y);
+        b.button(Button::Select, true, corner);
+        b.moved(at(corner.at.x + 100.0, corner.at.y + 100.0));
+        b.moved(at(corner.at.x + 103.0, corner.at.y + 103.0));
+        let now = b.drawing().get(rect).unwrap().shape.bounds();
+        assert!((now.max.x - corner.at.x - 103.0).abs() < 1e-6, "{now:?}");
+        assert!((now.min.x - was.min.x).abs() < 1e-6, "scaled, not moved");
     }
 
     #[test]

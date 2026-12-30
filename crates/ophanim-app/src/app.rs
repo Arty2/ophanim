@@ -48,7 +48,7 @@ use crate::updater::{News, Updates};
 use crate::wordbox::WordBox;
 use crate::{
     aiming, beyond, calibrate, canvas, chrome, cutting, exporting, happening, labels, laser, link,
-    minimap, notes,
+    minimap, monitors, notes,
 };
 use crate::{
     menu, pad, panels, pictures, plans, playing, puck, real, remote, screen, sizes, theme, tray,
@@ -328,6 +328,8 @@ pub struct App {
     leaving_later: Option<(Leaving, Document)>,
     /// What to do once the save under way is done.
     after_save: Option<Leaving>,
+    /// What was on the canvas when another drawing was asked for.
+    opening_over: Option<Document>,
     /// Closing was agreed to: don't ask again.
     quit: bool,
     title: String,
@@ -380,6 +382,7 @@ pub struct App {
     pub aiming: Option<Aiming>,
     pub real: real::Real,
     pub notes: notes::Notes,
+    pub monitors: monitors::Monitors,
     pub cutting: cutting::Cutting,
     pub panel: Option<Panel>,
     /// What the settings were, while they're open.
@@ -466,6 +469,7 @@ impl App {
             asking: None,
             is_dropped: false,
             after_save: None,
+            opening_over: None,
             leaving_later: None,
             quit: false,
             title: String::new(),
@@ -503,6 +507,7 @@ impl App {
             aiming: None,
             real: real::Real::default(),
             notes: notes::Notes::default(),
+            monitors: monitors::Monitors::default(),
             cutting: cutting::Cutting::default(),
             panel: None,
             prefs: Default::default(),
@@ -1247,7 +1252,7 @@ impl App {
 
     /// Whether a file is being written that ending now would lose.
     fn is_writing(&self) -> bool {
-        self.exporting.is_writing()
+        self.exporting.is_writing() || self.files.is_saving()
     }
 
     /// Something wasn't written: says so, and stays open if it was about to close.
@@ -1269,6 +1274,7 @@ impl App {
             Leaving::New => self.show(None, start::scene()),
             Leaving::Open(path) => {
                 let kinds = ["file-kind", "plan-kind"].map(|id| self.i18n.t(id));
+                self.opening_over = Some(self.board.document());
                 self.files.open(ctx, path, kinds);
             }
             Leaving::Quit => {
@@ -1483,6 +1489,8 @@ impl App {
         if let Some((id, _)) = &mut self.replacing {
             *id = None;
         }
+        self.links.forget_asking();
+        self.monitors = monitors::Monitors::default();
         self.drawing_number += 1;
         self.board.replace(document);
         self.view = self.fresh_view();
@@ -1498,13 +1506,32 @@ impl App {
     }
 
     fn finish_file_job(&mut self, ctx: &Context) {
+        let was_saving = self.files.is_saving();
         let Some(done) = self.files.poll() else {
             return;
         };
-        let after_save = self.after_save.take();
+        let mut after_save = self.after_save.take();
+        // Closing was only waiting for the dialog; a save that wasn't made keeps it open.
+        let left_undone = matches!(
+            done,
+            Done::Cancelled
+                | Done::Import(_)
+                | Done::Replace(..)
+                | Done::Plan(_)
+                | Done::OpenFailed(..)
+        );
+        let close = after_save.take_if(|_| left_undone && !was_saving);
+        let opening_over = self.opening_over.take();
         let is_of_this = self.file_job_of == self.drawing_number;
         match done {
             Done::Cancelled => {}
+            // Drawn on while the dialog was up: that's asked about first.
+            Done::Opened(path, _)
+                if opening_over.is_some_and(|was| was != self.board.document())
+                    && self.board.is_unsaved() =>
+            {
+                self.leave(ctx, after_save.unwrap_or(Leaving::Open(Some(path))));
+            }
             Done::Opened(path, document) => {
                 self.show(Some(path), document);
                 // Closing was asked for meanwhile.
@@ -1523,7 +1550,13 @@ impl App {
             Done::Plan(path) => plans::start(self, path),
             Done::Compared(path, document) => {
                 if self.path.as_ref() == Some(&path) {
-                    self.board.mark_saved(document);
+                    if let Err(e) = &document {
+                        tracing::warn!("comparing a drawing: {e}");
+                        self.message = Some(self.open_message(&path, e));
+                        // Never saved over what couldn't be read: the next Save asks where.
+                        self.path = None;
+                    }
+                    self.board.mark_saved(document.unwrap_or_default());
                     // As the board's were.
                     self.has_new_texts = true;
                 }
@@ -1549,8 +1582,19 @@ impl App {
             Done::SaveFailed(path, e) => {
                 tracing::warn!("saving a drawing: {e}");
                 let name = stem(&path);
-                self.message = Some(self.i18n.t_args("save-failed", &[("name", name.into())]));
+                let id = match e.kind() {
+                    std::io::ErrorKind::FileTooLarge => "save-failed-large",
+                    _ => "save-failed",
+                };
+                self.message = Some(self.i18n.t_args(id, &[("name", name.into())]));
+                if self.leaving_later.take().is_some() {
+                    // It was about to close: it goes on, so it's kept again.
+                    self.is_dropped = false;
+                }
             }
+        }
+        if let Some(to) = close {
+            self.leave(ctx, to);
         }
     }
 
@@ -1993,7 +2037,10 @@ impl eframe::App for App {
             || has_controls && (menu::input(self, ui, window) || puck::input(self, ui, window))
             || minimap::input(self, ui, window)
             || real::input(self, ui, window);
+        monitors::follow(self);
+        monitors::follow_panel(self, &ctx);
         let map = canvas::show(self, ui, taken);
+        monitors::identify(self, &ctx, ui.painter());
         match self.board.take_ask() {
             Some(Ask::Text { at, is_3d }) => {
                 typing::start(self, TypedWhat::Text { at, is_3d });

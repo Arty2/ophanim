@@ -33,6 +33,8 @@ const CLOSE: f32 = 36.0;
 const NAMES: f32 = 96.0;
 /// How far a low one is from the bottom, of the window's height.
 const LOW: f32 = 0.08;
+/// How far one at the right is from the window's edge, points.
+const RIGHT: f32 = 24.0;
 
 /// The buttons, each with what it stands for.
 pub struct Buttons<T> {
@@ -146,7 +148,26 @@ pub fn show<T>(
     width: f32,
     body: impl FnOnce(&mut Ui) -> Buttons<T>,
 ) -> Option<T> {
-    show_at(ctx, id, (Align2::CENTER_CENTER, 0.0), title, width, body)
+    show_at(
+        ctx,
+        id,
+        (Align2::CENTER_CENTER, Vec2::ZERO),
+        title,
+        width,
+        body,
+    )
+}
+
+/// Shows one at the right, for what's about things on the canvas: they stay in sight.
+pub fn show_right<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui) -> Buttons<T>,
+) -> Option<T> {
+    let off = vec2(-RIGHT, 0.0);
+    show_at(ctx, id, (Align2::RIGHT_CENTER, off), title, width, body)
 }
 
 /// Shows one at the bottom, where the middle is needed for something else.
@@ -157,14 +178,14 @@ pub fn show_low<T>(
     width: f32,
     body: impl FnOnce(&mut Ui) -> Buttons<T>,
 ) -> Option<T> {
-    let up = -ctx.content_rect().height() * LOW;
+    let up = vec2(0.0, -ctx.content_rect().height() * LOW);
     show_at(ctx, id, (Align2::CENTER_BOTTOM, up), title, width, body)
 }
 
 fn show_at<T>(
     ctx: &Context,
     id: &str,
-    (align, down): (Align2, f32),
+    (align, off): (Align2, Vec2),
     title: &str,
     width: f32,
     body: impl FnOnce(&mut Ui) -> Buttons<T>,
@@ -172,7 +193,7 @@ fn show_at<T>(
     let id = Id::unique(id);
     let shown = Area::new(id)
         .order(Order::Foreground)
-        .anchor(align, vec2(0.0, down) + moved(ctx, id))
+        .anchor(align, off + moved(ctx, id))
         .show(ctx, |ui| {
             frame(ui.style())
                 .show(ui, |ui| inside(ui, title, width, body))

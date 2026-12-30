@@ -3,42 +3,70 @@
 use crate::drawing::Shape;
 use crate::geom::{Pt, pt};
 use crate::mesh::View;
+use crate::monitors;
 use crate::outline::hull;
 use crate::units::{Unit, inches};
 
+/// Width to height: `16:9`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ratio(u8, u8);
+
+pub const LANDSCAPE: Ratio = Ratio(16, 9);
+pub const PORTRAIT: Ratio = Ratio(9, 16);
 /// Proportions screens are sold in, and how near counts.
-const ASPECTS: [(f64, f64); 5] = [
-    (16.0, 9.0),
-    (16.0, 10.0),
-    (21.0, 9.0),
-    (4.0, 3.0),
-    (9.0, 16.0),
+pub const RATIOS: [Ratio; 5] = [
+    LANDSCAPE,
+    Ratio(16, 10),
+    Ratio(21, 9),
+    Ratio(4, 3),
+    PORTRAIT,
 ];
 const ALIKE: f64 = 0.01;
+
+impl Ratio {
+    /// The usual one that a size has, upright too: a monitor may be on its side.
+    pub fn of(size: Pt) -> Option<Self> {
+        let ratio = size.x / size.y.max(1e-9);
+        let is_near = |r: &Self| (ratio / r.wide() - 1.0).abs() < ALIKE;
+        let upright = RATIOS.into_iter().map(Self::on_side);
+        RATIOS.into_iter().chain(upright).find(is_near)
+    }
+
+    /// The one after it.
+    #[must_use]
+    pub fn next(self) -> Self {
+        let place = |of: Self| RATIOS.iter().position(|r| *r == of);
+        let now = place(self).or_else(|| place(self.on_side()));
+        RATIOS[now.map_or(0, |i| i + 1) % RATIOS.len()]
+    }
+
+    /// How wide it is for its height.
+    pub fn wide(self) -> f64 {
+        f64::from(self.0) / f64::from(self.1)
+    }
+
+    /// The same on its side.
+    #[must_use]
+    pub fn on_side(self) -> Self {
+        Self(self.1, self.0)
+    }
+
+    /// A size with these proportions and the diagonal of `size`.
+    pub fn sized(self, size: Pt) -> Pt {
+        let high = size.len() / self.wide().hypot(1.0);
+        pt(high * self.wide(), high)
+    }
+}
+
+impl std::fmt::Display for Ratio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.0, self.1)
+    }
+}
 
 /// Width and height as written: `900 × 2100`.
 pub fn text_of(size: Pt, unit: Unit) -> String {
     format!("{} × {}", unit.text(size.x), unit.text(size.y))
-}
-
-/// The proportions of a screen after the ones it has.
-pub fn next_aspect(size: Pt) -> f64 {
-    let now = aspect(size).map_or(0, |i| i + 1);
-    let (w, h) = ASPECTS[now % ASPECTS.len()];
-    w / h
-}
-
-/// The usual proportions a size has: `16:9`.
-pub fn proportions(size: Pt) -> Option<String> {
-    let (w, h) = ASPECTS[aspect(size)?];
-    Some(format!("{w}:{h}"))
-}
-
-fn aspect(size: Pt) -> Option<usize> {
-    let ratio = size.x / size.y.max(1e-9);
-    ASPECTS
-        .iter()
-        .position(|(w, h)| (ratio / (w / h) - 1.0).abs() < ALIKE)
 }
 
 /// What's seen at a slant as it is from the front, where its size can be told.
@@ -68,9 +96,8 @@ pub fn of(shape: &Shape, unit: Unit) -> Option<String> {
         Shape::Line { a, b } | Shape::Measure { a, b } => Some(unit.text(a.dist(*b))),
         Shape::Screen { .. } => {
             let b = shape.frame();
-            let size = pt(b.width(), b.height());
-            let diagonal = inches(size.len());
-            Some(match proportions(size) {
+            let diagonal = inches(pt(b.width(), b.height()).len());
+            Some(match monitors::ratio(shape) {
                 Some(wide) => format!("{diagonal} · {wide}"),
                 None => diagonal,
             })
@@ -317,8 +344,11 @@ mod tests {
         assert_eq!(of(&sold, Unit::Mm).unwrap(), "55\" · 16:9");
         near(sold.frame().center(), pt(800.0, 450.0));
         assert!((sold.frame().width() - 1217.6).abs() < 0.1);
-        assert!((next_aspect(pt(1600.0, 900.0)) - 1.6).abs() < 1e-9);
-        assert!((next_aspect(pt(900.0, 1600.0)) - 16.0 / 9.0).abs() < 1e-9);
+        assert_eq!(LANDSCAPE.next().to_string(), "16:10");
+        assert_eq!(
+            Ratio::of(pt(900.0, 1600.0)).map(Ratio::next),
+            Some(LANDSCAPE)
+        );
     }
 
     #[test]

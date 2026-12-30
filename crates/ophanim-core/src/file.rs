@@ -274,9 +274,13 @@ fn old_hand(text: &str) -> Hand {
 /// Saves a drawing. A crash part-way leaves the file that was there.
 ///
 /// # Errors
-/// If the file can't be written.
+/// If the file can't be written, or is larger than one that's opened.
 pub fn save(document: &Document, path: &Path) -> io::Result<()> {
-    write_atomic(path, to_json(document)?.as_bytes())
+    let text = to_json(document)?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    write_atomic(path, text.as_bytes())
 }
 
 /// Opens a drawing.

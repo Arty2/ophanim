@@ -417,7 +417,12 @@ fn poll_import(app: &mut App) {
         // Closed without a choice.
         Ok(None) | Err(TryRecvError::Disconnected) => {}
         Ok(Some(Ok(bytes))) => {
-            let told = told(app, &String::from_utf8_lossy(&bytes));
+            // In other letters, what's written would be lost.
+            let Ok(text) = String::from_utf8(bytes) else {
+                app.message = Some(app.i18n.t("notes-not-utf8"));
+                return;
+            };
+            let told = told(app, &text);
             let message = if told.is_empty() {
                 app.i18n.t("notes-none-in-file")
             } else {

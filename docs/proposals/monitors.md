@@ -17,6 +17,27 @@ Seraphim, and it works from another PC.
   and squared up, and the figure walks in front of it.
 - The drawing only keeps a number for the frame. What lets it in stays on the PC (`core/link.rs`, `win/link.rs`, `app/link.rs`).
 
+## The Monitors panel (0.4.8)
+
+Asked for on 2026-12-29, after a [sketch](../../design/mockups/monitors.html): every monitor in the scene in one list at the right.
+
+- **A nickname** for each, kept in the drawing. It's what Seraphim lists the monitor as. Ophanim may change it (`POST /name`,
+  Seraphim 0.6.7) until someone names the device in Seraphim: that name wins, comes back at once, and is greyed out here.
+  An older Seraphim never lets it change.
+- **Proportions**: landscape or portrait for the ready-made monitors, more for a screen, which keeps its diagonal.
+- **Connect and Disconnect** for each. Every monitor is a device of its own, also a copy of a joined one. A disconnected
+  one is kept in `seraphim.json` and stays in Seraphim's list, so it connects again without the PIN; the 8 that were disconnected
+  last are kept. If Seraphim forgot it meanwhile, the box opens with the address and no PIN; if nothing answers, with
+  neither. A name given in Seraphim stays locked
+  while it's disconnected; another one can be changed, and is sent once it's connected again.
+- **Connect** and Disconnect have the icons of the Context Ring, and no lines part the rows.
+- **Disconnect all**, or Reconnect all once any is disconnected. Those that never joined stay as they are.
+- **How it stands**: Ophanim says whether a monitor is upright (`POST /stand`), and Seraphim turns the virtual screen that only
+  this one shows. A screen that's turned on its side counts, and keeps its picture upright. Turned in Seraphim, it stays that way
+  until the monitor is turned again. Seen from the side a picture is still narrower, as a real one.
+- **Numbers**, i, ii, iii, in the order the monitors were made.
+- **Identify** shows the number on each monitor, and the nickname beside it, upright from any side, until it's pressed again or the panel closes.
+
 ## Left out
 
 - **Videos** show as their still, and a **live desktop** as a picture of 320 pixels, twice a second. Devices get both as

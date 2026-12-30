@@ -247,6 +247,16 @@ link-stranger = Another certificate answers. Connect again
 link-newer = Update Ophanim to show this
 link-paused = Paused
 
+# The list of monitors
+monitors = Monitors
+monitors-none = There are no monitors. Take one from the Stencil, or draw a rectangle and make it a screen.
+monitors-nickname = Nickname
+monitors-identify = Identify
+monitors-disconnect = Disconnect
+monitors-disconnect-all = Disconnect all
+monitors-reconnect-all = Reconnect all
+monitors-named = Named in Seraphim.
+
 # The Dictionary
 words-hint = 3 red balls, rain
 words-select-first = Select something first.
@@ -528,6 +538,8 @@ cancel = Cancel
 remove = Remove
 close = Close
 save-failed = “{ $name }” was not saved. The folder may be gone or the disk full.
+save-failed-large = “{ $name }” was not saved. Its pictures are over 1 GB together.
+save-failed-large = “{ $name }” was not saved. Its pictures are over 1 GB together.
 open-failed-read = “{ $name }” cannot be read.
 open-failed-newer = “{ $name }” needs a newer version of Ophanim.
 open-failed-format = “{ $name }” is damaged or not an Ophanim drawing.
@@ -558,5 +570,6 @@ notes-file = { $name } annotations
 notes-imported = Annotations added or changed: { $count }
 notes-none-in-file = This file has no annotations.
 notes-not-read = The file could not be read.
+notes-not-utf8 = The letters in this file could not be read. In your spreadsheet, save it as “CSV UTF-8”.
 object = Object
 object-screen = Screen

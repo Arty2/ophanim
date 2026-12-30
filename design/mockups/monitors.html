@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Monitors panel and Identify</title>
+<style>
+:root{color-scheme:dark;--ink:#e4e4e4;--dim:#a8a8a8;--accent:#3ddbd9;--edge:#8d8d8d;--line:#444;--warn:#ff832b}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:var(--ink);font:14px/1.4 "Segoe UI",Ubuntu,system-ui,sans-serif}
+.room{position:relative;width:1200px;height:640px;overflow:hidden;border-bottom:1px solid var(--edge)}
+.mon{position:absolute;border:2px solid #fff;display:flex;align-items:center;justify-content:center}
+.mon b{font:600 24px "Segoe UI",Ubuntu,sans-serif;color:#000;background:var(--accent);padding:6px 14px;border-radius:6px;white-space:nowrap}
+.leg{position:absolute;background:#fff}
+.box{position:absolute;right:24px;top:76px;width:480px;border:1px solid var(--edge);border-radius:6px;background:#000;padding:16px}
+.title{display:flex;font-size:20px;margin-bottom:8px}.title span{margin-left:auto}
+.row{border-top:1px solid var(--line);padding:10px 0}
+.ctl{display:flex;gap:8px;align-items:center}
+input{flex:1;min-width:0;background:#000;color:var(--ink);border:1px solid var(--edge);border-radius:6px;font:inherit;padding:5px 10px}
+input:disabled{border-color:var(--line);color:var(--dim)}
+.b{background:#000;color:var(--ink);border:1px solid var(--edge);border-radius:6px;font:inherit;padding:5px 10px;width:92px}
+.b.r{width:72px}.b.on{color:var(--accent);border-color:var(--accent)}
+small{display:block;color:var(--dim);margin-top:4px;font-size:13px}
+.foot{margin-top:12px;display:flex}
+</style>
+</head>
+<body>
+<div class="room" id="room">
+<div class="mon" style="left:70px;top:170px;width:270px;height:152px"><b>Stage left</b></div>
+<div class="leg" style="left:203px;top:322px;width:4px;height:270px"></div><div class="leg" style="left:140px;top:590px;width:130px;height:4px"></div>
+<div class="mon" style="left:390px;top:200px;width:110px;height:196px"><b style="font-size:16px">Lectern</b></div>
+<div class="mon" style="left:540px;top:210px;width:130px;height:180px;transform:perspective(420px) rotateY(42deg)"></div>
+<div class="mon" style="left:540px;top:210px;width:130px;height:180px;border:0"><b style="font-size:16px">Monitor 3</b></div>
+<div class="box">
+<div class="title">Monitors<span>×</span></div>
+<div class="row"><div class="ctl"><input disabled value="Stage left"><button class="b r">16:9 ▾</button><button class="b">Disconnect</button></div><small>Connected to 192.168.1.5. Named in Seraphim.</small></div>
+<div class="row"><div class="ctl"><input value="Lectern"><button class="b r">9:16 ▾</button><button class="b">Disconnect</button></div><small>Connected to 192.168.1.5</small></div>
+<div class="row"><div class="ctl"><input placeholder="Monitor 3"><button class="b r">16:9 ▾</button><button class="b">Connect</button></div><small>Not connected</small></div>
+<div class="foot"><button class="b on" id="id">Identify</button></div>
+</div>
+</div>
+<script>
+const names=document.querySelectorAll('.mon b'),b=document.getElementById('id');
+b.onclick=()=>{const on=b.classList.toggle('on');names.forEach(n=>n.style.visibility=on?'':'hidden')};
+</script>
+</body>
+</html>

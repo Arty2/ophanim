@@ -22,6 +22,7 @@ use ophanim_core::hand;
 use ophanim_core::heads;
 use ophanim_core::mesh::View as Side;
 use ophanim_core::model::Glass;
+use ophanim_core::monitors;
 use ophanim_core::notes;
 use ophanim_core::paint::Dot;
 use ophanim_core::part;
@@ -576,7 +577,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             for o in drawing.objects() {
                 if let Some(glass) = glasses.get(&o.id) {
                     let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-                    link::paint(parts, &painter, &map, o, *glass);
+                    let glass = as_hung(&app.board, app.playing.is_some(), o, *glass);
+                    link::paint(parts, &painter, &map, o, glass);
                 }
             }
             let shake = map.corner - still.corner;
@@ -692,7 +694,8 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             }
             let mut moved = moved.remove(&o.id);
             let parts = (&mut app.links, &mut app.pictures, &app.i18n);
-            let glass = o.shape.glass();
+            let hung = |glass| as_hung(&app.board, app.playing.is_some(), o, glass);
+            let glass = o.shape.glass().map(hung);
             if glass.is_some_and(|glass| link::paint(parts, &painter, &map, o, glass)) {
                 if let drawing::Shape::Screen { a, b, turn } = o.shape {
                     // Without the test pattern.
@@ -1058,24 +1061,51 @@ pub fn on_window(app: &App, ctx: &egui::Context, b: Bounds) -> Rect {
     Map::new(app, app.window, ctx.pixels_per_point()).rect(b)
 }
 
+/// What's flat, where it isn't as it's drawn: from the sides. What plays is
+/// already as it's seen.
+fn on_wall(app: &App, o: &Object) -> Option<drawing::Shape> {
+    let shape = o.shape.on_wall(app.board.view());
+    shape.filter(|_| app.playing.is_none())
+}
+
 /// Where an object is in the window.
 pub fn of_object(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    // What's flat isn't where it's drawn, from the sides.
-    let on_wall = o.shape.on_wall(app.board.view());
+    let on_wall = on_wall(app, o);
     map_of(app, &map, o).rect(on_wall.as_ref().unwrap_or(&o.shape).bounds())
 }
 
 /// Where the middle of what a screen shows is in the window: a monitor's glass is only a part
 /// of it, which goes up and down.
 pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
-    let Some(glass) = o.shape.glass() else {
-        return of_object(app, ctx, o).center();
+    screen_place(app, ctx, o).center()
+}
+
+/// The glass of a screen as Seraphim knows it: what falls while it plays has its picture fall
+/// with it, and isn't a portrait one from then on.
+fn as_hung(board: &Board, is_playing: bool, o: &Object, glass: Glass) -> Glass {
+    let hung = board.drawing().get(o.id).filter(|_| is_playing);
+    Glass {
+        quarter: hung.map_or(glass.quarter, |o| {
+            // What plays is as it's seen from here.
+            let seen = o.shape.on_wall(board.view());
+            monitors::quarter(seen.as_ref().unwrap_or(&o.shape))
+        }),
+        ..glass
+    }
+}
+
+/// Where what a screen shows is in the window, or all of it where that isn't seen.
+pub fn screen_place(app: &App, ctx: &egui::Context, o: &Object) -> Rect {
+    let on_wall = on_wall(app, o);
+    let Some(glass) = on_wall.as_ref().unwrap_or(&o.shape).glass() else {
+        return of_object(app, ctx, o);
     };
     let map = Map::new(app, app.window, ctx.pixels_per_point());
-    let middle =
-        glass.corner + glass.across * (glass.size.x / 2.0) + glass.down * (glass.size.y / 2.0);
-    map_of(app, &map, o).pos(middle)
+    let map = map_of(app, &map, o);
+    let (across, down) = (glass.across * glass.size.x, glass.down * glass.size.y);
+    let far = [Pt::default(), across, across + down, down];
+    Rect::from_points(&far.map(|p| map.pos(glass.corner + p)))
 }
 
 /// All of the drawing that shows in the window.

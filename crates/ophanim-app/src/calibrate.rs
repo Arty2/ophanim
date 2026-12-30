@@ -66,11 +66,7 @@ pub fn start(app: &mut App, ctx: &Context) {
     app.real.show_all(false);
     // A projector is calibrated as it's used: all of it.
     let was_full = fill(ctx);
-    let known = app.settings.calibration(
-        app.screen.key(),
-        app.screen.resolution(),
-        app.screen.canvas(),
-    );
+    let known = (app.settings).calibration(app.screen.key(), app.screen.resolution());
     let mm = known.map_or_else(|| [app.screen.mm_per_px(); 2], |c| [c.mm, c.down()]);
     app.calibrating = Some(Calibrating {
         corners: handles(known.map_or_else(square_corners, |c| c.corners)).unwrap_or_else(whole),

@@ -84,6 +84,8 @@ pub struct Updates {
     state: State,
     /// When to look by itself.
     look_at: Option<Instant>,
+    /// Whether that look was asked for, so that its answer is said.
+    is_asked: bool,
     /// The last check's answer, for Debug.
     last: String,
     /// The version before the last update, if it can be gone back to.
@@ -109,6 +111,7 @@ impl Updates {
             folder,
             state: State::Idle,
             look_at: None,
+            is_asked: false,
             last: "not checked".to_owned(),
             previous: None,
         };
@@ -133,8 +136,15 @@ impl Updates {
             return;
         }
         self.picked = picked;
-        if matches!(self.state, State::Newer(_)) {
-            self.state = State::Idle;
+        match self.state {
+            State::Newer(_) => self.state = State::Idle,
+            State::Checking(_, aloud, _) => {
+                self.is_asked = aloud;
+                // That one's answer is for the other: asked again.
+                self.state = State::Idle;
+                self.look_at = Some(Instant::now());
+            }
+            _ => {}
         }
     }
 
@@ -148,7 +158,7 @@ impl Updates {
         let Some(folder) = self.folder.as_ref().filter(|_| self.is_release()) else {
             return;
         };
-        match install::confirm(folder) {
+        match install::confirm(folder, &update::current()) {
             Ok(Some(tag)) => tracing::info!("updated to {tag}"),
             Ok(None) => {}
             Err(e) => tracing::warn!("confirming the update: {e}"),
@@ -199,6 +209,7 @@ impl Updates {
 
     fn ask(&mut self, ctx: &Context, aloud: bool) {
         self.look_at = None;
+        let aloud = std::mem::take(&mut self.is_asked) || aloud;
         if !self.is_release() {
             return;
         }
