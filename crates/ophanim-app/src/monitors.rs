@@ -1,6 +1,8 @@
 //! The panel of all monitors in the drawing: what each is called, its proportions, and its
 //! connection to Seraphim; and showing on each what it's called, to tell which is which.
 
+use std::collections::HashMap;
+
 use egui::{
     Button, ComboBox, Context, FontId, Key, Painter, Rect, RichText, ScrollArea, TextEdit, Ui,
     Vec2, vec2,
@@ -34,8 +36,9 @@ const AROUND: Vec2 = vec2(0.5, 0.25);
 pub struct Monitors {
     /// Their names show on them.
     pub identifies: bool,
-    /// The nickname that's being typed, and whose it is.
-    typing: Option<(ObjectId, String)>,
+    /// The nicknames that are being typed, and whose they are: a click from one field into
+    /// another leaves two for a moment.
+    typing: HashMap<ObjectId, String>,
 }
 
 /// What a monitor is called, or else its number among them.
@@ -96,7 +99,12 @@ pub fn panel(app: &mut App, ui: &mut Ui) -> Buttons<Press> {
         return close;
     }
     let most = ui.ctx().content_rect().height() * PART;
+    // What plays is a copy: what's changed meanwhile would be lost with it.
+    let is_still = app.playing.is_none();
     ScrollArea::vertical().max_height(most).show(ui, |ui| {
+        if !is_still {
+            ui.disable();
+        }
         for (i, o) in all.into_iter().enumerate() {
             ui.push_id(o.id.0, |ui| row(app, ui, o, i));
         }
@@ -117,7 +125,7 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
         let may_name = stands.as_ref().is_none_or(|s| s.may_rename);
         nickname(app, ui, o, (name(app, o, i), wide, may_name));
         ratio(app, ui, o);
-        let text = if stands.is_some() {
+        let text = if stands.is_some_and(|s| s.is_on) {
             "monitors-disconnect"
         } else {
             "link-connect"
@@ -141,7 +149,7 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
             }
         }
     };
-    let is_wrong = stands.is_some_and(|s| !s.is_shown);
+    let is_wrong = stands.is_some_and(|s| !s.is_shown && s.words != "monitors-apart");
     let color = if is_wrong {
         theme::WARNING
     } else {
@@ -157,24 +165,34 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
 /// The field of a nickname, `wide`, with `shown` where there's none. What's typed counts once
 /// it's left, but for Esc.
 fn nickname(app: &mut App, ui: &mut Ui, o: &Object, (shown, wide, may_name): (String, f32, bool)) {
-    let was = o.nickname.clone().unwrap_or_default();
-    let typing = app.monitors.typing.take_if(|(id, _)| *id == o.id);
-    let mut text = typing.map_or_else(|| was.clone(), |(_, text)| text);
+    let mut text = (app.monitors.typing.get(&o.id).cloned())
+        .unwrap_or_else(|| o.nickname.clone().unwrap_or_default());
     let field = TextEdit::singleline(&mut text)
         .hint_text(shown)
         .char_limit(LONGEST);
     let high = ui.spacing().interact_size.y;
     let resp = ui.add_enabled_ui(may_name, |ui| ui.add_sized(vec2(wide, high), field));
-    let resp = resp.inner;
-    if resp.has_focus() {
-        app.monitors.typing = Some((o.id, text));
-    } else if resp.lost_focus() && text.trim() != was && !ui.input(|i| i.key_pressed(Key::Escape)) {
-        if !app.links.has(o) {
-            app.board.name_monitor(o.id, &text);
-        } else if let Some(name) = monitors::tidy(&text) {
-            // It's called that once Seraphim says so.
-            app.links.rename(ui.ctx(), o, name);
-        }
+    // Also while another window has the keys, when it hasn't by `Response::has_focus`.
+    if ui.memory(|m| m.has_focus(resp.inner.id)) {
+        app.monitors.typing.insert(o.id, text);
+    } else if let Some(text) = app.monitors.typing.remove(&o.id)
+        && may_name
+        && !ui.input(|i| i.key_pressed(Key::Escape))
+    {
+        call(app, ui.ctx(), o, &text);
+    }
+}
+
+/// Gives it the nickname that was typed, in Seraphim too if it's connected.
+fn call(app: &mut App, ctx: &Context, o: &Object, text: &str) {
+    if text.trim() == o.nickname.as_deref().unwrap_or_default() {
+        return;
+    }
+    if !app.links.is_on(o) {
+        app.board.name_monitor(o.id, text);
+    } else if let Some(name) = monitors::tidy(text) {
+        // It's called that once Seraphim says so.
+        app.links.rename(ctx, o, name);
     }
 }
 
@@ -196,9 +214,22 @@ fn ratio(app: &mut App, ui: &mut Ui, o: &Object) {
     }
 }
 
-/// Once per frame: names never stay on the wall after the panel is gone.
-pub fn follow_panel(app: &mut App) {
-    if app.panel != Some(Panel::Monitors) {
-        app.monitors = Monitors::default();
+/// Once per frame: names never stay on the wall after the panel is gone, and one that was still
+/// being typed counts, but for Esc.
+pub fn follow_panel(app: &mut App, ctx: &Context) {
+    if app.panel == Some(Panel::Monitors) {
+        return;
+    }
+    let typed = std::mem::take(&mut app.monitors).typing;
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        return;
+    }
+    for (id, text) in typed {
+        let Some(o) = app.board.drawing().get(id).cloned() else {
+            continue;
+        };
+        if (app.links.stands(ctx, &o)).is_none_or(|s| s.may_rename) {
+            call(app, ctx, &o, &text);
+        }
     }
 }

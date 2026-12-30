@@ -374,7 +374,7 @@ fn deed(app: &App, o: &Object) -> Option<Item> {
             })
         }
         _ if monitors::is_one(&o.shape) => {
-            let is_linked = app.links.has(o);
+            let is_linked = app.links.is_on(o);
             let (icon, text) = if is_linked {
                 (Icon::Unlink, "unlink")
             } else {
@@ -835,7 +835,7 @@ fn link_icon(app: &App, ui: &Ui, window: Rect) {
     let Some((o, at)) = link_place(app, ctx) else {
         return;
     };
-    let (icon, tip) = if app.links.has(o) {
+    let (icon, tip) = if app.links.is_on(o) {
         (Icon::Unlink, "unlink")
     } else {
         (Icon::Link, "link")

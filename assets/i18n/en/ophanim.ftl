@@ -244,6 +244,7 @@ link-lost = Seraphim is not reachable
 link-kept-out = Disconnected in Seraphim
 link-forgotten = Not connected
 link-stranger = Another certificate answers. Connect again
+link-again = Seraphim no longer knows this monitor. Connect it with the PIN.
 link-newer = Update Ophanim to show this
 link-paused = Paused
 

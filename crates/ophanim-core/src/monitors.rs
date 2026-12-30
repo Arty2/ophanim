@@ -34,13 +34,14 @@ pub fn tidy(name: &str) -> Option<String> {
     (!short.is_empty()).then(|| short.to_owned())
 }
 
-/// What one with no nickname joins as: `base`, or with the first number that's free.
-pub fn free_name(drawing: &Drawing, base: &str) -> String {
+/// What one with no nickname joins as: `base`, or with the first number that's free here and
+/// among the `others`, which may be in other drawings.
+pub fn free_name(drawing: &Drawing, others: &[&str], base: &str) -> String {
     let is_taken = |name: &str| {
         let mut names = all(drawing)
             .into_iter()
             .filter_map(|o| o.nickname.as_deref());
-        names.any(|n| n == name)
+        others.contains(&name) || names.any(|n| n == name)
     };
     let numbered = (2..).map(|n| format!("{base} {n}"));
     let mut names = std::iter::once(base.to_owned()).chain(numbered);
@@ -77,6 +78,14 @@ pub fn ratio(shape: &Shape) -> Option<Ratio> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn those_of_other_drawings_have_names_too() {
+        let drawing = Drawing::default();
+        let name = |others: &[&str]| free_name(&drawing, others, "Ophanim");
+        assert_eq!(name(&["Stage"]), "Ophanim");
+        assert_eq!(name(&["Ophanim", "Ophanim 2"]), "Ophanim 3");
+    }
 
     #[test]
     fn a_nickname_is_one_short_line() {

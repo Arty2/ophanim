@@ -17,8 +17,10 @@ use crate::file::write_atomic;
 pub const PORT: u16 = 7420;
 /// The file of the frames that joined.
 pub const FILE: &str = "seraphim.json";
-/// The most that joined at once.
+/// The most that are connected at once.
 pub const MOST_FRAMES: usize = 8;
+/// The most that are kept while disconnected, to connect again without the PIN.
+pub const MOST_OFF: usize = 8;
 /// After so long with nothing said, the connection is lost: three pings.
 pub const QUIET_SECS: u64 = 15;
 const SCHEMA_VERSION: u32 = 1;
@@ -381,6 +383,12 @@ pub struct Frame {
     pub print: Print,
     /// Its [`Token`], as Windows locked it for this user.
     pub locked: Vec<u8>,
+    /// What Seraphim called it when it joined, or was disconnected.
+    pub name: String,
+    /// Disconnected here, until it's connected again.
+    pub is_off: bool,
+    /// It was named in Seraphim, which nothing here changes.
+    pub is_named: bool,
 }
 
 /// The frames that joined, in Ophanim's folder. Never in a drawing, which may be given away.
@@ -399,6 +407,12 @@ struct KeptFrame {
     address: String,
     certificate: String,
     token: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    is_off: bool,
+    #[serde(default)]
+    is_named: bool,
 }
 
 impl Frames {
@@ -419,6 +433,9 @@ impl Frames {
                 address: address(&f.address)?,
                 print: Print::parse(&f.certificate)?,
                 locked: B64.decode(f.token).ok()?,
+                name: f.name,
+                is_off: f.is_off,
+                is_named: f.is_named,
             })
         });
         Ok(Self(frames.collect()))
@@ -432,6 +449,9 @@ impl Frames {
             address: f.address.to_string(),
             certificate: f.print.to_string(),
             token: B64.encode(&f.locked),
+            name: f.name.clone(),
+            is_off: f.is_off,
+            is_named: f.is_named,
         });
         let kept = Kept {
             schema_version: SCHEMA_VERSION,
@@ -441,6 +461,47 @@ impl Frames {
             fs::create_dir_all(folder)?;
         }
         write_atomic(path, &serde_json::to_vec_pretty(&kept)?)
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Frame> {
+        self.0.iter().find(|f| f.id == id)
+    }
+
+    pub fn take(&mut self, id: u64) -> Option<Frame> {
+        let i = self.0.iter().position(|f| f.id == id)?;
+        Some(self.0.remove(i))
+    }
+
+    /// Whether no more may be connected.
+    pub fn is_full(&self) -> bool {
+        self.0.iter().filter(|f| !f.is_off).count() >= MOST_FRAMES
+    }
+
+    /// Disconnects one, and keeps it. Gives those that had to make room: the ones that have
+    /// been disconnected longest.
+    pub fn turn_off(&mut self, id: u64) -> Vec<Frame> {
+        if let Some(mut frame) = self.take(id) {
+            frame.is_off = true;
+            self.0.push(frame);
+        }
+        let off = self.0.iter().filter(|f| f.is_off).count();
+        let mut over = off.saturating_sub(MOST_OFF);
+        let goes = |f: &mut Frame| {
+            let goes = f.is_off && over > 0;
+            over -= usize::from(goes);
+            goes
+        };
+        self.0.extract_if(.., goes).collect()
+    }
+
+    /// Connects one again; `false` if it isn't kept, or too many are connected.
+    pub fn turn_on(&mut self, id: u64) -> bool {
+        let is_full = self.is_full();
+        let frame = self.0.iter_mut().find(|f| f.id == id);
+        frame.filter(|_| !is_full).is_some_and(|f| {
+            f.is_off = false;
+            true
+        })
     }
 }
 
@@ -576,16 +637,56 @@ mod tests {
         events.take().unwrap_err();
     }
 
+    fn frame(id: u64) -> Frame {
+        Frame {
+            id,
+            address: here(),
+            print: Print::of(b"certificate"),
+            locked: vec![1, 2, 3],
+            name: "Ophanim".to_owned(),
+            is_off: false,
+            is_named: false,
+        }
+    }
+
+    #[test]
+    fn a_disconnected_frame_is_kept_to_connect_again() {
+        let most = MOST_FRAMES as u64;
+        let mut frames = Frames((0..most).map(frame).collect());
+        assert!(frames.is_full());
+        assert_eq!(frames.turn_off(3), []);
+        assert!(!frames.is_full() && frames.get(3).unwrap().is_off);
+        assert!(!frames.turn_on(99));
+        assert!(frames.turn_on(3) && frames.is_full());
+
+        // The one that was disconnected first makes room.
+        assert_eq!(frames.turn_off(5), []);
+        for id in 100..100 + MOST_OFF as u64 {
+            frames.0.push(frame(id));
+            let gone: Vec<_> = frames.turn_off(id).iter().map(|f| f.id).collect();
+            let is_last = id == 99 + MOST_OFF as u64;
+            assert_eq!(gone, if is_last { vec![5] } else { vec![] });
+        }
+        frames.0.push(frame(200));
+        assert!(frames.is_full() && !frames.turn_on(100));
+    }
+
+    #[test]
+    fn frames_from_before_are_connected() {
+        let text = r#"{"id":1,"address":"127.0.0.1:7420","certificate":"","token":""}"#;
+        let kept: KeptFrame = serde_json::from_str(text).unwrap();
+        assert!(!kept.is_off && !kept.is_named);
+    }
+
     #[test]
     fn frames_are_kept() {
         let folder = std::env::temp_dir().join(format!("ophanim-link-{}", std::process::id()));
         let file = folder.join(FILE);
         assert_eq!(Frames::load(&file).unwrap(), Frames::default());
         let frames = Frames(vec![Frame {
-            id: 7,
-            address: here(),
-            print: Print::of(b"certificate"),
-            locked: vec![1, 2, 3],
+            is_off: true,
+            is_named: true,
+            ..frame(7)
         }]);
         frames.save(&file).unwrap();
         assert_eq!(Frames::load(&file).unwrap(), frames);

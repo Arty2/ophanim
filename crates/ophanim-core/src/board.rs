@@ -5214,8 +5214,11 @@ mod tests {
         let joined: Vec<_> = all.iter().map(|o| o.traits.joined).collect();
         assert_eq!(joined, [Some(7), Some(8), None]);
         assert_eq!(named(&b), [Some("Lectern".to_owned()), None, None]);
-        assert_eq!(monitors::free_name(b.drawing(), "Lectern"), "Lectern 2");
-        assert_eq!(monitors::free_name(b.drawing(), "Ophanim"), "Ophanim");
+        assert_eq!(
+            monitors::free_name(b.drawing(), &[], "Lectern"),
+            "Lectern 2"
+        );
+        assert_eq!(monitors::free_name(b.drawing(), &[], "Ophanim"), "Ophanim");
         // One is turned, and the others stay as they were.
         b.set_ratio(ids[1], size::PORTRAIT);
         let ratios: Vec<_> = monitors::all(b.drawing())

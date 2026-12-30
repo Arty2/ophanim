@@ -8,6 +8,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Monitors, a panel at the right from the icon under the logo or the dial's fan of Stencil, lists every monitor in the scene. Each has its own nickname, proportions and connection to Seraphim
 - Identify there shows each monitor's nickname on it, facing you from any side, until it's pressed again
 - A monitor's nickname is what Seraphim lists it as. A nickname given in Seraphim shows here at once, and then can't be changed here. Needs Seraphim 0.6.7
+- A disconnected monitor keeps its place in Seraphim, and connects again without the PIN. If Seraphim no longer knows it, the address is filled in
 
 ### Fixed
 - The scale no longer changes between a window, maximized and full screen on a calibrated display: a larger window only shows more

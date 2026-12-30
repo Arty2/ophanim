@@ -1999,7 +1999,7 @@ impl eframe::App for App {
             || minimap::input(self, ui, window)
             || real::input(self, ui, window);
         monitors::follow_names(self);
-        monitors::follow_panel(self);
+        monitors::follow_panel(self, &ctx);
         let map = canvas::show(self, ui, taken);
         monitors::identify(self, &ctx, ui.painter());
         match self.board.take_ask() {

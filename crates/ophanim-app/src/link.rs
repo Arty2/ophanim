@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 use std::net::SocketAddrV4;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, SendError, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -96,6 +96,8 @@ struct Seen {
     /// The live desktop's last picture, of which one, and its version.
     desktop: Option<(String, Option<String>, Still)>,
     revealed: Option<Instant>,
+    /// The name it was given here, until Seraphim has it.
+    wants: Option<String>,
 }
 
 #[derive(Debug)]
@@ -119,6 +121,7 @@ impl Shared {
                 stills: HashMap::new(),
                 desktop: None,
                 revealed: None,
+                wants: None,
             }),
             news: Condvar::new(),
         }
@@ -334,6 +337,11 @@ fn look(shared: &Shared, token: &Token, ctx: &Context) {
                 drop(waited);
                 continue;
             }
+            if let Some(name) = seen.wants.clone() {
+                drop(seen);
+                give_name(shared, token, &name, ctx);
+                continue;
+            }
             let screen = seen.told.show.watched().cloned().unwrap_or_default();
             let needed: Vec<String> = screen.stills().map(str::to_owned).collect();
             seen.stills.retain(|id, _| needed.contains(id));
@@ -373,6 +381,31 @@ fn look(shared: &Shared, token: &Token, ctx: &Context) {
     }
 }
 
+/// Tells Seraphim what it's called now. One thread does so, so that the last name stays.
+fn give_name(shared: &Shared, token: &Token, name: &str, ctx: &Context) {
+    let is_free = shared.seen().told.me.may_rename;
+    let status = if is_free {
+        let answer = shared.fetch(token, Ask::Name(name));
+        let Some((head, _)) = answer else {
+            shared.rest(RETRY);
+            return;
+        };
+        head.status
+    } else {
+        403
+    };
+    let mut seen = shared.seen();
+    if status == 200 {
+        // Until it says so itself.
+        name.clone_into(&mut seen.told.me.name);
+    } else {
+        tracing::warn!(status, "Seraphim keeps the name it has");
+    }
+    seen.wants.take_if(|wants| wants == name);
+    drop(seen);
+    ctx.request_repaint();
+}
+
 /// What the box is at.
 enum Step {
     /// Typing where it is and its PIN.
@@ -402,7 +435,9 @@ pub struct Standing {
     /// What's wrong, unless it `is_shown`.
     pub words: &'static str,
     pub is_shown: bool,
-    /// Its name may be changed here: Seraphim is there, and nobody named it there.
+    /// Connected, or trying to be.
+    pub is_on: bool,
+    /// Its name may be changed here: nobody named it in Seraphim, which is there if it's on.
     pub may_rename: bool,
 }
 
@@ -412,6 +447,8 @@ pub struct Links {
     frames: Frames,
     live: HashMap<u64, Live>,
     joining: Option<Joining>,
+    /// The one that's connected again, until it's known whether Seraphim still lets it in.
+    returning: Option<(ObjectId, u64)>,
     address: String,
     pin: String,
 }
@@ -424,10 +461,14 @@ impl Links {
             frames: Frames::default(),
             live: HashMap::new(),
             joining: None,
+            returning: None,
             address: "127.0.0.1".to_owned(),
             pin: String::new(),
         };
         links.load();
+        if let Some(last) = links.frames.0.last() {
+            links.address = last.address.to_string();
+        }
         links
     }
 
@@ -439,9 +480,6 @@ impl Links {
                 self.file = None;
             }
             None => {}
-        }
-        if let Some(last) = self.frames.0.last() {
-            self.address = last.address.to_string();
         }
     }
 
@@ -456,18 +494,21 @@ impl Links {
         self.joining.is_some()
     }
 
-    /// Whether this screen is one of the frames that joined here.
-    pub fn has(&self, o: &Object) -> bool {
-        o.traits.joined.is_some_and(|id| self.frame(id).is_some())
+    /// Whether this screen is connected, or tries to be.
+    pub fn is_on(&self, o: &Object) -> bool {
+        o.traits.joined.is_some_and(|id| {
+            let has_ended = |live: &Live| live.shared.seen().stands.is_final();
+            let is_kept = self.frames.get(id).is_some_and(|f| !f.is_off);
+            is_kept && !self.live.get(&id).is_some_and(has_ended)
+        })
     }
 
-    /// What's heard for the frame `id`, from now on if it wasn't; `None` if it didn't join here.
+    /// What's heard for the frame `id`, from now on if it wasn't; `None` if it didn't join here
+    /// or is disconnected.
     fn live(&mut self, ctx: &Context, id: u64) -> Option<&mut Live> {
-        if !self.live.contains_key(&id) {
-            let live = Live::start(ctx, self.frame(id)?);
-            self.live.insert(id, live);
-        }
-        let live = self.live.get_mut(&id)?;
+        let frame = self.frames.get(id).filter(|f| !f.is_off)?;
+        let live = self.live.entry(id);
+        let live = live.or_insert_with(|| Live::start(ctx, frame));
         live.used = Instant::now();
         Some(live)
     }
@@ -481,45 +522,79 @@ impl Links {
     /// How it stands with this monitor's connection, which is listened for from now on; `None`
     /// if it didn't join here.
     pub fn stands(&mut self, ctx: &Context, o: &Object) -> Option<Standing> {
-        let live = self.live(ctx, o.traits.joined?)?;
+        let id = o.traits.joined?;
+        if let Some(off) = self.frames.get(id).filter(|f| f.is_off) {
+            return Some(Standing {
+                address: off.address,
+                words: "monitors-apart",
+                is_shown: false,
+                is_on: false,
+                may_rename: !off.is_named,
+            });
+        }
+        let live = self.live(ctx, id)?;
         let seen = live.shared.seen();
         let is_shown = seen.stands == Stands::Shown;
+        let is_on = !seen.stands.is_final();
         Some(Standing {
             address: live.shared.frame.address,
             words: seen.stands.words(),
             is_shown,
-            may_rename: is_shown && seen.told.me.may_rename,
+            is_on,
+            may_rename: !is_on || (is_shown && seen.told.me.may_rename),
         })
     }
 
-    /// What Seraphim says this monitor is called, while it's there.
+    /// What Seraphim says this monitor is called, while it's there, or what it's being told.
     pub fn name(&self, o: &Object) -> Option<String> {
         let seen = self.live.get(&o.traits.joined?)?.shared.seen();
-        let is_told = seen.stands == Stands::Shown;
-        monitors::tidy(&seen.told.me.name).filter(|_| is_told)
+        if seen.stands != Stands::Shown {
+            return None;
+        }
+        let me = &seen.told.me;
+        let wants = seen.wants.as_ref().filter(|_| me.may_rename);
+        monitors::tidy(wants.unwrap_or(&me.name))
     }
 
     /// Asks Seraphim to call this monitor so. It says what it's called then.
     pub fn rename(&mut self, ctx: &Context, o: &Object, name: String) {
-        let Some(live) = o.traits.joined.and_then(|id| self.live(ctx, id)) else {
-            return;
-        };
-        let shared = Arc::clone(&live.shared);
-        let work = move || {
-            let token = shared.token()?;
-            let (head, _) = shared.fetch(&token, Ask::Name(&name))?;
-            if head.status != 200 {
-                tracing::warn!(status = head.status, "Seraphim keeps the name it has");
-            }
-            Some(())
-        };
-        if let Err(e) = std::thread::Builder::new().spawn(work) {
-            tracing::warn!("a thread for Seraphim: {e}");
+        if let Some(live) = o.traits.joined.and_then(|id| self.live(ctx, id)) {
+            live.shared.seen().wants = Some(name);
+            live.shared.news.notify_all();
         }
     }
 
-    fn frame(&self, id: u64) -> Option<&Frame> {
-        self.frames.0.iter().find(|f| f.id == id)
+    /// Opens the box for `object`, with where it was before.
+    fn ask_for(&mut self, object: ObjectId, joined: Option<u64>, wrong: Option<Failed>) {
+        if let Some(frame) = joined.and_then(|id| self.frames.get(id)) {
+            self.address = frame.address.to_string();
+        }
+        self.joining = Some(Joining {
+            object,
+            step: Step::Asks,
+            address: None,
+            wrong,
+        });
+    }
+
+    /// Asks for the PIN after all, once Seraphim no longer lets the one that returns in.
+    fn follow_return(&mut self) {
+        let Some((object, id)) = self.returning else {
+            return;
+        };
+        let stands = self.live.get(&id).map(|live| live.shared.seen().stands);
+        if stands == Some(Stands::Connecting) {
+            return;
+        }
+        self.returning = None;
+        let why = match stands {
+            Some(Stands::Forgotten) => "link-again",
+            Some(Stands::Stranger) => "link-stranger",
+            _ => return,
+        };
+        if self.joining.is_none() {
+            self.ask_for(object, Some(id), Some((why, 0)));
+        }
     }
 
     /// Stops listening for those that are no longer seen.
@@ -528,41 +603,67 @@ impl Links {
     }
 }
 
-/// Joins with the selected rectangle, screen or monitor, or leaves.
+/// Connects the selected rectangle, screen or monitor, or disconnects it.
 pub fn toggle(app: &mut App, ctx: &Context) {
     if let Some(id) = app.board.only_selected().map(|o| o.id) {
         toggle_for(app, ctx, id);
     }
 }
 
-/// Joins with this one, whatever is selected, or leaves.
+/// Connects this one, whatever is selected, or disconnects it. One that joined before needs no
+/// PIN.
 pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
     let Some(o) = app.board.drawing().get(id) else {
         return;
     };
-    if app.links.has(o) {
-        let id = o.traits.joined.unwrap_or_default();
-        leave(app, ctx, id);
-        return;
+    let links = &mut app.links;
+    let is_on = links.is_on(o);
+    // Another copy of Ophanim may have changed some.
+    links.load();
+    let joined = o.traits.joined.filter(|id| links.frames.get(*id).is_some());
+    match joined {
+        Some(id) if is_on => links.leave(id),
+        Some(frame) if links.frames.get(frame).is_some_and(|f| f.is_off) => {
+            if links.frames.turn_on(frame) {
+                links.save();
+                links.returning = Some((id, frame));
+                if let (Some(live), Some(name)) = (links.live(ctx, frame), &o.nickname) {
+                    // It may have been changed meanwhile.
+                    live.shared.seen().wants = Some(name.clone());
+                }
+            } else {
+                let most = Some(("link-most", link::MOST_FRAMES as u64));
+                links.ask_for(id, joined, most);
+            }
+        }
+        _ => links.ask_for(id, joined, None),
     }
-    app.links.joining = Some(Joining {
-        object: o.id,
-        step: Step::Asks,
-        address: None,
-        wrong: None,
-    });
+    ctx.request_repaint();
 }
 
-/// Leaves, and tells Seraphim so.
-fn leave(app: &mut App, ctx: &Context, id: u64) {
-    let links = &mut app.links;
-    links.load();
-    links.live.remove(&id);
-    let Some(i) = links.frames.0.iter().position(|f| f.id == id) else {
-        return;
-    };
-    let frame = Shared::new(links.frames.0.remove(i));
-    links.save();
+impl Links {
+    /// Disconnects one. It's kept here and in Seraphim, which lists it as not connected.
+    fn leave(&mut self, id: u64) {
+        let live = self.live.remove(&id);
+        if let Some(frame) = self.frames.0.iter_mut().find(|f| f.id == id)
+            && let Some(live) = live
+        {
+            let seen = live.shared.seen();
+            if seen.told != Told::default() {
+                frame.name.clone_from(&seen.told.me.name);
+                frame.is_named = !seen.told.me.may_rename;
+            }
+        }
+        for gone in self.frames.turn_off(id) {
+            forget(gone);
+        }
+        self.save();
+    }
+}
+
+/// Tells Seraphim that this one never comes back.
+fn forget(frame: Frame) {
+    let frame = Shared::new(frame);
     let work = move || {
         if let Some(token) = frame.token() {
             // It may be gone already, and then lists the frame as not connected.
@@ -572,7 +673,6 @@ fn leave(app: &mut App, ctx: &Context, id: u64) {
     if let Err(e) = std::thread::Builder::new().spawn(work) {
         tracing::warn!("a thread for Seraphim: {e}");
     }
-    ctx.request_repaint();
 }
 
 /// What came of a job on a thread; `None` while it's at work.
@@ -587,13 +687,16 @@ fn done<T, E>(job: &Receiver<Result<T, E>>, gone: E) -> Option<Result<T, E>> {
 fn start<T: Send + 'static>(
     ctx: &Context,
     work: impl FnOnce() -> T + Send + 'static,
+    // What's done with it if the box was closed meanwhile.
+    unwanted: fn(T),
 ) -> Receiver<T> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     let thread = std::thread::Builder::new().name("seraphim".to_owned());
     let started = thread.spawn(move || {
-        // Fails if the box was closed meanwhile.
-        let _ = tx.send(work());
+        if let Err(SendError(made)) = tx.send(work()) {
+            unwanted(made);
+        }
         ctx.request_repaint();
     });
     if let Err(e) = started {
@@ -636,6 +739,9 @@ fn join(address: SocketAddrV4, print: Print, pin: &str, name: &str) -> Result<Fr
         address,
         print,
         locked,
+        name: name.to_owned(),
+        is_off: false,
+        is_named: false,
     })
 }
 
@@ -647,6 +753,7 @@ enum Answer {
 
 /// The box that asks where Seraphim is.
 pub fn show(app: &mut App, ctx: &Context) {
+    app.links.follow_return();
     let Some(mut joining) = app.links.joining.take() else {
         return;
     };
@@ -667,6 +774,13 @@ pub fn show(app: &mut App, ctx: &Context) {
                 // Another copy of Ophanim may have added some.
                 links.load();
                 links.address = frame.address.to_string();
+                // In place of what it was before.
+                let before = app.board.drawing().get(joining.object);
+                let before = before.and_then(|o| o.traits.joined);
+                if let Some(old) = before.and_then(|id| links.frames.take(id)) {
+                    links.live.remove(&old.id);
+                    forget(old);
+                }
                 app.board.join_screen(joining.object, frame.id);
                 links.frames.0.push(frame);
                 links.save();
@@ -705,10 +819,10 @@ pub fn show(app: &mut App, ctx: &Context) {
         _ => {
             joining.address = link::address(&app.links.address);
             joining.wrong = None;
-            if app.links.frames.0.len() >= link::MOST_FRAMES {
+            if app.links.frames.is_full() {
                 joining.wrong = Some(("link-most", link::MOST_FRAMES as u64));
             } else if let Some(address) = joining.address {
-                joining.step = Step::Meets(start(ctx, move || meet(address)));
+                joining.step = Step::Meets(start(ctx, move || meet(address), drop));
             } else {
                 joining.wrong = Some(("link-wrong-address", 0));
             }
@@ -721,8 +835,16 @@ fn joins(app: &App, ctx: &Context, object: ObjectId, address: SocketAddrV4, prin
     let pin = app.links.pin.trim().to_owned();
     let drawing = app.board.drawing();
     let nickname = drawing.get(object).and_then(|o| o.nickname.clone());
-    let name = nickname.unwrap_or_else(|| monitors::free_name(drawing, NAME));
-    Step::Joins(start(ctx, move || join(address, print, &pin, &name)))
+    let others = app.links.frames.0.iter().map(|f| f.name.as_str());
+    let others: Vec<&str> = others.collect();
+    let name = nickname.unwrap_or_else(|| monitors::free_name(drawing, &others, NAME));
+    // Nobody would come back as it.
+    let unwanted = |made: Result<Frame, Failed>| made.map_or((), forget);
+    Step::Joins(start(
+        ctx,
+        move || join(address, print, &pin, &name),
+        unwanted,
+    ))
 }
 
 fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
