@@ -122,7 +122,10 @@ Each is of use by itself, and Ophanim works after each.
 
 - **Lines of a body with a skin.** Hidden lines were made for some hundred sides, and a model from a 3D program has thousands. Ophanim's body
   should have some 600. Measure 5 with two players and five others before going on.
-- **The look.** The drawn front is part of Ophanim's character. Before 5, a mockup of the 3D body from the front, beside today's.
+- **The look.** The drawn front is part of Ophanim's character. Before 5, it's to be agreed on:
+  [the mockup](../../design/mockups/people-3d.html) has everyone from the front, beside today's. Standing in a drawing, the lines are
+  2 mm to 3 mm off on average. In Play more is: the raised arm leans in over the head of the children, the hand has another shape, and
+  one leg is a little short. Those are put right before it ships.
 - **Two ways at once.** Between 1 and 5 some things are files and others code. It stops being worth it if a step leaves both for the same thing.
 
 ## Open
