@@ -8,7 +8,7 @@ use crate::body::{eased, mix};
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{Grown, ring};
 use crate::model::Kind;
-use crate::outline::{flowing, hull, limb, opened, softened};
+use crate::outline::{flowing, hull, is_in, limb, opened, softened};
 use crate::sight::Sight;
 
 /// The part of a step that a paw is on the floor.
@@ -34,6 +34,13 @@ const CHIN: f64 = 1.4;
 const SUPPLE: f64 = 3.0;
 /// This near the middle of a paw, centimetres, its corners stay.
 const PAW: f64 = 3.5;
+/// A sitting cat's near hind leg from its pelvis: where its profile starts on the thigh, the
+/// knee it goes up to, the heel, and on into the paw.
+const HAUNCH_LINE: [Pt; 4] = [pt(-0.5, 5.5), pt(5.6, 8.0), pt(4.2, -2.4), pt(7.5, -3.3)];
+/// How high a sitting cat's front leg shows before its body.
+const ELBOW: f64 = 17.0;
+/// Where a sitting cat's thigh and rump meet, from its pelvis.
+const NOTCH: Pt = pt(-6.2, -1.0);
 /// How far around the root of a standing cat's tail its back and rump run on into it: more,
 /// and the tail grows thick there.
 const HAUNCH: f64 = 8.0;
@@ -950,11 +957,26 @@ impl Beast {
             }
             if is_apart && ahead > 0.0 {
                 lines = self.blended(lines, &pose, &parts, &at);
-                if now.sits >= 0.5 {
-                    // Behind the hip the outline has the thigh already.
-                    let hip = at(pose.pelvis, 0.0).x - 3.5;
-                    lines.extend(haunches(&parts, hip));
-                }
+            }
+            if now.sits >= 0.5 && ahead >= 0.0 {
+                // The near hind leg's profile in one line, and the front one's edges up
+                // to its elbow.
+                let side = if is_right_near { 1.0 } else { -1.0 };
+                let on_side = |p: Pt| at(pose.pelvis + p, self.aside[0] * side);
+                let [start, knee, heel, toe] = HAUNCH_LINE;
+                let mut haunch = arc(start, knee, pt(-0.8, 1.2)).to_vec();
+                haunch.extend(arc(knee, heel, pt(2.2, 0.0)).into_iter().skip(1));
+                haunch.push(toe);
+                let haunch: Vec<Pt> = haunch.into_iter().map(on_side).collect();
+                // What's behind the thigh doesn't show through it.
+                let thigh = hull(&haunch);
+                lines = opened(lines, |p| is_in(&thigh, p));
+                lines.push(haunch);
+                lines.extend(parts[4].pieces.last().cloned());
+                let front = Grown::of(std::slice::from_ref(&parts[5].pieces)).lines;
+                lines.extend(opened(front, |p| p.y > ELBOW));
+                let rump = at(pose.pelvis, 0.0) + NOTCH;
+                lines = flowing(lines, rump, 4.0);
             }
             // The last piece of each leg.
             let paws = [1, 2, 4, 5].map(|leg: usize| {
@@ -994,7 +1016,7 @@ impl Beast {
         opened(lines, |p| {
             let jaw = p - head;
             let side = p - chest;
-            let is_jaw = (-6.0..-0.8).contains(&jaw.x) && jaw.y < -4.7 && is_edge(own, p);
+            let is_jaw = (-6.0..-0.8).contains(&jaw.x) && jaw.y < -5.5 && is_edge(own, p);
             let is_side = side.x > 2.5 && (-4.2..1.0).contains(&side.y) && is_edge(trunk, p);
             is_jaw || (is_side && pose.pelvis.y > 0.8 * self.stands.pelvis.y)
         })
@@ -1147,17 +1169,6 @@ impl Beast {
         }
         pieces
     }
-}
-
-/// The lines of a sitting cat's near legs where they're before its body: the hind one up to
-/// its knee, and the front one up to its elbow. None of the hind one's behind `hip`.
-fn haunches(parts: &[Part], hip: f64) -> Vec<Vec<Pt>> {
-    let mut lines = Vec::new();
-    for (leg, high, back) in [(4, 10.5, hip), (5, 17.0, f64::MIN)] {
-        let drawn = Grown::of(std::slice::from_ref(&parts[leg].pieces)).lines;
-        lines.extend(opened(drawn, |p| p.y > high || p.x < back));
-    }
-    lines
 }
 
 /// How far a point is from a straight line between two.
