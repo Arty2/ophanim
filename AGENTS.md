@@ -42,7 +42,7 @@ from [Seraphim](https://github.com/Arty2/seraphim).
 - `CHANGELOG.md` starts each release's notes and is written for users, under `### New` and `### Fixed`: plain text and
   `code` only, related changes on one line, at most 15 lines a release.
 - Scripts and screenshots made to check something stay outside the repository; the README's pictures are in
-  `docs/screenshots/`.
+  `docs/screenshots/`, retaken as its `README.md` says.
 - `README.md` is in plain English, in the manner of Wikipedia: short neutral sentences, no praise, and only what works.
 
 ## Builds and releases

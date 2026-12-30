@@ -539,7 +539,6 @@ remove = Remove
 close = Close
 save-failed = “{ $name }” was not saved. The folder may be gone or the disk full.
 save-failed-large = “{ $name }” was not saved. Its pictures are over 1 GB together.
-save-failed-large = “{ $name }” was not saved. Its pictures are over 1 GB together.
 open-failed-read = “{ $name }” cannot be read.
 open-failed-newer = “{ $name }” needs a newer version of Ophanim.
 open-failed-format = “{ $name }” is damaged or not an Ophanim drawing.
