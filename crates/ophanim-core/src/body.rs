@@ -2256,6 +2256,39 @@ mod tests {
     }
 
     #[test]
+    fn the_body_neither_swells_nor_shrinks_on_the_way_from_the_drawing() {
+        /// How far apart the points are that are looked at, in parts of their height, and how
+        /// many may be off: some 15 cm² in all.
+        const STEP: f64 = 0.005;
+        const MOST: usize = 18;
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            // Between the arms, from the waist to the shoulders.
+            let grid = (0..52 * 50).map(|n| pt(f64::from(n % 52) - 25.5, f64::from(n / 52)));
+            let grid: Vec<Pt> = grid.map(|p| p * STEP + pt(0.0, 0.56)).collect();
+            let at = |front: f64| -> Vec<bool> {
+                let body = Body {
+                    build: *build,
+                    is_child: i >= BUILDS.len(),
+                    front,
+                    lifted: 0.0,
+                    waved: front::WAVE,
+                    ..Body::default()
+                };
+                let pieces = body.pieces();
+                let is_in = |p: &Pt| pieces.iter().any(|h| crate::outline::is_in(h, *p));
+                grid.iter().map(is_in).collect()
+            };
+            let ends = [at(0.9999), at(TURNED)];
+            for front in [0.9, 0.8, 0.7, 0.6] {
+                let now = at(front);
+                let off = (0..grid.len()).filter(|n| ends.iter().all(|end| end[*n] != now[*n]));
+                let off = off.count();
+                assert!(off <= MOST, "{i} at {front}: {off}");
+            }
+        }
+    }
+
+    #[test]
     fn who_walks_off_never_jumps_into_another_pose() {
         /// Parts of their height a point goes in a frame at most: a hand comes all the way down.
         const MOST: f64 = 0.09;

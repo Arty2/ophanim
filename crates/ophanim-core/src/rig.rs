@@ -396,12 +396,15 @@ pub(crate) fn number(part: usize, piece: usize) -> usize {
     match part {
         0 => match piece {
             0..=2 => 0,
-            3..=6 => 1,
+            3..=4 => 1,
+            5..=6 => front::ABOVE_ARMPITS,
             7 => 2,
             _ => front::HEAD_PART,
         },
         1 => among(4, [6, 8]),
         2 => among(7, [6, 8]),
+        3 if piece < IN_BODY[0] => front::HANGING_SHOULDER,
+        4 if piece < IN_BODY[0] => front::LIFTED_SHOULDER,
         3 if piece == THUMB => front::HANGING_THUMB,
         4 if piece == THUMB => front::LIFTED_THUMB,
         // The left arm is the one that's raised in the drawing.

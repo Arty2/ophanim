@@ -647,9 +647,10 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
 /// calf and the foot of the leg under the hanging arm and of the other one, and the upper arm,
 /// the forearm and the hand of the raised arm and of the hanging one.
 /// The raised arm's hand is in pieces that fit however far it's turned over.
-const PARTS: [(usize, &[usize]); 21] = [
+const PARTS: [(usize, &[usize]); 24] = [
     (0, &[14, 50, 51, 0, 13]),
-    (1, &[14, 15, 25, 26, 35, 36, 49, 50]),
+    (1, &[14, 15, 49, 50]),
+    (ABOVE_ARMPITS, &[15, 25, 26, 35, 36, 49]),
     (2, &[26, 27, 34, 35]),
     (3, &[27, 28, 29, 30, 31, 32, 33, 34]),
     (4, &[13, 0, 1, 2, 11, 12]),
@@ -658,7 +659,8 @@ const PARTS: [(usize, &[usize]); 21] = [
     (7, &[0, 51, 52, 53, 62, 63]),
     (8, &[62, 53, 54, 55, 60, 61]),
     (9, &[60, 55, 56, 57, 58, 59]),
-    (10, &[36, 37, 47, 48, 49]),
+    (LIFTED_SHOULDER, &[36, 48, 49]),
+    (10, &[36, 37, 47, 48]),
     (11, &[37, 38, 46, 47]),
     (12, &[38, 41, 43, 46]),
     (LIFTED_THUMB, &[38, 39, 41]),
@@ -666,7 +668,8 @@ const PARTS: [(usize, &[usize]); 21] = [
     (12, &[41, 42, 43]),
     (12, &[43, 44, 45]),
     (12, &[43, 45, 46]),
-    (13, &[15, 16, 23, 24, 25]),
+    (HANGING_SHOULDER, &[15, 24, 25]),
+    (13, &[15, 16, 23, 24]),
     (14, &[16, 17, 22, 23]),
     (15, &[17, 18, 19, 20, 21, 22]),
 ];
@@ -838,6 +841,12 @@ pub(crate) fn drawn_pieces(is_child: bool, build: &Build) -> Vec<Numbered> {
 /// in [`PARTS`], and of the raised one.
 pub(crate) const HANGING_THUMB: usize = 16;
 pub(crate) const LIFTED_THUMB: usize = 17;
+/// The numbers of the shoulders in [`PARTS`]: in one piece with the upper arm there would be no
+/// armpit on the way to how they move.
+pub(crate) const HANGING_SHOULDER: usize = 18;
+pub(crate) const LIFTED_SHOULDER: usize = 19;
+/// The number of the chest above the armpits in [`PARTS`], for the ribs to stay as they are too.
+pub(crate) const ABOVE_ARMPITS: usize = 20;
 /// The number of the head in [`PARTS`].
 pub(crate) const HEAD_PART: usize = 3;
 
