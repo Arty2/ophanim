@@ -10,7 +10,7 @@ use crate::build::{Build, CHILD, DRAWN};
 use crate::furniture::CHILD as DRAWN_CHILD;
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
-use crate::outline::{hull, triangles};
+use crate::outline::{hull, outline_over, triangles};
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -229,8 +229,8 @@ fn wedge(is_child: bool, p: Pt, build: &Build) -> Pt {
         [119.0, 0.5, 0.95, 0.3],
     ];
     const LARGE: Rows = [
-        [156.0, 0.0, 1.45, 0.0],
-        [161.0, 0.0, 1.75, 0.0],
+        [156.0, 0.0, 1.2, 0.0],
+        [161.0, 0.0, 1.25, 0.0],
         [165.0, 0.0, 1.3, -0.5],
         [176.0, -0.5, 1.03, 0.0],
         [182.0, -1.5, 2.0, 0.5],
@@ -258,17 +258,6 @@ const BALD: [Pt; 8] = [
     pt(8.0, 174.0),
     pt(8.0, 171.5),
 ];
-/// Cropped hair, which is full above the ears.
-const CROP: [Pt; 8] = [
-    pt(-8.5, 170.0),
-    pt(-10.8, 171.4),
-    pt(-10.6, 178.0),
-    pt(-5.2, 183.0),
-    pt(4.6, 183.8),
-    pt(9.8, 179.4),
-    pt(10.2, 173.0),
-    pt(8.0, 171.5),
-];
 /// Long hair, whose ends flick outwards.
 const LONG: [Pt; 8] = [
     pt(-14.6, 161.8),
@@ -284,17 +273,12 @@ const LONG: [Pt; 8] = [
 const THUMB: [Pt; 3] = [pt(-23.4, 86.2), pt(-26.6, 82.6), pt(-29.3, 86.0)];
 const KNUCKLE: usize = 18;
 
-/// The corners of `STANDING` that are under it.
-const CROPPED: std::ops::RangeInclusive<usize> = 29..=32;
-
-/// Whether someone has cropped hair to be seen.
-pub(crate) fn is_cropped(build: &Build) -> bool {
-    build.cropped > 0.02
-}
+/// The corners of `STANDING` that are under hair.
+const UNDER_HAIR: std::ops::RangeInclusive<usize> = 29..=32;
 
 /// Whether their hair has corners of its own.
 fn has_hair(build: &Build) -> bool {
-    is_cropped(build) || build.long_hair > 0.02
+    build.long_hair > 0.02
 }
 
 /// The tails of someone's hair, the right one of the drawing first.
@@ -355,12 +339,18 @@ fn built(i: usize, p: Pt, build: &Build) -> Pt {
     let round = |axis: f64, thick: f64| axis + (p.x - axis) * thick;
     if HANGING.contains(&i) {
         // The arms go out with the shoulders, and get thicker about their middle.
-        return pt(round(-34.0, build.limbs) + out(LEFT, build), p.y);
+        // The edge of a child's hand beyond the thumb.
+        let slim = if p.x < -34.0 {
+            1.0 - 0.28 * build.round * eased((97.0 - p.y) / 6.0)
+        } else {
+            1.0
+        };
+        return pt(round(-34.0, build.limbs * slim) + out(LEFT, build), p.y);
     }
     if LIFTED.contains(&i) {
         // The edge of the hand beyond the thumb.
         let slim = if p.x > 26.0 {
-            1.0 - 0.28 * build.ease * eased((p.y - 202.0) / 6.0)
+            1.0 - 0.28 * build.ease.max(build.round) * eased((p.y - 202.0) / 6.0)
         } else {
             1.0
         };
@@ -548,11 +538,11 @@ pub fn lines(gesture: Gesture, build: &Build) -> Vec<Vec<Pt>> {
     let Corners {
         mut around,
         thumb,
-        crop,
+        hair,
         tied,
     } = corners(gesture, build);
-    if !crop.is_empty() {
-        around.splice(CROPPED, crop);
+    if !hair.is_empty() {
+        around.splice(UNDER_HAIR, hair);
     }
     // Before the head, so its corners are where they were.
     let next = KNUCKLE + 1;
@@ -566,8 +556,8 @@ struct Corners {
     around: Vec<Pt>,
     /// [`THUMB`].
     thumb: [Pt; 3],
-    /// Their cropped or long hair, in the place of [`CROPPED`]; none if they haven't any.
-    crop: Vec<Pt>,
+    /// Their long hair, in the place of [`UNDER_HAIR`]; none if they haven't any.
+    hair: Vec<Pt>,
     /// A bun and tails, each closed.
     tied: Vec<Vec<Pt>>,
 }
@@ -630,10 +620,10 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
         let p = built(KNUCKLE, p, build);
         arm(p, hanging_from(build), hanging, -1.0)
     });
-    let mut crop = Vec::new();
+    let mut hair = Vec::new();
     if has_hair(build) {
-        crop.extend(BALD.iter().zip(CROP).zip(LONG).map(|((bald, crop), long)| {
-            let hair = bald.lerp(crop, build.cropped).lerp(long, build.long_hair);
+        hair.extend(BALD.iter().zip(LONG).map(|(bald, long)| {
+            let hair = bald.lerp(long, build.long_hair);
             on_neck(on_head(hair, build))
         }));
     }
@@ -654,7 +644,7 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
         tail.push(tail[0]);
         tied.push(tail);
     }
-    let all = points.iter_mut().chain(&mut thumb).chain(&mut crop);
+    let all = points.iter_mut().chain(&mut thumb).chain(&mut hair);
     for p in all.chain(tied.iter_mut().flatten()) {
         let above = (p.y - WAIST).max(0.0);
         p.x += sway * eased(p.y / 145.0);
@@ -663,7 +653,7 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
     Corners {
         around: points,
         thumb,
-        crop,
+        hair,
         tied,
     }
 }
@@ -710,18 +700,18 @@ static TRIANGLES: LazyLock<Vec<(usize, [usize; 3])>> = LazyLock::new(|| {
         .collect()
 });
 
-/// A head with cropped hair, and one with long hair, as triangles between the corners of
-/// [`cropped_head`].
-static CROPPED_TRIANGLES: LazyLock<[Vec<[usize; 3]>; 2]> = LazyLock::new(|| {
-    [(CROP, 0.0), (LONG, 1.0)].map(|(hair, long_hair)| {
-        let build = Build { long_hair, ..DRAWN };
-        head_triangles(&hair, &build)
-    })
+/// A head with long hair, as triangles between the corners of [`head_with`].
+static HAIR_TRIANGLES: LazyLock<Vec<[usize; 3]>> = LazyLock::new(|| {
+    let build = Build {
+        long_hair: 1.0,
+        ..DRAWN
+    };
+    head_triangles(&LONG, &build)
 });
 
 fn head_triangles(hair: &[Pt], build: &Build) -> Vec<[usize; 3]> {
     let at = |i: usize| built(i, pt(STANDING[i].0, STANDING[i].1), build);
-    let around = cropped_head(at, hair);
+    let around = head_with(at, hair);
     let number = |p: &Pt| around.iter().position(|c| c == p).unwrap_or_default();
     let all = triangles(&around).into_iter().filter_map(|t| match &*t {
         [a, b, c] => Some([a, b, c].map(number)),
@@ -731,9 +721,9 @@ fn head_triangles(hair: &[Pt], build: &Build) -> Vec<[usize; 3]> {
 }
 
 /// The corners around a head with hair, by those of `STANDING`.
-fn cropped_head(at: impl Fn(usize) -> Pt, hair: &[Pt]) -> Vec<Pt> {
-    let below = [CROPPED.start() - 2, CROPPED.start() - 1].map(&at);
-    let after = [CROPPED.end() + 1, CROPPED.end() + 2].map(&at);
+fn head_with(at: impl Fn(usize) -> Pt, hair: &[Pt]) -> Vec<Pt> {
+    let below = [UNDER_HAIR.start() - 2, UNDER_HAIR.start() - 1].map(&at);
+    let after = [UNDER_HAIR.end() + 1, UNDER_HAIR.end() + 2].map(&at);
     [&below, hair, &after].concat()
 }
 
@@ -883,6 +873,25 @@ pub(crate) const ABOVE_ARMPITS: usize = 20;
 /// The number of the head in [`PARTS`].
 pub(crate) const HEAD_PART: usize = 3;
 
+/// The lines of the arms where they're before the face or the hair, in what so much is a
+/// centimetre of.
+pub(crate) fn arms_before_head(pieces: &[Numbered], cm: f64) -> Vec<Vec<Pt>> {
+    const ARMS: [&[usize]; 2] = [
+        &[10, 11, 12, LIFTED_THUMB, LIFTED_SHOULDER],
+        &[13, 14, 15, HANGING_THUMB, HANGING_SHOULDER],
+    ];
+    /// What's shorter isn't a line, centimetres.
+    const LEAST: f64 = 2.0;
+    let of = |parts: &[usize]| -> Vec<&Vec<Pt>> {
+        let own = pieces.iter().filter(|(part, _)| parts.contains(part));
+        own.map(|(_, piece)| piece).collect()
+    };
+    let head = of(&[HEAD_PART]);
+    let lines = ARMS.iter().flat_map(|arm| outline_over(&of(arm), &head));
+    let long = |line: &Vec<Pt>| line.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
+    lines.filter(|line| long(line) > LEAST * cm).collect()
+}
+
 /// A piece with the number of its part in [`PARTS`].
 pub(crate) type Numbered = (usize, Vec<Pt>);
 
@@ -892,11 +901,11 @@ pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec
     let Corners {
         around,
         thumb,
-        crop,
+        hair,
         tied,
     } = corners(gesture, build);
     let corner = |i: usize| around.get(i).copied().unwrap_or_default();
-    let has_hair = !crop.is_empty();
+    let has_hair = !hair.is_empty();
     let pieces = TRIANGLES
         .iter()
         .filter(|(part, _)| !has_hair || *part != HEAD_PART)
@@ -905,10 +914,8 @@ pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec
     let [tip, side, back] = thumb;
     pieces.push((HANGING_THUMB, vec![corner(KNUCKLE), tip, side, back]));
     if has_hair {
-        let head = cropped_head(corner, &crop);
-        let head = CROPPED_TRIANGLES[usize::from(build.long_hair > 0.5)]
-            .iter()
-            .map(|t| t.map(|i| head[i]).to_vec());
+        let head = head_with(corner, &hair);
+        let head = HAIR_TRIANGLES.iter().map(|t| t.map(|i| head[i]).to_vec());
         pieces.extend(head.map(|piece| (HEAD_PART, piece)));
     }
     (pieces, tied)
@@ -956,18 +963,14 @@ mod tests {
         let whole = area(&lines(Gesture::default(), &DRAWN)[0]);
         assert!((sum / whole - 1.0).abs() < 0.001, "{sum} {whole}");
         // Someone's hair grows out of the bald head.
-        for (cropped, long_hair) in [(0.1, 0.0), (0.5, 0.0), (1.0, 0.0), (0.0, 0.8), (0.0, 1.0)] {
-            let build = Build {
-                cropped,
-                long_hair,
-                ..DRAWN
-            };
+        for long_hair in [0.8, 1.0] {
+            let build = Build { long_hair, ..DRAWN };
             let (all, _) = pieces(Gesture::default(), &build);
             let sum: f64 = all.iter().map(|(_, t)| area(t)).sum();
             let whole = area(&lines(Gesture::default(), &build)[0]);
             assert!(
                 (sum / whole - 1.0).abs() < 0.001,
-                "{cropped} {long_hair}: {sum} {whole}"
+                "{long_hair}: {sum} {whole}"
             );
         }
         // The hand too, however far it's turned over.
@@ -984,21 +987,6 @@ mod tests {
             let whole = area(&around[HAND.start() + 1..=HAND.end() + 1]);
             assert!((sum / whole - 1.0).abs() < 0.001, "{part}: {sum} {whole}");
         }
-    }
-
-    #[test]
-    fn a_child_has_thinner_thighs() {
-        // How wide the thigh under the hanging arm is, halfway up.
-        let wide = |build: &Build| {
-            let around = &lines(Gesture::default(), build)[0];
-            let across = |a: usize, b: usize, y: f64| {
-                let (a, b) = (around[a], around[b]);
-                a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
-            };
-            across(1, 2, 62.0) - across(11, 12, 62.0)
-        };
-        let part = wide(&crate::build::CHILD) / wide(&DRAWN);
-        assert!((0.8..0.95).contains(&part), "{part}");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use crate::beast;
 use crate::body::mix;
-use crate::build::{self, Build, DRAWN};
+use crate::build::{Build, DRAWN};
 use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
@@ -82,9 +82,9 @@ pub(crate) const CHILD: &[(f64, f64)] = &[
     (21.0, 90.0),
     (28.0, 82.0),
     (33.0, 93.0),
-    (31.0, 101.0),
-    (35.0, 108.0),
-    (40.0, 104.0),
+    (31.8, 101.0),
+    (35.0, 107.5),
+    (38.5, 103.6),
     (39.0, 92.0),
     (34.0, 75.0),
     (28.0, 71.0),
@@ -101,11 +101,6 @@ pub(crate) const CHILD: &[(f64, f64)] = &[
     (9.0, 28.0),
     (0.5, 50.0),
 ];
-
-fn drawn(lines: &[&[(f64, f64)]]) -> Vec<Vec<Pt>> {
-    let line = |l: &&[(f64, f64)]| l.iter().map(|(x, y)| pt(*x, *y)).collect();
-    lines.iter().map(line).collect()
-}
 
 /// Down the page, with its foot at zero and its middle too; from above, only the middle.
 fn placed(mut grown: Grown, is_above: bool) -> Grown {
@@ -154,7 +149,6 @@ pub(crate) fn front(kind: Kind, number: u64) -> Option<Grown> {
     let build = Build::drawn(is_child, number);
     match kind {
         Kind::Person if build == DRAWN => Some(symbol(Symbol::Person)),
-        Kind::Child if build == build::CHILD => Some(hiding(drawn(&[CHILD]))),
         Kind::Person | Kind::Child => {
             let k = if is_child { 1.0 } else { build.tall };
             let mut pieces: Vec<_> = front::drawn_pieces(is_child, &build)

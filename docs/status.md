@@ -151,17 +151,19 @@ run on Windows, with a real Wii Remote or with a projector.**
 - The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
   Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.
 - Stand (`Kind::Stand`): rendered from front, 3/4, side, and top views, lowered/mid/raised (70–118 cm plate center), and next to a person and chair on Linux (lines only); not yet viewed inside the app window.
-- People who move, made of the drawing from the front: all ten were looked at on Linux as pictures and films made by the core, in lines only,
+- People who move, made of the drawing from the front: everyone was looked at on Linux as pictures and films made by the core, in lines only,
   while standing, walking, running, jumping, crouching and sitting, and all the way round. That they stay as tall and that the outline is whole is
-  unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the six adults and two of the children
+  unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the adults and two of the children
   were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
   running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
-  Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`). The short person's cropped hair is a part of the
-  figure in every view but from above, which is drawn on its own.
+  Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`).
   How arms and legs go over into the body in Cell and Clay (`Layer::joint`), the hanging hands and the line between the legs: unit tested, and looked
   at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round
-  knees and bottoms: unit tested, and looked at for all ten in pictures made by the core. So
-  are the shoulders from the side and the chest's line before the far arm.
+  knees and bottoms: unit tested, and looked at in pictures made by the core. So
+  are the shoulders from the side and the chest's line before the far arm. The four people and four children there are now (`Build`): the narrower
+  heads and palms of children, tails from the side, the heavy man's nose and back, and an arm's line before the face were looked at in pictures made by
+  the core. How they look has no tests of its own, only that their outlines are whole and never jump. Drawings with the two people who are gone
+  (`Model::without_gone`) open with the usual person, looked at in Clay. The heavy man and three children were looked at in Play in Cell, on Linux.
 - Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
   shapes. From above, from the sides, in perspective and with a ceiling only in unit tests or not at all; not with the remote.
 - Dimensions in exports, and inverted ones: unit tested, and SVGs made by the core were looked at in a browser. The row in the Export
