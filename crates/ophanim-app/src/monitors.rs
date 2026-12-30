@@ -125,40 +125,24 @@ fn row(app: &mut App, ui: &mut Ui, o: &Object, i: usize) {
         let may_name = stands.as_ref().is_none_or(|s| s.may_rename);
         nickname(app, ui, o, (name(app, o, i), wide, may_name));
         ratio(app, ui, o);
-        let text = if stands.is_some_and(|s| s.is_on) {
+        let text = if stands.as_ref().is_some_and(|s| s.is_on) {
             "monitors-disconnect"
         } else {
             "link-connect"
         };
         let button = Button::new(app.i18n.t(text)).min_size(vec2(CONNECT, 0.0));
-        if ui.add(button).clicked() {
+        let mut resp = ui.add(button);
+        if let Some(s) = stands.filter(|s| s.is_on) {
+            resp = resp.on_hover_text(s.address.to_string());
+        }
+        if resp.clicked() {
             link::toggle_for(app, ui.ctx(), o.id);
         }
     });
-    let t = |id| app.i18n.t(id);
-    let words = match &stands {
-        None => t("monitors-apart"),
-        Some(s) if !s.is_shown => t(s.words),
-        Some(s) => {
-            let args = [("address", s.address.to_string().into())];
-            let connected = app.i18n.t_args("monitors-connected", &args);
-            if s.may_rename {
-                connected
-            } else {
-                format!("{connected} {}", t("monitors-named"))
-            }
-        }
-    };
-    let is_wrong = stands.is_some_and(|s| !s.is_shown && s.words != "monitors-apart");
-    let color = if is_wrong {
-        theme::WARNING
-    } else {
-        theme::TEXT2
-    };
-    let button = Button::new(RichText::new(words).small().color(color));
-    let find = ui.add(button.frame(false).truncate());
-    if find.on_hover_text(t("monitors-find")).clicked() {
-        app.board.select(o.id);
+    // The button says whether it's connected: only what keeps it from showing anything.
+    if let Some(s) = stands.filter(|s| s.is_on && !s.is_shown) {
+        let words = RichText::new(app.i18n.t(s.words)).small();
+        ui.label(words.color(theme::WARNING));
     }
 }
 
@@ -172,6 +156,11 @@ fn nickname(app: &mut App, ui: &mut Ui, o: &Object, (shown, wide, may_name): (St
         .char_limit(LONGEST);
     let high = ui.spacing().interact_size.y;
     let resp = ui.add_enabled_ui(may_name, |ui| ui.add_sized(vec2(wide, high), field));
+    let is_named = (app.links.stands(ui.ctx(), o)).is_some_and(|s| s.is_shown || !s.is_on);
+    if is_named {
+        let why = app.i18n.t("monitors-named");
+        resp.inner.clone().on_disabled_hover_text(why);
+    }
     // Also while another window has the keys, when it hasn't by `Response::has_focus`.
     if ui.memory(|m| m.has_focus(resp.inner.id)) {
         app.monitors.typing.insert(o.id, text);

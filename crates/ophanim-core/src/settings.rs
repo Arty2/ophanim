@@ -192,11 +192,13 @@ impl Settings {
     }
 
     /// The calibration of a display, whatever the window's size there: the size of its pixels
-    /// doesn't change with that. Up to 0.4.7 there could be several, of which the last one made
-    /// counts.
+    /// doesn't change with that. Up to 0.4.7 there could be several: one made on the whole
+    /// display counts, as only its corners do in every window, or else the last one made.
     pub fn calibration(&self, display: &str, resolution: [u32; 2]) -> Option<&Calibration> {
         let is_here = |c: &&Calibration| c.display == display && c.resolution == resolution;
-        self.calibrations.iter().rfind(is_here)
+        let is_whole = |c: &&Calibration| is_here(c) && c.canvas == c.resolution;
+        let whole = self.calibrations.iter().rfind(is_whole);
+        whole.or_else(|| self.calibrations.iter().rfind(is_here))
     }
 
     /// Keeps a calibration, in place of the one it replaces.
@@ -330,11 +332,13 @@ mod tests {
         assert!(back.calibration("d", hd).is_some());
         assert!(back.calibration("d", [3840, 2160]).is_none());
         assert!(back.calibration("other", hd).is_none());
-        // Two of one display, as an earlier version kept them: the last one, in any window.
+        // Two of one display, as an earlier version kept them: the whole one, or else the last.
         let mut two = back;
         let mut smaller = calibration(5.0);
         smaller.canvas = [1280, 720];
         two.calibrations.push(smaller);
+        assert_eq!(two.calibration("d", hd).map(|c| c.mm), Some(3.0));
+        two.calibrations.remove(0);
         assert_eq!(two.calibration("d", hd).map(|c| c.mm), Some(5.0));
         two.set_calibration(calibration(2.0));
         assert_eq!(two.calibrations, [calibration(2.0)]);

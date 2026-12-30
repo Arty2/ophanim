@@ -472,9 +472,10 @@ impl Frames {
         Some(self.0.remove(i))
     }
 
-    /// Whether no more may be connected.
-    pub fn is_full(&self) -> bool {
-        self.0.iter().filter(|f| !f.is_off).count() >= MOST_FRAMES
+    /// Whether no more may be connected, but in place of `old`.
+    pub fn is_full(&self, old: Option<u64>) -> bool {
+        let on = self.0.iter().filter(|f| !f.is_off && Some(f.id) != old);
+        on.count() >= MOST_FRAMES
     }
 
     /// Disconnects one, and keeps it. Gives those that had to make room: the ones that have
@@ -496,7 +497,7 @@ impl Frames {
 
     /// Connects one again; `false` if it isn't kept, or too many are connected.
     pub fn turn_on(&mut self, id: u64) -> bool {
-        let is_full = self.is_full();
+        let is_full = self.is_full(Some(id));
         let frame = self.0.iter_mut().find(|f| f.id == id);
         frame.filter(|_| !is_full).is_some_and(|f| {
             f.is_off = false;
@@ -653,11 +654,11 @@ mod tests {
     fn a_disconnected_frame_is_kept_to_connect_again() {
         let most = MOST_FRAMES as u64;
         let mut frames = Frames((0..most).map(frame).collect());
-        assert!(frames.is_full());
+        assert!(frames.is_full(None) && !frames.is_full(Some(3)));
         assert_eq!(frames.turn_off(3), []);
-        assert!(!frames.is_full() && frames.get(3).unwrap().is_off);
+        assert!(!frames.is_full(None) && frames.get(3).unwrap().is_off);
         assert!(!frames.turn_on(99));
-        assert!(frames.turn_on(3) && frames.is_full());
+        assert!(frames.turn_on(3) && frames.is_full(None));
 
         // The one that was disconnected first makes room.
         assert_eq!(frames.turn_off(5), []);
@@ -668,7 +669,7 @@ mod tests {
             assert_eq!(gone, if is_last { vec![5] } else { vec![] });
         }
         frames.0.push(frame(200));
-        assert!(frames.is_full() && !frames.turn_on(100));
+        assert!(frames.is_full(None) && !frames.turn_on(100));
     }
 
     #[test]

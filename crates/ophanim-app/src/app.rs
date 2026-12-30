@@ -1488,6 +1488,8 @@ impl App {
         if let Some((id, _)) = &mut self.replacing {
             *id = None;
         }
+        self.links.forget_asking();
+        self.monitors = monitors::Monitors::default();
         self.drawing_number += 1;
         self.board.replace(document);
         self.view = self.fresh_view();

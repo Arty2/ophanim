@@ -3262,10 +3262,18 @@ impl Board {
         self.keep(before);
     }
 
-    /// A monitor is called what Seraphim says. That's no step to undo: it would only be said
-    /// again.
+    /// A monitor is called what Seraphim says. That's no step to undo, and undoing another one
+    /// doesn't bring an older name back.
     pub fn follow_name(&mut self, id: ObjectId, name: &str) {
-        self.drawing.set_nickname(id, monitors::tidy(name));
+        let name = monitors::tidy(name);
+        let joined = |d: &Drawing| d.get(id).and_then(|o| o.traits.joined);
+        let its = joined(&self.drawing);
+        self.drawing.set_nickname(id, name.clone());
+        self.history.amend(|d| {
+            if its.is_some() && joined(d) == its {
+                d.set_nickname(id, name.clone());
+            }
+        });
     }
 
     /// Has a screen show what the frame `joined` does; makes a screen of it if it's a
@@ -5230,6 +5238,8 @@ mod tests {
         // What Seraphim says isn't undone, and is kept in the file.
         b.follow_name(ids[1], "Stage left");
         b.undo();
+        let nickname = |b: &Board| b.drawing().get(ids[1]).unwrap().nickname.clone();
+        assert_eq!(nickname(&b).as_deref(), Some("Stage left"));
         assert_eq!(
             monitors::ratio(&b.drawing().get(ids[1]).unwrap().shape),
             wide

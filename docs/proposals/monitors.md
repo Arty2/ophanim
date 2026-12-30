@@ -27,7 +27,8 @@ Asked for on 2026-12-29, after a [sketch](../../design/mockups/monitors.html): e
 - **Proportions**: landscape or portrait for the ready-made monitors, more for a screen, which keeps its diagonal.
 - **Connect and Disconnect** for each. Every monitor is a device of its own, also a copy of a joined one. A disconnected
   one is kept in `seraphim.json` and stays in Seraphim's list, so it connects again without the PIN; the 8 that were disconnected
-  last are kept. If Seraphim forgot it meanwhile, the box opens with the address filled in. A name given in Seraphim stays locked
+  last are kept. If Seraphim forgot it meanwhile, the box opens with the address and no PIN; if nothing answers, with
+  neither. A name given in Seraphim stays locked
   while it's disconnected; another one can be changed, and is sent once it's connected again.
 - **Identify** shows the nicknames on the monitors, upright from any side, until it's pressed again or the panel closes.
 

@@ -526,7 +526,7 @@ impl Links {
         if let Some(off) = self.frames.get(id).filter(|f| f.is_off) {
             return Some(Standing {
                 address: off.address,
-                words: "monitors-apart",
+                words: "link-forgotten",
                 is_shown: false,
                 is_on: false,
                 may_rename: !off.is_named,
@@ -577,7 +577,8 @@ impl Links {
         });
     }
 
-    /// Asks for the PIN after all, once Seraphim no longer lets the one that returns in.
+    /// Opens the box after all for one that Seraphim doesn't let in again, or that nobody
+    /// answers. Only what still holds is filled in.
     fn follow_return(&mut self) {
         let Some((object, id)) = self.returning else {
             return;
@@ -587,14 +588,24 @@ impl Links {
             return;
         }
         self.returning = None;
-        let why = match stands {
-            Some(Stands::Forgotten) => "link-again",
-            Some(Stands::Stranger) => "link-stranger",
-            _ => return,
-        };
-        if self.joining.is_none() {
-            self.ask_for(object, Some(id), Some((why, 0)));
+        let is_lost = stands == Some(Stands::Lost);
+        if !is_lost && !stands.is_some_and(Stands::is_final) {
+            return;
         }
+        self.leave(id);
+        if self.joining.is_none() {
+            self.ask_for(object, Some(id), None);
+            self.pin.clear();
+            if is_lost {
+                self.address.clear();
+            }
+        }
+    }
+
+    /// Another drawing is shown: nothing is asked for this one's monitors any more.
+    pub fn forget_asking(&mut self) {
+        self.joining = None;
+        self.returning = None;
     }
 
     /// Stops listening for those that are no longer seen.
@@ -636,7 +647,13 @@ pub fn toggle_for(app: &mut App, ctx: &Context, id: ObjectId) {
                 links.ask_for(id, joined, most);
             }
         }
-        _ => links.ask_for(id, joined, None),
+        _ => {
+            links.ask_for(id, joined, None);
+            if joined.is_some() {
+                // It's no longer let in.
+                links.pin.clear();
+            }
+        }
     }
     ctx.request_repaint();
 }
@@ -649,7 +666,9 @@ impl Links {
             && let Some(live) = live
         {
             let seen = live.shared.seen();
-            if seen.told != Told::default() {
+            if seen.stands == Stands::Forgotten {
+                frame.is_named = false;
+            } else if seen.told != Told::default() {
                 frame.name.clone_from(&seen.told.me.name);
                 frame.is_named = !seen.told.me.may_rename;
             }
@@ -763,6 +782,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Step::Meets(job) => match done(job, "link-no-answer") {
             Some(Ok(print)) => met = Some(print),
             Some(Err(why)) => {
+                app.links.address.clear();
                 joining.wrong = Some((why, 0));
                 joining.step = Step::Asks;
             }
@@ -787,6 +807,11 @@ pub fn show(app: &mut App, ctx: &Context) {
                 return;
             }
             Some(Err(why)) => {
+                match why.0 {
+                    "link-wrong-pin" => app.links.pin.clear(),
+                    "link-no-answer" => app.links.address.clear(),
+                    _ => {}
+                }
                 joining.wrong = Some(why);
                 joining.step = Step::Asks;
             }
@@ -819,7 +844,9 @@ pub fn show(app: &mut App, ctx: &Context) {
         _ => {
             joining.address = link::address(&app.links.address);
             joining.wrong = None;
-            if app.links.frames.is_full() {
+            let old = app.board.drawing().get(joining.object);
+            let old = old.and_then(|o| o.traits.joined);
+            if app.links.frames.is_full(old) {
                 joining.wrong = Some(("link-most", link::MOST_FRAMES as u64));
             } else if let Some(address) = joining.address {
                 joining.step = Step::Meets(start(ctx, move || meet(address), drop));
@@ -872,11 +899,13 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
             });
             resp
         };
-        field(ui, "link-address", &mut links.address, "192.168.1.5");
+        let address = field(ui, "link-address", &mut links.address, "192.168.1.5");
         let pin = field(ui, "link-pin", &mut links.pin, "1234");
-        // Once: the address can be typed over too.
-        if let Some(pin) = pin.filter(|_| ui.memory(|m| m.focused().is_none())) {
-            pin.request_focus();
+        let has_address = !links.address.trim().is_empty();
+        let first = if has_address { pin } else { address };
+        // Once: the other can be typed over too.
+        if let Some(first) = first.filter(|_| ui.memory(|m| m.focused().is_none())) {
+            first.request_focus();
         }
         // Room for it is kept, so the box doesn't grow.
         dialog::tip(ui, 1, |ui| match joining.wrong {
@@ -891,7 +920,11 @@ fn ask(app: &mut App, ctx: &Context, joining: &Joining) -> Option<Answer> {
         });
         let has_pin = !links.pin.trim().is_empty();
         Buttons::new(t("close"), Answer::Cancel)
-            .main(t("link-connect"), Answer::Go, is_idle && has_pin)
+            .main(
+                t("link-connect"),
+                Answer::Go,
+                is_idle && has_address && has_pin,
+            )
             .then(t("cancel"), Answer::Cancel)
     })
 }
