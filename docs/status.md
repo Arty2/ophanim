@@ -156,7 +156,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   sway, turn, burn down, come back and are swept away by a tsunami; jumping, cars and animals but for a cat weren't looked at closely. Topology in
   lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
 - GLB: the fan from its file was compared with the one that was in code, in lines from four sides at three angles: the same to a twentieth of a
-  millimetre. Two boxes exported by trimesh came in at their size. Files from Blender, and bodies with bones, weren't tried.
+  millimetre. In the app on Linux it was looked at in Line, Cell and Clay, and turning in Play. Two boxes exported by trimesh came in at their size. Files from Blender, and bodies with bones, weren't tried.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
