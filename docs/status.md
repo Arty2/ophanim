@@ -46,6 +46,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Lasso and groups | `core/board.rs`, `core/drawing.rs`, `app/menu.rs` |
 | The Stencil: objects, Ophanim's and the user's | `core/catalog.rs`, `app/tray.rs`; the `.toml` beside one: `core/about.rs` |
 | Screens that join Seraphim: what's said, what a screen shows, the private connection, the box and the threads | `core/link.rs`, `core/show.rs`, `win/link.rs`, `app/link.rs` |
+| How far things are from their neighbors | `core/gaps.rs`, `app/sizes.rs` |
 | Units, scales, areas, Plan, the floor and ceiling | `core/units.rs`, `core/view.rs`, `core/area.rs`, `app/canvas.rs` |
 | Pictures, moving ones, PNG export, in a helper process | `app/pictures.rs`, `app/helper.rs` |
 | Plans from PDFs: sizes and scales, a page as an SVG (hayro, in the helper), the box | `core/plan.rs`, `app/helper.rs`, `app/render.rs`, `app/plans.rs` |
@@ -76,6 +77,9 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Right click to select and again for the menu, the middle click's dial, arrows moving what's selected, the arrows at the sides,
   Ctrl with the middle button, annotations on the left, Exit calibration and the pen's ring: tried on Linux with a
   scripted mouse and keys. Falling in Play, steep slopes, erasing connected shapes and the D-pad only in unit tests or not at all.
+- The Wall monitor, and turning monitors to portrait: the trolley's was turned from its ring with a scripted mouse on Linux,
+  and the wall one's ring looked at. Seraphim on an upright screen, and both in Play, the other views and the other styles,
+  weren't tried.
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
@@ -122,6 +126,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Gamepad: played from a made-up script (`OPHANIM_PAD=file`, debug builds only), on Linux: pointing, drawing, dragging, turning, undo, the
   dial, the laser, playing, joining, walking. Two at once only in unit tests.
 - Seraphim: joined, listened to and drawn from its own `demo` server, on Linux and in the clear. The encrypted connection and locking the token ran under Wine, against the same server behind TLS 1.2; never on Windows.
+- Seraphim in Cell and Clay: a joined monitor's picture is painted before the bodies and seen through a hole in its body (`lit.rs`, `glasses`); while Seraphim isn't there it's an ordinary monitor. Seen on Linux with the `demo` server.
 - Plans: made-up PDFs were placed by scale and by a real length on Linux, and 400 damaged and 15 hostile ones ended within the helper's limits.
   No architect's PDF was tried yet.
 - Video: played, paused and kept over a restart on Linux, where `ffmpeg` stands in for Media Foundation. Under Wine, Media
@@ -147,6 +152,10 @@ run on Windows, with a real Wii Remote or with a projector.**
   unit tested. Not looked at in the app, nor in Cell and Clay. Cats and dogs are as before.
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`). The short person's cropped hair is a part of the
   figure in every view but from above, which is drawn on its own.
+- Distances to neighbors: shown while dragging and while selected, and typed, with a mouse and keys on Linux, from the front with flat
+  shapes. From above, from the sides, in perspective and with a ceiling only in unit tests or not at all; not with the remote.
+- Dimensions in exports, and inverted ones: unit tested, and SVGs made by the core were looked at in a browser. The row in the Export
+  box and the two switches in the dial were clicked on Linux. No file was exported from the app itself, nor a PNG, nor Cell or Clay inverted. The words for versions, copies, groups and locks: only in unit tests, not spoken.
 - Windows: lints pass for the Windows target.
 - The pivots' dots, clicking what's locked, the annotations panel, the Dictionary's list, the
   selection and the players on the map, the Controls panel with keys lighting up, and two players on one keyboard from Ctrl+2 were tried

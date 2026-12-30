@@ -12,6 +12,7 @@ use crate::drawing::{
 use crate::erase::{erase, erase_connected, erase_paint, is_on_paint};
 use crate::file::{Background, Document, Fit, TILES};
 use crate::form::Form;
+use crate::gaps::{self, Gap, Toward};
 use crate::geom::{Bounds, Pt, pt, simplify};
 use crate::hand::Hand;
 use crate::heads::{self, Heads};
@@ -1275,6 +1276,29 @@ impl Board {
         self.keep(before);
     }
 
+    /// Whether the one selected monitor's screen stands upright, if one is selected.
+    pub fn selected_portrait(&self) -> Option<bool> {
+        let [id] = self.selection[..] else {
+            return None;
+        };
+        let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
+        o.shape.model()?.portrait()
+    }
+
+    /// Turns the selected monitor's screen upright, or back on its long side.
+    pub fn turn_screen(&mut self) {
+        self.cancel();
+        let (Some(portrait), [id]) = (self.selected_portrait(), &*self.selection) else {
+            return;
+        };
+        let (id, before) = (*id, self.drawing.clone());
+        if let Some(model) = before.get(id).and_then(|o| o.shape.model()) {
+            let shape = Shape::Model(model.with_portrait(!portrait));
+            self.drawing.reshape(id, shape);
+        }
+        self.keep(before);
+    }
+
     /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
@@ -1846,6 +1870,27 @@ impl Board {
             self.nudged.clone_from(&self.selection);
         }
         true
+    }
+
+    /// What's free around what's selected, or being moved, and its neighbors.
+    pub fn gaps(&self) -> Vec<Gap> {
+        match self.drag {
+            None | Some((Drag::Move { .. }, _)) => {
+                gaps::around(&self.drawing, &self.selection, self.ceiling)
+            }
+            Some(_) => Vec::new(),
+        }
+    }
+
+    /// Moves what's selected so that the gap on one side is as wide as typed, as one step;
+    /// nothing happens if that's no length.
+    pub fn set_gap(&mut self, toward: Toward, text: &str) {
+        let gap = self.gaps().into_iter().find(|g| g.toward == toward);
+        if let (Some(gap), Some(wide)) = (gap, self.unit.parse_from_none(text)) {
+            self.end_restyle();
+            self.nudge(gap.to_be(wide));
+            self.end_restyle();
+        }
     }
 
     fn press_erase(&mut self, p: Pointer, whole: bool) {
@@ -3462,7 +3507,7 @@ fn is_picture(drawing: &Drawing, id: ObjectId) -> bool {
 
 /// Whether it can show something, however it's turned now.
 fn is_monitor(shape: &Shape) -> bool {
-    shape.model().is_some_and(|m| m.kind() == Kind::Monitor)
+    shape.model().is_some_and(|m| m.kind().is_monitor())
 }
 
 /// A text without line ends and spaces around it; `None` if nothing's left.
@@ -5027,6 +5072,30 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_typed_moves_what_is_selected_as_one_step() {
+        let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 4000.0, 0.0)]);
+        b.set_tool(Tool::Select);
+        assert!(b.gaps().is_empty(), "nothing is selected");
+        b.point_to(Some(ids[0]), false);
+        let was = b.drawing().clone();
+        for (text, wide) in [("90 cm", 900.0), ("nonsense", 900.0), ("0.5m", 500.0)] {
+            b.set_gap(Toward::Right, text);
+            let gaps = b.gaps();
+            assert_eq!(gaps.len(), 1, "it stands on the floor");
+            assert!((gaps[0].wide() - wide).abs() < 1e-6, "{text}");
+        }
+        b.undo();
+        assert!((b.gaps()[0].wide() - 900.0).abs() < 1e-6);
+        b.undo();
+        assert_eq!(*b.drawing(), was);
+        b.lock_selection();
+        b.select(ids[0]);
+        let was = b.drawing().clone();
+        b.set_gap(Toward::Right, "100");
+        assert_eq!(*b.drawing(), was, "it's locked");
+    }
+
+    #[test]
     fn nudges_of_something_else_are_another_step() {
         let (mut b, ids) = room(false, &[("chair", 0.0, 0.0), ("table", 4000.0, 0.0)]);
         b.set_tool(Tool::Select);
@@ -5060,6 +5129,13 @@ mod tests {
             b.undo();
         }
         assert_eq!(b.drawing().objects(), was.objects());
+    }
+
+    #[test]
+    fn a_wall_monitor_is_placed_fixed_to_the_wall() {
+        let (b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
+        let wall = b.drawing().get(ids[0]).unwrap();
+        assert_eq!(wall.traits.motion, Motion::Fixed);
     }
 
     #[test]

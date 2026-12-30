@@ -11,7 +11,7 @@ use ophanim_core::eye::Eye;
 use ophanim_core::fire::Burned;
 use ophanim_core::geom::{Pt, pt};
 use ophanim_core::mesh::View as Side;
-use ophanim_core::model::Model;
+use ophanim_core::model::{Glass, Model};
 use ophanim_core::outline::triangles;
 use ophanim_core::solid::{self, Corner, Drawn, Shader, Solid};
 
@@ -51,6 +51,8 @@ pub struct Now<'a> {
     pub pieces: &'a dyn Fn(ObjectId) -> Option<Vec<Vec<Pt>>>,
     /// The body of someone who does something without Play.
     pub body: &'a dyn Fn(ObjectId) -> Option<Solid>,
+    /// Those that show what Seraphim does.
+    pub showing: &'a [ObjectId],
 }
 
 /// Something that's only partly there.
@@ -80,6 +82,13 @@ pub struct Lit {
     known: HashMap<ObjectId, (Model, Arc<Solid>)>,
     drawn: Arc<HashMap<ObjectId, Drawn>>,
     bodies: Arc<Bodies>,
+    /// Where bodies have a hole, through which what's painted before them is seen: the glass of
+    /// monitors that show something.
+    glasses: Arc<HashMap<ObjectId, Glass>>,
+    /// How much of the bodies' bytes, at their end, are those holes.
+    holes: usize,
+    /// Which of the drawing show something.
+    showing: Vec<ObjectId>,
     /// Of this drawing, in this pose and look, but for these.
     of: Option<(Drawing, u64, Shader, Vec<ObjectId>)>,
     /// In Play, the drawing at the start of this pose.
@@ -111,6 +120,11 @@ impl Lit {
         Arc::clone(&self.drawn)
     }
 
+    /// Where what's shown has to be painted before the bodies are.
+    pub fn glasses(&self) -> Arc<HashMap<ObjectId, Glass>> {
+        Arc::clone(&self.glasses)
+    }
+
     /// Those that are all there, for a file: what's only partly there is drawn as if it weren't
     /// lit, and so as a whole.
     pub fn whole(&self) -> (HashMap<ObjectId, Drawn>, Bodies) {
@@ -118,7 +132,9 @@ impl Lit {
         let mut drawn = HashMap::clone(&self.drawn);
         partly.for_each(|id| drop(drawn.remove(id)));
         let mut bodies = Bodies::clone(&self.bodies);
-        if !bodies.partly.is_empty() {
+        // Nothing is painted behind them there.
+        bodies.solid.truncate(bodies.solid.len() - self.holes);
+        if !bodies.partly.is_empty() || self.holes > 0 {
             bodies.partly.clear();
             // It's another picture.
             bodies.number = !bodies.number;
@@ -194,6 +210,10 @@ impl Lit {
             (self.from, self.lights) = ((now.side, now.eye), lights);
             self.of = None;
         }
+        if self.showing != now.showing {
+            self.showing = now.showing.to_vec();
+            self.of = None;
+        }
         let is_same = self
             .of
             .as_ref()
@@ -210,6 +230,8 @@ impl Lit {
         self.of = Some((now.drawing.clone(), now.pose, now.shader, partly));
         let mut known = HashMap::new();
         let mut drawn = HashMap::new();
+        let mut glasses = HashMap::new();
+        let mut holes = Vec::new();
         let objects = now.drawing.objects();
         let mut bodies = Bodies {
             number: self.bodies.number + 1,
@@ -280,6 +302,20 @@ impl Lit {
                 };
                 Bodies::add(to, c, from, ink(c), order(c.at[2]));
             }
+            // While it comes, goes or burns it's off.
+            if partly.is_none()
+                && self.showing.contains(&o.id)
+                && let Some(glass) = self.glass(o, now)
+            {
+                if !o.traits.faded {
+                    // As far as its back, so that it casts no shadow, but drawn before all of it.
+                    let order = (i as f32 + 0.97) / many;
+                    for c in hole(&glass, far) {
+                        Bodies::add(&mut holes, &c, [0.0; 2], [0; 4], order);
+                    }
+                }
+                glasses.insert(o.id, glass);
+            }
             for c in &solid.glass {
                 Bodies::add(&mut bodies.glass, c, from, ink(c), order(c.at[2]));
             }
@@ -315,10 +351,22 @@ impl Lit {
             };
             drawn.insert(o.id, made);
         }
+        self.holes = holes.len();
+        bodies.solid.extend(holes);
+        self.glasses = Arc::new(glasses);
         self.known = known;
         self.drawn = Arc::new(drawn);
         self.bodies = Arc::new(bodies);
         true
+    }
+
+    /// Where what `o` shows is seen, if it has its usual body.
+    fn glass(&self, o: &Object, now: &Now<'_>) -> Option<Glass> {
+        let is_bent = self.bent.contains_key(&o.id)
+            || now.swaying.contains_key(&o.id)
+            || (now.body)(o.id).is_some();
+        let shape = now.moved.get(&o.id).unwrap_or(&o.shape);
+        shape.glass().filter(|_| !is_bent)
     }
 
     fn solid(
@@ -362,6 +410,23 @@ impl Lit {
         let half = shape.bounds().height() * FLAT;
         Some(Solid::flat(&lines, pieces, model.stands()[2], half))
     }
+}
+
+/// Two triangles over what a monitor shows.
+fn hole(glass: &Glass, near: f32) -> [Corner; 6] {
+    let (wide, high) = (glass.across * glass.size.x, glass.down * glass.size.y);
+    let [a, b, c, d] = [
+        glass.corner,
+        glass.corner + wide,
+        glass.corner + wide + high,
+        glass.corner + high,
+    ];
+    [a, b, c, a, c, d].map(|p| Corner {
+        at: [p.x as f32, p.y as f32, near],
+        faces: [0.0, 0.0, 1.0],
+        skin: [0.0; 2],
+        slim: 0.0,
+    })
 }
 
 /// From the drawing to pixels and back, row by row, out of where three points of it go

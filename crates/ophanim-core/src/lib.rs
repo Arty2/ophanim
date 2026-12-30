@@ -31,6 +31,7 @@ mod flesh;
 pub mod form;
 mod front;
 mod furniture;
+pub mod gaps;
 pub mod geom;
 mod greek;
 pub mod grown;

@@ -23,6 +23,17 @@ pub struct Rgb(pub [u8; 3]);
 
 impl Rgb {
     pub const WHITE: Self = Self([255; 3]);
+
+    /// As light as it was dark, and of the same hue: white is black, and red a darker red.
+    #[must_use]
+    pub fn inverted(self) -> Self {
+        let Self(all) = self;
+        // Half the sum of the most and the least is the lightness.
+        let most = all.into_iter().max().unwrap_or_default();
+        let least = all.into_iter().min().unwrap_or_default();
+        let by = 255 - i16::from(most) - i16::from(least);
+        Self(all.map(|v| (i16::from(v) + by).clamp(0, 255) as u8))
+    }
 }
 
 /// How an object's outline is drawn.

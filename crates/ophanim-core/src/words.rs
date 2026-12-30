@@ -32,6 +32,13 @@ pub enum Deed {
     Undo,
     Redo,
     NewVersion,
+    NextVersion,
+    PreviousVersion,
+    Duplicate,
+    Group,
+    Ungroup,
+    Lock,
+    Unlock,
     /// The previous version under this one.
     Onionskin,
     FullScreen,
@@ -76,6 +83,13 @@ pub(crate) const DEEDS: &[(Deed, &[&str])] = &[
     (Deed::Undo, &["undo"]),
     (Deed::Redo, &["redo"]),
     (Deed::NewVersion, &["new version", "version"]),
+    (Deed::NextVersion, &["next version", "next"]),
+    (Deed::PreviousVersion, &["previous version", "previous"]),
+    (Deed::Duplicate, &["duplicate", "copy"]),
+    (Deed::Group, &["group"]),
+    (Deed::Ungroup, &["ungroup"]),
+    (Deed::Lock, &["lock"]),
+    (Deed::Unlock, &["unlock"]),
     (Deed::Onionskin, &["onionskin", "onion skin"]),
     (Deed::FullScreen, &["full screen", "fullscreen"]),
     (Deed::AllDisplays, &["all displays"]),
@@ -619,6 +633,15 @@ mod tests {
         assert_eq!(wish("scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("Scale 25", &[]), Some(Wish::Scale(25.0)));
         assert_eq!(wish("1:25", &[]), Some(Wish::Scale(25.0)));
+        for (word, deed) in [
+            ("next version", Deed::NextVersion),
+            ("previous", Deed::PreviousVersion),
+            ("duplicate", Deed::Duplicate),
+            ("ungroup", Deed::Ungroup),
+            ("ξεκλείδωμα", Deed::Unlock),
+        ] {
+            assert_eq!(wish(word, &[]), Some(Wish::Do(deed)), "{word}");
+        }
         let red = Rgb([0xfa, 0x4d, 0x56]);
         assert_eq!(wish("Red", &[]), Some(Wish::Color(red)));
         assert_eq!(wish("κόκκινο", &[]), Some(Wish::Color(red)));
