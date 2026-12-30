@@ -620,7 +620,12 @@ impl Model {
     /// only tumbled forwards or back.
     pub fn quarter(&self) -> u8 {
         let (sin, cos) = self.tilt.to_radians().sin_cos();
-        quarter((sin * self.yaw.to_radians().cos()).atan2(cos).to_degrees())
+        let across = sin * self.yaw.to_radians().cos();
+        // Facing the floor or the ceiling it isn't turned at all.
+        if across.hypot(cos) < 1e-6 {
+            return 0;
+        }
+        quarter(across.atan2(cos).to_degrees())
     }
 
     /// The same one with its screen upright or not, as large as it was. A trolley stays as it
@@ -2080,7 +2085,10 @@ mod tests {
         assert_eq!(monitor.quarter(), 3);
         for yaw in [90.0, 270.0] {
             monitor.yaw = yaw;
-            assert_eq!(monitor.quarter(), 0);
+            for tilt in [90.0, 270.0, 50.0] {
+                monitor.tilt = tilt;
+                assert_eq!(monitor.quarter(), 0, "{yaw} {tilt}");
+            }
             let seen = [View::Left, View::Right].map(|v| monitor.clone().aimed(v).glass());
             let seen: Vec<_> = seen.into_iter().flatten().collect();
             assert_eq!(seen.len(), 1, "{yaw}");

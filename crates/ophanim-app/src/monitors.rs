@@ -78,8 +78,12 @@ pub fn identify(app: &App, ctx: &Context, painter: &Painter) {
     if !app.monitors.identifies {
         return;
     }
+    // Numbered as in the panel: what plays may have lost some, seen from the side.
     let drawing = app.shown_drawing();
-    for (i, o) in monitors::all(drawing).into_iter().enumerate() {
+    for (i, o) in monitors::all(app.board.drawing()).iter().enumerate() {
+        let Some(o) = drawing.get(o.id) else {
+            continue;
+        };
         let place = canvas::screen_place(app, ctx, o);
         let laid = |high: f32| Label::new(painter, i, o.nickname.as_deref(), high);
         let high = (place.height() * HIGH).clamp(LEAST, MOST);

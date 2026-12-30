@@ -1080,7 +1080,11 @@ pub fn screen_middle(app: &App, ctx: &egui::Context, o: &Object) -> egui::Pos2 {
 fn as_hung(board: &Board, is_playing: bool, o: &Object, glass: Glass) -> Glass {
     let hung = board.drawing().get(o.id).filter(|_| is_playing);
     Glass {
-        quarter: hung.map_or(glass.quarter, |o| monitors::quarter(&o.shape)),
+        quarter: hung.map_or(glass.quarter, |o| {
+            // What plays is as it's seen from here.
+            let seen = o.shape.on_wall(board.view());
+            monitors::quarter(seen.as_ref().unwrap_or(&o.shape))
+        }),
         ..glass
     }
 }

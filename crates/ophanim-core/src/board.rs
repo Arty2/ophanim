@@ -1282,17 +1282,19 @@ impl Board {
             return None;
         };
         let o = self.drawing.get(id).filter(|o| !o.traits.locked)?;
-        o.shape.model()?.portrait()
+        o.shape.model()?;
+        monitors::portrait(&o.shape)
     }
 
     /// Turns the selected monitor's screen upright, or back on its long side.
     pub fn turn_screen(&mut self) {
         self.cancel();
-        let (Some(portrait), [id]) = (self.selected_portrait(), &*self.selection) else {
+        let (Some(_), [id]) = (self.selected_portrait(), &*self.selection) else {
             return;
         };
         let (id, before) = (*id, self.drawing.clone());
-        if let Some(model) = before.get(id).and_then(|o| o.shape.model()) {
+        let model = before.get(id).and_then(|o| o.shape.model());
+        if let Some((model, portrait)) = model.and_then(|m| Some((m, m.portrait()?))) {
             let shape = Shape::Model(model.with_portrait(!portrait));
             self.drawing.reshape(id, shape);
         }
@@ -3711,6 +3713,20 @@ mod tests {
         drag(&mut b, at(0.0, 0.0), at(100.0, 50.0));
         b.set_tool(Tool::Select);
         b
+    }
+
+    #[test]
+    fn a_monitor_on_its_side_is_turned_by_how_it_stands() {
+        let mut board = Board::default();
+        let model = Model::new(Kind::WallMonitor, View::Front, pt(0.0, 0.0), 0);
+        let shape = Shape::Model(model).turned(90.0, pt(0.0, 0.0));
+        let id = board.drawing.add(board.style, shape);
+        board.selection = vec![id];
+        assert_eq!(board.selected_portrait(), Some(true));
+        board.turn_screen();
+        assert_eq!(board.selected_portrait(), Some(false));
+        board.set_ratio(id, size::PORTRAIT);
+        assert_eq!(board.selected_portrait(), Some(true));
     }
 
     #[test]
