@@ -87,8 +87,6 @@ pub enum Command {
     },
     /// Sends the lift of what's selected up or down, by half its way.
     Lift,
-    /// Turns a monitor's screen upright, or back on its long side.
-    TurnScreen,
     /// Another shape for a plant or a tree.
     Reroll,
     /// Opens one end of a movable wall, then both, then none.
@@ -990,7 +988,6 @@ impl App {
                 }
             }
             Command::Lift => self.board.lift_selection(),
-            Command::TurnScreen => self.board.turn_screen(),
             Command::Reroll => self.board.reroll_selection(),
             Command::OpenEnd => self.board.open_next_end(),
             Command::StandUp => self.board.stand_selection_up(),

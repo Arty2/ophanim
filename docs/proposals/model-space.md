@@ -26,7 +26,7 @@ seen from the front on the wall and from above on the floor, and can be turned a
 | Strelitzia | In a round pot of 50 by 45, about 2 m high |
 | Monstera | In the same pot, about 1.5 m high |
 | Stage riser | 100 × 50 × 25, on four legs of 10 × 10 |
-| Monitor | An 85″ screen of 189 × 108.5 on a motorized trolley of 95.5 × 84.6. The screen's middle goes from 89 to 187 above the floor |
+| Monitor | An 85″ screen of 189 × 108.5, or a 75″ one of 168.6 × 96.9, on a motorized trolley of 95.3 × 84.4 (Vogel's RISE 5205, after its drawing). The screen's middle goes from 89 to 187 above the floor |
 | Easel | A studio easel on castors, 60 × 60 × 172, with a pad |
 | Lounge chair | A white winged shell on a star of four, 74 × 68 × 78 |
 

@@ -323,6 +323,32 @@ impl Mesh {
         self.solid(&spots, &sides);
     }
 
+    /// A level plate with this outline, x and y, from one height to another. It has no hollows,
+    /// and what's round in it has no lines.
+    pub(crate) fn plate(&mut self, corners: &[(f64, f64)], z: [f64; 2]) {
+        let ring = |z: f64| corners.iter().map(|(x, y)| [*x, *y, z]).collect();
+        self.rings(&z.map(|z| (ring(z), true)), true);
+    }
+
+    /// A level frame between two outlines of as many corners, x and y, which go round
+    /// counterclockwise from above. What's round in it has no lines.
+    pub(crate) fn frame(&mut self, outer: &[(f64, f64)], inner: &[(f64, f64)], z: [f64; 2]) {
+        let n = outer.len().min(inner.len());
+        let from = self.spots.len();
+        for (outline, z) in [(outer, z[0]), (outer, z[1]), (inner, z[1]), (inner, z[0])] {
+            self.spots
+                .extend(outline[..n].iter().map(|(x, y)| [*x, *y, z]));
+        }
+        for k in 0..4 {
+            let [a, b] = [k, (k + 1) % 4].map(|line| from + line * n);
+            for i in 0..n {
+                let next = (i + 1) % n;
+                let corners = vec![a + i, a + next, b + next, b + i];
+                self.side(corners, false, |edge| edge % 2 == 0);
+            }
+        }
+    }
+
     /// A square bar, so thick, that ends level.
     pub(crate) fn bar(&mut self, a: Spot, b: Spot, [wide, deep]: [f64; 2]) {
         let end = |[x, y, z]: Spot| {
