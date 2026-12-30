@@ -46,16 +46,16 @@ const HIND_PAW: [Pt; 8] = [
     pt(8.9, -5.6),
     pt(7.7, -6.2),
     pt(3.5, -6.2),
-    pt(0.2, -5.1),
+    pt(0.2, -6.3),
 ];
 /// How high a sitting cat's front leg shows before its body.
 const ELBOW: f64 = 17.0;
+/// By this far into sitting down, a cat's hind paws are where they stay.
+const UNDER: f64 = 0.3;
+/// How far a sitting cat's haunch bulges out behind a line from its rump to its hock.
+const HAUNCH_OUT: f64 = 1.2;
 /// Where a standing cat's front legs meet, seen from the front, from its chest.
 const CROTCH: [Pt; 2] = [pt(-1.1, -5.8), pt(1.3, -5.8)];
-/// What a sitting cat sits on, from its pelvis.
-const SEAT: Pt = pt(-2.0, -4.4);
-/// The small of a sitting cat's back, from its pelvis.
-const SMALL: Pt = pt(-6.6, 5.0);
 /// How far around the root of a standing cat's tail its back and rump run on into it: more,
 /// and the tail grows thick there.
 const HAUNCH: f64 = 6.0;
@@ -798,6 +798,14 @@ impl Beast {
     fn pose(&self, now: &Stance) -> Pose {
         let hangs = eased(now.hangs);
         let mut pose = self.stands.mixed(self.sits, eased(now.sits));
+        // A cat sets its hind paws under itself first, and then lets its hips down, so that no
+        // hock sticks out behind on the way.
+        if matches!(self.face, Face::Cat(_)) {
+            let under = ramp(now.sits, 0.0, UNDER);
+            pose.heels[0] = self.stands.heels[0].lerp(self.sits.heels[0], under);
+            pose.ankles[0] = self.stands.ankles[0].lerp(self.sits.ankles[0], under);
+            pose.apart[0] = mix(self.stands.apart[0], self.sits.apart[0], under);
+        }
         pose = pose.mixed(self.glad, eased(now.glad));
         pose = pose.mixed(self.angry, eased(now.angry));
         pose.head = pose.head + self.barks * now.barks;
@@ -916,17 +924,35 @@ impl Beast {
         let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
         let neck = [pose.chest, pose.chest + nape, pose.head];
         trunk.extend(bent(neck, [ribs, self.neck], &at));
-        // Sitting, a cat's back is one full curve down over its hip, with no waist there: each
-        // half of it is wrapped, the lower one with the hip.
-        if matches!(self.face, Face::Cat(_)) && now.sits > 0.45 {
+        // As a cat sits, the hollow between its rump and its hock fills out into one round
+        // haunch, a little at a time, so that neither makes a corner on the way.
+        let folded = ramp(now.sits, 0.0, 0.55);
+        let [far_hind, near_hind] = [leg(0, true), leg(0, false)];
+        if matches!(self.face, Face::Cat(_)) && folded > 0.0 {
             let half = CURVES as usize / 2;
-            let mut low = ring(at(pose.pelvis, 0.0), pt(1.0, 1.0) * (hips / 2.0), 16);
+            let hip = at(pose.pelvis, 0.0);
+            let heel = pose.heels[0];
+            let hock = heel + pose.ankles[0];
+            let knee = joint(pose.pelvis + self.joints[0], hock, self.bones[0], true);
+            let [_, bend, low] = self.thick[0];
+            let rump = pose.pelvis - pt(hips / 2.0, 0.0);
+            let back = hock - pt(low / 2.0, 0.0);
+            let full = rump.lerp(back, 0.5) - pt(HAUNCH_OUT, 0.0);
+            let bulge = knee.lerp(full, folded);
+            let side = if is_right_near { 1.0 } else { -1.0 };
+            let at_side = |p: Pt| at(p, self.aside[0] * side);
+            // Both reach down out of the hip, so that they're never there all at once.
+            let out = ramp(folded, 0.0, 0.5);
+            let [down, bent, bulge] = [hock, knee, bulge].map(|p| hip.lerp(at_side(p), out));
+            let thigh = hull(&[hip, at(rump, 0.0), bulge, bent]);
+            let mut shank = ring(down, pt(1.0, 1.0) * (low / 2.0 * out), 16);
+            shank.extend(ring(bent, pt(1.0, 1.0) * (bend / 2.0 * out), 16));
+            shank.push(bulge);
+            // And the back is one curve on from it, with no waist.
+            let mut low = ring(hip, pt(1.0, 1.0) * (hips / 2.0), 16);
             low.extend(trunk[..=half].iter().flatten());
             let high: Vec<Pt> = trunk[half..CURVES as usize].concat();
-            let seat = pose.pelvis + SEAT * ramp(now.sits, 0.45, 0.9);
-            let mut rump = ring(at(pose.pelvis, 0.0), pt(1.0, 1.0) * (hips / 2.0), 16);
-            rump.extend(ring(at(seat, 0.0), pt(1.8, 1.8), 16));
-            trunk.extend([hull(&low), hull(&high), hull(&rump)]);
+            trunk.extend([hull(&low), hull(&high), thigh, hull(&shank)]);
         }
         let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
         let near = |p: Pt| place(p, 0.0).1;
@@ -935,13 +961,13 @@ impl Beast {
                 near: near(pose.pelvis),
                 pieces: tail,
             },
-            leg(0, true),
+            far_hind,
             leg(1, true),
             Part {
                 near: 0.0,
                 pieces: trunk,
             },
-            leg(0, false),
+            near_hind,
             leg(1, false),
             Part {
                 near: near(pose.head),
@@ -1021,10 +1047,6 @@ impl Beast {
                 }
                 let front = Grown::of(std::slice::from_ref(&parts[5].pieces)).lines;
                 lines.extend(opened(front, |p| p.y > ELBOW * sat));
-                let small = 4.0 * sat;
-                if small > 0.5 {
-                    lines = flowing(lines, at(pose.pelvis, 0.0) + SMALL, small);
-                }
             }
             // The last piece of each leg.
             let paws = [1, 2, 4, 5].map(|leg: usize| {
