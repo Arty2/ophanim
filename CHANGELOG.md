@@ -5,7 +5,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.8 · unreleased
 
 ### New
-- The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own on the ring now, before Draw
+- The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
 
 ## v0.4.7 · 2026-12-29
 

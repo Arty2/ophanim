@@ -76,9 +76,10 @@ sizes and snapping. Circle is `Shape::Ellipse` and the others `Shape::Polygon`, 
 
 Built as a ring, called the Context Ring, after [its mockup](../../design/mockups/object-dial.html).
 
-- Nine places, always the same: Arrange, Transform, what only this object has, Metamorphose, Draw, Delete, Duplicate, Lock and Motion. A
-  dot marks a place with nothing to do. It opens around the pointer, moved only as far as it needs to fit.
-- The third place is Picture, Pivot, Make 3D or, for a screen, its Ratio.
+- Nine places, always the same: Metamorphose at the top, Arrange, Transform, what only this object has, Draw, Delete,
+  Duplicate, Lock and Motion. A dot marks a place with nothing to do. It opens around the pointer, moved only as far as it
+  needs to fit.
+- The fourth place is Picture, Pivot, Make 3D or, for a screen, its Ratio.
 - Metamorphose is for what there are others of: people, plants, trees, and monitors: the one on its trolley has an
   85″ or a 75″ screen, either way up, and the one on the wall turns.
 - In the middle are one or two actions, often pressed several times over: the lift, standing it up another way, Seraphim,

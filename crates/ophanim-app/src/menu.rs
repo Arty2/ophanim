@@ -118,7 +118,8 @@ fn opens(icon: Icon, text: &'static str, fan: Vec<Item>) -> Item {
 }
 
 /// The places on the ring clockwise from the top, empty where there's nothing to do. Those
-/// every object has are always at the same place; what only some have is at the right.
+/// every object has are always at the same place; what only some have is at the top and the
+/// right.
 fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
     let (icon, text) = if app.board.all_selected(|o| o.traits.locked) {
         (Icon::Unlocked, "unlock")
@@ -127,15 +128,15 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
     };
     let similar = item(Icon::SelectWindow, "select-similar", Command::SelectSimilar);
     [
+        app.board.can_reroll().then(|| Item {
+            value: screen(app),
+            ..item(Icon::IbmDataProductExchange, "reroll", Command::Reroll)
+        }),
         Some(opens(Icon::BringToFront, "arrange", arrange(app))),
         app.board
             .can_scale()
             .then(|| opens(Icon::AreaCustom, "transform", transform())),
         own(app),
-        app.board.can_reroll().then(|| Item {
-            value: screen(app),
-            ..item(Icon::IbmDataProductExchange, "reroll", Command::Reroll)
-        }),
         draw(app, is_spread),
         Some(item(Icon::TrashCan, "delete", Command::Delete)),
         Some(Item {
