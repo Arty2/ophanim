@@ -25,6 +25,11 @@ const GLANCES: f64 = 0.38;
 /// How far the snout hangs from the front, in parts of the skull's height.
 const SNOUT: f64 = 0.7;
 
+/// How round a cat's ears are at the tip: more, and they look folded.
+const EAR_TIP: f64 = 1.3;
+/// Half how wide a cat's chin is: a point makes a narrow face, and much more a square one.
+const CHIN: f64 = 1.4;
+
 /// How they hold themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Pose {
@@ -93,8 +98,8 @@ struct Beast {
 #[derive(Debug, Clone, Copy)]
 enum Face {
     /// Angular, with the ears as its upper corners: from its middle, seen from the side and
-    /// from the front, the cheek, an ear's tip, beside it, then the same on the other side,
-    /// and the chin.
+    /// from the front, the cheek, the middle of an ear's round tip, beside it, then the same
+    /// on the other side, and the middle of the chin.
     Cat([[Pt; 7]; 2]),
     /// Around the skull; from its middle to the end of the muzzle, and how thick the face is
     /// at both.
@@ -312,22 +317,22 @@ const CAT: Beast = Beast {
     thin: [2.8, 1.9],
     face: Face::Cat([
         [
-            pt(-4.0, -2.0),
-            pt(-5.0, 6.0),
-            pt(-2.0, 3.0),
-            pt(5.0, -3.0),
-            pt(5.0, 6.0),
-            pt(2.0, 3.0),
+            pt(-4.7, -2.2),
+            pt(-4.2, 4.7),
+            pt(-1.8, 3.0),
+            pt(5.5, -3.0),
+            pt(4.2, 4.7),
+            pt(1.8, 3.0),
             pt(1.0, -7.0),
         ],
         [
-            pt(-5.0, -2.0),
-            pt(-5.2, 6.0),
-            pt(-2.0, 3.0),
-            pt(5.0, -2.0),
-            pt(5.2, 6.0),
-            pt(2.0, 3.0),
-            pt(0.0, -6.4),
+            pt(-5.9, -2.0),
+            pt(-4.5, 4.7),
+            pt(-1.8, 3.0),
+            pt(5.9, -2.0),
+            pt(4.5, 4.7),
+            pt(1.8, 3.0),
+            pt(0.0, -6.5),
         ],
     ]),
 };
@@ -982,11 +987,15 @@ impl Beast {
                     middle + front[i].lerp(side, cos.abs())
                 };
                 let [cheek, tip, beside, other, end, inner, chin] = std::array::from_fn(place);
-                pieces.push(hull(&[cheek, beside, inner, other, chin]));
+                let jaw = [-CHIN, CHIN].map(|x| chin + pt(x, 0.0));
+                pieces.push(hull(&[cheek, beside, inner, other, jaw[0], jaw[1]]));
                 // A little into the face, so that no line is between them.
                 let into = middle - pt(0.0, 2.0);
-                pieces.push(hull(&[cheek, tip, beside, into]));
-                pieces.push(hull(&[other, end, inner, into]));
+                for [low, top, high] in [[cheek, tip, beside], [other, end, inner]] {
+                    let mut ear = ring(top, pt(EAR_TIP, EAR_TIP), 10);
+                    ear.extend([low, high, into]);
+                    pieces.push(hull(&ear));
+                }
             }
             Face::Dog {
                 skull,
