@@ -2,9 +2,10 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.8 · unreleased
+## v0.4.9 · unreleased
 
 ### New
+- Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
 - The Monitor stands on a new trolley with two columns (Vogel's RISE 5205), and has an 85″ or a 75″ screen: Metamorphose in the Context Ring changes it, and turns it and the Wall monitor to portrait and back, in place of a button of its own. Metamorphose has a place of its own now, at the top of the ring
 
 ### Fixed
