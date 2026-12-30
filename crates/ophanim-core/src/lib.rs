@@ -9,6 +9,7 @@ pub mod area;
 mod beast;
 pub mod board;
 pub mod body;
+mod bones;
 pub mod build;
 pub mod calibrate;
 pub mod catalog;

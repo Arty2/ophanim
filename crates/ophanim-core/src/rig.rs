@@ -5,6 +5,7 @@
 //! Centimetres of the drawing: to their left, up, and before them.
 
 use crate::body::{eased, mix};
+use crate::bones::{Bones, Turn};
 use crate::build::Build;
 use crate::figure::{Figure, Limb, Part, Seen};
 use crate::flesh::Spot;
@@ -17,11 +18,15 @@ const ARM: [Pt; 3] = [pt(-27.0, 146.0), pt(-32.5, 118.0), pt(-36.5, 97.0)];
 /// How high the hips are, and what the head nods about.
 const HIP: f64 = 94.8;
 const THROAT: f64 = 158.0;
+/// How high the back bends besides at the hips.
+const RIBS: f64 = 113.0;
 /// How much farther apart the legs begin than that one does, for them to be as wide together as
 /// the two that are drawn.
 const APART: f64 = 3.5;
 /// How far a foot points outwards while they move, degrees.
 const OUTWARDS: f64 = 22.0;
+/// How far outwards it's drawn, degrees.
+const FOOT_DRAWN: f64 = 46.85;
 /// The first slices of an arm and of a leg that are in the body, and those at the joints.
 const IN_BODY: [usize; 2] = [2, 1];
 const BENDS: [usize; 2] = [4, 6];
@@ -58,27 +63,89 @@ type Ring = Vec<Spot>;
 
 /// How far forward of straight down something is, and how far out it is from how it hangs in the
 /// drawing, degrees.
-pub(crate) type Turn = [f64; 2];
+pub(crate) type Angles = [f64; 2];
 
-/// How someone holds themselves.
+/// How someone holds themselves, in the angles that Ophanim's own movements are made of.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stance {
     /// How far forward the back leans, and the head.
     pub(crate) lean: f64,
     pub(crate) tilt: f64,
-    /// Taller by so much, from the ribs up.
-    pub(crate) breath: f64,
     /// The thigh and the calf, and the upper arm and the forearm, their right ones first.
-    pub(crate) legs: [[Turn; 2]; 2],
-    pub(crate) arms: [[Turn; 2]; 2],
-    /// How far up the toes are, and how much they are so with the heel on the floor.
+    pub(crate) legs: [[Angles; 2]; 2],
+    pub(crate) arms: [[Angles; 2]; 2],
+    /// How far up the toes are.
     pub(crate) toes: [f64; 2],
-    pub(crate) sits: f64,
     /// How far each palm is turned from how it hangs in the drawing, in quarters: at 1 it's along
     /// the way they go, with a straight forearm, and at 2 the thumb of a raised arm is inwards.
     pub(crate) palms: [f64; 2],
+}
+
+/// What's of a body and not of its bones.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held {
+    /// Taller by so much, from the ribs up.
+    pub(crate) breath: f64,
+    /// How much their toes are up with the heel on the floor.
+    pub(crate) sits: f64,
     /// How much they stand as they're drawn, from 0 to 1.
     pub(crate) drawn: f64,
+}
+
+/// To which side their right and their left are.
+const SIDES: [f64; 2] = [-1.0, 1.0];
+/// How far an arm at rest is from straight down, degrees: straight out.
+const OUT: f64 = 90.0;
+
+/// Where the joints of an arm or a leg are at one of their sides, of someone of this build.
+fn joints(of: [Pt; 3], region: Region, way: f64, build: &Build) -> [Pt; 3] {
+    of.map(|p| front::moved(false, region, p, build))
+        .map(|p| pt(-p.x * way, p.y))
+}
+
+/// How far to their left of straight down a bone goes in the drawing, degrees.
+fn hangs(from: Pt, to: Pt) -> f64 {
+    let along = to - from;
+    along.x.atan2(-along.y).to_degrees()
+}
+
+impl Stance {
+    /// The turns of the bones of someone of this build.
+    pub(crate) fn bones(&self, build: &Build, drawn: f64) -> Bones {
+        let turned = |ahead: f64, aside: f64| Turn::about(2, aside).of(Turn::about(0, -ahead));
+        let back = turned(-self.lean, 0.0);
+        let arms = [0, 1].map(|i| {
+            let way = SIDES[i];
+            let [a, b, c] = joints(ARM, Region::Hanging, way, build);
+            let ([[up, out], [low, low_out]], palm) = (self.arms[i], self.palms[i]);
+            let upper = turned(up, hangs(a, b) + out * way);
+            // A palm that's along the way they go has its forearm so too.
+            let still = (1.0 - palm).abs();
+            let lower = turned(low, hangs(b, c) * still + low_out * way);
+            let hand = lower.of(Turn::about(1, 90.0 * palm * way));
+            [upper, lower, hand].map(|t| t.of(Turn::about(2, -OUT * way)))
+        });
+        let legs = [0, 1].map(|i| {
+            let way = SIDES[i];
+            let [a, b, c] = joints(LEG, Region::LeftLeg, way, build);
+            let [[up, out], [low, low_out]] = self.legs[i];
+            let outwards = OUTWARDS + (FOOT_DRAWN - OUTWARDS) * drawn;
+            [
+                turned(up, hangs(a, b) + out * way),
+                turned(low, hangs(b, c) + low_out * way),
+                Turn::about(1, outwards * way).of(Turn::about(0, -self.toes[i])),
+            ]
+        });
+        Bones::from_room(&Bones {
+            hips: Turn::NONE,
+            spine: back,
+            chest: back,
+            neck: turned(-mid(self.tilt, self.lean), 0.0),
+            head: turned(-self.tilt, 0.0),
+            arms,
+            legs,
+        })
+    }
 }
 
 /// Someone's slices, from the middle between their hips.
@@ -90,60 +157,52 @@ pub(crate) struct Posed {
     arms: [Vec<Ring>; 2],
 }
 
-/// Which way someone's left, up and ahead go for what's turned so.
-struct Frame([Spot; 3]);
-
-impl Frame {
-    /// `aside` is to their left, degrees.
-    fn turned(ahead: f64, aside: f64) -> Self {
-        let (sin, cos) = ahead.to_radians().sin_cos();
-        let (out, down) = aside.to_radians().sin_cos();
-        Self([
-            [down, out, 0.0],
-            [-cos * out, cos * down, -sin],
-            [-sin * out, sin * down, cos],
-        ])
-    }
-
-    fn at(&self, from: Spot, off: Spot) -> Spot {
-        let Self([left, up, ahead]) = self;
-        std::array::from_fn(|i| from[i] + left[i] * off[0] + up[i] * off[1] + ahead[i] * off[2])
-    }
-}
-
 fn mid(a: f64, b: f64) -> f64 {
     (a + b) / 2.0
 }
 
-/// One of the two bones of an arm or a leg: in the drawing, and as it's held.
+fn sum(a: Spot, b: Spot) -> Spot {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+/// One of the bones of an arm or a leg: in the drawing, and as it's held.
 struct Bone {
     /// Where it begins, and how far to their left of straight down it goes.
     from: Pt,
     hangs: f64,
     at: Spot,
-    /// How far ahead and to their left it is now.
-    turn: [f64; 2],
+    /// As if it hung straight down in the drawing: so what's between two bones bends in one plane
+    /// with them.
+    turn: Turn,
     /// How much longer it is than in the drawing.
     longer: f64,
 }
 
 impl Bone {
-    fn new([from, to]: [Pt; 2], at: Spot, [ahead, out]: Turn, way: f64, long: f64) -> Self {
-        let along = to - from;
-        let hangs = along.x.atan2(-along.y).to_degrees();
+    /// `turn` is from how it's at rest, which is `rest` degrees to their left of straight down.
+    fn new([from, to]: [Pt; 2], at: Spot, turn: Turn, rest: f64, long: f64) -> Self {
+        let hangs = hangs(from, to);
         Self {
             from,
             hangs,
             at,
-            turn: [ahead, hangs + out * way],
-            longer: long / along.len(),
+            turn: straight(turn, rest, hangs),
+            longer: long / (to - from).len(),
         }
     }
 
-    fn end(&self, from: Pt, to: Pt) -> Spot {
-        let long = (to - from).len() * self.longer;
-        let [ahead, aside] = self.turn;
-        Frame::turned(ahead, aside).at(self.at, [0.0, -long, 0.0])
+    fn end(&self, to: Pt) -> Spot {
+        self.put(self.turn, self.hangs, [to.x, to.y, 0.0])
+    }
+
+    /// What goes on from its end, turned so.
+    fn next(&self, to: Pt, turn: Turn) -> Self {
+        Self {
+            from: to,
+            at: self.end(to),
+            turn,
+            ..*self
+        }
     }
 
     /// A slice that goes along with it.
@@ -151,88 +210,91 @@ impl Bone {
         self.placed(ring, self.turn, self.hangs)
     }
 
-    /// A slice turned about it, degrees: at 90 to their left, what's at the inside of the left
-    /// arm is before it.
-    fn rolled(&self, ring: &Ring, turn: f64) -> Ring {
-        let (sin, cos) = turn.to_radians().sin_cos();
-        let (sin_hangs, cos_hangs) = self.hangs.to_radians().sin_cos();
-        let place = |[x, y, before]: &Spot| {
-            let off = pt(*x, *y) - self.from;
-            // Across the bone and along it.
-            let (across, along) = (
-                off.x * cos_hangs + off.y * sin_hangs,
-                off.y * cos_hangs - off.x * sin_hangs,
-            );
-            let (across, before) = (across * cos + before * sin, before * cos - across * sin);
-            [
-                self.from.x + across * cos_hangs - along * sin_hangs,
-                self.from.y + along * cos_hangs + across * sin_hangs,
-                before,
-            ]
-        };
-        ring.iter().map(place).collect()
-    }
-
     /// The slice where it goes on from something else that's turned so and hangs so in the
-    /// drawing, a part of the way from that: halfway it's as thick there.
-    fn bend(&self, ring: &Ring, turn: [f64; 2], hangs: f64, part: f64) -> Ring {
-        let turn = std::array::from_fn(|i| mix(turn[i], self.turn[i], part));
+    /// drawing, a part of the way from that: halfway it's as thick there. `by` is about how far it
+    /// is turned from that.
+    fn bend(&self, ring: &Ring, turn: Turn, hangs: f64, part: f64, by: Turn) -> Ring {
+        let turn = turn.between_by(self.turn, part, by);
         self.placed(ring, turn, mix(hangs, self.hangs, part))
     }
 
-    fn placed(&self, ring: &Ring, [ahead, aside]: [f64; 2], hangs: f64) -> Ring {
-        let frame = Frame::turned(ahead, aside);
-        let place = |[x, y, before]: &Spot| {
-            let off = (pt(*x, *y) - self.from).turned(-hangs, Pt::default());
-            frame.at(self.at, [off.x, off.y * self.longer, *before])
-        };
-        ring.iter().map(place).collect()
+    fn placed(&self, ring: &Ring, turn: Turn, hangs: f64) -> Ring {
+        ring.iter().map(|p| self.put(turn, hangs, *p)).collect()
     }
+
+    fn put(&self, turn: Turn, hangs: f64, [x, y, before]: Spot) -> Spot {
+        let aside = Turn::about(2, hangs);
+        let [x, y, before] = aside.back().at([x - self.from.x, y - self.from.y, before]);
+        sum(self.at, aside.at(turn.at([x, y * self.longer, before])))
+    }
+}
+
+/// A bone's turn as if it hung straight down in the drawing and at rest.
+fn straight(turn: Turn, rest: f64, hangs: f64) -> Turn {
+    Turn::about(2, -hangs).of(turn).of(Turn::about(2, rest))
 }
 
 /// How long the thigh, the calf, the upper arm and the forearm are.
 pub(crate) type Lengths = [[f64; 2]; 2];
 
-/// Someone of this build who holds themselves so. Their shoulders are so high above the hips.
-pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: f64) -> Posed {
+/// Someone of this build whose bones are turned so. Their shoulders are so high above the hips.
+pub(crate) fn posed(
+    bones: &Bones,
+    held: &Held,
+    build: &Build,
+    lengths: Lengths,
+    shoulder: f64,
+) -> Posed {
     let made = Figure::built(false, build);
-    let lean = |part: f64| Frame::turned(-stance.lean * part, 0.0);
-    let upper = lean(1.0);
-    let on_body = |ring: &Ring, frame: &Frame, up: f64| -> Ring {
-        let place = |[x, y, before]: &Spot| frame.at([0.0; 3], [*x, y - HIP + up, *before]);
-        ring.iter().map(place).collect()
+    // All of it's turned with the hips in the end.
+    let hips = bones.hips;
+    let bones = Bones {
+        hips: Turn::NONE,
+        ..*bones
     };
-    let throat = upper.at([0.0; 3], [0.0, THROAT - HIP + stance.breath, 0.0]);
-    let on_head = |ring: &Ring, tilt: f64| -> Ring {
-        let frame = Frame::turned(-tilt, 0.0);
-        let place = |[x, y, before]: &Spot| frame.at(throat, [*x, y - THROAT, *before]);
-        ring.iter().map(place).collect()
+    let bones = bones.in_room();
+    let (spine, breath) = (bones.spine, held.breath);
+    let all = |ring: &Ring, place: &dyn Fn(Spot) -> Spot| ring.iter().map(|p| place(*p)).collect();
+    // From the hips, and from the ribs, which are on the spine.
+    let on_hips = |turn: Turn, [x, y, before]: Spot, up: f64| turn.at([x, y - HIP + up, before]);
+    let ribs = on_hips(spine, [0.0, RIBS, 0.0], 0.0);
+    let on_chest = |[x, y, before]: Spot| sum(ribs, bones.chest.at([x, y - RIBS + breath, before]));
+    let throat = on_chest([0.0, THROAT, 0.0]);
+    let on_head = |ring: &Ring, turn: Turn| -> Ring {
+        all(ring, &|[x, y, before]| {
+            sum(throat, turn.at([x, y - THROAT, before]))
+        })
     };
     let [mut rings, _] = made.body().chains();
-    let up = stance
-        .legs
-        .map(|[[ahead, _], _]| eased((ahead + stance.lean) / 90.0));
+    let up = bones.legs.map(|[thigh, ..]| {
+        let [_, down, ahead] = spine.back().of(thigh).at([0.0, -1.0, 0.0]);
+        eased(ahead.atan2(-down).to_degrees() / 90.0)
+    });
     let up = mid(up[0], up[1]);
     for (ring, [down, more]) in rings.iter_mut().zip(TUCKED) {
         for [_, _, before] in ring {
             *before -= before.min(0.0) * (down + more * up);
         }
     }
+    let pelvis = |i: usize| match PELVIS.get(i) {
+        Some(part) => Turn::NONE.between(spine, *part),
+        None => spine,
+    };
     let body = rings.iter().enumerate().map(|(i, ring)| {
         if i > NECK {
-            on_head(ring, stance.tilt)
+            on_head(ring, bones.head)
         } else if i == NECK {
-            on_head(ring, mid(stance.tilt, stance.lean))
+            on_head(ring, bones.neck)
+        } else if i < BREATHES {
+            all(ring, &|p| on_hips(pelvis(i), p, 0.0))
         } else {
-            let up = if i < BREATHES { 0.0 } else { stance.breath };
-            let part = PELVIS.get(i).copied().unwrap_or(1.0);
-            on_body(ring, &lean(part), up)
+            all(ring, &on_chest)
         }
     });
     let body = body.collect();
     let more = made.hair().map(|hair| {
         let [rings, _] = hair.chains();
-        rings.iter().map(|r| on_head(r, stance.tilt)).collect()
+        rings.iter().map(|r| on_head(r, bones.head)).collect()
     });
     let more = more.collect();
     let [[mut leg, _], [mut arm, thumb]] = made.leg_and_arm().map(Limb::chains);
@@ -240,78 +302,45 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
     arm.extend(thumb);
     // The hip once more, which stays with the body: so it's round when the leg goes up.
     leg.insert(IN_BODY[1], leg[IN_BODY[1]].clone());
-    let sides = [-1.0, 1.0];
     // The other side is the same one in a mirror.
     let mirrored = |rings: &[Ring], way: f64| -> Vec<Ring> {
         let turned = |[x, y, before]: &Spot| [-x * way, *y, *before];
         let rings = rings.iter().map(|ring| ring.iter().map(turned).collect());
         rings.collect()
     };
-    let joints = |of: [Pt; 3], region: Region, way: f64| {
-        of.map(|p| front::moved(false, region, p, build))
-            .map(|p| pt(-p.x * way, p.y))
-    };
-    // From the body into two bones.
-    let limb = |rings: &[Ring], which: usize, [a, b, c]: [Pt; 3], at: Spot, i: usize| {
-        // Only the legs begin elsewhere than in the drawing.
-        let out = if which == 0 { 0.0 } else { at[0] - a.x };
-        let turns = [&stance.arms, &stance.legs][which][i];
-        let long = lengths[which];
-        let first = Bone::new([a, b], at, turns[0], sides[i], long[0]);
-        let mut second = Bone::new([b, c], first.end(a, b), turns[1], sides[i], long[1]);
-        let palms = if which == 0 { stance.palms[i] } else { 0.0 };
-        second.turn[1] -= second.hangs * (1.0 - (1.0 - palms).abs());
-        // The leg has its hip twice.
-        let (inner, goes, bends) = (IN_BODY[which], IN_BODY[which] + which, BENDS[which]);
-        let up = if which == 0 { stance.breath } else { 0.0 };
-        let round: &[f64] = if which == 0 { &[0.5] } else { &ROUND };
-        let rings = rings.iter().enumerate().flat_map(|(n, ring)| {
-            // As far out as the hip, or that would end in a ledge.
-            let beside = |ring: &Ring| -> Ring {
-                let aside = |[x, y, before]: &Spot| [x + out, *y, *before];
-                ring.iter().map(aside).collect()
-            };
-            if n == goes {
-                let turn = [-stance.lean, first.hangs];
-                let bent = round
-                    .iter()
-                    .map(|part| first.bend(ring, turn, first.hangs, *part));
-                return bent.collect();
-            }
-            if n == bends {
-                let bent = round.iter();
-                let bent = bent.map(|part| second.bend(ring, first.turn, first.hangs, *part));
-                return bent.collect();
-            }
-            vec![if n < inner {
-                on_body(&beside(ring), &upper, up)
-            } else if n < goes {
-                on_body(&beside(ring), &lean(PELVIS[1]), ABOVE_HIP)
-            } else if n < bends {
-                first.carry(ring)
-            } else {
-                let part = if n == WRIST { 0.5 } else { 1.0 };
-                second.carry(&second.rolled(ring, 90.0 * palms * part * sides[i]))
-            }]
-        });
-        (rings.collect::<Vec<Ring>>(), second.end(b, c))
-    };
     let arms = [0, 1].map(|i| {
-        let joints = joints(ARM, Region::Hanging, sides[i]);
-        let [ahead, out] = stance.arms[i][0];
-        let up = -ahead.to_radians().cos() * out.to_radians().cos();
+        let (way, [upper, lower, hand]) = (SIDES[i], bones.arms[i]);
+        let [a, b, c] = joints(ARM, Region::Hanging, way, build);
+        let rest = OUT * way;
+        // How far up it goes, from -1 to 1, as it hangs in the drawing.
+        let [_, up, _] = straight(upper, rest, hangs(a, b)).at([0.0, -1.0, 0.0]);
         let shrugs = SHRUGS * up.max(0.0);
-        let at = [
-            joints[0].x - shrugs.x * sides[i],
-            shoulder + stance.breath + shrugs.y,
-            0.0,
-        ];
-        let at = upper.at([0.0; 3], at);
-        let mut rings = limb(&mirrored(&arm, sides[i]), 0, joints, at, i).0;
+        let at = on_chest([a.x - shrugs.x * way, shoulder + HIP + shrugs.y, 0.0]);
+        let [upper_long, lower_long] = lengths[0];
+        let first = Bone::new([a, b], at, upper, rest, upper_long);
+        let second = Bone::new([b, c], first.end(b), lower, rest, lower_long);
+        let hand = second.next(c, straight(hand, rest, second.hangs));
+        // A hand turns over inwards by up to half a round, which is as far as outwards.
+        let inwards = Turn::about(1, OUT * way);
+        let half = second.turn.between_by(hand.turn, 0.5, inwards);
+        let wrist = second.next(c, half);
+        let rings = mirrored(&arm, way).into_iter().enumerate();
+        let rings = rings.map(|(n, ring)| match n {
+            _ if n < IN_BODY[0] => all(&ring, &on_chest),
+            // An arm goes up by the side, and may go on over the head.
+            _ if n == IN_BODY[0] => {
+                first.bend(&ring, bones.chest, first.hangs, 0.5, Turn::about(2, rest))
+            }
+            _ if n < BENDS[0] => first.carry(&ring),
+            _ if n == BENDS[0] => second.bend(&ring, first.turn, first.hangs, 0.5, Turn::NONE),
+            WRIST => wrist.carry(&ring),
+            _ => hand.carry(&ring),
+        });
+        let mut rings: Vec<Ring> = rings.collect();
         fill_shoulder(
             &mut rings,
             RISES * eased((up + 0.5) / 0.6),
-            pt(-sides[i] * OPENS.x, -OPENS.y) * eased((up - 0.2) / 0.6),
+            pt(-way * OPENS.x, -OPENS.y) * eased((up - 0.2) / 0.6),
         );
         // Straight out, the arm has no dent where it leaves the shoulder.
         let is_out = eased((up + 1.0) / 0.4) * (1.0 - eased((up - 0.3) / 0.4));
@@ -319,51 +348,65 @@ pub(crate) fn posed(stance: &Stance, build: &Build, lengths: Lengths, shoulder: 
         rings
     });
     let legs = [0, 1].map(|i| {
-        let way = sides[i];
-        let joints = joints(LEG, Region::LeftLeg, way);
+        let (way, [upper, lower, foot]) = (SIDES[i], bones.legs[i]);
+        let [a, b, c] = joints(LEG, Region::LeftLeg, way, build);
         let rings = mirrored(&leg, way);
-        let apart = APART * build.hips * (1.0 - stance.drawn) * way;
-        let hip = [joints[0].x + apart, 0.0, 0.0];
-        let (above, foot) = rings.split_at(ABOVE_FOOT);
-        let (mut leg, ankle) = limb(above, 1, joints, hip, i);
-        let foot = foot.iter().map(|r| {
-            let [ankle_was, up] = [joints[2], pt(stance.toes[i], stance.sits)];
-            self::foot(r, ankle_was, ankle, up, way, stance.drawn)
+        let apart = APART * build.hips * (1.0 - held.drawn) * way;
+        let [upper_long, lower_long] = lengths[1];
+        let hip = [a.x + apart, 0.0, 0.0];
+        let first = Bone::new([a, b], hip, upper, 0.0, upper_long);
+        let second = Bone::new([b, c], first.end(b), lower, 0.0, lower_long);
+        let ankle = second.end(c);
+        let round = |ring: &Ring, bone: &Bone, turn: Turn| -> Vec<Ring> {
+            let bent = |part: &f64| bone.bend(ring, turn, first.hangs, *part, Turn::NONE);
+            ROUND.iter().map(bent).collect()
+        };
+        // As far out as the hip, or that would end in a ledge.
+        let beside = |[x, y, before]: Spot| [x + apart, y, before];
+        // It has its hip twice.
+        let goes = IN_BODY[1] + 1;
+        let (above, below) = rings.split_at(ABOVE_FOOT);
+        let above = above.iter().enumerate().flat_map(|(n, ring)| match n {
+            _ if n < IN_BODY[1] => vec![all(ring, &|p| on_hips(spine, beside(p), 0.0))],
+            _ if n < goes => vec![all(ring, &|p| on_hips(pelvis(1), beside(p), ABOVE_HIP))],
+            _ if n == goes => round(ring, &first, spine),
+            _ if n < BENDS[1] => vec![first.carry(ring)],
+            _ if n == BENDS[1] => round(ring, &second, first.turn),
+            _ => vec![second.carry(ring)],
         });
-        leg.extend(foot);
-        leg
+        let below = below.iter();
+        let below = below.map(|ring| self::foot(ring, c, ankle, foot, way, held.sits));
+        above.chain(below).collect()
     });
-    Posed {
+    let mut posed = Posed {
         body,
         more,
         legs,
         arms,
+    };
+    if hips != Turn::NONE {
+        let limbs = posed.legs.iter_mut().chain(&mut posed.arms);
+        let all = limbs.chain(&mut posed.more).flatten();
+        for spot in posed.body.iter_mut().chain(all).flatten() {
+            *spot = hips.at(*spot);
+        }
     }
+    posed
 }
 
-/// A slice of a foot at its ankle, with its toes so far up, about the heel by a part. It points
-/// as far outwards as it's drawn, or less.
-fn foot(ring: &Ring, was: Pt, at: Spot, toes: Pt, way: f64, drawn: f64) -> Ring {
-    /// How far outwards it's drawn, degrees.
-    const DRAWN: f64 = 46.85;
-    let (sin, cos) = (DRAWN * way).to_radians().sin_cos();
-    let out = OUTWARDS + (DRAWN - OUTWARDS) * drawn;
-    let (aside, ahead) = (out * way).to_radians().sin_cos();
-    // Across it, and along it from the ankle.
-    let flat = |[x, _, before]: &Spot| {
-        let x = x - was.x;
-        (x * cos - before * sin, x * sin + before * cos)
-    };
-    let back = ring.iter().map(|spot| flat(spot).1).fold(0.0, f64::min);
-    let heel = pt(back, -was.y) * toes.y;
-    let place = |spot: &Spot| {
-        let ((across, along), y) = (flat(spot), spot[1]);
-        let p = pt(along, y - was.y).turned(toes.x, heel);
-        [
-            at[0] + across * ahead + p.x * aside,
-            at[1] + p.y,
-            at[2] - across * aside + p.x * ahead,
-        ]
+/// A slice of a foot at its ankle, turned so from pointing ahead, about the heel by a part.
+fn foot(ring: &Ring, was: Pt, at: Spot, turn: Turn, way: f64, sits: f64) -> Ring {
+    let ahead = Turn::about(1, -FOOT_DRAWN * way);
+    let own = |[x, y, before]: &Spot| ahead.at([x - was.x, y - was.y, *before]);
+    let back = ring.iter().map(|p| own(p)[2]).fold(0.0, f64::min);
+    let heel = [0.0, -was.y * sits, back * sits];
+    // Where the heel is with the foot flat on the floor, pointing the same way.
+    let [x, _, before] = turn.at([1.0, 0.0, 0.0]);
+    let flat = Turn::about(1, (-before).atan2(x).to_degrees());
+    let heel_at = sum(at, flat.at(heel));
+    let place = |p: &Spot| {
+        let own = own(p);
+        sum(heel_at, turn.at(std::array::from_fn(|i| own[i] - heel[i])))
     };
     ring.iter().map(place).collect()
 }
@@ -469,5 +512,121 @@ pub(crate) fn number(part: usize, piece: usize) -> usize {
         3 => among(13, [4, 5]),
         4 => among(10, [4, 5]),
         _ => front::HEAD_PART,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::{BUILDS, DRAWN};
+
+    const HELD: Held = Held {
+        breath: 0.0,
+        sits: 0.0,
+        drawn: 0.0,
+    };
+    const STANDS: Stance = Stance {
+        lean: 0.0,
+        tilt: 0.0,
+        legs: [[[0.0; 2]; 2]; 2],
+        arms: [[[0.0; 2]; 2]; 2],
+        toes: [0.0; 2],
+        palms: [1.0; 2],
+    };
+
+    fn posed_as(bones: &Bones, build: &Build) -> Posed {
+        posed(bones, &HELD, build, [[29.3, 21.4], [44.8, 43.0]], 51.2)
+    }
+
+    fn middle(ring: &Ring) -> Spot {
+        let n = ring.len() as f64;
+        ring.iter()
+            .fold([0.0; 3], |at, p| sum(at, *p))
+            .map(|v| v / n)
+    }
+
+    fn far(a: &[Ring], b: &[Ring]) -> f64 {
+        let spots = a.iter().flatten().zip(b.iter().flatten());
+        let far = spots.map(|(a, b)| {
+            let off: Spot = std::array::from_fn(|i| a[i] - b[i]);
+            off.iter().map(|v| v * v).sum::<f64>().sqrt()
+        });
+        far.fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn at_rest_the_arms_go_straight_out_whoever_it_is() {
+        let none = [[Turn::NONE; 3]; 2];
+        let bones = Bones {
+            hips: Turn::NONE,
+            spine: Turn::NONE,
+            chest: Turn::NONE,
+            neck: Turn::NONE,
+            head: Turn::NONE,
+            arms: none,
+            legs: none,
+        };
+        for build in &BUILDS {
+            let posed = posed_as(&bones, build);
+            for (arm, way) in posed.arms.iter().zip(SIDES) {
+                let hand = middle(&arm[WRIST + 1]);
+                let elbow = middle(&arm[BENDS[0]]);
+                assert!(hand[0] * way > elbow[0] * way + 15.0, "{hand:?}");
+                assert!((hand[1] - elbow[1]).abs() < 4.0, "{hand:?} {elbow:?}");
+            }
+        }
+    }
+
+    /// Ophanim's own movements have none of these, but a performer does.
+    #[test]
+    fn what_only_real_people_do_is_done_too() {
+        let own = STANDS.bones(&DRAWN, 0.0);
+        let was = posed_as(&own, &DRAWN);
+        // The back bends at the ribs: the head goes along, and the hips and the legs don't.
+        let bends = Bones {
+            chest: Turn::about(0, 30.0),
+            ..own
+        };
+        let is = posed_as(&bends, &DRAWN);
+        let head = |posed: &Posed| middle(&posed.body[posed.body.len() - 1]);
+        assert!(head(&is)[2] > head(&was)[2] + 20.0);
+        assert!(far(&is.body[..BREATHES], &was.body[..BREATHES]) < 1e-9);
+        assert!(far(&is.legs[0], &was.legs[0]) < 1e-9);
+        // They turn at the hips, all of them.
+        let turns = Turn::about(1, 70.0);
+        let is = posed_as(&Bones { hips: turns, ..own }, &DRAWN);
+        for (is, was) in is.arms.iter().zip(&was.arms) {
+            let was: Vec<Ring> = was
+                .iter()
+                .map(|ring| ring.iter().map(|p| turns.at(*p)).collect())
+                .collect();
+            assert!(far(is, &was) < 1e-9);
+        }
+        // A hand bends at its wrist, and nothing above that moves.
+        let mut nods = own;
+        nods.arms[1][2] = own.arms[1][2].of(Turn::about(2, 50.0));
+        let is = posed_as(&nods, &DRAWN);
+        assert!(far(&is.arms[1][WRIST + 1..], &was.arms[1][WRIST + 1..]) > 3.0);
+        assert!(far(&is.arms[1][..WRIST], &was.arms[1][..WRIST]) < 1e-9);
+    }
+
+    #[test]
+    fn a_palm_turns_over_inwards_all_the_way() {
+        let palm = |palms: f64| {
+            let stance = Stance {
+                palms: [palms; 2],
+                ..STANDS
+            };
+            posed_as(&stance.bones(&DRAWN, 0.0), &DRAWN)
+        };
+        // No slice jumps on the way, or beyond where it's as far the other way round.
+        let mut was = palm(0.0);
+        for i in 1..=42 {
+            let is = palm(f64::from(i) * 0.05);
+            for (is, was) in is.arms.iter().zip(&was.arms) {
+                assert!(far(is, was) < 2.0, "{i}: {}", far(is, was));
+            }
+            was = is;
+        }
     }
 }

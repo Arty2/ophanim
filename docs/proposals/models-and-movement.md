@@ -6,14 +6,14 @@ the others, and so that people can be moved by motion capture from OptiTrack one
 **In short: yes.** The shape, the bones and the clips go in one standard file, GLB. What it does is one word in the small text file
 that Ophanim already reads beside a stencil. What needs thinking stays in code, and is only named there.
 
-Step 1 is built: GLB files are read, and the fan is one.
+Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones.
 
-## Today
+## Before
 
 - 33 kinds of things are made by code (`core/furniture.rs`, `beast.rs`, `figure.rs`), and what each is for is in
   `Model::role` in `core/model.rs`. A finer chair means writing Rust.
 - People are already half of the way there. `Body` in `core/body.rs` decides what they do, makes a `Pose` of angles, and `rig.rs`
-  bends the body by it. The seam is there, but the pose has no twist, no bend in the back and no wrists, so it can't hold what a
+  bends the body by it. The seam was there, but the pose had no twist, no bend in the back and no wrists, so it couldn't hold what a
   real person does.
 
 ## Three layers
@@ -77,12 +77,14 @@ show something there. Joining, the PIN, nicknames, portrait and Identify stay in
 
 ## People, and motion capture
 
-One pose for everyone: the turn of about 20 bones, each from the one it hangs on, and where the hips are. The names are those of the
-[VRM](https://github.com/vrm-c/vrm-specification) standard (`hips`, `spine`, `leftUpperArm` …), which is GLB with agreed names.
+One pose for everyone, `Bones` in `core/bones.rs`: the turn of 17 bones, each from the one it hangs on. Where the hips are comes with
+clips, as today it's worked out from the feet. The names are those of the
+[VRM](https://github.com/vrm-c/vrm-specification) standard (`hips`, `spine`, `leftUpperArm` …), which is GLB with agreed names, and so is how they stand at rest. VRM's shoulders,
+toes and fingers are left out: the body raises its shoulders itself with the arms, and the others aren't drawn.
 
 ```
 a clip, by what they do ─┐
-today's code ────────────┼─→ pose of 20 bones ─→ hands and feet put right ─→ body
+today's code ────────────┼─→ pose of 17 bones ─→ hands and feet put right ─→ body
 OptiTrack, live ─────────┘
 ```
 
@@ -94,8 +96,9 @@ OptiTrack, live ─────────┘
   below, and tries everything but the network.
 - **Live after that.** Motive sends its skeletons over the local network (NatNet, UDP). What each message holds, whether the format may
   be read without OptiTrack's own library, and Motive's bone names must be checked against their documents and a real recording.
-- Live needs the owner's word: AGENTS.md allows network traffic only for the updater and Seraphim. It'd be off until it's turned on,
-  only receive, and be recorded and replayed in tests as the Wii Remote is.
+- It's for performers before an audience (the owner, 2026-12-30). AGENTS.md allows network traffic only for the updater and Seraphim, so
+  that rule gets its exception in step 7: off until it's turned on, only from the PC that's named, and recorded and replayed in tests as
+  the Wii Remote is.
 - Who's captured has no physics pulling at them: they go where the performer goes, and others are pushed by them. Calibration already
   has the wall in millimetres, so the stage only needs lining up with it once.
 
@@ -107,12 +110,13 @@ Each is of use by itself, and Ophanim works after each.
 2. **What users' things do.** The new words, the empty nodes, and clips kept with a form in a drawing. Done when a chair from Blender
    with `play = "sit"` is sat on.
 3. **Furniture, one at a time**, when someone wants to refine it: those with a set shape, such as chairs, the car and the bicycle. Not all at once.
-4. **The pose of 20 bones**, with today's movements and body unchanged behind it. Pictures from before and after must be the same.
+4. **The pose of 17 bones**, with today's movements and body unchanged behind it. Built. Everyone looks as before; only an elbow's
+   bend differs, by up to 7 mm, in someone who runs. The back can bend at the ribs now, and hands at the wrist, which nothing does yet.
 5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips.
 6. **A recorded take** from Motive on the same body.
 7. **Live** from OptiTrack.
 
-4 is the one that matters most: 5, 6 and 7 can't be done without it. It doesn't need 2 or 3.
+5, 6 and 7 need 4. None of them needs 2 or 3.
 
 ## Risks
 
@@ -123,5 +127,4 @@ Each is of use by itself, and Ophanim works after each.
 
 ## Open
 
-1. Is the live capture for a performer before an audience, or to record movements? Only the first is worth step 7.
-2. Which Motive version, and can it export a short take (FBX and BVH) to try 4 to 6 with?
+1. Which Motive version, and can it export a short take (FBX and BVH) to try 4 to 6 with?

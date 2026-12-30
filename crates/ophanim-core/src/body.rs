@@ -13,7 +13,7 @@ use crate::front::{self, Gesture, Numbered};
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
 use crate::outline::{between, hull, outline};
-use crate::rig::{self, Posed, Stance};
+use crate::rig::{self, Held, Posed, Stance};
 use crate::sight::Sight;
 use crate::solid::{Joint, Layer};
 use crate::still::Still;
@@ -500,7 +500,6 @@ impl Pose {
         let stance = Stance {
             lean: self.lean,
             tilt: (self.lean + self.nod) * 0.6,
-            breath: self.breath * front::TALL,
             legs: [0, 1].map(|i| {
                 let ([forward, bent, _], [thigh, calf]) = (self.legs[i], self.aside[0][i]);
                 [[forward, thigh], [forward - bent, calf]]
@@ -511,13 +510,17 @@ impl Pose {
                 [[forward, upper], [forward + bent, lower]]
             }),
             toes: self.legs.map(|[.., toes]| toes),
-            sits,
             palms: self.palms,
+        };
+        let held = Held {
+            breath: self.breath * front::TALL,
+            sits,
             drawn: self.drawn,
         };
+        let bones = stance.bones(build, held.drawn);
         let lengths = [[UPPER_ARM, FOREARM], [THIGH, CALF]];
         let lengths = lengths.map(|both| both.map(|long| long * front::TALL));
-        let posed = rig::posed(&stance, build, lengths, SHOULDER * front::TALL);
+        let posed = rig::posed(&bones, &held, build, lengths, SHOULDER * front::TALL);
         let lowest = posed.lowest() / front::TALL;
         let mut lift = mix(-lowest, HIP, in_air);
         if let Some((rest, part)) = rest {
