@@ -33,7 +33,8 @@ run on Windows, with a real Wii Remote or with a projector.**
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
-| 3D models from OBJ and FBX files | `core/form.rs`, `core/form/`, `app/helper.rs` |
+| 3D models from OBJ, FBX and GLB files | `core/form.rs`, `core/form/`, `app/helper.rs` |
+| Things of Ophanim's own made in a 3D program: so far the fan, whose blades turn as its file says | `core/made.rs`, `core/form/glb.rs`, `assets/models/` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | Play looked at from another side than it's played on, on the map too | `core/play/cameras.rs`, `Body::seen_from` in `core/body.rs`, `core/sight.rs` |
@@ -154,10 +155,12 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people, white and in colors, and as they walk,
   sway, turn, burn down, come back and are swept away by a tsunami; jumping, cars and animals but for a cat weren't looked at closely. Topology in
   lines, Cell and Clay, and in Play. Topology with a 3D model from a file wasn't looked at, and in an exported file only in a unit test.
+- GLB: the fan from its file was compared with the one that was in code, in lines from four sides at three angles: the same to a twentieth of a
+  millimetre. Two boxes exported by trimesh came in at their size. Files from Blender, and bodies with bones, weren't tried.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
-  big-endian files aren't read. 6,000 damaged files were read without a crash.
+  big-endian files aren't read. 9,000 damaged files, GLB among them, were read without a crash.
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
 - The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
   Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.

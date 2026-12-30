@@ -534,11 +534,16 @@ fn a_binary_one_is_read_in_both_lengths() {
 
 #[test]
 fn a_broken_file_is_only_refused() {
-    let whole: [(Vec<u8>, &str); 4] = [
+    let whole: [(Vec<u8>, &str); 6] = [
         (chair(1.0).into_bytes(), "obj"),
         (TEXT.as_bytes().to_vec(), "fbx"),
         (binary(7400), "fbx"),
         (binary(7700), "fbx"),
+        (block(r#"{"mesh": 0}"#, ""), "glb"),
+        (
+            include_bytes!("../../../../assets/models/fan.glb").to_vec(),
+            "glb",
+        ),
     ];
     let kept = Form::read(chair(1.0).as_bytes(), "obj").unwrap().to_bytes();
     let mut dice = 7;
@@ -546,7 +551,7 @@ fn a_broken_file_is_only_refused() {
         dice += 1;
         (crate::hand::hash(dice) * most as f64) as usize
     };
-    for i in 0..6000 {
+    for i in 0..9000 {
         let (data, kind) = &whole[i % whole.len()];
         let mut data = data.clone();
         for _ in 0..=roll(6) {
@@ -563,6 +568,10 @@ fn a_broken_file_is_only_refused() {
                 break;
             }
         }
+        // With its parts and how they move, as Ophanim's own are read.
+        if let Ok((rig, _)) = glb::Rig::read(&data) {
+            rig.at(0.4);
+        }
         if let Ok(form) = Form::read(&data, kind) {
             let bytes = form.to_bytes();
             assert_eq!(Form::from_bytes(&bytes), Some(form));
@@ -578,6 +587,7 @@ fn a_broken_file_is_only_refused() {
     for empty in ["", "v 1 2 3", "f 1 2 3", "f 1 1 1\nv 0 0 0"] {
         Form::read(empty.as_bytes(), "obj").unwrap_err();
         Form::read(empty.as_bytes(), "fbx").unwrap_err();
+        Form::read(empty.as_bytes(), "glb").unwrap_err();
     }
 }
 
@@ -617,4 +627,86 @@ fn a_nearly_flat_wall_has_its_outline() {
             .sum();
         assert!(long > around.height() * 0.99, "{lines:?}");
     }
+}
+
+/// A GLB file of this text and these bytes.
+fn glb(text: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut file = b"glTF\x02\0\0\0\0\0\0\0".to_vec();
+    for (name, inside) in [(b"JSON", text.as_bytes()), (b"BIN\0", bytes)] {
+        file.extend((inside.len() as u32).to_le_bytes());
+        file.extend(name);
+        file.extend(inside);
+    }
+    let long = (file.len() as u32).to_le_bytes();
+    file[8..12].copy_from_slice(&long);
+    file
+}
+
+/// A block of a metre each way, on the floor, with these nodes.
+fn block(nodes: &str, buffer: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for i in 0..8 {
+        for v in [i & 1, i >> 1 & 1, i >> 2] {
+            bytes.extend((v as f32).to_le_bytes());
+        }
+    }
+    let sides = [
+        0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4,
+        1, 5, 7, 1, 7, 3,
+    ];
+    bytes.extend(sides);
+    let text = format!(
+        r#"{{"asset": {{"version": "2.0"}}, "nodes": [{nodes}],
+        "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0}}, "indices": 1}}]}}],
+        "accessors": [
+            {{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3"}},
+            {{"bufferView": 1, "componentType": 5121, "count": 36, "type": "SCALAR"}}],
+        "bufferViews": [
+            {{"buffer": 0, "byteLength": 96}},
+            {{"buffer": 0, "byteOffset": 96, "byteLength": 36}}],
+        "buffers": [{{"byteLength": 132{buffer}}}]}}"#
+    );
+    glb(&text, &bytes)
+}
+
+#[test]
+fn a_glb_is_read_with_its_parts_where_they_hang() {
+    let (model, _) = placed(Form::read(&block(r#"{"mesh": 0}"#, ""), "glb").unwrap());
+    assert!(is_near(model.size(), [1000.0; 3]), "{:?}", model.size());
+    // Turned by a quarter about z, 2 up and twice as wide, and another on it 1 to the right:
+    // up, once it's turned.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let nodes = format!(
+        r#"{{"mesh": 0, "children": [1], "translation": [0, 2, 0],
+            "rotation": [0, 0, {half}, {half}], "scale": [1, 1, 2]}},
+        {{"mesh": 0, "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1,0,0,1]}}"#
+    );
+    let (model, _) = placed(Form::read(&block(&nodes, ""), "glb").unwrap());
+    // Wide, deep and high.
+    let is = model.size();
+    assert!(is_near(is, [1000.0, 2000.0, 2000.0]), "{is:?}");
+}
+
+#[test]
+fn a_glb_that_needs_other_files_or_never_ends_is_refused() {
+    let one = r#"{"mesh": 0}"#;
+    Form::read(&block(one, ""), "glb").unwrap();
+    for elsewhere in ["../../secret.bin", "https://example.com/a.bin", "data:,a"] {
+        let buffer = format!(r#", "uri": "{elsewhere}""#);
+        Form::read(&block(one, &buffer), "glb").unwrap_err();
+    }
+    // Nodes that hang on themselves, on each other, or on two others.
+    for nodes in [
+        r#"{"mesh": 0, "children": [0]}"#,
+        r#"{"mesh": 0, "children": [1]}, {"mesh": 0, "children": [0]}"#,
+        r#"{"children": [2]}, {"children": [2]}, {"mesh": 0}"#,
+        r#"{"mesh": 0, "children": [7]}"#,
+        r#"{"mesh": 7}"#,
+    ] {
+        Form::read(&block(nodes, ""), "glb").unwrap_err();
+    }
+    // A small file that says the same thing over and over.
+    let many = vec![one; 100_000].join(",");
+    let wrong = Form::read(&block(&many, ""), "glb").unwrap_err();
+    assert_eq!(wrong, Wrong::TooLarge);
 }

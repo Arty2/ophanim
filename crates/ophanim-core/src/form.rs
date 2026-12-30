@@ -4,6 +4,7 @@
 //! format of Ophanim's own, which is checked again. That's also how a drawing keeps them.
 
 mod fbx;
+pub(crate) mod glb;
 mod obj;
 
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use crate::mesh::Spot;
 use crate::picture::PictureId;
 
 /// The kinds of files, by their extensions.
-pub const KINDS: [&str; 2] = ["obj", "fbx"];
+pub const KINDS: [&str; 3] = ["obj", "fbx", "glb"];
 /// The most sides one has: about as many as can be drawn anew while it's turned. A finer one
 /// is made coarser.
 pub const MOST_SIDES: usize = 20_000;
@@ -82,6 +83,7 @@ impl Form {
         Self::of(match kind {
             "obj" => obj::read(data)?,
             "fbx" => fbx::read(data)?,
+            "glb" => glb::read(data)?,
             _ => return Err(Wrong::Unreadable),
         })
     }
@@ -131,6 +133,15 @@ impl Form {
             return Err(Wrong::Empty);
         }
         Ok(form)
+    }
+
+    /// One of Ophanim's own, or a part of it, in centimetres: just as large, and where it is.
+    pub(crate) fn as_made(spots: &[Spot], sides: Vec<Vec<u32>>) -> Self {
+        /// Corners this near to each other are one, centimetres.
+        const CELL: f64 = 1e-3;
+        let (spots, sides, _) = welded(spots, sides, CELL);
+        let sides = sides.into_iter().flat_map(|side| flat(&spots, side));
+        Self::checked(&spots, sides.collect())
     }
 
     /// With fewer sides: corners within `cell` of each other are one. What's sharp and what's

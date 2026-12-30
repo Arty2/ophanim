@@ -40,6 +40,7 @@ pub mod heads;
 pub mod history;
 pub mod letters;
 pub mod link;
+mod made;
 pub mod mesh;
 pub mod minimap;
 pub mod model;

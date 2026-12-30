@@ -5,6 +5,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.9 · unreleased
 
 ### New
+- 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
 
 ### Fixed

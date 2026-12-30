@@ -230,12 +230,25 @@ impl Mesh {
 
     /// A thing that was read from a file, standing this way up.
     pub(crate) fn read(&mut self, form: &Form, way: u8) {
+        self.add(form, form.spots(way), false);
+    }
+
+    /// A part of a thing that was read from a file, whose corners are where `place` says.
+    pub(crate) fn read_part(&mut self, form: &Form, is_hoop: bool, place: impl Fn(Spot) -> Spot) {
+        self.add(form, form.spots(0).map(place), is_hoop);
+    }
+
+    fn add(&mut self, form: &Form, spots: impl Iterator<Item = Spot>, is_hoop: bool) {
         self.is_read = true;
-        self.spots.extend(form.spots(way));
+        let (from, first) = (self.spots.len(), self.sides.len());
+        self.spots.extend(spots);
         self.edges.reserve(form.sides().len() * 2);
         for side in form.sides() {
-            let corners = side.corners.iter().map(|c| *c as usize).collect();
+            let corners = side.corners.iter().map(|c| *c as usize + from).collect();
             self.side(corners, side.is_sheet, |i| side.sharp & 1 << i != 0);
+        }
+        for side in &mut self.sides[first..] {
+            side.is_hoop = is_hoop;
         }
     }
 
@@ -488,17 +501,6 @@ impl Mesh {
         let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
         let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
         self.rings(&ends, true);
-    }
-
-    /// An upright hoop, open at both ends, that looks towards who looks at the wall.
-    pub(crate) fn hoop(&mut self, [x, y, z]: Spot, r: f64, wide: f64) {
-        let ring = |y: f64| -> Vec<Spot> { upright(x, z, r).map(|(x, z)| [x, y, z]).collect() };
-        let ends = [(ring(y - wide / 2.0), true), (ring(y + wide / 2.0), true)];
-        let first = self.sides.len();
-        self.rings(&ends, false);
-        for side in &mut self.sides[first..] {
-            side.is_hoop = true;
-        }
     }
 
     /// The skin around rings of as many corners each, closed at its ends or not.

@@ -7,6 +7,7 @@ use crate::build::{Build, DRAWN};
 use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
+use crate::made;
 use crate::mesh::{End, Mesh, Spot, arc};
 use crate::model::Kind;
 use crate::outline::{outline, triangles, without_specks};
@@ -290,7 +291,7 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Lounge => lounge(m),
         Kind::Ball => ball(m, 11.0),
         Kind::Balloon => balloon(m),
-        Kind::Fan => fan(m, state),
+        Kind::Fan => made::build(m, kind, state / 360.0),
         Kind::Rocket => rocket(m),
         Kind::Block => m.block([-50.0, 50.0], [-50.0, 50.0], [0.0, 100.0]),
         Kind::Cylinder => m.round(0.0, 0.0, 48, &[(50.0, 0.0, true), (50.0, 100.0, true)]),
@@ -1600,44 +1601,6 @@ fn balloon(m: &mut Mesh) {
         [-2.0, 0.0, 20.0],
         [0.0, 0.0, 0.0],
     ]);
-}
-
-/// On a round foot, 134 high, blowing towards us: three blades about their motor in an open hoop,
-/// through which one sees.
-fn fan(m: &mut Mesh, turned: f64) {
-    let (high, r) = (112.0, 22.0);
-    m.round(0.0, 0.0, 32, &[(19.0, 0.0, true), (19.0, 3.0, true)]);
-    m.round(0.0, 0.0, 12, &[(1.6, 3.0, true), (1.6, high - 3.0, true)]);
-    // The hoop: a thin cylinder with nothing in it.
-    m.hoop([0.0, 8.0, high], r, 12.0);
-    // The motor, and what holds the hoop on it.
-    m.wheel([0.0, 1.0, high], 4.5, 9.0);
-    for angle in [30.0_f64, 150.0, 270.0] {
-        let (sin, cos) = angle.to_radians().sin_cos();
-        let at = |far: f64| [far * cos, 2.5, high + far * sin];
-        m.wire([at(4.5), at(r - 0.8)]);
-    }
-    m.wheel([0.0, 9.0, high], 3.2, 6.0);
-    for i in 0..3 {
-        let turn = f64::from(i) * 120.0 + turned;
-        let rows: Vec<Vec<Spot>> = (0..=9)
-            .map(|k| {
-                // From its root out, round at its end.
-                let part = f64::from(k) / 9.0;
-                let far = 3.0 + 17.0 * part;
-                let half = 7.2 * ((0.05 + 0.92 * part) * std::f64::consts::PI).sin().sqrt();
-                (0..=4)
-                    .map(|k| {
-                        let aside = f64::from(k) / 2.0 - 1.0;
-                        let angle = (turn + 90.0).to_radians() + aside * half / far;
-                        let (sin, cos) = angle.sin_cos();
-                        [far * cos, 8.5 - aside * half * 0.4, high + far * sin]
-                    })
-                    .collect()
-            })
-            .collect();
-        m.sheet(&rows);
-    }
 }
 
 /// One of steel rod with a shell for the seat and one for the back, facing right. Many go on top

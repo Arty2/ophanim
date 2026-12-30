@@ -33,8 +33,8 @@ const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
 /// The kinds of files that are objects, a drawing first.
-pub const KINDS: [&str; 10] = [
-    "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
+pub const KINDS: [&str; 11] = [
+    "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx", "glb",
 ];
 /// The height of a picture that doesn't say, millimetres.
 const HEIGHT: f64 = 500.0;
