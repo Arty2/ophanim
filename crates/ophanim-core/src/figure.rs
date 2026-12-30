@@ -14,7 +14,7 @@ use crate::furniture::{self, ChairPart};
 use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::{Mesh, View};
 use crate::model::Kind;
-use crate::outline::{contour, hull, is_in, joined};
+use crate::outline::{contour, hull, is_in, joined, outline};
 use crate::sight::Sight;
 use crate::solid::Layer;
 use crate::still::Still;
@@ -85,7 +85,7 @@ static STANDING: Figure = Figure {
             slices: Cow::Borrowed(&[
                 // Up into the hip, or it would end in a ledge from aside.
                 [-10.0, 107.0, -5.0, 107.0, 0.0, 5.0],
-                [-20.0, 92.0, 3.0, 90.0, -1.0, 9.5],
+                [-20.0, 92.0, 4.4, 90.0, -1.0, 9.5],
                 [-20.0, 82.0, 3.4, 82.0, -0.5, 9.5],
                 [-20.0, 74.0, 2.3, 74.0, 0.0, 9.0],
                 [-17.1, 64.0, 1.0, 64.0, 0.5, 8.2],
@@ -105,7 +105,7 @@ static STANDING: Figure = Figure {
         Limb {
             slices: Cow::Borrowed(&[
                 [4.0, 107.0, 9.0, 107.0, 0.0, 5.0],
-                [4.5, 90.0, 21.5, 93.5, -1.0, 9.5],
+                [2.5, 90.0, 21.5, 93.5, -1.0, 9.5],
                 [6.5, 82.0, 25.8, 82.0, -0.5, 9.5],
                 [11.5, 73.5, 28.0, 75.0, 0.0, 9.0],
                 [15.0, 62.0, 28.0, 64.0, 0.5, 8.2],
@@ -137,7 +137,7 @@ static STANDING: Figure = Figure {
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[
-                [-36.0, 95.0, -29.0, 89.0, 3.0, 2.6],
+                [-33.6, 96.6, -30.0, 88.5, 3.0, 2.6],
                 [-27.0, 82.8, -23.4, 86.2, 3.5, 1.8],
             ]),
             joint: 2,
@@ -145,8 +145,8 @@ static STANDING: Figure = Figure {
         },
         Limb {
             slices: Cow::Borrowed(&[
-                [9.0, 153.0, 21.0, 136.0, 0.0, 6.5],
-                [14.5, 157.4, 28.0, 147.6, 0.0, 6.5],
+                [5.0, 156.0, 23.0, 137.0, 0.0, 6.5],
+                [17.0, 158.0, 28.0, 147.6, 0.0, 6.5],
                 [17.6, 161.0, 31.0, 157.0, 0.0, 5.8],
                 [21.0, 181.0, 30.0, 180.0, 1.5, 4.6],
                 [20.0, 202.0, 27.0, 202.0, 0.5, 3.2],
@@ -245,10 +245,10 @@ static SITTING: Figure = Figure {
                 [18.0, 72.0, 30.5, 77.5, 22.8, 4.5],
                 [34.2, 64.0, 36.8, 72.0, 21.0, 4.0],
                 [49.5, 61.2, 49.0, 66.2, 18.2, 3.0],
-                [54.0, 60.0, 54.6, 66.2, 16.4, 4.0],
-                [59.5, 58.5, 61.7, 64.6, 13.8, 3.8],
-                [62.5, 55.5, 66.6, 59.8, 11.6, 3.1],
-                [63.3, 51.5, 67.0, 53.0, 10.0, 2.0],
+                [54.0, 60.0, 54.6, 66.2, 18.5, 4.0],
+                [59.5, 58.0, 61.3, 63.6, 18.0, 3.8],
+                [61.4, 57.2, 65.2, 60.0, 17.5, 3.1],
+                [62.2, 56.8, 65.4, 58.0, 17.5, 2.0],
             ]),
             foot: None,
             thumb: Cow::Borrowed(&[]),
@@ -305,9 +305,8 @@ static CHILD: Figure = Figure {
             slices: Cow::Borrowed(&[
                 // Up into the hip, or it would end in a ledge from aside.
                 [-7.0, 67.0, -3.0, 67.0, 0.0, 4.0],
-                [-12.1, 55.0, 0.5, 53.0, -0.5, 7.0],
-                [-12.4, 48.0, 0.2, 48.0, -0.3, 6.8],
-                [-12.2, 38.0, -1.0, 38.0, 0.0, 5.8],
+                [-12.1, 55.0, 0.9, 53.0, -0.5, 7.0],
+                [-12.5, 46.0, 0.0, 46.0, -0.2, 6.6],
                 [-12.0, 29.0, -2.1, 29.0, 0.0, 5.0],
                 [-11.0, 8.0, -5.0, 8.0, -1.0, 3.2],
             ]),
@@ -323,9 +322,8 @@ static CHILD: Figure = Figure {
         Limb {
             slices: Cow::Borrowed(&[
                 [3.0, 67.0, 8.0, 67.0, 0.0, 4.0],
-                [1.0, 53.0, 13.4, 54.0, -0.5, 7.0],
-                [1.3, 48.0, 14.0, 48.0, -0.3, 6.8],
-                [5.1, 38.0, 15.4, 38.0, 0.0, 5.8],
+                [-0.7, 53.0, 13.4, 54.0, -0.5, 7.0],
+                [2.0, 46.0, 14.3, 46.0, -0.2, 6.6],
                 [9.0, 28.0, 17.0, 27.0, 0.0, 5.0],
                 [11.0, 8.5, 17.0, 9.0, -1.0, 3.2],
             ]),
@@ -344,7 +342,7 @@ static CHILD: Figure = Figure {
                 [-6.0, 96.2, -5.0, 90.0, 0.0, 3.8],
                 [-14.0, 93.8, -9.0, 91.0, 0.0, 4.0],
                 [-20.0, 89.0, -13.0, 84.0, 0.0, 4.3],
-                [-24.0, 76.0, -16.7, 75.0, 0.0, 4.0],
+                [-24.0, 76.0, -18.0, 72.0, 0.0, 4.0],
                 [-27.0, 60.0, -20.0, 58.0, 0.6, 3.2],
                 [-27.0, 50.0, -18.0, 50.0, 1.6, 3.0],
                 [-22.6, 43.3, -21.0, 43.5, 2.0, 1.8],
@@ -616,8 +614,52 @@ impl Figure {
                 Kind::Child => Head::Ahead(build.face, 5),
                 _ => Head::Ahead(build.face, 4),
             });
+            new.fit(kind, number);
             new
         }))
+    }
+
+    /// Makes it exactly as wide and as high from the front as they're drawn, which is how large
+    /// someone is said to be.
+    fn fit(&mut self, kind: Kind, number: u64) {
+        /// A foot gets no wider, only longer, so it takes a few times.
+        const TIMES: usize = 8;
+        let around = |lines: &[Vec<Pt>]| Bounds::around(lines.iter().flatten().copied());
+        let Some(to) = furniture::front(kind, number).and_then(|d| around(&d.lines)) else {
+            return;
+        };
+        let (middle, high) = (to.center().x, to.height());
+        for _ in 0..TIMES {
+            let rings = self.parts().flat_map(Limb::chains).flatten().flatten();
+            let Some(own) = Bounds::around(rings.map(|[x, y, _]| pt(x - self.middle, y))) else {
+                return;
+            };
+            // Behind who sits their chair goes farther.
+            let from = if kind == Kind::Sitting {
+                0.0
+            } else {
+                own.min.x
+            };
+            let to_from = if kind == Kind::Sitting {
+                0.0
+            } else {
+                to.min.x - middle
+            };
+            let wide = (to.max.x - middle - to_from) / (own.max.x - from);
+            let tall = high / own.max.y;
+            let at = |x: f64| self.middle + to_from + (x - self.middle - from) * wide;
+            let limbs = std::iter::once(&mut self.body).chain(&mut self.limbs);
+            for limb in limbs.chain(&mut self.more) {
+                let slices = limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut());
+                for [ax, ay, bx, by, ..] in slices {
+                    (*ax, *bx) = (at(*ax), at(*bx));
+                    (*ay, *by) = (*ay * tall, *by * tall);
+                }
+                if let Some(foot) = &mut limb.foot {
+                    (foot.heel[0], foot.toes[0]) = (at(foot.heel[0]), at(foot.toes[0]));
+                }
+            }
+        }
     }
 
     /// Someone of another build, as tall and in the place they're drawn.
@@ -642,6 +684,9 @@ impl Figure {
         const WIDENS: f64 = 0.35;
         /// How much of how narrow a head's own shape is it has from the side too.
         const DEEP: f64 = 0.4;
+        /// Where the arm that hangs meets the body, and its elbow at that side.
+        const ARMPIT: (f64, f64) = (-19.0, 139.0);
+        const INNER_ELBOW: (f64, f64) = (-28.0, 117.0);
         let unshaped = Build {
             skull: build::DRAWN.skull,
             ..*build
@@ -661,6 +706,7 @@ impl Figure {
             let inner = match region {
                 Region::Hanging if !is_child => 3,
                 Region::Hanging | Region::Lifted if is_child => 2,
+                Region::Lifted => 1,
                 _ => 0,
             };
             let slices = limb.slices.to_mut().iter_mut().chain(limb.thumb.to_mut());
@@ -674,7 +720,14 @@ impl Figure {
                     (ax, bx) = (ax - up * WIDENS, bx + up * WIDENS);
                     (ay, by) = (ay + up, by + up);
                 }
-                let (a, b) = (to(ax, ay), to(bx, by));
+                let (a, mut b) = (to(ax, ay), to(bx, by));
+                if !is_child && region == Region::Hanging && i == inner {
+                    // From the armpit, which is the body's, straight on to the arm, or a thick arm
+                    // would fill it.
+                    let armpit = front::moved(false, Region::Body, pt(ARMPIT.0, ARMPIT.1), build);
+                    let elbow = to(INNER_ELBOW.0, INNER_ELBOW.1);
+                    b = armpit.lerp(elbow, (ARMPIT.1 - by) / (ARMPIT.1 - INNER_ELBOW.1));
+                }
                 // As much thicker as it's wider, but a head that's narrower of its own is nearly as
                 // deep.
                 let plain = |x, y| front::moved(is_child, region, pt(x, y), &unshaped);
@@ -724,6 +777,11 @@ impl Figure {
     /// The leg and the arm at the left of the drawing, which hang straight down.
     pub(crate) fn leg_and_arm(&self) -> [&Limb; 2] {
         [&self.limbs[0], &self.limbs[2]]
+    }
+
+    /// Those at the right: the leg that stands farther out, and the arm that's raised.
+    pub(crate) fn other_leg_and_arm(&self) -> [&Limb; 2] {
+        [&self.limbs[1], &self.limbs[3]]
     }
 
     pub(crate) fn hair(&self) -> impl Iterator<Item = &Limb> {
@@ -927,14 +985,18 @@ pub(crate) fn skin(kind: Kind, number: u64) -> Option<&'static [[Corner; 3]]> {
     let own = MADE.get(place_of(kind, number)?)?;
     Some(own.get_or_init(|| {
         let parts = figure.parts().map(Limb::blocks);
-        // Who sits is drawn with their chair, and lines that hide each other.
-        let drawn = (kind != Kind::Sitting).then(|| furniture::front(kind, number));
-        let mut drawn = drawn.flatten().map_or_else(Vec::new, |d| d.lines);
-        drawn.retain(|line| line.first() == line.last());
-        // Some are drawn from their middle and some from where they were measured.
-        let around = Bounds::around(drawn.iter().flatten().copied());
-        let off = around.map_or(0.0, |b| figure.middle - b.center().x);
-        drawn.iter_mut().flatten().for_each(|p| p.x += off);
+        // As wide as their lines go around them. Who sits is drawn with lines that hide each other.
+        let mut drawn = if kind == Kind::Sitting {
+            Vec::new()
+        } else {
+            let layers = someone(figure, Sight::level(0.0), None).layers;
+            let pieces = layers.into_iter().flat_map(|layer| layer.pieces);
+            outline(&[pieces.collect()])
+        };
+        drawn
+            .iter_mut()
+            .flatten()
+            .for_each(|p| p.x += figure.middle);
         let mut skin = flesh::skin(&parts.collect::<Vec<_>>(), &drawn);
         for (at, _) in skin.iter_mut().flatten() {
             at[0] -= figure.middle;
@@ -1126,6 +1188,31 @@ fn someone(figure: &Figure, sight: Sight, chair: Option<Chair>) -> Still {
     }
 }
 
+/// The same lines, but where one ends no farther than `near` from where another begins, or the same
+/// one, they go on: where one part goes over into another there's a small gap.
+fn closed(mut lines: Vec<Vec<Pt>>, near: f64) -> Vec<Vec<Pt>> {
+    loop {
+        // They all go around the same way.
+        let gap = |from: usize, to: usize| match (lines[from].last(), lines[to].first()) {
+            (Some(a), Some(b)) if from != to || a != b => a.dist(*b),
+            _ => f64::MAX,
+        };
+        let all = 0..lines.len();
+        let pairs = all.clone().flat_map(|i| all.clone().map(move |k| (i, k)));
+        let nearest = pairs.min_by(|a, b| gap(a.0, a.1).total_cmp(&gap(b.0, b.1)));
+        let Some((from, to)) = nearest.filter(|(from, to)| gap(*from, *to) <= near) else {
+            return lines;
+        };
+        let next = lines[to].clone();
+        if from == to {
+            lines[from].push(next[0]);
+        } else {
+            lines[from].extend(next);
+            lines.swap_remove(to);
+        }
+    }
+}
+
 /// The lines of someone's parts, the body first, that nothing nearer hides; with the chair they
 /// sit on. Centimetres.
 pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
@@ -1135,6 +1222,9 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
     const LEAST: f64 = 2.5;
     /// How near the end of one line another goes on from it.
     const BESIDE: f64 = 0.5;
+    /// How large a gap is at most where one line ends and the next one begins: one as long as that
+    /// may be missing there.
+    const GAP: f64 = LEAST;
     /// How near a joint a line of the body is that it goes over.
     const AT_JOINT: f64 = 20.0;
     /// How much nearer one leg is than the other for a line between them where they begin: with
@@ -1211,6 +1301,7 @@ pub(crate) fn lines(parts: &[Part], chair: Option<&Chair>) -> Vec<Vec<Pt>> {
         let ends = [line[0], line[line.len() - 1]];
         ends.iter().all(goes_on) && ends[0].dist(ends[1]) > BESIDE
     }));
+    let mut lines = closed(lines, GAP);
     if let Some(chair) = chair {
         let sides = chair.lines.iter().flat_map(|line| line.windows(2));
         let is_shown = |p: Pt| {

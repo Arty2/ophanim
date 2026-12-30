@@ -30,12 +30,6 @@ pub fn hull(points: &[Pt]) -> Vec<Pt> {
     around
 }
 
-/// A convex piece on its way from `a` to `b`: without hollows and corners that jump.
-pub(crate) fn between(a: &[Pt], b: &[Pt], part: f64) -> Vec<Pt> {
-    let corners = a.iter().flat_map(|a| b.iter().map(|b| a.lerp(*b, part)));
-    hull(&corners.collect::<Vec<_>>())
-}
-
 /// A polygon that may have hollows as triangles, each going round as a [`hull`] does. One
 /// that crosses itself is cut into bands instead.
 pub fn triangles(around: &[Pt]) -> Vec<Vec<Pt>> {
@@ -223,19 +217,6 @@ pub(crate) fn uncovered(lines: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> 
             .flat_map(|w| left(w[0], w[1], behind(w[0], w[1], nearer)))
             .collect(),
     )
-}
-
-/// Where the outline of one body goes over any of these pieces.
-pub(crate) fn outline_over(layer: &[&Vec<Pt>], under: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
-    let layer: Vec<_> = layer.iter().map(|piece| (*piece).clone()).collect();
-    let sides = contour(&layer).into_iter().flat_map(|(_, [a, b])| {
-        // What's left without what's left without them.
-        let off = left(a, b, behind(a, b, under));
-        let long = a.dist(b).max(1e-12);
-        let off = off.into_iter().map(|side| side.map(|p| a.dist(p) / long));
-        left(a, b, off.map(|[from, to]| (from, to)))
-    });
-    joined(sides.collect())
 }
 
 /// The parts of the line from `a` to `b` that are inside any of these.

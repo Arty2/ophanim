@@ -6,7 +6,8 @@ the others, and so that people can be moved by motion capture from OptiTrack one
 **In short: yes.** The shape, the bones and the clips go in one standard file, GLB. What it does is one word in the small text file
 that Ophanim already reads beside a stencil. What needs thinking stays in code, and is only named there.
 
-Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones.
+Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones. Of step 5, people are the
+same 3D body from the front as from every other side.
 
 ## Before
 
@@ -112,7 +113,8 @@ Each is of use by itself, and Ophanim works after each.
 3. **Furniture, one at a time**, when someone wants to refine it: those with a set shape, such as chairs, the car and the bicycle. Not all at once.
 4. **The pose of 17 bones**, with today's movements and body unchanged behind it. Built. Everyone looks as before; only an elbow's
    bend differs, by up to 7 mm, in someone who runs. The back can bend at the ribs now, and hands at the wrist, which nothing does yet.
-5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips.
+5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips. Built so far: from the front they're
+   that body, still made in code (`core/figure.rs`).
 6. **A recorded take** from Motive on the same body.
 7. **Live** from OptiTrack.
 
@@ -122,10 +124,8 @@ Each is of use by itself, and Ophanim works after each.
 
 - **Lines of a body with a skin.** Hidden lines were made for some hundred sides, and a model from a 3D program has thousands. Ophanim's body
   should have some 600. Measure 5 with two players and five others before going on.
-- **The look.** The drawn front is part of Ophanim's character. Before 5, it's to be agreed on:
-  [the mockup](../../design/mockups/people-3d.html) has everyone from the front, beside today's. Standing in a drawing, the lines are
-  1 mm to 3 mm off on average. In Play more is: the raised arm leans in over the head of the children, the hand has another shape, and
-  one leg is a little short. Those are put right before it ships.
+- **The look.** The drawn front is part of Ophanim's character. The owner agreed to the 3D body there (2026-12-30), after
+  [a mockup](../../design/mockups/people-3d.html). The faults that shows are put right, and a test holds the body in Play to the drawing. A GLB of the body has to keep to it as well.
 - **Two ways at once.** Between 1 and 5 some things are files and others code. It stops being worth it if a step leaves both for the same thing.
 
 ## Open

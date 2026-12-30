@@ -1,5 +1,7 @@
 //! The standing person, from the front, moving: waiting and yawning. It's the outline of
-//! `symbol.rs` with its corners carried along, so at rest it's exactly as it's drawn.
+//! `symbol.rs` with its corners carried along, so at rest it's exactly as it's drawn. The body
+//! people have (`figure.rs`, `rig.rs`) is measured in it and moves as it does; it's only shown
+//! itself as a symbol.
 //!
 //! Centimetres, y up from the floor. Angles are in degrees.
 
@@ -10,7 +12,7 @@ use crate::build::{Build, CHILD, DRAWN};
 use crate::furniture::CHILD as DRAWN_CHILD;
 use crate::geom::{Pt, pt};
 use crate::hand::hash;
-use crate::outline::{hull, outline_over, triangles};
+use crate::outline::{hull, triangles};
 use crate::symbol::STANDING;
 
 /// The person's height, to the top of the head.
@@ -63,11 +65,11 @@ pub struct Gesture {
     /// forearm on top of that.
     pub arms: [[f64; 2]; 2],
     /// Taller above the waist, by this part.
-    stretch: f64,
+    pub(crate) stretch: f64,
     /// Of the head, to its raised arm.
-    tilt: f64,
+    pub(crate) tilt: f64,
     /// The weight to one side, centimetres at the shoulders.
-    sway: f64,
+    pub(crate) sway: f64,
 }
 
 impl Gesture {
@@ -164,15 +166,6 @@ impl Gesture {
                 }
             }
         }
-    }
-
-    /// The same with the raised arm only a part of the way up, from 0 to 1.
-    pub(crate) fn risen(mut self, part: f64) -> Self {
-        let [turn, bend] = &mut self.arms[1];
-        let [leads, follows] = folded(part);
-        *turn = mix(LOWERED[0], *turn, part) + leads;
-        *bend = mix(LOWERED[1], *bend, part) + follows - leads;
-        self
     }
 
     /// How far up the raised arm is, from 0 to 1.
@@ -873,25 +866,6 @@ pub(crate) const ABOVE_ARMPITS: usize = 20;
 /// The number of the head in [`PARTS`].
 pub(crate) const HEAD_PART: usize = 3;
 
-/// The lines of the arms where they're before the face or the hair, in what so much is a
-/// centimetre of.
-pub(crate) fn arms_before_head(pieces: &[Numbered], cm: f64) -> Vec<Vec<Pt>> {
-    const ARMS: [&[usize]; 2] = [
-        &[10, 11, 12, LIFTED_THUMB, LIFTED_SHOULDER],
-        &[13, 14, 15, HANGING_THUMB, HANGING_SHOULDER],
-    ];
-    /// What's shorter isn't a line, centimetres.
-    const LEAST: f64 = 2.0;
-    let of = |parts: &[usize]| -> Vec<&Vec<Pt>> {
-        let own = pieces.iter().filter(|(part, _)| parts.contains(part));
-        own.map(|(_, piece)| piece).collect()
-    };
-    let head = of(&[HEAD_PART]);
-    let lines = ARMS.iter().flat_map(|arm| outline_over(&of(arm), &head));
-    let long = |line: &Vec<Pt>| line.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>();
-    lines.filter(|line| long(line) > LEAST * cm).collect()
-}
-
 /// A piece with the number of its part in [`PARTS`].
 pub(crate) type Numbered = (usize, Vec<Pt>);
 
@@ -924,6 +898,17 @@ pub(crate) fn pieces(gesture: Gesture, build: &Build) -> (Vec<Numbered>, Vec<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Gesture {
+        /// The same with the raised arm only a part of the way up, from 0 to 1.
+        fn risen(mut self, part: f64) -> Self {
+            let [turn, bend] = &mut self.arms[1];
+            let [leads, follows] = folded(part);
+            *turn = mix(LOWERED[0], *turn, part) + leads;
+            *bend = mix(LOWERED[1], *bend, part) + follows - leads;
+            self
+        }
+    }
 
     #[test]
     fn a_yawn_and_waiting_begin_as_the_person_is_drawn() {

@@ -15,6 +15,10 @@ use crate::geom::{Pt, pt};
 /// Where the joints of the leg and of the arm at the left of the drawing are.
 const LEG: [Pt; 3] = [pt(-9.5, HIP), pt(-8.0, 49.95), pt(-11.5, 6.95)];
 const ARM: [Pt; 3] = [pt(-27.0, 146.0), pt(-32.5, 118.0), pt(-36.5, 97.0)];
+/// And those of the arm that's raised.
+const RAISED_ARM: [Pt; 3] = [pt(25.0, 149.0), pt(25.5, 180.5), pt(23.5, 202.0)];
+/// How far out from how it would hang that one's upper arm and its forearm are, degrees.
+pub(crate) const RAISED: [f64; 2] = [168.0, 174.5];
 /// How high the hips are, and what the head nods about.
 const HIP: f64 = 94.8;
 const THROAT: f64 = 158.0;
@@ -57,6 +61,11 @@ const TUCKED: [[f64; 2]; 2] = [[0.16, 0.34], [0.1, 0.05]];
 /// The first slice of the body that goes up with a breath, that in the throat, and the head's.
 const BREATHES: usize = 4;
 const NECK: usize = 8;
+/// How high up someone is all the way over to where they sway.
+const SWAYS: f64 = 145.0;
+/// Which corner of each slice of the raised arm is where the first one of the other arm gets, once
+/// that's as far up with its hand turned over.
+const GOES_ON: [usize; 11] = [0, 0, 0, 0, 0, 4, 8, 8, 8, 8, 8];
 
 /// A slice: the corners around it.
 type Ring = Vec<Spot>;
@@ -71,6 +80,8 @@ pub(crate) struct Stance {
     /// How far forward the back leans, and the head.
     pub(crate) lean: f64,
     pub(crate) tilt: f64,
+    /// How far to their left the head is.
+    pub(crate) aside: f64,
     /// The thigh and the calf, and the upper arm and the forearm, their right ones first.
     pub(crate) legs: [[Angles; 2]; 2],
     pub(crate) arms: [[Angles; 2]; 2],
@@ -90,6 +101,10 @@ pub(crate) struct Held {
     pub(crate) sits: f64,
     /// How much they stand as they're drawn, from 0 to 1.
     pub(crate) drawn: f64,
+    /// How much their left arm is the one that's raised in the drawing, from 0 to 1.
+    pub(crate) raised: f64,
+    /// Their weight to their left, at the shoulders.
+    pub(crate) sway: f64,
 }
 
 /// To which side their right and their left are.
@@ -109,21 +124,41 @@ fn hangs(from: Pt, to: Pt) -> f64 {
     along.x.atan2(-along.y).to_degrees()
 }
 
+fn turned(ahead: f64, aside: f64) -> Turn {
+    Turn::about(2, aside).of(Turn::about(0, -ahead))
+}
+
+/// The turns of an arm that hangs so in the drawing, in the room, with its palm turned so far.
+fn arm_turns([up, low]: [Angles; 2], [upper, fore]: [f64; 2], palm: f64, way: f64) -> [Turn; 3] {
+    let upper = turned(up[0], upper + up[1] * way);
+    // A palm that's along the way they go has its forearm so too.
+    let still = (1.0 - palm).abs();
+    let lower = turned(low[0], fore * still + low[1] * way);
+    let hand = lower.of(Turn::about(1, OUT * palm * way));
+    [upper, lower, hand].map(|t| t.of(Turn::about(2, -OUT * way)))
+}
+
+fn both_hang([a, b, c]: [Pt; 3]) -> [f64; 2] {
+    [hangs(a, b), hangs(b, c)]
+}
+
+/// How far to their left of straight down the arm of the drawing goes, at one of their sides.
+fn drawn_hangs(way: f64) -> [f64; 2] {
+    both_hang(ARM.map(|p| pt(-p.x * way, p.y)))
+}
+
 impl Stance {
     /// The turns of the bones of someone of this build.
     pub(crate) fn bones(&self, build: &Build, drawn: f64) -> Bones {
-        let turned = |ahead: f64, aside: f64| Turn::about(2, aside).of(Turn::about(0, -ahead));
         let back = turned(-self.lean, 0.0);
         let arms = [0, 1].map(|i| {
             let way = SIDES[i];
-            let [a, b, c] = joints(ARM, Region::Hanging, way, build);
-            let ([[up, out], [low, low_out]], palm) = (self.arms[i], self.palms[i]);
-            let upper = turned(up, hangs(a, b) + out * way);
-            // A palm that's along the way they go has its forearm so too.
-            let still = (1.0 - palm).abs();
-            let lower = turned(low, hangs(b, c) * still + low_out * way);
-            let hand = lower.of(Turn::about(1, 90.0 * palm * way));
-            [upper, lower, hand].map(|t| t.of(Turn::about(2, -OUT * way)))
+            let palm = self.palms[i];
+            let own = both_hang(joints(ARM, Region::Hanging, way, build));
+            // Around a belly it hangs farther out, but it's raised as anyone's is.
+            let (usual, part) = (drawn_hangs(way), (palm - 1.0).clamp(0.0, 1.0));
+            let hangs = [0, 1].map(|k| mix(own[k], usual[k], part));
+            arm_turns(self.arms[i], hangs, palm, way)
         });
         let legs = [0, 1].map(|i| {
             let way = SIDES[i];
@@ -140,8 +175,8 @@ impl Stance {
             hips: Turn::NONE,
             spine: back,
             chest: back,
-            neck: turned(-mid(self.tilt, self.lean), 0.0),
-            head: turned(-self.tilt, 0.0),
+            neck: turned(-mid(self.tilt, self.lean), self.aside / 2.0),
+            head: turned(-self.tilt, self.aside),
             arms,
             legs,
         })
@@ -308,7 +343,8 @@ pub(crate) fn posed(
         let rings = rings.iter().map(|ring| ring.iter().map(turned).collect());
         rings.collect()
     };
-    let arms = [0, 1].map(|i| {
+    let [other_leg, other_arm] = made.other_leg_and_arm().map(Limb::chains);
+    let mut arms = [0, 1].map(|i| {
         let (way, [upper, lower, hand]) = (SIDES[i], bones.arms[i]);
         let [a, b, c] = joints(ARM, Region::Hanging, way, build);
         let rest = OUT * way;
@@ -347,7 +383,13 @@ pub(crate) fn posed(
         fill_dent(&mut rings[IN_BODY[0] - 1..=IN_BODY[0] + 1], is_out);
         rings
     });
-    let legs = [0, 1].map(|i| {
+    if held.raised > 0.0 {
+        let drawn = raised_arm(other_arm, bones.arms[1], build, &on_chest);
+        for ((ring, to), from) in arms[1].iter_mut().zip(&drawn).zip(GOES_ON) {
+            become_drawn(ring, to, |i| i + from, held.raised);
+        }
+    }
+    let mut legs: [Vec<Ring>; 2] = [0, 1].map(|i| {
         let (way, [upper, lower, foot]) = (SIDES[i], bones.legs[i]);
         let [a, b, c] = joints(LEG, Region::LeftLeg, way, build);
         let rings = mirrored(&leg, way);
@@ -378,20 +420,85 @@ pub(crate) fn posed(
         let below = below.map(|ring| self::foot(ring, c, ankle, foot, way, held.sits));
         above.chain(below).collect()
     });
+    if held.drawn > 0.0 {
+        let [mut rings, _] = other_leg;
+        rings.insert(IN_BODY[1], rings[IN_BODY[1]].clone());
+        let drawn = rings.iter().enumerate().flat_map(|(n, ring)| {
+            let up = if n == IN_BODY[1] { ABOVE_HIP } else { 0.0 };
+            let is_joint = n == IN_BODY[1] + 1 || n == BENDS[1];
+            let ring: Ring = all(ring, &|[x, y, before]| [x, y - HIP + up, before]);
+            std::iter::repeat_n(ring, if is_joint { ROUND.len() } else { 1 })
+        });
+        // The other leg is in a mirror, so its corners go round the other way.
+        for (ring, to) in legs[1].iter_mut().zip(drawn) {
+            become_drawn(ring, &to, |i| to.len() * 3 / 2 - i, held.drawn);
+        }
+    }
     let mut posed = Posed {
         body,
         more,
         legs,
         arms,
     };
-    if hips != Turn::NONE {
+    if hips != Turn::NONE || held.sway != 0.0 {
         let limbs = posed.legs.iter_mut().chain(&mut posed.arms);
         let all = limbs.chain(&mut posed.more).flatten();
         for spot in posed.body.iter_mut().chain(all).flatten() {
+            spot[0] += held.sway * eased((spot[1] + HIP) / SWAYS);
             *spot = hips.at(*spot);
         }
     }
     posed
+}
+
+/// Moves a slice by a part to that of the drawing, whose corner for each of its own is `which`.
+fn become_drawn(ring: &mut Ring, to: &Ring, which: impl Fn(usize) -> usize, part: f64) {
+    for (i, spot) in ring.iter_mut().enumerate() {
+        let to = to[which(i) % to.len()];
+        *spot = std::array::from_fn(|k| mix(spot[k], to[k], part));
+    }
+}
+
+/// The slices of the arm that's raised in the drawing, as many as the other one has, with its bones
+/// turned so.
+fn raised_arm(
+    [mut rings, mut thumb]: [Vec<Ring>; 2],
+    bones: [Turn; 3],
+    build: &Build,
+    on_chest: &dyn Fn(Spot) -> Spot,
+) -> Vec<Ring> {
+    let left = SIDES[1];
+    let angles = RAISED.map(|out| [0.0, out]);
+    let drawn = arm_turns(angles, drawn_hangs(left), 2.0, left);
+    // How far each is from how it's drawn.
+    let [upper, lower, hand] = [0, 1, 2].map(|i| bones[i].of(drawn[i].back()));
+    let [a, b, c] = RAISED_ARM.map(|p| front::moved(false, Region::Lifted, p, build));
+    // Between the body and the shoulder it has one less.
+    let between = rings[0].iter().zip(&rings[1]);
+    let between = between.map(|(a, b)| std::array::from_fn(|i| mid(a[i], b[i])));
+    let between = between.collect();
+    rings.insert(1, between);
+    // It's drawn from its tip.
+    thumb.reverse();
+    rings.extend(thumb);
+    let from = |joint: Pt, at: Spot, turn: Turn, [x, y, before]: Spot| {
+        sum(at, turn.at([x - joint.x, y - joint.y, before]))
+    };
+    let shoulder = on_chest([a.x, a.y, 0.0]);
+    let elbow = from(a, shoulder, upper, [b.x, b.y, 0.0]);
+    let wrist = from(b, elbow, lower, [c.x, c.y, 0.0]);
+    let place = |(n, ring): (usize, &Ring)| -> Ring {
+        let place = |p: &Spot| match n {
+            _ if n < IN_BODY[0] => on_chest(*p),
+            _ if n == IN_BODY[0] => from(a, shoulder, Turn::NONE.between(upper, 0.5), *p),
+            _ if n < BENDS[0] => from(a, shoulder, upper, *p),
+            _ if n == BENDS[0] => from(b, elbow, upper.between(lower, 0.5), *p),
+            WRIST => from(c, wrist, lower.between(hand, 0.5), *p),
+            _ => from(c, wrist, hand, *p),
+        };
+        ring.iter().map(place).collect()
+    };
+    rings.iter().enumerate().map(place).collect()
 }
 
 /// A slice of a foot at its ankle, turned so from pointing ahead, about the heel by a part.
@@ -486,35 +593,6 @@ pub(crate) fn upper(part: usize) -> usize {
     if part < 3 { KNEE } else { BENDS[0] }
 }
 
-/// The number that [`front::pieces`] gives to what's between two slices, by which part of
-/// [`Posed::seen`] it's in: the piece of the drawing it becomes.
-pub(crate) fn number(part: usize, piece: usize) -> usize {
-    /// The first piece of a leg that's its foot.
-    const FOOT: usize = 12;
-    let among = |from: usize, ends: [usize; 2]| from + ends.iter().filter(|e| piece >= **e).count();
-    /// The piece of an arm that's its thumb.
-    const THUMB: usize = 9;
-    match part {
-        0 => match piece {
-            0..=2 => 0,
-            3..=4 => 1,
-            5..=6 => front::ABOVE_ARMPITS,
-            7 => 2,
-            _ => front::HEAD_PART,
-        },
-        1 => among(4, [KNEE, FOOT]),
-        2 => among(7, [KNEE, FOOT]),
-        3 if piece < IN_BODY[0] => front::HANGING_SHOULDER,
-        4 if piece < IN_BODY[0] => front::LIFTED_SHOULDER,
-        3 if piece == THUMB => front::HANGING_THUMB,
-        4 if piece == THUMB => front::LIFTED_THUMB,
-        // The left arm is the one that's raised in the drawing.
-        3 => among(13, [4, 5]),
-        4 => among(10, [4, 5]),
-        _ => front::HEAD_PART,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,10 +602,13 @@ mod tests {
         breath: 0.0,
         sits: 0.0,
         drawn: 0.0,
+        raised: 0.0,
+        sway: 0.0,
     };
     const STANDS: Stance = Stance {
         lean: 0.0,
         tilt: 0.0,
+        aside: 0.0,
         legs: [[[0.0; 2]; 2]; 2],
         arms: [[[0.0; 2]; 2]; 2],
         toes: [0.0; 2],

@@ -1,5 +1,5 @@
 //! People, animals and trees that are only drawn, from the sides, from behind and
-//! isometrically. From the front they're as they're drawn by hand.
+//! isometrically. People are the same body from the front, too; the others are drawn by hand there.
 
 use crate::beast;
 use crate::figure::figure;

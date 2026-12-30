@@ -1448,17 +1448,20 @@ impl Model {
         }
     }
 
-    /// What's drawn by hand from the front, from a side where it isn't: its lines from its foot,
-    /// and its parts. `None` where it's its drawing, and for what's made of solids.
+    /// People from any side, and what's drawn by hand from the front from a side where it isn't: its
+    /// lines from its foot, and its parts. `None` where it's its drawing, and for what's made of
+    /// solids.
     fn seen_still(&self) -> Option<Still> {
         let turn = self.seen_yaw();
         if !furniture::is_cutout(self.kind) || self.view == View::Above {
             return None;
         }
         let (sin, cos) = turn.to_radians().sin_cos();
-        // A tree and who sits are others from behind, and the rest are the other way round.
-        let is_other = matches!(self.kind, Kind::Tree | Kind::Sitting);
-        let is_drawn = sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
+        // A tree is another from behind, and the rest are the other way round.
+        let is_other = self.kind == Kind::Tree;
+        // People are the same body from every side.
+        let is_body = matches!(self.kind, Kind::Person | Kind::Sitting | Kind::Child);
+        let is_drawn = !is_body && sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
         if self.view.is_level() && is_drawn {
             return None;
         }

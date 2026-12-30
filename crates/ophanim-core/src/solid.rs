@@ -14,7 +14,6 @@ use crate::mesh::{Mesh, Spot, View, part_inside};
 use crate::model::{Kind, Model};
 use crate::outline::{hull, is_in, triangles};
 use crate::scene::Seen;
-use crate::symbol::SITTER_LINES;
 
 /// How the things in the room look, all of a drawing alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -290,10 +289,6 @@ impl Solid {
         };
         if let Some(chair) = model.emptied() {
             solid = Self::of(&chair).placed(&chair);
-            if view != View::Above {
-                solid.sitter(&lines, near.max(1.0), half);
-                return solid;
-            }
             // Without the seat, which is a square.
             pieces.retain(|p| p.len() != 4);
             near = near.max(1.0);
@@ -441,87 +436,6 @@ impl Solid {
         for layer in std::iter::once(&whole).chain(&layers) {
             self.swell(layer);
         }
-    }
-
-    /// Someone who sits, seen from the side: the far leg, the body with the near leg before
-    /// it, and the near arm on that, which grows out of the shoulder.
-    fn sitter(&mut self, lines: &[Vec<Pt>], near: f64, half: f64) {
-        /// How thick the arm is, how far before the body, and how far behind it the far leg
-        /// is, of half of how deep they are.
-        const ARM: f64 = 0.8;
-        const BEFORE: f64 = 0.45;
-        const BEHIND: f64 = 0.5;
-        /// How far up behind the near leg the far one goes on, too.
-        const HIDDEN: f64 = 0.4;
-        /// Where the legs begin to come apart, of the way from the seat's edge to the hip.
-        const PARTS: f64 = 0.4;
-        let Some([around, arm, leg]) = lines.first_chunk::<SITTER_LINES>() else {
-            return;
-        };
-        self.lines.extend([around, arm, leg].map(Vec::clone));
-        let [.., knee, seat] = leg[..] else {
-            return;
-        };
-        // Out of sight between them it goes on to the hip, the corner before the seat's.
-        let hip = nearest(around, seat).and_then(|i| around.get(i.checked_sub(1)?));
-        let hip = *hip.unwrap_or(&seat);
-        let parting = [leg.as_slice(), &[hip]].concat();
-        let (body, mut far) = parted(around, &parting);
-        // It goes on behind the near one, so that it isn't thin where that begins.
-        far.extend(along(&parting, half * HIDDEN, &body));
-        let [far, near_leg, arm_layer] = [
-            (far, near - half * BEHIND),
-            (body.clone(), near),
-            (along(arm, half * ARM, &body), near + half * BEFORE),
-        ]
-        .map(|(pieces, near)| Layer {
-            pieces,
-            near,
-            deep: half,
-            joint: None,
-        });
-        let whole = Layer {
-            pieces: triangles(around),
-            near,
-            deep: half,
-            joint: None,
-        };
-        // The legs come apart little by little until they leave the seat.
-        let from = seat.lerp(hip, PARTS);
-        self.grow_out(&far, &whole, from, knee);
-        self.grow_out(&near_leg, &whole, from, knee);
-        if let [.., elbow, shoulder] = arm[..] {
-            self.grow_out(&arm_layer, &whole, shoulder, elbow);
-        }
-    }
-
-    /// Swells a limb that's on a body: level with that at `from`, and all of it its own at
-    /// `to`.
-    fn grow_out(&mut self, limb: &Layer, body: &Layer, from: Pt, to: Pt) {
-        /// From one point to another near it, to see how steep it is there, millimetres.
-        const STEP: f64 = 2.0;
-        let (Some(own), Some(under)) = (Grid::of(&limb.pieces), Grid::of(&body.pieces)) else {
-            return;
-        };
-        let way = to - from;
-        let long = (way.x * way.x + way.y * way.y).max(1e-6);
-        let near = |p: Pt| {
-            let off = p - from;
-            let part = ((off.x * way.x + off.y * way.y) / long).clamp(0.0, 1.0);
-            let part = part * part * (3.0 - 2.0 * part);
-            let [low, high] = [(&under, body), (&own, limb)].map(|(grid, layer)| {
-                let much = grid.at(p).0.max(0.0).sqrt();
-                let deep = layer.deep.max(1.0);
-                layer.near + deep * (much / deep).tanh()
-            });
-            low + (high - low) * part
-        };
-        let place = |p: Pt| {
-            let slope = |by: Pt| (near(p + by) - near(p - by)) / (2.0 * STEP);
-            let faces = [-slope(pt(STEP, 0.0)), -slope(pt(0.0, STEP)), 1.0];
-            corner([p.x, p.y, near(p)], unit(faces))
-        };
-        self.skin(&own, &limb.pieces, place);
     }
 
     /// People in Play: each layer swollen on its own, the nearest last. Limbs grow out of the
@@ -1063,70 +977,6 @@ pub(crate) fn cut(piece: &[Pt], is: impl Fn(Pt) -> f64) -> Vec<Pt> {
     left
 }
 
-/// What two pieces without hollows have in common.
-fn both(piece: &[Pt], other: &[Pt]) -> Vec<Pt> {
-    let middle = other.iter().fold(Pt::default(), |a, b| a + *b) * (1.0 / other.len() as f64);
-    let mut left = piece.to_vec();
-    for (i, a) in other.iter().enumerate() {
-        let along = other[(i + 1) % other.len()] - *a;
-        let side = |p: Pt| along.x * (p.y - a.y) - along.y * (p.x - a.x);
-        let inside = side(middle).signum();
-        left = cut(&left, |p| side(p) * inside);
-    }
-    left
-}
-
-/// Which corner of an outline is nearest to a point.
-fn nearest(around: &[Pt], p: Pt) -> Option<usize> {
-    let far = |i: &usize| around[*i].dist(p);
-    (0..around.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
-}
-
-/// A closed outline in two, along a line that goes on to the corners nearest to its ends: the
-/// pieces of the part with the outline's start, and of the other.
-fn parted(around: &[Pt], line: &[Pt]) -> (Vec<Vec<Pt>>, Vec<Vec<Pt>>) {
-    let ends = [line.first(), line.last()].map(|p| nearest(around, *p?));
-    let [Some(a), Some(b)] = ends else {
-        return (triangles(around), Vec::new());
-    };
-    let mut line = [&[around[a]], line, &[around[b]]].concat();
-    if a > b {
-        line.reverse();
-    }
-    let (a, b) = (a.min(b), a.max(b));
-    let with = [&around[..a], &line, &around[b + 1..]].concat();
-    line.reverse();
-    let without = [&around[a..b], &line].concat();
-    (triangles(&with), triangles(&without))
-}
-
-/// A strip so wide along a line on a body, above it and before it whichever way they look,
-/// but not beyond the body.
-fn along(line: &[Pt], wide: f64, body: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
-    let [first, .., last] = line else {
-        return Vec::new();
-    };
-    let sign = if last.x < first.x { -1.0 } else { 1.0 };
-    let across: Vec<Pt> = line
-        .windows(2)
-        .map(|w| {
-            let along = (w[1] - w[0]) * (1.0 / w[0].dist(w[1]).max(1e-6));
-            pt(along.y, -along.x) * (sign * wide)
-        })
-        .collect();
-    let edge: Vec<Pt> = (0..line.len())
-        .map(|i| {
-            let a = across[i.saturating_sub(1)];
-            let b = across[i.min(across.len() - 1)];
-            line[i] + (a + b) * 0.5
-        })
-        .collect();
-    let strips = line.windows(2).zip(edge.windows(2));
-    let strips = strips.map(|(l, e)| crate::outline::hull(&[l[0], l[1], e[1], e[0]]));
-    let pieces = strips.flat_map(|strip| body.iter().map(move |piece| both(piece, &strip)));
-    pieces.filter(|p| p.len() > 2).collect()
-}
-
 /// A person or two from the times when they were flat, for who looks at them from the front.
 pub fn of_symbol(shape: &Shape) -> Option<Solid> {
     let Shape::Symbol { .. } = shape else {
@@ -1210,51 +1060,6 @@ mod tests {
             "{side:?}"
         );
         assert!(solid.corners.iter().all(|c| c.at[2] >= 50.0));
-    }
-
-    #[test]
-    fn a_sitters_legs_are_apart_and_their_shoulder_is_smooth() {
-        for is_mirrored in [false, true] {
-            let model = Model::new(Kind::Sitting, View::Front, Pt::default(), 0);
-            let lines = Shape::Model(model).lines();
-            let [around, arm, leg] = lines.first_chunk::<SITTER_LINES>().unwrap();
-            let side = |l: &Vec<Pt>| -> Vec<Pt> {
-                let sign = if is_mirrored { -1.0 } else { 1.0 };
-                l.iter().map(|p| pt(p.x * sign, p.y)).collect()
-            };
-            let lines = [around, arm, leg].map(side);
-            let mut solid = Solid::default();
-            solid.sitter(&lines, 0.0, 250.0);
-            let nearest = |p: Pt| {
-                let at = |c: &Corner| pt(c.at[0].into(), c.at[1].into());
-                let inside = |t: &&[Corner]| {
-                    let t = hull(&[at(&t[0]), at(&t[1]), at(&t[2])]);
-                    t.len() > 2 && is_in(&t, p)
-                };
-                let near = |t: &[Corner]| t.iter().map(|c| c.at[2]).fold(f32::MIN, f32::max);
-                let all = solid.corners.chunks(3).filter(inside).map(near);
-                all.fold(f32::MIN, f32::max)
-            };
-            // Across the back of the near calf, from the far leg.
-            let [calf, knee, ..] = lines[2][..] else {
-                panic!("the leg has a knee");
-            };
-            let middle = calf.lerp(knee, 0.5);
-            let across = pt(if is_mirrored { -12.0 } else { 12.0 }, 0.0);
-            let (far, near) = (nearest(middle - across), nearest(middle + across));
-            assert!(near > far + 40.0, "{far} {near}");
-            // Over the end of the arm, a step at a time.
-            let [.., elbow, shoulder] = lines[1][..] else {
-                panic!("the arm has an elbow");
-            };
-            let up = (shoulder - elbow) * (1.0 / shoulder.dist(elbow));
-            let beside = shoulder + pt(across.x * 4.0, 0.0);
-            let steps = (-10..10).map(|i| nearest(beside + up * (f64::from(i) * 4.0)));
-            let steps: Vec<_> = steps.collect();
-            for w in steps.windows(2) {
-                assert!((w[0] - w[1]).abs() < 12.0, "{steps:?}");
-            }
-        }
     }
 
     #[test]
