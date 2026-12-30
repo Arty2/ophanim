@@ -6,7 +6,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 
 ### New
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
-- The cat has a fuller face and ears with rounded tips
+- The cat is drawn with curves, has a fuller face and rounded ears, and turns its head a little to its left
 
 ### Fixed
 - There are four people instead of six, for each to be drawn better: the tall, thin one and the short one are gone. In drawings that have them, the usual person stands there, as high

@@ -5,10 +5,10 @@
 //! is the near one while they look right. Angles are in degrees.
 
 use crate::body::{eased, mix};
-use crate::geom::{Pt, pt};
+use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{Grown, ring};
 use crate::model::Kind;
-use crate::outline::{hull, limb};
+use crate::outline::{flowing, hull, limb, opened, softened};
 use crate::sight::Sight;
 
 /// The part of a step that a paw is on the floor.
@@ -29,6 +29,14 @@ const SNOUT: f64 = 0.7;
 const EAR_TIP: f64 = 1.3;
 /// Half how wide a cat's chin is: a point makes a narrow face, and much more a square one.
 const CHIN: f64 = 1.4;
+/// How far before a corner of a cat's outline it begins to curve, centimetres: more, and its
+/// legs lose their joints.
+const SUPPLE: f64 = 3.0;
+/// This near the middle of a paw, centimetres, its corners stay.
+const PAW: f64 = 3.5;
+/// How far around the root of a standing cat's tail its back and rump run on into it: more,
+/// and the tail grows thick there.
+const HAUNCH: f64 = 8.0;
 
 /// How they hold themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,7 +105,8 @@ struct Beast {
 /// What their head is like.
 #[derive(Debug, Clone, Copy)]
 enum Face {
-    /// Angular, with the ears as its upper corners: from its middle, seen from the side and
+    /// Angular, with the ears as its upper corners, and turned a little to its left of who
+    /// looks, so that neither side is the other's mirror image: from its middle, seen from the side and
     /// from the front, the cheek, the middle of an ear's round tip, beside it, then the same
     /// on the other side, and the middle of the chin.
     Cat([[Pt; 7]; 2]),
@@ -211,7 +220,7 @@ const CAT: Beast = Beast {
         apart: [0.0, 2.4],
         ankles: [pt(-4.0, 0.8), pt(-0.4, 3.0)],
         toes: [0.0, 0.0],
-        arch: 5.0,
+        arch: 6.5,
         tail: [186.0, 180.0, 158.0],
     },
     runs: [
@@ -317,22 +326,22 @@ const CAT: Beast = Beast {
     thin: [2.8, 1.9],
     face: Face::Cat([
         [
-            pt(-4.7, -2.2),
-            pt(-4.2, 4.7),
-            pt(-1.8, 3.0),
-            pt(5.5, -3.0),
-            pt(4.2, 4.7),
-            pt(1.8, 3.0),
-            pt(1.0, -7.0),
+            pt(-5.0, -2.4),
+            pt(-4.3, 4.7),
+            pt(-1.4, 3.0),
+            pt(5.8, -3.1),
+            pt(4.1, 4.5),
+            pt(2.2, 3.0),
+            pt(2.8, -7.8),
         ],
         [
-            pt(-5.9, -2.0),
-            pt(-4.5, 4.7),
-            pt(-1.8, 3.0),
-            pt(5.9, -2.0),
-            pt(4.5, 4.7),
-            pt(1.8, 3.0),
-            pt(0.0, -6.5),
+            pt(-6.2, -2.3),
+            pt(-4.6, 4.7),
+            pt(-1.3, 3.0),
+            pt(5.4, -1.7),
+            pt(4.2, 4.4),
+            pt(2.3, 3.0),
+            pt(1.1, -7.5),
         ],
     ]),
 };
@@ -854,10 +863,15 @@ impl Beast {
             let up = pt(0.0, (low / 2.0 - toe.y).max(0.0));
             let [from, knee, ankle, heel, toe] =
                 [from, knee, ankle, heel, toe + up].map(|p| at(p, right));
+            // A cat's joints are round, not its paws.
+            let shape = match self.face {
+                Face::Cat(_) => rounded,
+                Face::Dog { .. } => limb,
+            };
             Part {
                 pieces: vec![
-                    limb(from, knee, [top, bend]),
-                    limb(knee, ankle, [bend, low]),
+                    shape(from, knee, [top, bend]),
+                    shape(knee, ankle, [bend, low]),
                     limb(ankle, heel, [low, low]),
                     limb(heel, toe, [low, low * 0.9]),
                 ],
@@ -875,6 +889,15 @@ impl Beast {
         let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
         let neck = [pose.chest, pose.chest + nape, pose.head];
         trunk.extend(bent(neck, [ribs, self.neck], &at));
+        // Sitting, a cat's back is one full curve down over its hip, with no waist there: each
+        // half of it is wrapped, the lower one with the hip.
+        if matches!(self.face, Face::Cat(_)) && now.sits >= 0.5 {
+            let half = CURVES as usize / 2;
+            let mut low = ring(at(pose.pelvis, 0.0), pt(1.0, 1.0) * (hips / 2.0), 16);
+            low.extend(trunk[..=half].iter().flatten());
+            let high: Vec<Pt> = trunk[half..CURVES as usize].concat();
+            trunk.extend([hull(&low), hull(&high)]);
+        }
         let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
         let near = |p: Pt| place(p, 0.0).1;
         let parts = vec![
@@ -895,6 +918,7 @@ impl Beast {
                 pieces: head,
             },
         ];
+        let mut flows = None;
         // What's one from the side has a head before its chest from the front.
         let is_apart = across.abs() < 0.7;
         let own = |range: std::ops::Range<usize>| -> Vec<Vec<Pt>> {
@@ -909,20 +933,78 @@ impl Beast {
             layers.extend([own(3..6), own(6..7)]);
         } else {
             layers.push(own(3..7));
+            // A standing cat's back goes on into its tail, and its rump down to the knee, with
+            // no line of the one across the other. Sitting, the tail stays behind it.
+            if matches!(self.face, Face::Cat(_)) && now.sits < 0.5 {
+                let tail = layers.remove(0);
+                if let Some(body) = layers.last_mut() {
+                    body.extend(tail);
+                }
+                flows = Some(at(self.tail_root(&pose), 0.0));
+            }
         }
-        let lines = Grown::of(&layers).lines;
+        let mut lines = Grown::of(&layers).lines;
+        if matches!(self.face, Face::Cat(_)) {
+            if let Some(root) = flows {
+                lines = flowing(lines, root, HAUNCH);
+            }
+            if is_apart && ahead > 0.0 {
+                lines = self.blended(lines, &pose, &parts, &at);
+                if now.sits >= 0.5 {
+                    // Behind the hip the outline has the thigh already.
+                    let hip = at(pose.pelvis, 0.0).x - 3.5;
+                    lines.extend(haunches(&parts, hip));
+                }
+            }
+            // The last piece of each leg.
+            let paws = [1, 2, 4, 5].map(|leg: usize| {
+                let paw = parts[leg].pieces.last().map(Vec::as_slice);
+                paw.and_then(|p| Bounds::around(p.iter().copied()))
+                    .map(|b| b.min.lerp(b.max, 0.5))
+            });
+            // Nor do its outermost points move, as what it hides reaches that far.
+            let all = Bounds::around(lines.iter().flatten().copied());
+            let is_kept = |p: Pt| {
+                let is_outermost = all.is_some_and(|b| {
+                    let near = (p - b.min).x.min((p - b.min).y);
+                    near.min((b.max - p).x).min((b.max - p).y) < 0.01
+                });
+                is_outermost || paws.iter().flatten().any(|paw| paw.dist(p) < PAW)
+            };
+            lines = softened(lines, SUPPLE, is_kept);
+        }
         Seen { parts, lines }
+    }
+
+    /// A cat that looks towards who looks, without the lines that would part what's one: its
+    /// jaw on the left from its neck, and standing, its chest on the right from the leg.
+    fn blended(
+        &self,
+        lines: Vec<Vec<Pt>>,
+        pose: &Pose,
+        parts: &[Part],
+        at: &impl Fn(Pt, f64) -> Pt,
+    ) -> Vec<Vec<Pt>> {
+        let is_edge = |of: &Part, p: Pt| {
+            let sides = of.pieces.iter().flat_map(|piece| piece.windows(2));
+            sides.into_iter().any(|s| off(p, s[0], s[1]) < 0.05)
+        };
+        let (head, chest) = (at(pose.head, 0.0), at(pose.chest, 0.0));
+        let [trunk, own] = [3, 6].map(|i: usize| &parts[i]);
+        opened(lines, |p| {
+            let jaw = p - head;
+            let side = p - chest;
+            let is_jaw = (-6.0..-0.8).contains(&jaw.x) && jaw.y < -4.7 && is_edge(own, p);
+            let is_side = side.x > 2.5 && (-4.2..1.0).contains(&side.y) && is_edge(trunk, p);
+            is_jaw || (is_side && pose.pelvis.y > 0.8 * self.stands.pelvis.y)
+        })
     }
 
     /// From its root on, each piece a little further round than the one before, and what it
     /// wags with goes along it as a wave.
     fn tail(&self, pose: &Pose, now: &Stance, at: &impl Fn(Pt, f64) -> Pt) -> Vec<Vec<Pt>> {
         let [first, middle, last] = pose.tail;
-        // The root turns with the back.
-        let back = pose.chest - pose.pelvis;
-        let lean = back.y.atan2(back.x).to_degrees();
-        let mut p = pose.pelvis + self.root.turned(lean, Pt::default());
-        p.y = p.y.max(self.thin[0] / 2.0);
+        let mut p = self.tail_root(pose);
         let (long, wags) = (self.tail / f64::from(BENDS), 5.0 + 30.0 * now.wags);
         let mut aside = 0.0;
         let mut pieces = Vec::new();
@@ -950,10 +1032,23 @@ impl Beast {
             };
             let was = aside;
             aside += 0.35 * long * wave * part * (0.2 + now.wags);
-            pieces.push(limb(at(p, was), at(to, aside), thick));
+            let shape = match self.face {
+                Face::Cat(_) => rounded,
+                Face::Dog { .. } => limb,
+            };
+            pieces.push(shape(at(p, was), at(to, aside), thick));
             p = to;
         }
         pieces
+    }
+
+    /// Where the tail begins, which turns with the back.
+    fn tail_root(&self, pose: &Pose) -> Pt {
+        let back = pose.chest - pose.pelvis;
+        let lean = back.y.atan2(back.x).to_degrees();
+        let mut p = pose.pelvis + self.root.turned(lean, Pt::default());
+        p.y = p.y.max(self.thin[0] / 2.0);
+        p
     }
 
     /// How far a dog's ears are up from where they hang, degrees: they fly when it runs and
@@ -987,13 +1082,32 @@ impl Beast {
                     middle + front[i].lerp(side, cos.abs())
                 };
                 let [cheek, tip, beside, other, end, inner, chin] = std::array::from_fn(place);
-                let jaw = [-CHIN, CHIN].map(|x| chin + pt(x, 0.0));
-                pieces.push(hull(&[cheek, beside, inner, other, jaw[0], jaw[1]]));
+                // The cheek that is left of the other one, so that the curves bulge out.
+                let out = (other.x - cheek.x).signum();
+                let jaw = [-CHIN, CHIN].map(|x| chin + pt(x * out, 0.0));
+                let mut face = Vec::new();
+                for (from, to, bulge) in [
+                    (cheek, beside, pt(-0.5 * out, 0.1)),
+                    (beside, inner, pt(0.0, 0.2)),
+                    (inner, other, pt(0.5 * out, 0.1)),
+                    (other, jaw[1], pt(0.3 * out, -1.3)),
+                    (jaw[1], jaw[0], pt(0.0, -0.7)),
+                    (jaw[0], cheek, pt(-0.3 * out, -1.3)),
+                ] {
+                    face.extend(arc(from, to, bulge));
+                }
+                pieces.push(hull(&face));
                 // A little into the face, so that no line is between them.
                 let into = middle - pt(0.0, 2.0);
-                for [low, top, high] in [[cheek, tip, beside], [other, end, inner]] {
-                    let mut ear = ring(top, pt(EAR_TIP, EAR_TIP), 10);
-                    ear.extend([low, high, into]);
+                for [low, top, high, side] in [
+                    [cheek, tip, beside, pt(-out, 0.0)],
+                    [other, end, inner, pt(out, 0.0)],
+                ] {
+                    let mut ear = ring(top, pt(EAR_TIP, EAR_TIP), 16);
+                    // Full on the outside, and nearly straight on the inside.
+                    ear.extend(arc(low, top + side * EAR_TIP, side * 0.6));
+                    ear.extend(arc(high, top - side * EAR_TIP, side * 0.2));
+                    ear.extend([high, into]);
                     pieces.push(hull(&ear));
                 }
             }
@@ -1033,6 +1147,35 @@ impl Beast {
         }
         pieces
     }
+}
+
+/// The lines of a sitting cat's near legs where they're before its body: the hind one up to
+/// its knee, and the front one up to its elbow. None of the hind one's behind `hip`.
+fn haunches(parts: &[Part], hip: f64) -> Vec<Vec<Pt>> {
+    let mut lines = Vec::new();
+    for (leg, high, back) in [(4, 10.5, hip), (5, 17.0, f64::MIN)] {
+        let drawn = Grown::of(std::slice::from_ref(&parts[leg].pieces)).lines;
+        lines.extend(opened(drawn, |p| p.y > high || p.x < back));
+    }
+    lines
+}
+
+/// How far a point is from a straight line between two.
+fn off(p: Pt, a: Pt, b: Pt) -> f64 {
+    let along = b - a;
+    let long = (along.x * along.x + along.y * along.y).max(1e-9);
+    let part = ((p.x - a.x) * along.x + (p.y - a.y) * along.y) / long;
+    p.dist(a.lerp(b, part.clamp(0.0, 1.0)))
+}
+
+/// Points of a curve from one point to another, which is `bulge` off the straight way in its
+/// middle.
+fn arc(from: Pt, to: Pt, bulge: Pt) -> [Pt; 7] {
+    let over = from.lerp(to, 0.5) + bulge * 2.0;
+    std::array::from_fn(|i| {
+        let part = i as f64 / 6.0;
+        from.lerp(over, part).lerp(over.lerp(to, part), part)
+    })
 }
 
 /// A limb with round ends, so that one that goes on from it has no corner there.
@@ -1127,7 +1270,6 @@ pub(crate) fn standing(kind: Kind) -> Option<Grown> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Bounds;
 
     fn around(kind: Kind, now: &Stance) -> Bounds {
         let points = seen(kind, now).unwrap().lines.into_iter().flatten();

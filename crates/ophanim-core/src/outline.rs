@@ -307,6 +307,137 @@ pub fn limb(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
     hull(&points)
 }
 
+/// Lines with their corners turned into curves, which begin no further than `reach` before a
+/// corner, so that the shape stays. What turns back sharper than a right angle and a bit is
+/// meant as a corner, and stays one. So are the corners that `is_kept` says.
+pub(crate) fn softened(
+    lines: Vec<Vec<Pt>>,
+    reach: f64,
+    is_kept: impl Fn(Pt) -> bool,
+) -> Vec<Vec<Pt>> {
+    /// The cosine of the sharpest turn that's curved: a little over a right angle.
+    const SHARPEST: f64 = -0.2;
+    /// The cosine of a turn too slight to see: about 5 degrees.
+    const STRAIGHT: f64 = 0.996;
+    /// In how many pieces each curve is.
+    const PIECES: u32 = 5;
+    let soft = |line: Vec<Pt>| {
+        let n = line.len();
+        if n < 3 {
+            return line;
+        }
+        let is_closed = line[0].dist(line[n - 1]) < 1e-6;
+        let mut out = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let is_end = i == 0 || i == n - 1;
+            if is_end && !is_closed {
+                out.push(line[i]);
+                continue;
+            }
+            // A closed line's last point is its first.
+            if i == n - 1 {
+                out.extend(out.first().copied());
+                break;
+            }
+            let at = line[i];
+            let before = line[if i == 0 { n - 2 } else { i - 1 }];
+            let after = line[i + 1];
+            let (to, from) = (at - before, after - at);
+            let long = to.len() * from.len();
+            let turn = (to.x * from.x + to.y * from.y) / long.max(1e-9);
+            if long < 1e-9 || !(SHARPEST..=STRAIGHT).contains(&turn) || is_kept(at) {
+                out.push(at);
+                continue;
+            }
+            let near = |other: Pt| at.lerp(other, (reach / at.dist(other)).min(0.5));
+            let (a, b) = (near(before), near(after));
+            out.extend((0..=PIECES).map(|j| {
+                let part = f64::from(j) / f64::from(PIECES);
+                a.lerp(at, part).lerp(at.lerp(b, part), part)
+            }));
+        }
+        out
+    };
+    lines.into_iter().map(soft).collect()
+}
+
+/// Lines that run in one curve where they pass within `radius` of a point, where [`softened`]
+/// only rounds as far as the next corner. Further out they're as they were, and so are their
+/// ends.
+pub(crate) fn flowing(lines: Vec<Vec<Pt>>, about: Pt, radius: f64) -> Vec<Vec<Pt>> {
+    /// How many points there are in a radius, and how often each is set between its two.
+    const FINE: f64 = 12.0;
+    const TIMES: u32 = 60;
+    let flow = |line: Vec<Pt>| {
+        if line.iter().all(|p| p.dist(about) > 2.0 * radius) {
+            return line;
+        }
+        let mut fine: Vec<Pt> = line.first().copied().into_iter().collect();
+        for side in line.windows(2) {
+            let (a, b) = (side[0], side[1]);
+            // Only what's near is cut up.
+            let is_near = about.dist(a.lerp(b, 0.5)) < radius + a.dist(b) / 2.0;
+            let parts = if is_near {
+                (a.dist(b) * FINE / radius).ceil().max(1.0) as u32
+            } else {
+                1
+            };
+            fine.extend((1..=parts).map(|i| a.lerp(b, f64::from(i) / f64::from(parts))));
+        }
+        for _ in 0..TIMES {
+            let mut before = fine.first().copied().unwrap_or_default();
+            for i in 1..fine.len().saturating_sub(1) {
+                let here = fine[i];
+                // All the way at the point, and less and less towards the radius.
+                let much = (1.0 - (here.dist(about) / radius).powi(2)).max(0.0);
+                let between = before.lerp(fine[i + 1], 0.5);
+                fine[i] = here.lerp(between, much);
+                before = here;
+            }
+        }
+        fine
+    };
+    lines.into_iter().map(flow).collect()
+}
+
+/// Lines without what of them is where `is_gone` says, cut to a few millimetres if they're
+/// in centimetres, and in as many parts as that leaves.
+pub(crate) fn opened(lines: Vec<Vec<Pt>>, is_gone: impl Fn(Pt) -> bool) -> Vec<Vec<Pt>> {
+    const FINE: f64 = 0.4;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut part: Vec<Pt> = Vec::new();
+        for side in line.windows(2) {
+            let (a, b) = (side[0], side[1]);
+            let pieces = (a.dist(b) / FINE).ceil().max(1.0) as u32;
+            // Where the last one that stayed ends.
+            let mut was = a;
+            for i in 1..=pieces {
+                let to = a.lerp(b, f64::from(i) / f64::from(pieces));
+                if is_gone(was.lerp(to, 0.5)) {
+                    if part.len() > 1 {
+                        out.push(std::mem::take(&mut part));
+                    }
+                    part.clear();
+                } else {
+                    if part.is_empty() {
+                        part.push(was);
+                    }
+                    // Only the ends of what's straight and stayed.
+                    if i == pieces || is_gone(to.lerp(b, 0.5 / f64::from(pieces))) {
+                        part.push(to);
+                    }
+                }
+                was = to;
+            }
+        }
+        if part.len() > 1 {
+            out.push(part);
+        }
+    }
+    out
+}
+
 /// Lines of someone without the specks where a shoulder is open and under their hair, in what
 /// so much is a centimetre of.
 pub(crate) fn without_specks(mut lines: Vec<Vec<Pt>>, cm: f64) -> Vec<Vec<Pt>> {
@@ -331,6 +462,50 @@ pub(crate) fn is_in(piece: &[Pt], p: Pt) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_soft_line_curves_at_corners_but_not_where_it_turns_back() {
+        let corner = vec![pt(0.0, 0.0), pt(10.0, 0.0), pt(10.0, 10.0)];
+        let soft = softened(vec![corner], 2.0, |_| false).remove(0);
+        assert_eq!(soft.first(), Some(&pt(0.0, 0.0)));
+        assert_eq!(soft.last(), Some(&pt(10.0, 10.0)));
+        assert!(!soft.contains(&pt(10.0, 0.0)));
+        // No further off than the reach.
+        assert!(
+            soft.iter()
+                .all(|p| p.x <= 8.0 + 1e-9 && p.y.abs() < 1e-9 || p.x > 8.0)
+        );
+
+        let back = vec![pt(0.0, 0.0), pt(10.0, 0.0), pt(0.0, 3.0)];
+        assert_eq!(softened(vec![back.clone()], 2.0, |_| false), [back]);
+    }
+
+    #[test]
+    fn a_line_flows_near_a_point_and_nowhere_else() {
+        let line = vec![pt(-30.0, 0.0), pt(0.0, 0.0), pt(0.0, 30.0)];
+        let flowed = flowing(vec![line.clone()], pt(0.0, 0.0), 8.0).remove(0);
+        assert_eq!(flowed.first(), line.first());
+        assert_eq!(flowed.last(), line.last());
+        // Off the corner, and as it was further out.
+        assert!(flowed.iter().all(|p| p.dist(pt(0.0, 0.0)) > 1.0));
+        assert!(
+            flowed
+                .iter()
+                .all(|p| p.len() < 8.0 || p.x.abs() < 1e-9 || p.y.abs() < 1e-9)
+        );
+        let far = flowing(vec![line.clone()], pt(100.0, 100.0), 8.0);
+        assert_eq!(far, [line]);
+    }
+
+    #[test]
+    fn an_opened_line_is_in_parts_where_it_goes() {
+        let line = vec![pt(0.0, 0.0), pt(10.0, 0.0)];
+        let parts = opened(vec![line.clone()], |p| (4.0..6.0).contains(&p.x));
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].iter().all(|p| p.x < 4.5));
+        assert!(parts[1].iter().all(|p| p.x > 5.5));
+        assert_eq!(opened(vec![line.clone()], |_| false), [line]);
+    }
 
     fn square(x: f64, y: f64) -> Vec<Pt> {
         hull(&[
