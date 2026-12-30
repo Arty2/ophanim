@@ -618,7 +618,8 @@ impl Links {
         });
     }
 
-    /// Whether some that joined are disconnected, and whether any are connected.
+    /// Whether some that joined are disconnected and can be connected again, and whether any
+    /// are connected.
     pub fn standings<'a>(&self, monitors: impl IntoIterator<Item = &'a Object>) -> (bool, bool) {
         let mut found = (false, false);
         for o in monitors {
@@ -626,6 +627,8 @@ impl Links {
             found.0 |= frame.is_some_and(|f| f.is_off);
             found.1 |= self.is_on(o);
         }
+        // With no room for more, what's left is to disconnect them.
+        found.0 &= !(found.1 && self.frames.is_full(None));
         found
     }
 
