@@ -892,12 +892,15 @@ impl Beast {
                 Face::Cat(_) => rounded,
                 Face::Dog { .. } => limb,
             };
+            // A cat's paw that points at who looks would come to nothing: it's round then.
+            let is_head_on = matches!(self.face, Face::Cat(_)) && heel.dist(toe) < 0.6 * low;
+            let sole = if is_head_on { rounded } else { limb };
             Part {
                 pieces: vec![
                     shape(from, knee, [top, bend]),
                     shape(knee, ankle, [bend, low]),
                     limb(ankle, heel, [low, low]),
-                    limb(heel, toe, [low, low * 0.9]),
+                    sole(heel, toe, [low, low * 0.9]),
                 ],
                 near: place(pt(from.x, 0.0), right).1,
             }
@@ -976,9 +979,12 @@ impl Beast {
             if let Some((root, radius)) = flows.filter(|(_, radius)| *radius > 0.5) {
                 lines = flowing(lines, root, radius);
             }
-            let faces = ramp(ahead, 0.72, 0.85);
-            if faces > 0.0 {
-                lines = self.blended(lines, &pose, &parts, faces, &at);
+            // All the way open or closed: half open it looks broken.
+            let in_front = f64::from(u8::from(ahead > 0.99));
+            let sits_to_who_looks = ahead > 0.82 && now.sits > 0.8;
+            let jaw = f64::from(u8::from(ahead > 0.99 || sits_to_who_looks));
+            if jaw > 0.0 {
+                lines = self.blended(lines, &pose, &parts, [jaw, in_front], &at);
             }
             let rest = self.sits.pelvis;
             let sat = ramp(-pose.pelvis.dist(rest), -5.0, -0.3) * ramp(ahead, -0.25, 0.0);
@@ -990,25 +996,29 @@ impl Beast {
                 let [start, knee, heel] = HAUNCH_LINE;
                 let mut haunch = arc(start, knee, pt(-0.8, 1.2)).to_vec();
                 haunch.extend(arc(knee, heel, pt(2.2, 0.0)).into_iter().skip(1));
-                let mut whole: Vec<Pt> = haunch.into_iter().map(on_side).collect();
-                let thighs = whole.len();
-                whole.extend(HIND_PAW.into_iter().skip(1).map(on_side));
-                let drawn = begun(&whole, sat);
-                lines.extend(parts[4].pieces.last().filter(|_| sat > 0.9).cloned());
-                // What's behind the thigh doesn't show through it, and it has one paw, in
-                // place of all that crosses there.
-                let thigh = hull(&drawn[..drawn.len().min(thighs)]);
-                lines = opened(lines, |p| is_in(&thigh, p));
-                let paw = &whole[thighs - 1..];
-                if let Some(b) = Bounds::around(paw.iter().copied()) {
-                    let off = pt(0.3, 0.3);
-                    let (min, max) = (b.min - off, b.max + off);
-                    let far = mix(min.x, max.x, ramp(sat, 0.5, 1.0));
-                    lines = opened(lines, |p| {
-                        (min.x..far).contains(&p.x) && (min.y..max.y).contains(&p.y)
-                    });
+                let haunch: Vec<Pt> = haunch.into_iter().map(on_side).collect();
+                if sat > 0.6 {
+                    // What's behind the thigh doesn't show through it.
+                    let thigh = hull(&haunch);
+                    lines = opened(lines, |p| is_in(&thigh, p));
+                    // One paw, in place of all that crosses there, and on to the rump.
+                    let mut paw: Vec<Pt> = HIND_PAW.into_iter().map(on_side).collect();
+                    if let Some(b) = Bounds::around(paw.iter().copied()) {
+                        let off = pt(0.8, 0.8);
+                        let (min, max) = (b.min - off, b.max + off);
+                        lines = opened(lines, |p| {
+                            (min.x..max.x).contains(&p.x) && (min.y..max.y).contains(&p.y)
+                        });
+                    }
+                    if let Some(end) = paw.last().copied() {
+                        let ends = lines.iter().flat_map(|l| [l.first(), l.last()]);
+                        let near = ends.flatten().copied();
+                        let near = near.min_by(|a, b| a.dist(end).total_cmp(&b.dist(end)));
+                        paw.extend(near.filter(|p| p.dist(end) < 3.0));
+                    }
+                    lines.push(haunch);
+                    lines.push(paw);
                 }
-                lines.push(drawn);
                 let front = Grown::of(std::slice::from_ref(&parts[5].pieces)).lines;
                 lines.extend(opened(front, |p| p.y > ELBOW * sat));
                 let small = 4.0 * sat;
@@ -1043,7 +1053,7 @@ impl Beast {
         lines: Vec<Vec<Pt>>,
         pose: &Pose,
         parts: &[Part],
-        faces: f64,
+        [open, in_front]: [f64; 2],
         at: &impl Fn(Pt, f64) -> Pt,
     ) -> Vec<Vec<Pt>> {
         let is_edge = |of: &Part, p: Pt| {
@@ -1057,16 +1067,16 @@ impl Beast {
             let jaw = p - head;
             let side = p - chest;
             let is_jaw =
-                (mix(-0.8, -6.0, faces)..-0.8).contains(&jaw.x) && jaw.y < -5.5 && is_edge(own, p);
+                (mix(-0.8, -6.0, open)..-0.8).contains(&jaw.x) && jaw.y < -5.5 && is_edge(own, p);
             let is_side = side.x > 2.5
-                && (mix(-1.6, -4.2, faces)..mix(-1.6, 1.0, faces)).contains(&side.y)
+                && (mix(-1.6, -4.2, in_front)..mix(-1.6, 1.0, in_front)).contains(&side.y)
                 && is_edge(trunk, p);
-            let is_under = side.x > -1.0 && side.y < -4.0 && is_edge(trunk, p);
-            is_jaw || (is_standing && (is_side || is_under))
+            let is_under = in_front > 0.5 && side.x > -1.0 && side.y < -4.0 && is_edge(trunk, p);
+            is_jaw || (is_standing && ((is_side && in_front > 0.0) || is_under))
         });
-        if is_standing {
+        if is_standing && in_front > 0.5 {
             let [from, to] = CROTCH.map(|p| chest + p);
-            lines.push(vec![from, from.lerp(to, faces)]);
+            lines.push(vec![from, to]);
         }
         lines
     }
@@ -1231,24 +1241,6 @@ fn off(p: Pt, a: Pt, b: Pt) -> f64 {
 /// From 0 at `from` to 1 at `to`, with nothing that starts or stops at once.
 fn ramp(x: f64, from: f64, to: f64) -> f64 {
     eased(((x - from) / (to - from)).clamp(0.0, 1.0))
-}
-
-/// So much of a line from its start, from 0 to 1 of how long it is.
-fn begun(line: &[Pt], part: f64) -> Vec<Pt> {
-    let long: f64 = line.windows(2).map(|s| s[0].dist(s[1])).sum();
-    let mut left = long * part;
-    let mut out: Vec<Pt> = line.first().copied().into_iter().collect();
-    for side in line.windows(2) {
-        let (a, b) = (side[0], side[1]);
-        let here = a.dist(b);
-        if here >= left {
-            out.push(a.lerp(b, left / here.max(1e-9)));
-            break;
-        }
-        out.push(b);
-        left -= here;
-    }
-    out
 }
 
 /// Points of a curve from one point to another, which is `bulge` off the straight way in its
