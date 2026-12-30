@@ -1285,20 +1285,6 @@ impl Board {
         o.shape.model()?.portrait()
     }
 
-    /// Turns the selected monitor's screen upright, or back on its long side.
-    pub fn turn_screen(&mut self) {
-        self.cancel();
-        let (Some(portrait), [id]) = (self.selected_portrait(), &*self.selection) else {
-            return;
-        };
-        let (id, before) = (*id, self.drawing.clone());
-        if let Some(model) = before.get(id).and_then(|o| o.shape.model()) {
-            let shape = Shape::Model(model.with_portrait(!portrait));
-            self.drawing.reshape(id, shape);
-        }
-        self.keep(before);
-    }
-
     /// Whether something is selected that there are others of, as a tree or a person.
     pub fn can_reroll(&self) -> bool {
         let mut selected = self.selection.iter().filter_map(|id| self.drawing.get(*id));
@@ -5153,14 +5139,31 @@ mod tests {
         b.selection = ids.clone();
         assert!(b.can_reroll());
         let mut seen = Vec::new();
-        for _ in 0..3 {
-            seen.push(b.selected_inches().unwrap());
+        for _ in 0..5 {
+            seen.push((b.selected_inches().unwrap(), b.selected_portrait().unwrap()));
             b.reroll_selection();
         }
-        assert_eq!(seen, [85, 75, 85]);
+        let all = [
+            (85, false),
+            (75, false),
+            (75, true),
+            (85, true),
+            (85, false),
+        ];
+        assert_eq!(seen, all);
         assert_eq!(b.drawing().get(ids[0]).unwrap().traits.joined, Some(7));
         b.undo();
         assert_eq!(b.selected_inches(), Some(85));
+        // The one on the wall only turns.
+        let (mut b, ids) = room(false, &[("wall monitor", 0.0, 0.0)]);
+        b.selection = ids;
+        b.reroll_selection();
+        assert_eq!(
+            (b.selected_inches(), b.selected_portrait()),
+            (None, Some(true))
+        );
+        b.reroll_selection();
+        assert_eq!(b.selected_portrait(), Some(false));
     }
 
     #[test]

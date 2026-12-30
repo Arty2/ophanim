@@ -133,11 +133,7 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
             .then(|| opens(Icon::AreaCustom, "transform", transform())),
         own(app),
         app.board.can_reroll().then(|| Item {
-            // How large a monitor is, which has others in other sizes.
-            value: app
-                .board
-                .selected_inches()
-                .map(|inches| format!("{inches}″")),
+            value: screen(app),
             ..item(Icon::IbmDataProductExchange, "reroll", Command::Reroll)
         }),
         draw(app, is_spread),
@@ -149,6 +145,20 @@ fn places(app: &App, is_spread: bool) -> [Option<Item>; PLACES] {
         Some(item(icon, text, Command::Lock)),
         motions(app),
     ]
+}
+
+/// How large the selected monitor is, if there are others, and which way up.
+fn screen(app: &App) -> Option<String> {
+    let way = if app.board.selected_portrait()? {
+        "portrait"
+    } else {
+        "landscape"
+    };
+    let way = app.i18n.t(way);
+    Some(match app.board.selected_inches() {
+        Some(inches) => format!("{inches}″ {way}"),
+        None => way,
+    })
 }
 
 fn arrange(app: &App) -> Vec<Item> {
@@ -349,15 +359,6 @@ fn actions(app: &App) -> Vec<Item> {
         all.push(item(Icon::ProgressBarRound, "make-ball", command));
     }
     all.extend(app.board.only_selected().and_then(|o| deed(app, o)));
-    // It shows the way it goes next, and comes last: third on the trolley's, after its lift.
-    if let Some(portrait) = app.board.selected_portrait() {
-        let (icon, text) = if portrait {
-            (Icon::RotateCounterclockwise, "turn-landscape")
-        } else {
-            (Icon::RotateClockwise, "turn-portrait")
-        };
-        all.push(item(icon, text, Command::TurnScreen));
-    }
     all.truncate(3);
     all
 }
@@ -614,7 +615,6 @@ fn stays(command: &Command) -> bool {
             | Command::Reroll
             | Command::OpenEnd
             | Command::Lift
-            | Command::TurnScreen
             | Command::StandUp
             | Command::Screen
             | Command::Solid { .. }

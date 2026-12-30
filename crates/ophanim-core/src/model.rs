@@ -162,7 +162,7 @@ impl Kind {
 
     /// Whether there are others of its kind to have in its place.
     pub fn has_others(self) -> bool {
-        self.varies() || matches!(self, Self::Person | Self::Child | Self::Monitor)
+        self.varies() || self.is_monitor() || matches!(self, Self::Person | Self::Child)
     }
 
     /// Whether it has a screen, which can show something and stand either way up.
@@ -625,8 +625,15 @@ impl Model {
 
     /// Another of its kind in its place, turned as it is. A tree is just as high; whoever it
     /// is and what's in a pot are as large as they are, and the pot stays as it stands. A
-    /// monitor has the next screen on the same trolley.
+    /// monitor on its trolley has the other screen or that turned, one after the other, and one
+    /// on the wall is turned.
     pub fn another(&self) -> Self {
+        if let Some(portrait) = self.portrait() {
+            let is_first = furniture::screen(self.number) == furniture::screen(0);
+            if self.kind != Kind::Monitor || is_first == portrait {
+                return self.with_portrait(!portrait);
+            }
+        }
         let number = match self.kind {
             Kind::Person | Kind::Child => build::next(self.kind == Kind::Child, self.number),
             Kind::Monitor => furniture::next_screen(self.number),
@@ -1995,7 +2002,13 @@ mod tests {
             for number in [0, 123_456] {
                 let large = Model::new(Kind::Monitor, View::Front, pt(100.0, 0.0), number)
                     .with_portrait(portrait);
-                let small = large.another();
+                // Upright it's the smaller one that's turned.
+                let small = if portrait {
+                    large.with_portrait(false).another().another()
+                } else {
+                    large.another()
+                };
+                assert_eq!(small.portrait(), Some(portrait));
                 assert_eq!([large.inches(), small.inches()], [Some(85), Some(75)]);
                 for m in [&large, &small] {
                     let size = m.glass().unwrap().size;
@@ -2005,11 +2018,17 @@ mod tests {
                     assert!((m.size()[1] - 844.0).abs() < 1.0);
                     assert!(m.foot().dist(large.foot()) < 1e-6);
                 }
-                let back = small.another();
-                assert_eq!(back.inches(), Some(85));
-                assert!((0..3).all(|i| (back.size()[i] - large.size()[i]).abs() < 1e-6));
-                let lifted = large.clone().lifted(1.0).another();
-                assert_eq!(lifted.lift(), Some(1.0));
+                let mut now = large.clone().lifted(1.0);
+                let mut seen = Vec::new();
+                for _ in 0..4 {
+                    now = now.another();
+                    seen.push((now.inches().unwrap(), now.portrait().unwrap()));
+                }
+                let (last, first) = (seen.pop(), (85, portrait));
+                assert_eq!(last, Some(first));
+                assert!(!seen.contains(&first) && seen.len() == 3);
+                assert_eq!(now.lift(), Some(1.0));
+                assert!((0..3).all(|i| (now.size()[i] - large.size()[i]).abs() < 1e-6));
             }
         }
         // In the drawing its middle goes from 894 to 1874.

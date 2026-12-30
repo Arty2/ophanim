@@ -83,7 +83,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 - 0.4.8: the Monitor's new trolley was looked at on Linux from the front, back, left, above and isometrically, in Line and
   Clay, beside its drawing. That has no view from above: its round corners are read from the lines where they begin, and how
   wide the frame's sides are is a guess. Metamorphose was clicked at its new
-  place on the ring, from 85″ to 75″, and a chair has a dot there. Its lift in Play and Seraphim on the 75″ screen weren't tried.
+  place on the ring, through both screens either way up, and a chair has a dot there. Its lift in Play and Seraphim on the 75″ screen weren't tried.
 - An object's menu, the ring: opened by clicks and by holding the right button, and tried with a scripted mouse on Linux for a
   rectangle, circle, line, screen, monitor, person, plant, fan, picture and text. The file dialog of Replace…, a real touch screen
   and the Wii Remote's button weren't tried; what replacing does is only in unit tests. Nothing of it ran on Windows yet.
