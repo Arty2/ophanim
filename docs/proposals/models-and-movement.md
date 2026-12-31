@@ -6,13 +6,13 @@ the others, and so that people can be moved by motion capture from OptiTrack one
 **In short: yes.** The shape, the bones and the clips go in one standard file, GLB. What it does is one word in the small text file
 that Ophanim already reads beside a stencil. What needs thinking stays in code, and is only named there.
 
-Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones. Of step 5, people are
+Steps 1, 3 and 4 are built: GLB files are read, and the fan, the furniture and all else with a set shape are such files; and people are moved through one pose of bones. Of step 5, people are
 GLB files whose bones bend them, on every side; walking and running as clips isn't built.
 
 ## Before
 
-- 33 kinds of things are made by code (`core/furniture.rs`, `beast.rs`, `figure.rs`), and what each is for is in
-  `Model::role` in `core/model.rs`. A finer chair means writing Rust.
+- 33 kinds of things were made by code (`core/furniture.rs`, `beast.rs`, `figure.rs`), and what each is for is in
+  `Model::role` in `core/model.rs`. A finer chair meant writing Rust.
 - People are already half of the way there. `Body` in `core/body.rs` decides what they do, makes a `Pose` of angles, and `rig.rs`
   bends the body by it. The seam was there, but the pose had no twist, no bend in the back and no wrists, so it couldn't hold what a
   real person does.
@@ -71,8 +71,8 @@ show something there. Joining, the PIN, nicknames, portrait and Identify stay in
 |---|---|
 | People and children | The owner's choice: the 3D body on every side, so the drawn front goes away. One body with shapes to blend (glTF's morph targets) in place of the numbers in `build.rs`. They must share their corners, or nobody can grow into someone else in half a second. Someone's own model, with other corners, swaps at once |
 | Trees and plants | No two are the same: they're grown by code from a number. They stay in code |
-| Monitors | Two screens, two files |
-| Made to measure (tables, walls, shelves) | Stretching a file makes its legs thick. They stay in code until someone needs otherwise |
+| Monitors | One file with both screens as nodes, so that there's one trolley. Portrait is the same screen, turned |
+| Made to measure (tables, walls, shelves) | Files, too: code stretched them just the same. A movable wall is three files, by how many of its ends are open |
 
 **Cats and dogs** have bones in code (`beast.rs`), of another kind than people's. After people, if at all.
 
@@ -110,7 +110,7 @@ Each is of use by itself, and Ophanim works after each.
 1. **GLB, and the fan.** Built. Any `.glb` can be dropped in, standing still, and the fan's shape and turning are from `assets/models/fan.glb`.
 2. **What users' things do.** The new words, the empty nodes, and clips kept with a form in a drawing. Done when a chair from Blender
    with `play = "sit"` is sat on.
-3. **Furniture, one at a time**, when someone wants to refine it: those with a set shape, such as chairs, the car and the bicycle. Not all at once.
+3. **Furniture.** Built, all at once, as the owner asked (2026-12-31): 26 files, with the shapes that were in code. Lines are where the file's shading breaks off.
 4. **The pose of 17 bones**, with today's movements and body unchanged behind it. Built. Everyone looks as before; only an elbow's
    bend differs, by up to 7 mm, in someone who runs. The back can bend at the ribs now, and hands at the wrist, which nothing does yet.
 5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips. The body is built: all

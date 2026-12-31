@@ -785,3 +785,41 @@ fn a_glb_that_needs_other_files_or_never_ends_is_refused() {
     let wrong = Form::read(&block(&many, ""), "glb").unwrap_err();
     assert_eq!(wrong, Wrong::TooLarge);
 }
+
+#[test]
+fn one_of_ophanims_own_has_lines_where_it_isnt_smooth_and_its_sides_whole() {
+    // Two squares that meet at 60°, of two triangles each, which all have corners of their own.
+    let (far, up) = (0.5, 0.75_f64.sqrt());
+    let first = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    let other = [
+        [1.0, 0.0, 0.0],
+        [1.0 + far, 0.0, up],
+        [1.0 + far, 1.0, up],
+        [1.0, 1.0, 0.0],
+    ];
+    let spots = [first, other]
+        .concat()
+        .iter()
+        .map(|s| s.map(|v| v * 10.0))
+        .collect::<Vec<_>>();
+    let sides = || vec![vec![0, 1, 2], vec![0, 2, 3], vec![4, 5, 6], vec![4, 6, 7]];
+    let lines = |faces: &[Spot]| {
+        let form = Form::as_made(&spots, faces, sides());
+        assert_eq!(form.sides().len(), 2);
+        assert!(form.sides().iter().all(|s| s.corners.len() == 4));
+        let sharp = form.sides().iter().map(|s| s.sharp.count_ones());
+        sharp.sum::<u32>()
+    };
+    // Where they meet both have a line, or neither.
+    let [flat, slope, half] = [[0.0, 0.0, 1.0], [-up, 0.0, far], [-far, 0.0, up]];
+    assert_eq!(lines(&[[flat; 4], [slope; 4]].concat()), 8);
+    let smooth = [flat, half, half, flat, half, slope, slope, half];
+    assert_eq!(lines(&smooth), 6);
+    // Of a file that doesn't say so it's told by the angle.
+    assert_eq!(lines(&[]), 8);
+}

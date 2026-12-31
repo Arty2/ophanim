@@ -14,8 +14,7 @@ seen from the front on the wall and from above on the floor, and can be turned a
 
 | | How it's made |
 |---|---|
-| Furniture, car, door, toys | Solids of flat sides and round ones, with hidden lines left out |
-| Bicycle | Wires |
+| Furniture, car, bicycle, door, toys | Solids of flat sides and round ones, with hidden lines left out |
 | People, animals, trees | Two drawings, from the front and from above. From behind it's the front one mirrored |
 | Seesaw, spring | Still two flat drawings each: physics needs their parts and ends |
 

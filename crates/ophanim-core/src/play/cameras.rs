@@ -246,6 +246,8 @@ impl Play {
             let emptied = || self.emptied.contains(&o.id).then(|| o.shape.emptied())?;
             let fan = || self.fans.iter().find(|f| f.id == o.id)?.seen(&o.shape);
             let shape = stunt.or_else(emptied).or_else(fan);
+            let rolled = self.rolled(o.id, shape.as_ref().unwrap_or(&o.shape));
+            let shape = rolled.or(shape);
             // What's in someone's hands is as near as they are.
             let near = held
                 .iter()

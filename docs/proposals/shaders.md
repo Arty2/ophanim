@@ -15,7 +15,7 @@ things in the room look; the background stays black in all three.
 - The choice is kept in the drawing. Exported SVGs stay lines; a PNG looks like the window.
 
 - Line stays exactly as it is.
-- What's only a single line, such as stems, a cat's tail or the wires of a bicycle, can't be lit. In Cell and Clay it's a
+- What's only a single line, such as stems, a cat's tail or the spokes of a bicycle, can't be lit. In Cell and Clay it's a
   thin tube, thinner than in the first mockup: about 8 mm.
 
 ## How it moves
@@ -42,7 +42,7 @@ Built otherwise than first drafted. A switch in the settings and Shift+P, off at
 
 1. **Depth.** The furniture has solids already (`core/mesh.rs`). People, animals and trees are two flat drawings, so
    they need a body: their outline swollen like a balloon, limb by limb, which is what the mockup does for people and the
-   cat. It has to follow their poses in Play. Stems, wires and bicycles become thin tubes.
+   cat. It has to follow their poses in Play. Stems, wires and spokes become thin tubes.
 2. **One pass** draws each thing's nearness and which way its surface faces, on the graphics card (`wgpu`, which the app
    uses already).
 3. **Cell** needs only that, and short rays toward the light for its hard shadows.

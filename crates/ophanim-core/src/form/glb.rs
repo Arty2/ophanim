@@ -2,6 +2,7 @@
 //! parts hang together and how they move are read. What a file names elsewhere stays closed, and
 //! one that needs it isn't read.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use serde::Deserialize;
@@ -89,6 +90,9 @@ struct Primitive {
 struct Attributes {
     #[serde(rename = "POSITION")]
     position: Option<usize>,
+    /// Which way the surface faces at each corner.
+    #[serde(rename = "NORMAL")]
+    faces: Option<usize>,
     /// The four bones that each corner follows, and how much.
     #[serde(rename = "JOINTS_0")]
     bones: Option<usize>,
@@ -224,6 +228,8 @@ fn room([x, y, z]: Spot) -> Spot {
 #[derive(Debug, Default)]
 struct Drawn {
     spots: Vec<Spot>,
+    /// Which way each corner faces; nowhere where the file doesn't say, or it isn't read.
+    faces: Vec<Spot>,
     sides: Vec<Vec<u32>>,
     lines: Vec<[u32; 2]>,
     /// The bones of its skin that each corner follows, and how much; empty without a skin.
@@ -267,6 +273,8 @@ struct Reader<'a> {
     bytes: &'a [u8],
     /// How much more is read at most.
     left: usize,
+    /// Whether which way corners face is read too.
+    has_faces: bool,
 }
 
 /// A piece of the file: what it's called, and its bytes.
@@ -299,6 +307,7 @@ impl<'a> Reader<'a> {
                 file,
                 bytes,
                 left: MOST_READ,
+                has_faces: false,
             })
     }
 
@@ -454,17 +463,24 @@ impl<'a> Reader<'a> {
             .map(|p| {
                 let of = &p.attributes;
                 let holds = of.bones.zip(of.weights);
-                (of.position, p.indices, p.mode.unwrap_or(4), holds)
+                (of.position, of.faces, p.indices, p.mode.unwrap_or(4), holds)
             })
             .collect();
         self.spend(primitives.len())?;
         let mut drawn = Drawn::default();
-        for (spots, corners, mode, holds) in primitives {
+        for (spots, faces, corners, mode, holds) in primitives {
             // Without places nothing's drawn, and points aren't.
             let Some(spots) = spots.filter(|_| mode != 0) else {
                 continue;
             };
             let spots = self.floats::<3>(spots, "VEC3")?;
+            let faces = match faces.filter(|_| self.has_faces) {
+                Some(faces) => self.floats::<3>(faces, "VEC3")?,
+                None => vec![[0.0; 3]; spots.len()],
+            };
+            if faces.len() != spots.len() {
+                return Err(Wrong::Unreadable);
+            }
             let corners = match corners {
                 Some(corners) => self.corners(corners)?,
                 None => (0..spots.len() as u32).collect(),
@@ -478,6 +494,7 @@ impl<'a> Reader<'a> {
             }
             let from = drawn.spots.len() as u32;
             drawn.spots.extend(spots);
+            drawn.faces.extend(faces);
             let c: Vec<u32> = corners.into_iter().map(|c| c + from).collect();
             let (sides, lines) = (&mut drawn.sides, &mut drawn.lines);
             match mode {
@@ -782,13 +799,52 @@ fn on_bones(spot: Spot, holds: &[(u32, f64); 4], bones: &[Place]) -> Result<Spot
     Ok(at)
 }
 
+/// Lines that go on from one corner to the next, of pieces in any order. They end where they
+/// meet others.
+fn chained(pieces: &[[u32; 2]]) -> Vec<Vec<u32>> {
+    let mut at: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        for c in piece {
+            at.entry(*c).or_default().push(i);
+        }
+    }
+    let mut is_done = vec![false; pieces.len()];
+    let mut lines = Vec::new();
+    // Those with an end from there, and then those that are closed.
+    let is_end = |c: &u32| at[c].len() != 2;
+    let ends = pieces.iter().flatten().copied().filter(is_end);
+    for from in ends.chain(pieces.iter().map(|p| p[0])) {
+        for first in &at[&from] {
+            if std::mem::replace(&mut is_done[*first], true) {
+                continue;
+            }
+            let (mut line, mut last) = (vec![from], *first);
+            loop {
+                let [a, b] = pieces[last];
+                let to = if line.last() == Some(&a) { b } else { a };
+                line.push(to);
+                let next = at[&to].iter().find(|i| !is_done[**i]);
+                let Some(next) = next.filter(|_| !is_end(&to)) else {
+                    break;
+                };
+                is_done[*next] = true;
+                last = *next;
+            }
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// What one node draws, in the room's axes and centimetres, before it's placed.
 #[derive(Debug)]
 pub(crate) struct Part {
     pub name: String,
     pub spots: Vec<Spot>,
+    /// Which way each corner faces; nowhere where the file doesn't say.
+    pub faces: Vec<Spot>,
     pub sides: Vec<Vec<u32>>,
-    pub lines: Vec<[Spot; 2]>,
+    pub lines: Vec<Vec<Spot>>,
     joint: usize,
 }
 
@@ -806,6 +862,7 @@ impl Rig {
     /// Reads a file with its parts kept apart.
     pub(crate) fn read(data: &[u8]) -> Result<(Self, Vec<Part>), Wrong> {
         let mut reader = Reader::new(data).ok_or(Wrong::Unreadable)?;
+        reader.has_faces = true;
         let mut joints = reader.joints()?;
         if joints.iter().any(|j| j.skin.is_some()) {
             return Err(Wrong::Unreadable);
@@ -817,15 +874,18 @@ impl Rig {
         let part = |(i, joint): (usize, &mut Joint)| {
             let Drawn {
                 spots,
+                faces,
                 sides,
                 lines,
                 ..
             } = std::mem::take(&mut joint.drawn);
             let spots: Vec<Spot> = spots.iter().map(|s| room(*s).map(|v| v * UNIT)).collect();
-            let lines = lines.iter().map(|l| l.map(|c| spots[c as usize]));
+            let lines = chained(&lines).into_iter();
+            let lines = lines.map(|l| l.into_iter().map(|c| spots[c as usize]).collect());
             Part {
                 name: joint.name.clone(),
                 lines: lines.collect(),
+                faces: faces.into_iter().map(room).collect(),
                 spots,
                 sides,
                 joint: i,

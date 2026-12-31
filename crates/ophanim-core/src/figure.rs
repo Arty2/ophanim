@@ -9,7 +9,7 @@ use std::sync::{LazyLock, OnceLock};
 use crate::body::{self, mix};
 use crate::build::{self, BUILDS, Build};
 use crate::flesh::{self, Block, Corner, Spot};
-use crate::furniture::{self, ChairPart};
+use crate::furniture;
 use crate::geom::{Bounds, Pt, pt, segment_distance};
 use crate::mesh::{Mesh, View};
 use crate::model::Kind;
@@ -629,14 +629,7 @@ impl Chair {
 
     fn seen(sight: Sight) -> Self {
         let mut mesh = Mesh::new(0.0);
-        for part in [
-            ChairPart::Seat,
-            ChairPart::Strip(0),
-            ChairPart::Strip(1),
-            ChairPart::Plank,
-        ] {
-            furniture::chair_part(&mut mesh, part);
-        }
+        furniture::build(&mut mesh, Kind::Chair, 0.0, 0);
         let view = if sight.is_level() {
             View::Front
         } else {
