@@ -894,12 +894,16 @@ fn fewer(pieces: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
             ..=place(b.max.y, around.min.y, high - 1) as usize
         {
             for column in x.clone() {
+                let at = row * wide + column;
+                if is_in[at] {
+                    continue;
+                }
                 let p = around.min + pt(column as f64, row as f64) * step;
                 let inside = (0..piece.len()).all(|i| {
                     let (a, b) = (piece[i], piece[(i + 1) % piece.len()]);
                     (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0.0
                 });
-                is_in[row * wide + column] |= inside;
+                is_in[at] = inside;
             }
         }
     }

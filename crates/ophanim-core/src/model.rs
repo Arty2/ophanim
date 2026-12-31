@@ -240,9 +240,9 @@ pub struct Model {
     /// The eye it's seen from, if it's in perspective.
     #[serde(skip)]
     eye: Option<Sighted>,
-    /// Of a fan that's on: how far its blades have turned, degrees.
+    /// How far what goes round on it has turned, degrees: a fan's blades, or a car's wheels.
     #[serde(skip)]
-    blades: f64,
+    turned: f64,
     /// Worked out when it's first asked for, and shared by its copies.
     #[serde(skip)]
     look: OnceLock<Arc<Look>>,
@@ -293,6 +293,8 @@ impl PartialEq for Model {
             && self.portrait == other.portrait
             && self.open_ends == other.open_ends
             && self.raised == other.raised
+            // Else what's kept of how it looks is taken for how it is now.
+            && self.turned == other.turned
             && self.number == other.number
             && self.form == other.form
             && self.text == other.text
@@ -438,7 +440,7 @@ impl Model {
             text: None,
             view,
             eye: None,
-            blades: 0.0,
+            turned: 0.0,
             look: OnceLock::new(),
         }
     }
@@ -688,9 +690,21 @@ impl Model {
 
     /// A fan with its blades turned that far, degrees.
     pub(crate) fn with_blades(mut self, blades: f64) -> Self {
-        self.blades = blades;
+        self.turned = blades;
         self.look = OnceLock::new();
         self
+    }
+
+    /// A car whose wheels have rolled that far ahead over the floor, millimetres: larger ones
+    /// turn less. Nothing for what has no wheels that turn.
+    pub(crate) fn rolled(mut self, far: f64) -> Option<Self> {
+        if self.kind != Kind::Car {
+            return None;
+        }
+        let radius = furniture::CAR_AXLE * self.size[2];
+        self.turned = (far / radius).to_degrees().rem_euclid(360.0);
+        self.look = OnceLock::new();
+        Some(self)
     }
 
     /// Another of its kind in its place, turned as it is. A tree is just as high; whoever it
@@ -992,6 +1006,10 @@ impl Model {
     /// on the floor it turns about its upright axis. So it does where it's neither, in its place.
     #[must_use]
     pub fn turned(&self, by: f64, about: Pt) -> Self {
+        if by == 0.0 {
+            // Where its middle is would be worked out for nothing.
+            return self.clone();
+        }
         match self.view {
             View::Front | View::Back => {
                 let middle = self.frame().center();
@@ -1230,7 +1248,7 @@ impl Model {
         let turn = if self.mirrored { -self.yaw } else { self.yaw };
         let mut mesh = Mesh::new(turn);
         let state = match self.kind {
-            Kind::Fan => self.blades,
+            Kind::Fan | Kind::Car => self.turned,
             Kind::Wall => f64::from(self.open_ends),
             _ => self.lift,
         };

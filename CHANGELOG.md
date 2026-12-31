@@ -7,6 +7,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ### New
 - 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
 - People are the same 3D body from the front as from every other side, in drawings and in Play, so they no longer change their shape as they turn to you. A raised arm is bent, with the elbow ahead, goes up before them and slower, and waves from the elbow
+- The car is a new model, closer to an Alfasud ti: its sloping back, four round headlights, the grille with its shield, a spoiler and black wheel arches. Its wheels turn as fast as it's driven
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
 
 ### Fixed

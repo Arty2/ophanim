@@ -34,6 +34,9 @@ const WALL_EDGE: f64 = 0.28;
 pub(crate) const DOOR_FRAME: f64 = 4.0;
 pub(crate) const DOOR_LEAF: f64 = 210.0 - DOOR_FRAME;
 
+/// How high the axles of the car's wheels are, of its height.
+pub(crate) const CAR_AXLE: f64 = 28.0 / 137.0;
+
 /// Something drawn as it's seen from the front and from above, rather than made of solids.
 /// Centimetres, down the page as all lines are seen.
 #[derive(Debug, Clone)]
@@ -254,8 +257,8 @@ pub(crate) fn open_below(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
     open
 }
 
-/// A thing made of solids, most from a file of their own: a monitor lifted by `state` of 1, a fan with its blades turned by so
-/// many degrees, a movable wall with so many of its ends open. The number tells one plant from another.
+/// A thing made of solids, most from a file of their own: a monitor lifted by `state` of 1, a fan with its blades or a car with
+/// its wheels turned by so many degrees, a movable wall with so many of its ends open. The number tells one plant from another.
 pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
     match kind {
         Kind::Person
@@ -271,7 +274,7 @@ pub(crate) fn build(m: &mut Mesh, kind: Kind, state: f64, number: u64) {
         Kind::Monitor | Kind::WallMonitor => monitor(m, kind, state, false, number),
         // From none to both.
         Kind::Wall => made::wall(m, state as u8),
-        Kind::Fan => moved(m, kind, (state / 360.0).rem_euclid(1.0)),
+        Kind::Fan | Kind::Car => moved(m, kind, (state / 360.0).rem_euclid(1.0)),
         Kind::Stand => moved(m, kind, state),
         Kind::Block => m.block([-50.0, 50.0], [-50.0, 50.0], [0.0, 100.0]),
         Kind::Cylinder => m.round(0.0, 0.0, 48, &[(50.0, 0.0, true), (50.0, 100.0, true)]),
@@ -299,10 +302,10 @@ pub(crate) fn marks(kind: Kind) -> Vec<Vec<(f64, f64)>> {
     match kind {
         // The windows, and the roof between them.
         Kind::Car => vec![
-            frame([108.0, 355.0], [-68.0, 68.0]),
-            across(160.0, 68.0),
-            across(266.0, 68.0),
-            across(1.8, 70.0),
+            frame([112.0, 345.0], [-68.0, 68.0]),
+            across(162.0, 68.0),
+            across(288.0, 68.0),
+            across(9.0, 64.0),
         ],
         Kind::Chair => vec![across(9.0, 25.0)],
         Kind::StackingChair => vec![vec![

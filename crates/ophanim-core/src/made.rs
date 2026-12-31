@@ -250,6 +250,36 @@ mod tests {
         assert!(!fan(0.0).rims().is_empty());
     }
 
+    #[test]
+    fn the_wheels_of_the_car_turn_about_their_axles() {
+        // A whole turn on it looks the same, and halfway to there it doesn't.
+        let lines = |degrees: f64| made(Kind::Car, degrees, 0).wires().to_vec();
+        let is_same = |a: &[Vec<Spot>], b: &[Vec<Spot>]| {
+            let both = a.iter().flatten().zip(b.iter().flatten());
+            let mut off = both.flat_map(|(p, q)| p.iter().zip(q).map(|(p, q)| (p - q).abs()));
+            off.all(|off| off < 0.02)
+        };
+        assert!(is_same(&lines(0.0), &lines(360.0)));
+        assert!(!is_same(&lines(0.0), &lines(180.0)));
+        // They stay on the floor and within the car.
+        let still = made(Kind::Car, 0.0, 0).extent();
+        for degrees in [5.0, 90.0, 200.0] {
+            let turned = made(Kind::Car, degrees, 0).extent();
+            for (a, b) in still.iter().flatten().zip(turned.iter().flatten()) {
+                assert!((a - b).abs() < 0.3, "{degrees}: {turned:?}, not {still:?}");
+            }
+        }
+        // The front's at the left, so going ahead what's on top of them goes there.
+        let top = |mesh: &Mesh| {
+            let spots = mesh.wires().iter().flatten();
+            let on_wheel = spots.filter(|[x, y, z]| {
+                (x - 74.0).abs() < 18.0 && (*y - 72.2).abs() < 0.1 && *z < 46.0
+            });
+            on_wheel.fold([0.0; 3], |a, b| if b[2] > a[2] { *b } else { a })[0]
+        };
+        assert!(top(&made(Kind::Car, 15.0, 0)) < top(&made(Kind::Car, 0.0, 0)) - 1.0);
+    }
+
     /// Whether a thing has a line from one spot to another.
     fn has_line(mesh: &Mesh, [a, b]: [Spot; 2]) -> bool {
         let is_at = |p: Spot, q: Spot| p.iter().zip(q).all(|(p, q)| (p - q).abs() < 0.02);
