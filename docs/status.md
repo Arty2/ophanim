@@ -181,7 +181,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   and some were looked at in Line. **Not looked at:** Topology with them in the app, and anything on Windows.
 - The bicycle is solid and the Stand has braces from its column to its legs: looked at on Linux in Line, Cell and Clay. In Play there, in Line and Clay, someone got on
   the bicycle and into the car and went off; ringing and the wheelie in both, the car's turn on the spot only in Line. Its wheels and pedals don't turn. Other things from files weren't tried in Play.
-- The car is a new model, an Alfasud ti with two doors, whose wheels turn by how far it's driven (`Mover::rolled` in `core/play.rs`, `Model::rolled`): seen on Linux in the app standing, and driven both ways in Line and Clay. **Not looked
+- The car is a new model with two doors, whose wheels turn by how far it's driven (`Mover::rolled` in `core/play.rs`, `Model::rolled`): seen on Linux in the app standing, and driven both ways in Line and Clay. **Not looked
   at:** Cell, its turn on the spot with the wheels, driving seen from another side, and anything on Windows. While it's driven its lines are worked out at every frame.
 - A drawing saved in Clay or Cell showed only faint lines when it was opened, until something in it moved: egui drops what's to be drawn when the window isn't ready
   for a picture, and the bodies were taken for drawn. They're now sent to the card at once (`graphics.rs`). Seen fixed on Linux, with software drawing; **not looked at on Windows.**
