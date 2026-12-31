@@ -53,6 +53,8 @@ pub struct Now<'a> {
     pub body: &'a dyn Fn(ObjectId) -> Option<Solid>,
     /// Those that show what Seraphim does.
     pub showing: &'a [ObjectId],
+    /// Who rides which bicycle: they're before and behind it.
+    pub riders: &'a [(ObjectId, ObjectId)],
 }
 
 /// Something that's only partly there.
@@ -69,6 +71,9 @@ impl Partly<'_> {
         self.seen * self.burned.map_or(1.0, |b| b.whole().there) >= HIDES
     }
 }
+
+/// How far from the middle of a bicycle nothing of it or its rider is, millimetres.
+const RIDES: f32 = 3000.0;
 
 /// From this much of it seen on, something that comes or goes hides what's behind it.
 pub const HIDES: f64 = 0.5;
@@ -240,6 +245,8 @@ impl Lit {
         let many = objects.len().max(1) as f32;
         let [from, to] = [0.0, 1.0].map(|x| (now.place)(pt(x, 0.0)));
         let part = PART / from.dist(to).max(1e-6);
+        // The place of a bicycle or its rider among all, whichever comes first, and its middle.
+        let mut shared: Vec<(ObjectId, usize, f32)> = Vec::new();
         for (i, o) in objects.iter().enumerate() {
             let partly = now.partly.iter().find(|p| p.id == o.id);
             if partly.is_some_and(|p| p.seen <= 0.0) {
@@ -290,7 +297,25 @@ impl Lit {
             let from = [o.id.0 % 89, o.id.0 % 97].map(|v| v as f32 * 311.0);
             let long = (near - far).max(1.0);
             // What comes later in the drawing is in front of all that comes before.
-            let order = |at: f32| (i as f32 + 0.05 + 0.9 * (at - far) / long) / many;
+            let mut order = (i, far, long);
+            if let Some((_, on)) = now
+                .riders
+                .iter()
+                .find(|(who, on)| [*who, *on].contains(&o.id))
+            {
+                // But of these two what's nearer is.
+                let known = shared.iter().find(|(id, ..)| id == on).copied();
+                let (_, first, middle) = known.unwrap_or((*on, i, (near + far) / 2.0));
+                if known.is_none() {
+                    shared.push((*on, first, middle));
+                }
+                order = (first, middle - RIDES, RIDES * 2.0);
+            }
+            let (place, from_far, deep) = order;
+            let order = |at: f32| {
+                let part = ((at - from_far) / deep).clamp(0.0, 1.0);
+                (place as f32 + 0.05 + 0.9 * part) / many
+            };
             for c in &solid.corners {
                 // What's faint is glass: it hides nothing.
                 let to = if o.traits.faded {

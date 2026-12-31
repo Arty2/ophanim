@@ -125,6 +125,9 @@ impl Play {
         if let Some(fan) = self.fans.iter().find(|f| f.id == o.id) {
             return fan.seen(&o.shape);
         }
+        if let Some(bicycle) = self.bicycle(o.id) {
+            return bicycle.seen(&o.shape);
+        }
         if let Some(car) = self.rolled(o.id, &o.shape) {
             return Some(car);
         }

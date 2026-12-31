@@ -571,7 +571,7 @@ fn a_broken_file_is_only_refused() {
         }
         // With its parts and how they move, as Ophanim's own are read.
         if let Ok((rig, _)) = glb::Rig::read(&data) {
-            rig.at(0.4);
+            rig.at(0.4, &[]);
         }
         if let Ok(form) = Form::read(&data, kind) {
             let bytes = form.to_bytes();

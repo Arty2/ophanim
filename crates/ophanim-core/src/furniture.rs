@@ -4,6 +4,7 @@
 use crate::beast;
 use crate::body::mix;
 use crate::build::{Build, DRAWN};
+use crate::form::glb::{About, Turn};
 use crate::front;
 use crate::geom::{Bounds, Pt, pt};
 use crate::grown::{self, Chance, Grown};
@@ -291,6 +292,35 @@ fn moved(m: &mut Mesh, kind: Kind, at: f64) {
         ..State::default()
     };
     made::build(m, kind, state);
+}
+
+/// How far what turns on a bicycle has turned, degrees.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Ridden {
+    /// Forward.
+    pub wheels: f64,
+    /// Forward, from where they are in the file.
+    pub cranks: f64,
+    /// Toward the side that's near before it's turned.
+    pub steering: f64,
+}
+
+/// A bicycle as it's ridden. Its pedals stay level.
+pub(crate) fn bicycle(m: &mut Mesh, ridden: Ridden) {
+    let turn = |name, about, by| Turn { name, about, by };
+    let turns = [
+        turn("wheel-rear", About::Near, -ridden.wheels),
+        turn("wheel-front", About::Near, -ridden.wheels),
+        turn("cranks", About::Near, -ridden.cranks),
+        turn("pedal-left", About::Near, ridden.cranks),
+        turn("pedal-right", About::Near, ridden.cranks),
+        turn("steering", About::Up, -ridden.steering),
+    ];
+    let state = State {
+        turns: &turns,
+        ..State::default()
+    };
+    made::build(m, Kind::Bicycle, state);
 }
 
 /// The lines that say what it is on a small map, besides its outline, from above: x and y. What
@@ -629,6 +659,7 @@ fn monitor(m: &mut Mesh, kind: Kind, lift: f64, portrait: bool, number: u64) {
     let highest = trolley_middle(1.0, true, SCREENS[0].1[0]);
     let state = State {
         at: (trolley_middle(lift, portrait, long) - LOWEST) / (highest - LOWEST),
+        turns: &[],
         only: &["trolley", "columns", "mount", &screen],
         upright: portrait.then_some((&screen, 0.0)),
     };

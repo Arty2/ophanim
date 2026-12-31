@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use super::riding::Astride;
 use super::*;
 use crate::solid::{Layer, Solid};
 
@@ -55,7 +56,12 @@ impl Play {
 
     /// Someone who walks about.
     fn body(&self, figure: &Figure) -> Option<Solid> {
-        let near = self.depth(figure);
+        let near = if self.ridden_by(figure).is_some() {
+            // Across the bicycle, wherever they were drawn.
+            self.near_of(figure)
+        } else {
+            self.depth(figure)
+        } + self.swung(figure)[1];
         let size = figure.height * 1000.0;
         if figure.above.is_some() || figure.air > 0.0 || figure.leaving.is_some() {
             let Shape::Figure { lines } = self.drawn(figure)? else {
@@ -91,6 +97,11 @@ impl Play {
             }
             lines
         });
+        let astride = Astride::of(&layers).zip(self.ridden_by(figure));
+        let own = match astride.and_then(|(a, id)| Some((a, self.bicycle_now(id)?))) {
+            Some((astride, bicycle)) => astride.shown(&own, &bicycle.pieces()),
+            None => own,
+        };
         let mut solid = Solid::of_layers(&layers, own);
         solid.beside = beside;
         Some(solid)

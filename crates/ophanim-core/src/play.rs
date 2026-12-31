@@ -37,6 +37,7 @@ mod manners;
 mod paintings;
 mod petting;
 mod pulls;
+mod riding;
 mod settling;
 mod tilting;
 mod touching;
@@ -54,6 +55,7 @@ pub use liven::Liven;
 use paintings::Painting;
 use petting::Petted;
 pub use pulls::{Pull, Pulls};
+use riding::Bicycle;
 use touching::Grab;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
@@ -260,6 +262,8 @@ pub struct Play {
     /// Who talks with whom.
     talks: Vec<Talk>,
     fans: Vec<Fan>,
+    /// Those that were ridden.
+    bicycles: Vec<Bicycle>,
     paintings: Vec<Painting>,
     /// The plants whose leaves were touched.
     petted: Vec<Petted>,
@@ -388,6 +392,7 @@ impl Play {
             emptied: Vec::new(),
             talks: Vec::new(),
             fans: Vec::new(),
+            bicycles: Vec::new(),
             paintings: Vec::new(),
             petted: Vec::new(),
             middle: Pt::default(),
@@ -994,6 +999,7 @@ impl Play {
             || !self.balloons.is_empty()
             || !self.emptied.is_empty()
             || !self.fans.is_empty()
+            || !self.bicycles.is_empty()
             || !self.petted.is_empty()
             || self.movers.iter().any(|m| m.rolled != 0.0)
             || is_climbed;
@@ -1013,6 +1019,18 @@ impl Play {
             if let Some(shape) = self.drawn(figure) {
                 drawing.add_guest(figure.seen_as, figure.style, shape);
             }
+        }
+        for figure in self.figures.iter().flatten() {
+            let Some((on, astride)) = self.astride(figure) else {
+                continue;
+            };
+            let bicycle = drawing.get(on).map(|o| o.shape.pieces());
+            let bicycle = bicycle.unwrap_or_default();
+            drawing.repose(|o| {
+                let lines = (o.id == figure.seen_as).then(|| o.shape.lines())?;
+                let lines = astride.shown(&lines, &bicycle);
+                Some((Shape::Figure { lines }, o.traits, o.paint.clone()))
+            });
         }
         self.arrange(&mut drawing);
         self.hang_paintings(&mut drawing);
@@ -1076,7 +1094,20 @@ impl Play {
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         let mut figures = self.figures.iter().flatten();
         if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            if let Some((_, astride)) = self.astride(figure) {
+                return Some(astride.near);
+            }
             return Some(self.hides(figure).unwrap_or_default());
+        }
+        if self.bicycle(id).is_some() {
+            // What's behind it hides what's behind them both.
+            let astride = self.figures.iter().flatten();
+            let astride = astride.filter_map(|f| self.astride(f));
+            let mut pieces = self.bicycle_now(id)?.pieces();
+            for (_, astride) in astride.filter(|(on, _)| *on == id) {
+                pieces.extend(astride.far);
+            }
+            return Some(pieces);
         }
         let bent = |o: &Object, to: &dyn Fn(Pt) -> Pt| {
             let mut bent = Vec::new();

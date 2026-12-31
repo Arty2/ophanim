@@ -180,7 +180,12 @@ run on Windows, with a real Wii Remote or with a projector.**
   them went through Blender 5.3 (import, export) and came back the same. In the app on Linux 15 were compared with the version before in Clay,
   and some were looked at in Line. **Not looked at:** Topology with them in the app, and anything on Windows.
 - The bicycle is solid and the Stand has braces from its column to its legs: looked at on Linux in Line, Cell and Clay. In Play there, in Line and Clay, someone got on
-  the bicycle and into the car and went off; ringing and the wheelie in both, the car's turn on the spot only in Line. Its wheels and pedals don't turn. Other things from files weren't tried in Play.
+  the bicycle and into the car and went off; ringing and the wheelie in both, the car's turn on the spot only in Line. Other things from files weren't tried in Play.
+- A ridden bicycle (`core/play/riding.rs`): its wheels turn as far as it goes, checked to 4 cm over half a second both ways in a test; the pedals go with the chain, with the
+  rider's feet on them; it's steered as it turns round and, to one side and then the other, on its rear wheel, with a hand on each end of the bar. Looked at on Linux in Line and
+  Clay, from its side and at an angle. A frame of it takes about 1 ms to work out there. It swings round past who looks with its rider, in about a third of
+  a second, and isn't mirrored for that any more. The rider's far arm and leg are behind it: by their
+  parts in Line, by how near each spot is in Cell and Clay. Both looked at in Line, Cell and Clay slowed down ten times. In Line, while it looks right at who looks, the rider is before all of it. Someone shorter than about 1.5 m doesn't reach the lower pedal. **Not looked at:** the map's other sides, perspective, and anything on Windows.
 - The car is a new model with two doors, whose wheels turn by how far it's driven (`Mover::rolled` in `core/play.rs`, `Model::rolled`): seen on Linux in the app standing, and driven both ways in Line and Clay. **Not looked
   at:** Cell, its turn on the spot with the wheels, driving seen from another side, and anything on Windows. While it's driven its lines are worked out at every frame.
 - A drawing saved in Clay or Cell showed only faint lines when it was opened, until something in it moved: egui drops what's to be drawn when the window isn't ready
