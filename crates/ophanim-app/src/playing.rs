@@ -172,6 +172,11 @@ impl Playing {
         !self.is_paused && seen.is_some_and(|id| self.play.is_useful(id))
     }
 
+    /// Who rides which bicycle.
+    pub fn riders(&self) -> Vec<(ObjectId, ObjectId)> {
+        self.play.riders()
+    }
+
     pub fn is_someone(&self, id: ObjectId) -> bool {
         self.play.is_someone(id)
     }

@@ -8,7 +8,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
 - People are the same 3D body from the front as from every other side, in drawings and in Play, so they no longer change their shape as they turn to you. A raised arm is bent, with the elbow ahead, goes up before them and slower, and waves from the elbow
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
-- On a bicycle in Play, the wheels turn as far as it goes, the pedals go round with the feet on them, and the handlebar is steered: as it turns round, and to one side and the other on its rear wheel
+- On a bicycle in Play, the wheels turn as far as it goes, the pedals go round with the feet on them, and the handlebar is steered to one side and the other on its rear wheel. It swings round with its rider to go the other way, and their far leg is behind it
 
 ### Fixed
 - A drawing saved in Cell or Clay no longer opens with only faint lines until something in it moves

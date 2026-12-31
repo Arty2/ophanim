@@ -454,6 +454,7 @@ pub fn show(app: &mut App, ui: &mut Ui, taken: bool) -> Map {
             },
             body: &|id| app.liven.as_ref().filter(|l| l.id() == id)?.solid(),
             showing: &showing,
+            riders: &app.playing.as_ref().map_or_else(Vec::new, |p| p.riders()),
         });
     }
     let bodies = app.lit.drawn();

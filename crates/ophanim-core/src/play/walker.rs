@@ -1744,7 +1744,6 @@ impl Play {
                 wanted
             };
             using.speed += (wanted - using.speed) * (1.0 - (-dt * GETS_GOING).exp());
-            let was_left = self.is_left(&using);
             if wanted != 0.0 && using.speed * wanted > 0.0 {
                 self.face(&using, wanted < 0.0);
             }
@@ -1771,7 +1770,8 @@ impl Play {
                 let riding = Riding {
                     gone: f64::from(moved.x) * way,
                     is_pedalled: wanted * way > 0.0,
-                    is_turned: is_left != was_left,
+                    way,
+                    is_on: figure.looks.rests() >= 0.9,
                     turns: wanted * way < 0.0,
                     wheelie: using.stunt.map(Wheelie::at),
                 };
@@ -1826,7 +1826,9 @@ impl Play {
             let turn = eased(t / SPINS.0) * SPINS.1 * 360.0;
             Stunt::Spin(at(b.center()).x, turn)
         } else {
-            let up = Wheelie::at(t).up * WHEELIE.2;
+            // Seen from ahead it isn't seen to be tipped.
+            let facing = self.bicycle(using.id).map(Bicycle::facing);
+            let up = Wheelie::at(t).up * WHEELIE.2 * facing.map_or(1.0, f64::abs);
             let wheel = b.width() * WHEEL;
             let axle = if role.to.x > role.from.x {
                 b.min.x + wheel
@@ -1882,6 +1884,15 @@ impl Play {
         let bicycle = self.bicycle(using.id);
         let reaches = bicycle.map_or([0.0; 2], Bicycle::reaches);
         let far = TO_BAR.len() * k / height;
+        let (mut turn, mut bars) = (
+            bicycle.map_or(0.0, Bicycle::pedals),
+            reaches.map(|by| bar + pt(by * far, 0.0)),
+        );
+        if figure.looks.is_mirrored() {
+            // What's their right one is at their left then.
+            turn = (turn + 0.5).rem_euclid(1.0);
+            bars.reverse();
+        }
         Rest {
             how: match role.what {
                 Use::SitFront => How::SitsFront,
@@ -1894,10 +1905,35 @@ impl Play {
             up: f64::from(hip.y - foot.y) / figure.height,
             pedals: TO_PEDALS * (k / height) - pt(0.0, 0.045),
             crank: CRANK * k / height,
-            turn: bicycle.map_or(0.0, Bicycle::pedals),
-            bars: reaches.map(|by| bar + pt(by * far, 0.0)),
+            turn,
+            bars,
             sits: eased(using.sits),
         }
+    }
+
+    /// How far aside and nearer who's on a bicycle is as it turns round about its middle than
+    /// they'd be if it only looked to the other side, millimetres.
+    pub(super) fn swung(&self, figure: &Figure) -> [f64; 2] {
+        let swung = || {
+            let using = figure.using?;
+            let bicycle = self.bicycle(using.id)?;
+            let model = self.before.get(using.id)?.shape.model()?;
+            let now = |p| to_mm(self.now(using.id, using.body, using.bounds, p)).x;
+            let role = using.role;
+            let way = (now(role.to) - now(role.from)).signum();
+            // From its middle to where they are along it, as it looks to the right.
+            let off =
+                way * (now(role.from.lerp(role.to, using.along)) - now(using.bounds.center()));
+            let right = riding::right(model.heading());
+            let (sin, cos) = right.to_radians().sin_cos();
+            let (near, aside) = riding::headed(right, bicycle.facing())
+                .to_radians()
+                .sin_cos();
+            // Seen from ahead there's no telling.
+            let along = off / cos.max(0.2);
+            Some([along * aside - way * off, along * (near - sin)])
+        };
+        swung().unwrap_or_default()
     }
 
     /// Where a figure's feet are, millimetres.
@@ -1998,6 +2034,8 @@ impl Play {
         };
         let sinks = figure.sinks() * (1.0 - part);
         let foot = self.foot(figure)? + to_mm(figure.apart * real(left)) + pt(0.0, sinks);
+        // On the saddle as the bicycle turns round.
+        let foot = foot + pt(self.swung(figure)[0], 0.0);
         let size = figure.height * 1000.0;
         let stunt = self.stunt(figure).map(|(_, stunt)| stunt);
         Some(move |p: Pt| {
@@ -2625,6 +2663,8 @@ mod tests {
     use super::*;
     use crate::catalog::THINGS;
     use crate::furniture::Ridden;
+    use crate::geom::segment_distance;
+    use crate::outline::is_in;
     use crate::play::tests::{drawn_box, scene};
 
     const STYLE: Style = Style {
@@ -3135,6 +3175,78 @@ mod tests {
             least = least.min(steering(&play));
         }
         assert!(most > 30.0 && least < -30.0, "{least} {most}");
+    }
+
+    #[test]
+    fn a_bicycle_swings_round_with_who_rides_it() {
+        let (mut play, id) = beside("bicycle", 300.0);
+        run(&mut play, 1.5, ACT);
+        run(&mut play, 2.0, RIGHT);
+        let model = |play: &Play| play.posed().get(id).unwrap().shape.model().unwrap().clone();
+        let hip = |play: &Play| {
+            let figure = play.figures[0].as_ref().unwrap();
+            play.placed(figure).unwrap()(Pt::default()).x - model(play).foot().x
+        };
+        let is_mirrored = model(&play).is_mirrored();
+        let (rode, mut was) = (hip(&play), (model(&play).heading(), hip(&play)));
+        assert!(rode < -100.0, "{rode}");
+        let mut passed = 0;
+        for _ in 0..120 {
+            run(&mut play, 1.0 / STEPS, LEFT);
+            let now = (model(&play).heading(), hip(&play));
+            // Past who looks, never in a mirror, and none of it at once.
+            assert!((0.0..=180.0).contains(&now.0), "{now:?}");
+            assert_eq!(model(&play).is_mirrored(), is_mirrored);
+            assert!((now.0 - was.0).abs() < 30.0, "{was:?} {now:?}");
+            assert!((now.1 - was.1).abs() < 0.4 * rode.abs(), "{was:?} {now:?}");
+            passed += u32::from((20.0..160.0).contains(&now.0));
+            was = now;
+        }
+        assert!(passed >= 8, "{passed}");
+        run(&mut play, 1.0, LEFT);
+        assert_eq!(model(&play).heading(), 180.0);
+        assert!((hip(&play) + rode).abs() < 1.0);
+    }
+
+    #[test]
+    fn who_rides_a_bicycle_has_a_leg_on_each_side_of_it() {
+        for way in [RIGHT, LEFT] {
+            let (mut play, id) = beside("bicycle", 300.0);
+            run(&mut play, 1.5, ACT);
+            run(&mut play, 2.0, way);
+            let who = play.figures[0].as_ref().unwrap().seen_as;
+            let own = play.view();
+            let other = if own == View::Back {
+                View::Front
+            } else {
+                View::Back
+            };
+            let there = play.seen_from(other, &play.before, None, &Elsewhere::default());
+            let sides = [
+                (play.posed(), play.pieces(who), play.pieces(id)),
+                (there.drawing.clone(), there.pieces(who), there.pieces(id)),
+            ];
+            for (drawing, near, behind) in sides {
+                let (near, behind) = (near.unwrap(), behind.unwrap());
+                let frame = drawing.get(id).unwrap().shape.pieces();
+                // The bicycle hides the far leg, which hides what's farther.
+                assert!(behind.len() > frame.len());
+                let lines = drawing.get(who).unwrap().shape.lines();
+                let middles = lines.iter().flat_map(|line| line.windows(2));
+                let mut middles = middles.map(|w| w[0].lerp(w[1], 0.5));
+                let is_in = |pieces: &[Vec<Pt>], p| pieces.iter().any(|piece| is_in(piece, p));
+                let beside = |p: Pt| {
+                    let sides = near.iter().flat_map(|piece| {
+                        let next = piece.iter().cycle().skip(1);
+                        piece.iter().zip(next)
+                    });
+                    let mut far = sides.map(|(a, b)| segment_distance(p, *a, *b));
+                    far.any(|far| far < 5.0)
+                };
+                let is_hidden = |p: Pt| is_in(&frame, p) && !is_in(&near, p) && !beside(p);
+                assert!(!middles.any(is_hidden), "a line of the far leg is over it");
+            }
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! isn't behind or inside another piece is drawn.
 
 use crate::geom::{Bounds, Pt, pt};
+use crate::mesh::part_inside;
 
 /// The convex polygon around `points`, counterclockwise with y up.
 pub fn hull(points: &[Pt]) -> Vec<Pt> {
@@ -229,6 +230,54 @@ pub(crate) fn uncovered(lines: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> 
             .flat_map(|w| left(w[0], w[1], behind(w[0], w[1], nearer)))
             .collect(),
     )
+}
+
+/// Lines without what's hidden by the convex pieces `hiding`, but for where `nearer` ones are
+/// before those: what's on the edge of these, or `slack` beside it, is still theirs.
+pub(crate) fn uncovered_but(
+    lines: &[Vec<Pt>],
+    hiding: &[Vec<Pt>],
+    nearer: &[Vec<Pt>],
+    slack: f64,
+) -> Vec<Vec<Pt>> {
+    /// Millimetres.
+    const HAIR: f64 = 0.1;
+    let within = |a: Pt, b: Pt, pieces: &[Vec<Pt>], slack: f64| -> Vec<(f64, f64)> {
+        let around = Bounds::of(a, b);
+        let near = pieces.iter().filter(|piece| {
+            Bounds::around(piece.iter().copied()).is_some_and(|b| b.meets(&around, slack))
+        });
+        near.filter_map(|piece| part_inside(a, b, piece, slack))
+            .collect()
+    };
+    let sides = lines.iter().flat_map(|line| line.windows(2));
+    let shown = sides.flat_map(|w| {
+        let (a, b) = (w[0], w[1]);
+        let hidden = within(a, b, hiding, 0.0);
+        if hidden.is_empty() {
+            return vec![[a, b]];
+        }
+        // Only where nothing of theirs is it hidden.
+        let mut bare = Vec::new();
+        let mut from = 0.0;
+        let mut own = within(a, b, nearer, slack);
+        own.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (start, end) in own.into_iter().chain([(1.0, 1.0)]) {
+            if start > from {
+                bare.push((from, start));
+            }
+            from = f64::max(from, end);
+        }
+        let both = hidden.into_iter().flat_map(|(from, to)| {
+            let both = bare.iter().map(move |b| (from.max(b.0), to.min(b.1)));
+            both.filter(|(from, to)| from < to).collect::<Vec<_>>()
+        });
+        // Of one that only reaches out from under a piece by a hair nothing's left.
+        let mut shown = left(a, b, both);
+        shown.retain(|[a, b]| a.dist(*b) > HAIR);
+        shown
+    });
+    joined(shown.collect())
 }
 
 /// The parts of the line from `a` to `b` that are inside any of these.

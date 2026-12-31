@@ -704,6 +704,22 @@ impl Model {
         self
     }
 
+    /// Which way its right looks as it's seen, degrees: 0 to the right, 90 to who looks.
+    pub(crate) fn heading(&self) -> f64 {
+        let own = if self.mirrored { 180.0 } else { 0.0 };
+        self.seen_yaw() + own
+    }
+
+    /// The same one or, `is_mirrored`, the one in a mirror, on the same foot with its right
+    /// looking that way.
+    pub(crate) fn headed(mut self, is_mirrored: bool, heading: f64) -> Self {
+        let own = if is_mirrored { 180.0 } else { 0.0 };
+        self.mirrored = is_mirrored;
+        self.yaw = (heading - own + self.view.round()).rem_euclid(360.0);
+        self.look = OnceLock::new();
+        self
+    }
+
     pub(crate) fn ridden(&self) -> Ridden {
         self.ridden.as_deref().copied().unwrap_or_default()
     }

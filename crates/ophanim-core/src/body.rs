@@ -694,7 +694,8 @@ pub struct Rest {
     pub up: f64,
     /// Of a bicycle: where the pedals turn about, from the hip.
     pub pedals: Pt,
-    /// How long its cranks are, and which part of a turn they've gone, from the near one being up.
+    /// How long its cranks are, and which part of a turn they've gone, from the one at the right
+    /// of who rides being up.
     pub crank: f64,
     pub turn: f64,
     /// And its handlebar, where the near and the far hand hold it.
@@ -924,6 +925,9 @@ pub struct Doing {
     pub is_carrying: bool,
     pub is_pushing: bool,
 }
+
+/// How quickly who's on a bicycle turns round with it.
+pub(crate) const SWINGS: f64 = 8.0;
 
 /// In parts of their height.
 fn sized(mut pieces: Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
@@ -1348,6 +1352,11 @@ impl Body {
         self.still = self.still.max(HOLD);
     }
 
+    /// Whether they're the other way round in all, their right being their left.
+    pub(crate) fn is_mirrored(&self) -> bool {
+        self.is_mirrored
+    }
+
     /// How much they're on what they use, from 0 to 1.
     pub fn rests(&self) -> f64 {
         eased(self.rests)
@@ -1368,7 +1377,12 @@ impl Body {
         to(&mut self.in_air, !doing.is_grounded, 20.0);
         to(&mut self.falls, doing.rising < 0.0, 9.0);
         let facing = if doing.looks_left { -1.0 } else { 1.0 };
-        self.facing += (facing - self.facing) * (1.0 - (-dt * 18.0).exp());
+        // On a bicycle they turn round with it.
+        let turns = match doing.rest {
+            Some(rest) if rest.how == How::Rides => SWINGS,
+            _ => 18.0,
+        };
+        self.facing += (facing - self.facing) * (1.0 - (-dt * turns).exp());
         let far = mix(STRIDE, RUN_STRIDE, self.runs) * mix(1.0, SHORT, self.crouches);
         if doing.is_grounded {
             self.stride = (self.stride + doing.gone / far).rem_euclid(1.0);

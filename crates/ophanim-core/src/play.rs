@@ -1016,6 +1016,18 @@ impl Play {
                 drawing.add_guest(figure.seen_as, figure.style, shape);
             }
         }
+        for figure in self.figures.iter().flatten() {
+            let Some((on, astride)) = self.astride(figure) else {
+                continue;
+            };
+            let bicycle = drawing.get(on).map(|o| o.shape.pieces());
+            let bicycle = bicycle.unwrap_or_default();
+            drawing.repose(|o| {
+                let lines = (o.id == figure.seen_as).then(|| o.shape.lines())?;
+                let lines = astride.shown(&lines, &bicycle);
+                Some((Shape::Figure { lines }, o.traits, o.paint.clone()))
+            });
+        }
         self.arrange(&mut drawing);
         self.hang_paintings(&mut drawing);
         drawing
@@ -1078,7 +1090,20 @@ impl Play {
     pub fn pieces(&self, id: ObjectId) -> Option<Vec<Vec<Pt>>> {
         let mut figures = self.figures.iter().flatten();
         if let Some(figure) = figures.find(|f| f.seen_as == id) {
+            if let Some((_, astride)) = self.astride(figure) {
+                return Some(astride.near);
+            }
             return Some(self.hides(figure).unwrap_or_default());
+        }
+        if self.bicycle(id).is_some() {
+            // What's behind it hides what's behind them both.
+            let astride = self.figures.iter().flatten();
+            let astride = astride.filter_map(|f| self.astride(f));
+            let mut pieces = self.bicycle_now(id)?.pieces();
+            for (_, astride) in astride.filter(|(on, _)| *on == id) {
+                pieces.extend(astride.far);
+            }
+            return Some(pieces);
         }
         let bent = |o: &Object, to: &dyn Fn(Pt) -> Pt| {
             let mut bent = Vec::new();

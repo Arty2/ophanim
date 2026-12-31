@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::riding::Astride;
 use super::*;
 use crate::beast;
 use crate::eye::Depth;
@@ -162,6 +163,16 @@ impl Play {
             pieces.insert(o.id, own);
         }
         drawing.replace_each(|o| seen_as(o, Some(eye), was));
+        for figure in self.figures.iter().flatten() {
+            if let Some((on, mut astride)) = self.astride(figure) {
+                let at = self.near_now(on).unwrap_or_default();
+                let far = astride.far.iter_mut().flatten();
+                far.for_each(|p| *p = eye.sees(*p, at));
+                let mut bicycle = drawing.get(on).map_or_else(Vec::new, |o| o.shape.pieces());
+                bicycle.extend(astride.far);
+                pieces.insert(on, bicycle);
+            }
+        }
         Elsewhere {
             drawing,
             layers: HashMap::new(),
@@ -214,7 +225,7 @@ impl Play {
     }
 
     /// How near someone is, on the side it's played on: as what they're on.
-    fn near_of(&self, figure: &Figure) -> f64 {
+    pub(super) fn near_of(&self, figure: &Figure) -> f64 {
         if self.is_plan {
             return 0.0;
         }
@@ -351,11 +362,28 @@ impl Play {
                 }
             }
         }
+        let mut pieces = HashMap::new();
+        for (who, on) in self.riders() {
+            let at = |id| drawing.objects().iter().position(|o| o.id == id);
+            let is_before = at(who) > at(on);
+            let astride = layers.get(&who).and_then(|l| Astride::of(l));
+            let Some(astride) = astride.filter(|_| is_before) else {
+                continue;
+            };
+            let mut bicycle = drawing.get(on).map_or_else(Vec::new, |o| o.shape.pieces());
+            drawing.repose(|o| {
+                let lines = (o.id == who).then(|| o.shape.lines())?;
+                let lines = astride.shown(&lines, &bicycle);
+                Some((Shape::Figure { lines }, o.traits, o.paint.clone()))
+            });
+            bicycle.extend(astride.far);
+            pieces.extend([(who, astride.near), (on, bicycle)]);
+        }
         Elsewhere {
             drawing,
             layers,
             near,
-            pieces: HashMap::new(),
+            pieces,
         }
     }
 
@@ -449,7 +477,7 @@ impl Play {
             Pt::default()
         };
         let foot = self.placed(figure)?(foot);
-        let (at, near) = self.seen_at(view, foot, self.near_of(figure));
+        let (at, near) = self.seen_at(view, foot, self.near_of(figure) + self.swung(figure)[1]);
         let k = figure.height() * 1000.0 * Sight::of(view, 0.0).scale();
         let place = |p: &Pt| at + pt(p.x, -p.y) * k;
         let mut now = Moving {
