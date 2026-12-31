@@ -167,8 +167,9 @@ run on Windows, with a real Wii Remote or with a projector.**
   unit tests, as no movement does them yet.
 - People's bodies from GLB files, bent by their bones (`core/people.rs`), in drawings, in Play and in Cell and Clay, where they're no longer
   swollen from flat pieces: looked at on Linux in films and pictures made by the core of all eight, waving, turning, walking, and the drawn
-  person jumping, crouching and sitting too. Lines are within 6 cm of the drawing's, but 11 at the raised thumb, which points another way, and 9 between the thighs,
-  which part lower. **Still off:** the line of a hanging hand can break where it's close before the hip, and a wide-hipped person's front foot
+  person jumping, crouching and sitting too. Lines are within 6 cm of the drawing's, but 9 between the thighs,
+  which part lower. The shoulders, the raised arm and how it goes up and waves were compared with the body before it, line by line: the arm is the same once
+  it's up, and shoulders have no fold in Cell and Clay, up or down. How long that takes to draw wasn't measured again. **Still off:** the line of a hanging hand can break where it's close before the hip, and a wide-hipped person's front foot
   is up to 1 cm above the floor. In the app on Linux the drawn
   person was looked at in Line, Cell and Clay, and in Play in lines, waiting, turning and waving. **Not looked at:** the others in the app, Play in Cell and
   Clay there, and anything on Windows.

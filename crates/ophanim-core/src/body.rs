@@ -2495,13 +2495,16 @@ mod tests {
                 let lines = sized(figure::lines(&seen));
                 let (body, arm) = (flat(&seen, &[0]), flat(&seen, &[far]));
                 let on = |pieces: &[Vec<Pt>], p: Pt| pieces.iter().any(|h| is_in(h, p));
-                // Where the arm comes out from behind the chest, halfway up it.
-                let ys = arm[3].iter().map(|p| p.y);
-                let (low, high) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
-                let y = f64::midpoint(low, high);
-                let at = (0..300).map(|n| pt(f64::from(n) * -0.001 * way, y));
-                let chest = at.rev().find(|p| on(&body, *p)).expect("a chest");
-                assert!(on(&arm, chest), "{i}: no arm there");
+                // Where the arm comes out from behind the chest, halfway up a part of it.
+                let chest = arm.iter().find_map(|part| {
+                    let ys = part.iter().map(|p| p.y);
+                    let ends = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+                    let y = f64::midpoint(ends.0, ends.1);
+                    let at = (0..300).map(|n| pt(f64::from(n) * -0.001 * way, y));
+                    let edge = at.rev().find(|p| on(&body, *p))?;
+                    on(std::slice::from_ref(part), edge).then_some(edge)
+                });
+                let chest = chest.unwrap_or_else(|| panic!("{i}: no arm there"));
                 let sides = lines.iter().flat_map(|line| line.windows(2));
                 let near = sides.map(|w| segment_distance(chest, w[0], w[1]));
                 let near = near.fold(f64::MAX, f64::min);
@@ -2567,11 +2570,8 @@ mod tests {
                     for p in lines.iter().flatten() {
                         let far = sides().map(|s| segment_distance(*p, s[0], s[1]));
                         let far = far.fold(f64::MAX, f64::min);
-                        let near = if p.y > 1.1 {
-                            // The drawing's thumb points another way.
-                            0.06
-                        } else if p.x.abs() < 0.04 && (0.4..0.55).contains(&p.y) {
-                            // And its thighs part higher up.
+                        let near = if p.x.abs() < 0.04 && (0.4..0.55).contains(&p.y) {
+                            // The drawing's thighs part higher up.
                             0.05
                         } else {
                             NEAR

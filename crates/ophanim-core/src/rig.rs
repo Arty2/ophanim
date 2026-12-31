@@ -240,13 +240,15 @@ mod tests {
         for build in BUILDS.iter().chain(&KIDS) {
             let posed = posed_as(&bones, build);
             for (i, way) in SIDES.into_iter().enumerate() {
-                // Its patches go from the shoulder to the fingertips.
-                let many = posed.body.cut.regions[3 + i].bands.len();
-                let (upper, own) = (many / 3, many / 2);
-                let elbow = middle(&corners(&posed, 3 + i, upper..=upper));
-                let hand = middle(&corners(&posed, 3 + i, own..));
+                let arm = corners(&posed, 3 + i, ..);
+                let reach = arm.iter().map(|p| p[0] * way).fold(f64::MIN, f64::max);
+                let within = |from: f64, to: f64| -> Vec<Spot> {
+                    let is_in = |p: &&Spot| (from..=to).contains(&(p[0] * way / reach));
+                    arm.iter().filter(is_in).copied().collect()
+                };
+                // Up to the wrist: the hand itself hangs a little.
+                let (elbow, hand) = (middle(&within(0.45, 0.6)), middle(&within(0.7, 0.8)));
                 assert!(hand[0] * way > elbow[0] * way + 15.0, "{hand:?} {elbow:?}");
-                // The hand itself hangs a little.
                 assert!((hand[1] - elbow[1]).abs() < 10.0, "{hand:?} {elbow:?}");
             }
         }

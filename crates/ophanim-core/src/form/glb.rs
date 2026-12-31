@@ -56,6 +56,14 @@ struct Node {
 #[serde(default)]
 struct Mesh {
     primitives: Vec<Primitive>,
+    extras: Extras,
+}
+
+/// What a mesh can become is only named here.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Extras {
+    target_names: Vec<String>,
 }
 
 /// The bones that the corners of a mesh follow.
@@ -72,6 +80,9 @@ struct Primitive {
     attributes: Attributes,
     indices: Option<usize>,
     mode: Option<u32>,
+    /// Shapes it can become: how far each corner goes for that.
+    #[serde(default)]
+    targets: Vec<Attributes>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -490,6 +501,27 @@ impl<'a> Reader<'a> {
         Ok(drawn)
     }
 
+    /// How far the corners of a node's mesh go for the shape of this name, if it has that.
+    fn shape(&mut self, node: usize, name: &str) -> Result<Vec<Spot>, Wrong> {
+        let mesh = self.file.nodes.get(node).and_then(|n| n.mesh);
+        let Some(mesh) = mesh.and_then(|mesh| self.file.meshes.get(mesh)) else {
+            return Ok(Vec::new());
+        };
+        let Some(which) = mesh.extras.target_names.iter().position(|n| n == name) else {
+            return Ok(Vec::new());
+        };
+        let targets = mesh
+            .primitives
+            .iter()
+            .map(|p| p.targets.get(which)?.position);
+        let targets: Vec<usize> = targets.collect::<Option<_>>().ok_or(Wrong::Unreadable)?;
+        let mut all = Vec::new();
+        for target in targets {
+            all.extend(self.floats::<3>(target, "VEC3")?);
+        }
+        Ok(all)
+    }
+
     fn parts(node: &Node) -> Parts {
         (
             node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]),
@@ -673,7 +705,12 @@ pub(crate) struct OnBones {
     pub sides: Vec<[u32; 3]>,
     /// Which of the joints each corner follows, and how much.
     pub holds: Vec<[(usize, f64); 4]>,
+    /// How far each corner goes for each of [`SHAPES`]; empty without that one.
+    pub shapes: [Vec<Spot>; 2],
 }
+
+/// The shapes that someone has with both arms hanging down, and with both right up.
+const SHAPES: [&str; 2] = ["hanging", "raised"];
 
 /// The meshes of a file that are on bones, and all its nodes with where they are.
 #[derive(Debug)]
@@ -706,7 +743,15 @@ impl Skinned {
                 Ok(own)
             });
             let holds = holds.collect::<Result<Vec<_>, Wrong>>()?;
+            let mut shapes = SHAPES.map(|_| Vec::new());
+            for (shape, name) in shapes.iter_mut().zip(SHAPES) {
+                *shape = reader.shape(joints[i].node, name)?;
+            }
             let drawn = std::mem::take(&mut joints[i].drawn);
+            let is_whole = |shape: &Vec<Spot>| shape.is_empty() || shape.len() == drawn.spots.len();
+            if !shapes.iter().all(is_whole) {
+                return Err(Wrong::Unreadable);
+            }
             let spots = drawn.spots.iter().zip(&drawn.holds);
             let spots = spots.map(|(spot, holds)| on_bones(*spot, holds, &bones));
             let sides = drawn.sides.iter();
@@ -715,6 +760,7 @@ impl Skinned {
                 spots: spots.collect::<Result<_, _>>()?,
                 sides: sides.filter_map(|s| s.as_slice().try_into().ok()).collect(),
                 holds,
+                shapes,
             });
         }
         let joints = joints.into_iter().zip(places);
