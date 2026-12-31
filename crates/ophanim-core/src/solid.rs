@@ -1162,7 +1162,7 @@ mod tests {
         let cat = Solid::of(&Model::new(Kind::Cat, View::Front, Pt::default(), 0));
         // One leg is before the other.
         let [far, near] = cat.reach().unwrap();
-        assert!(far < -10.0 && near > 60.0, "{far} {near}");
+        assert!(far < -10.0 && near > 50.0, "{far} {near}");
     }
 
     #[test]

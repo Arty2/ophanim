@@ -239,6 +239,22 @@ impl Mesh {
         }
     }
 
+    /// A skin that's smooth all over, of triangles that go round counterclockwise: its lines
+    /// are where it turns away.
+    pub(crate) fn smooth(
+        &mut self,
+        spots: impl IntoIterator<Item = Spot>,
+        sides: impl IntoIterator<Item = [u32; 3]>,
+    ) {
+        self.is_made = true;
+        let from = self.spots.len();
+        self.spots.extend(spots);
+        for corners in sides {
+            let corners = corners.iter().map(|c| *c as usize + from).collect();
+            self.side(corners, false, |_| false);
+        }
+    }
+
     /// Gives which of its sides is the first of the form.
     fn add(&mut self, form: &Form, spots: impl Iterator<Item = Spot>) -> usize {
         let (from, first) = (self.spots.len(), self.sides.len());
@@ -1066,7 +1082,7 @@ fn without(mut kept: Vec<[Pt; 2]>, lines: Vec<[Pt; 2]>) -> Vec<[Pt; 2]> {
 }
 
 /// Pieces of lines that meet, as whole lines, each going on as straight as it can.
-fn joined(pieces: &[[Pt; 2]]) -> Vec<Vec<Pt>> {
+pub(crate) fn joined(pieces: &[[Pt; 2]]) -> Vec<Vec<Pt>> {
     let key = |p: Pt| {
         (
             (p.x / SAME / 3.0).round() as i64,

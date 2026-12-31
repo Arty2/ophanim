@@ -30,19 +30,20 @@ All others stand still: `ball`, `balloon`, `bed`, `chair`, `coffee-table`, `door
 
 How high the car's axles are is in code too (`CAR_AXLE`), as its wheels turn by how far it goes: change both.
 
-Still made in code (`core/furniture.rs`): plants and trees, which are grown from a number, so no two are the same; animals; and blocks and
+Still made in code (`core/furniture.rs`): plants and trees, which are grown from a number, so no two are the same; dogs; and blocks and
 cylinders, which are as large as they're drawn. How large the screens are is in code too, as Seraphim's picture goes there: change both.
 
 ## Cat
 
-`cat.glb` is the cat on bones, as one skin. Ophanim doesn't draw it yet: cats are still made in code (`core/beast.rs`), whose
-standing cat it's modeled after.
+`cat.glb` is every cat drawn, as one skin on bones. `core/cat.rs` reads it and bends its skin by the bones; how the bones turn
+is in code (`core/beast.rs`).
 
 - It stands over the middle of its body, 46 cm high to the tip of its tail, looking ahead. All bones are unturned at rest.
 - `hips`, `spine`, `chest`, `neck` and `head`, with `leftEar` and `rightEar`. Each front leg is `leftUpperArm`, `leftLowerArm`,
   `leftHand` and `leftFingers`, each hind leg `leftUpperLeg`, `leftLowerLeg`, `leftFoot` and `leftToes`, and the same on the
   right. The tail is `tail1` to `tail9`, from the hips.
-- The head looks ahead. As a cat is drawn, before it goes about, it's turned a quarter turn to who looks.
+- The head looks ahead. As a cat is drawn, before it goes about, and as it comes near, it's turned to who looks.
+- Keep the names of the bones: each is bent, and hides what's behind it, by its name.
 - It's in triangles, not quads.
 
 ## People

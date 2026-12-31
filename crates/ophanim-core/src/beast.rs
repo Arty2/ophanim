@@ -5,6 +5,7 @@
 //! is the near one while they look right. Angles are in degrees.
 
 use crate::body::{eased, mix};
+use crate::cat;
 use crate::geom::{Pt, pt};
 use crate::grown::{Grown, ring};
 use crate::model::Kind;
@@ -16,11 +17,14 @@ const ON_FLOOR: f64 = 0.62;
 /// How far on each leg is when they walk, in parts of a step: hind and front, near and far.
 const GAIT: [[f64; 2]; 2] = [[0.0, 0.5], [0.72, 0.22]];
 /// In how many pieces a tail bends.
-const BENDS: u32 = 9;
+const BENDS: u32 = cat::TAIL as u32;
 /// In how many the back and the neck do.
 const CURVES: u32 = 5;
 /// How far the head is turned to who looks, of a quarter turn: both ears show.
 const GLANCES: f64 = 0.38;
+/// How far a modeled head that looks ahead is still turned to who looks, degrees: from right
+/// beside it both ears show.
+const PEEKS: f64 = 16.0;
 
 /// How far the snout hangs from the front, in parts of the skull's height.
 const SNOUT: f64 = 0.7;
@@ -89,14 +93,11 @@ struct Beast {
     face: Face,
 }
 
-/// What their head is like.
+/// What their head and body are like.
 #[derive(Debug, Clone, Copy)]
 enum Face {
-    /// Angular, with the ears as its upper corners: from its middle, the cheek, an ear's tip,
-    /// beside it, then the same on the other side, the chin and the nose. Seen from the side
-    /// while it looks where it goes, from the side while it looks round at who looks, and from
-    /// the front.
-    Cat(&'static [[Pt; 8]; 3]),
+    /// A skin on bones from a file, with its own head: see `cat.rs`.
+    Modeled,
     /// Around the skull; from its middle to the end of the muzzle, and how thick the face is
     /// at both.
     Dog {
@@ -311,41 +312,7 @@ const CAT: Beast = Beast {
     root: pt(-3.6, 2.6),
     tail: 22.0,
     thin: [2.8, 1.9],
-    face: Face::Cat(&[
-        // In profile.
-        [
-            pt(-4.6, -1.0),
-            pt(-3.2, 6.4),
-            pt(-3.4, 2.8),
-            pt(3.2, 1.6),
-            pt(2.6, 6.6),
-            pt(0.0, 3.0),
-            pt(2.4, -5.4),
-            pt(6.4, -2.6),
-        ],
-        // Looking round.
-        [
-            pt(-4.0, -2.0),
-            pt(-5.0, 6.0),
-            pt(-2.0, 3.0),
-            pt(5.0, -3.0),
-            pt(5.0, 6.0),
-            pt(2.0, 3.0),
-            pt(1.0, -7.0),
-            pt(1.0, -4.0),
-        ],
-        // From the front.
-        [
-            pt(-5.0, -2.0),
-            pt(-5.2, 6.0),
-            pt(-2.0, 3.0),
-            pt(5.0, -2.0),
-            pt(5.2, 6.0),
-            pt(2.0, 3.0),
-            pt(0.0, -6.4),
-            pt(0.0, -4.0),
-        ],
-    ]),
+    face: Face::Modeled,
 };
 
 const DOG_STANDS: Pose = Pose {
@@ -657,6 +624,7 @@ pub(crate) struct Part {
 }
 
 /// Its parts, the farthest first, and its lines.
+#[derive(Clone)]
 pub(crate) struct Seen {
     pub(crate) parts: Vec<Part>,
     pub(crate) lines: Vec<Vec<Pt>>,
@@ -833,7 +801,18 @@ impl Beast {
     fn seen_from(&self, now: &Stance, sight: Sight) -> Seen {
         let way = sight.turn();
         let pose = self.pose(now);
-        let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs)) * (1.0 - now.lies[0]);
+        if matches!(self.face, Face::Modeled) {
+            // In the file both legs of a pair are side by side.
+            let apart = [0.0; 2];
+            let stands = Pose {
+                apart,
+                ..self.stands
+            };
+            let rest = self.joints(&stands, &Stance::STILL, 0.0);
+            let held = self.joints(&pose, now, Self::turn_of_head(now, way));
+            let lifted = now.hangs >= 0.01;
+            return cat::seen(&rest, &held, sight, self.middle(), lifted);
+        }
         let middle = self.middle();
         // They turn about their middle, which stays where it is.
         let place = |p: Pt, right: f64| {
@@ -847,28 +826,10 @@ impl Beast {
         let leg = |i: usize, is_far: bool| -> Part {
             let is_right = is_far != is_right_near;
             let right = self.aside[i] * if is_right { 1.0 } else { -1.0 };
-            let step = Self::step(now, GAIT[i][usize::from(!is_right)]) * (self.high * standing);
-            let apart = if is_far { pose.apart[i] } else { 0.0 };
-            let heel = pose.heels[i] + pt(apart, 0.0) + step;
-            // While a paw is up its toes hang.
-            let lifted = (step.y / (0.1 * self.high)).clamp(0.0, 1.0);
-            let ankle = heel + pose.ankles[i].turned(-34.0 * lifted, Pt::default());
-            let from = [pose.pelvis, pose.chest][i] + self.joints[i];
-            let mut knee = joint(from, ankle, self.bones[i], i == 0);
-            // Lying, the elbows are on the floor and the knees not above the back.
-            let most = pose.pelvis.y + 0.4 * self.round[0];
-            let flat = knee
-                .y
-                .clamp(self.thick[i][1] / 2.0, most.max(self.thick[i][1]));
-            knee.y = mix(knee.y, flat, eased(now.lies[0]));
-            // What's too far off isn't reached.
-            let long: f64 = self.bones[i].iter().sum();
-            let ankle = from + (ankle - from) * (long / from.dist(ankle).max(1e-6)).min(1.0);
-            let toe = heel + toward(pose.toes[i] - 40.0 * lifted) * self.paw;
+            let [from, knee, ankle, heel, toe] = self
+                .leg(&pose, now, i, [is_far, is_right])
+                .map(|p| at(p, right));
             let [top, bend, low] = self.thick[i];
-            let up = pt(0.0, (low / 2.0 - toe.y).max(0.0));
-            let [from, knee, ankle, heel, toe] =
-                [from, knee, ankle, heel, toe + up].map(|p| at(p, right));
             Part {
                 pieces: vec![
                     limb(from, knee, [top, bend]),
@@ -880,17 +841,11 @@ impl Beast {
             }
         };
         let tail = self.tail(&pose, now, &at);
-        // The neck goes on where the back ends, so that both are one line.
-        let back = pose.chest - pose.pelvis;
-        let up = pt(-back.y, back.x) * (1.0 / back.x.hypot(back.y).max(1e-6));
-        let arch = pose.pelvis.lerp(pose.chest, 0.5) + up * (2.0 * pose.arch);
-        let on = pose.chest - arch;
-        let nape = on * (0.4 * pose.chest.dist(pose.head) / on.x.hypot(on.y).max(1e-6));
+        let [back, neck] = Self::curves(&pose);
         let [hips, ribs] = self.round.map(|r| r * 1.96);
-        let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
-        let neck = [pose.chest, pose.chest + nape, pose.head];
+        let mut trunk = bent(back, [hips, ribs], &at);
         trunk.extend(bent(neck, [ribs, self.neck], &at));
-        let head = self.head(at(pose.head, 0.0), way, now);
+        let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
         let near = |p: Pt| place(p, 0.0).1;
         let parts = vec![
             Part {
@@ -929,9 +884,84 @@ impl Beast {
         Seen { parts, lines }
     }
 
-    /// From its root on, each piece a little further round than the one before, and what it
-    /// wags with goes along it as a wave.
-    fn tail(&self, pose: &Pose, now: &Stance, at: &impl Fn(Pt, f64) -> Pt) -> Vec<Vec<Pt>> {
+    /// The joints of a hind or front leg, from the hip or shoulder to the tip of the paw: the
+    /// far one or the near one, on its right or its left.
+    fn leg(&self, pose: &Pose, now: &Stance, i: usize, [is_far, is_right]: [bool; 2]) -> [Pt; 5] {
+        let standing = (1.0 - eased(now.sits)) * (1.0 - eased(now.hangs)) * (1.0 - now.lies[0]);
+        let step = Self::step(now, GAIT[i][usize::from(!is_right)]) * (self.high * standing);
+        let apart = if is_far { pose.apart[i] } else { 0.0 };
+        let heel = pose.heels[i] + pt(apart, 0.0) + step;
+        // While a paw is up its toes hang.
+        let lifted = (step.y / (0.1 * self.high)).clamp(0.0, 1.0);
+        let ankle = heel + pose.ankles[i].turned(-34.0 * lifted, Pt::default());
+        let from = [pose.pelvis, pose.chest][i] + self.joints[i];
+        let mut knee = joint(from, ankle, self.bones[i], i == 0);
+        // Lying, the elbows are on the floor and the knees not above the back.
+        let most = pose.pelvis.y + 0.4 * self.round[0];
+        let flat = knee
+            .y
+            .clamp(self.thick[i][1] / 2.0, most.max(self.thick[i][1]));
+        knee.y = mix(knee.y, flat, eased(now.lies[0]));
+        // What's too far off isn't reached.
+        let long: f64 = self.bones[i].iter().sum();
+        let ankle = from + (ankle - from) * (long / from.dist(ankle).max(1e-6)).min(1.0);
+        let toe = heel + toward(pose.toes[i] - 40.0 * lifted) * self.paw;
+        let up = pt(0.0, (self.thick[i][2] / 2.0 - toe.y).max(0.0));
+        [from, knee, ankle, heel, toe + up]
+    }
+
+    /// The curve of the back, and of the neck from the chest to the head.
+    fn curves(pose: &Pose) -> [[Pt; 3]; 2] {
+        // The neck goes on where the back ends, so that both are one line.
+        let back = pose.chest - pose.pelvis;
+        let up = pt(-back.y, back.x) * (1.0 / back.x.hypot(back.y).max(1e-6));
+        let arch = pose.pelvis.lerp(pose.chest, 0.5) + up * (2.0 * pose.arch);
+        let on = pose.chest - arch;
+        let nape = on * (0.4 * pose.chest.dist(pose.head) / on.x.hypot(on.y).max(1e-6));
+        [
+            [pose.pelvis, arch, pose.chest],
+            [pose.chest, pose.chest + nape, pose.head],
+        ]
+    }
+
+    /// Where the joints of the bones of a modeled one are.
+    fn joints(&self, pose: &Pose, now: &Stance, turn: f64) -> cat::Pose {
+        /// How far along the back its bones begin, and along the neck.
+        const ALONG: [f64; 2] = [0.34, 0.68];
+        const NECK: f64 = 0.3;
+        let [back, neck] = Self::curves(pose);
+        let [spine, chest] = ALONG.map(|part| on_curve(back, part));
+        let legs = [false, true].map(|is_right| {
+            let is_far = is_right != (now.way.to_radians().cos() >= 0.0);
+            [0, 1].map(|i| self.leg(pose, now, i, [is_far, is_right]))
+        });
+        let path = self.tail_path(pose, now);
+        cat::Pose {
+            back: [pose.pelvis, spine, chest, on_curve(neck, NECK)],
+            head: pose.head,
+            turn,
+            legs,
+            aside: self.aside,
+            tail: std::array::from_fn(|i| path[i]),
+            bristles: 1.0 + 1.1 * now.angry,
+        }
+    }
+
+    /// How far a modeled head is turned towards its right: to who looks as it's drawn, the
+    /// shorter way, and not at all else. Right away from them it isn't.
+    fn turn_of_head(now: &Stance, way: f64) -> f64 {
+        let (away, across) = way.to_radians().sin_cos();
+        let to = if away < 0.0 {
+            90.0 * across
+        } else {
+            (90.0 - way + 180.0).rem_euclid(360.0) - 180.0
+        };
+        let peeks = PEEKS * across * (1.0 - away.abs());
+        mix(peeks, to, eased(now.heeds))
+    }
+
+    /// The joints of the tail from its root, each with how far to the side it waves.
+    fn tail_path(&self, pose: &Pose, now: &Stance) -> Vec<(Pt, f64)> {
         let [first, middle, last] = pose.tail;
         // The root turns with the back.
         let back = pose.chest - pose.pelvis;
@@ -940,35 +970,37 @@ impl Beast {
         p.y = p.y.max(self.thin[0] / 2.0);
         let (long, wags) = (self.tail / f64::from(BENDS), 5.0 + 30.0 * now.wags);
         let mut aside = 0.0;
-        let mut pieces = Vec::new();
+        let mut path = vec![(p, aside)];
         for i in 0..BENDS {
             let part = (f64::from(i) + 0.5) / f64::from(BENDS);
             let along = (1.0 - part).powi(2) * first
                 + 2.0 * part * (1.0 - part) * middle
                 + part * part * last;
             let wave = (now.wagged - 2.6 * part).sin();
-            let to = p + toward(along + wags * wave * part) * long;
+            p = p + toward(along + wags * wave * part) * long;
             // On the floor, not in it.
-            let thick = [part, part + 1.0 / f64::from(BENDS)];
-            // Angry, a cat's tail is thick.
-            let bristles = if self.barks.y == 0.0 {
-                1.1 * now.angry
-            } else {
-                0.0
-            };
-            let thick =
-                thick.map(|part| mix(self.thin[0], self.thin[1], part.min(1.0)) * (1.0 + bristles));
-            let to = if now.hangs < 0.01 {
-                pt(to.x, to.y.max(thick[1] / 2.0))
-            } else {
-                to
-            };
-            let was = aside;
+            if now.hangs < 0.01 {
+                let thick = mix(self.thin[0], self.thin[1], part);
+                p.y = p.y.max(thick / 2.0);
+            }
             aside += 0.35 * long * wave * part * (0.2 + now.wags);
-            pieces.push(limb(at(p, was), at(to, aside), thick));
-            p = to;
+            path.push((p, aside));
         }
-        pieces
+        path
+    }
+
+    /// The pieces of a tail that's drawn in code.
+    fn tail(&self, pose: &Pose, now: &Stance, at: &impl Fn(Pt, f64) -> Pt) -> Vec<Vec<Pt>> {
+        let path = self.tail_path(pose, now);
+        let thick = |i: usize| {
+            let part = i as f64 / f64::from(BENDS);
+            mix(self.thin[0], self.thin[1], part.min(1.0))
+        };
+        let piece = |(i, w): (usize, &[(Pt, f64)])| {
+            let [(a, was), (b, aside)] = [w[0], w[1]];
+            limb(at(a, was), at(b, aside), [thick(i), thick(i + 1)])
+        };
+        path.windows(2).enumerate().map(piece).collect()
     }
 
     /// How far a dog's ears are up from where they hang, degrees: they fly when it runs and
@@ -990,27 +1022,10 @@ impl Beast {
     }
 
     /// The head around its middle with the ears and the snout, as one.
-    fn head(&self, middle: Pt, way: f64, now: &Stance) -> Vec<Vec<Pt>> {
+    fn head(&self, middle: Pt, way: f64, ears: f64) -> Vec<Vec<Pt>> {
         let mut pieces = Vec::new();
         match self.face {
-            Face::Cat([profile, round, front]) => {
-                let heeds = eased(now.heeds);
-                let side: [Pt; 8] = std::array::from_fn(|i| profile[i].lerp(round[i], heeds));
-                let cos = way.to_radians().cos();
-                let place = |i: usize| {
-                    // Mirrored while they look left, with the same corners in the same place.
-                    let of = if cos < 0.0 && i < 6 { (i + 3) % 6 } else { i };
-                    let side = pt(side[of].x * cos.signum(), side[of].y);
-                    middle + front[i].lerp(side, cos.abs())
-                };
-                let [cheek, tip, beside, other, end, inner, chin, nose] =
-                    std::array::from_fn(place);
-                pieces.push(hull(&[cheek, beside, inner, other, nose, chin]));
-                // A little into the face, so that no line is between them.
-                let into = middle - pt(0.0, 2.0);
-                pieces.push(hull(&[cheek, tip, beside, into]));
-                pieces.push(hull(&[other, end, inner, into]));
-            }
+            Face::Modeled => {}
             Face::Dog {
                 skull,
                 muzzle,
@@ -1032,7 +1047,7 @@ impl Beast {
                 // into it without a corner.
                 let low = pt(0.0, -SNOUT * skull.y * sin);
                 pieces.push(rounded(middle, local(muzzle + low, 0.0), snout));
-                let (out, down) = Self::ears(now).to_radians().sin_cos();
+                let (out, down) = ears.to_radians().sin_cos();
                 for side in [-1.0, 1.0] {
                     // Up they go back and to the side.
                     let long = skull.y * 1.1;
@@ -1057,8 +1072,13 @@ fn rounded(a: Pt, b: Pt, wide: [f64; 2]) -> Vec<Pt> {
     hull(&points)
 }
 
-/// A curve from the first point to the last, bent towards the one between them, so thick at
-/// its ends.
+/// A part of the way along a curve from the first point to the last, bent towards the one
+/// between them.
+fn on_curve([from, over, to]: [Pt; 3], part: f64) -> Pt {
+    from.lerp(over, part).lerp(over.lerp(to, part), part)
+}
+
+/// Such a curve, so thick at its ends.
 fn bent(
     [from, over, to]: [Pt; 3],
     [thick, thin]: [f64; 2],
@@ -1066,7 +1086,7 @@ fn bent(
 ) -> Vec<Vec<Pt>> {
     let on = |i: u32| {
         let part = f64::from(i) / f64::from(CURVES);
-        let p = from.lerp(over, part).lerp(over.lerp(to, part), part);
+        let p = on_curve([from, over, to], part);
         (at(p, 0.0), mix(thick, thin, 1.0 - (1.0 - part).powf(1.4)))
     };
     let piece = |i| {
@@ -1272,21 +1292,23 @@ mod tests {
 
     #[test]
     fn a_cat_looks_where_it_goes_unless_as_drawn_or_coming_near() {
-        let looking = |way, heeds| {
-            around(
-                Kind::Cat,
-                &Stance {
-                    way,
-                    heeds,
-                    ..Stance::STILL
-                },
-            )
+        let head = |way, heeds| {
+            let now = Stance {
+                way,
+                heeds,
+                ..Stance::STILL
+            };
+            let parts = seen(Kind::Cat, &now).unwrap().parts;
+            let points = parts.last().unwrap().pieces.iter().flatten();
+            Bounds::around(points.copied()).unwrap()
         };
-        // Its nose sticks out ahead, whichever way it goes.
-        assert!(looking(0.0, 0.0).max.x > looking(0.0, 1.0).max.x + 0.5);
-        assert!(looking(180.0, 0.0).min.x < looking(180.0, 1.0).min.x - 0.5);
+        // From the side its whole face is wider than its profile.
+        for way in [0.0, 180.0] {
+            let [round, ahead] = [head(way, 1.0).width(), head(way, 0.0).width()];
+            assert!(round > ahead + 0.3, "{way}: {round} {ahead}");
+        }
         // Coming near it looks at who looks either way.
-        assert_eq!(looking(90.0, 0.0), looking(90.0, 1.0));
+        assert_eq!(head(90.0, 0.0), head(90.0, 1.0));
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod body;
 mod bones;
 pub mod build;
 pub mod calibrate;
+mod cat;
 pub mod catalog;
 pub mod crash;
 pub mod cutout;

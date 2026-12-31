@@ -18,7 +18,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Wii Remote: its messages and buttons, a thread that finds and reads it, finding and pairing | `core/remote.rs`, `app/remote.rs`, `win/remote.rs`, `win/pairing.rs` |
 | Writing with the remote: the keys on the screen, B as Backspace | `app/keyboard.rs`, `app/remote.rs` |
 | Laser pointer, also steered by the Nunchuk | `app/laser.rs` |
-| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (who's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they're drawn and move: `core/beast.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/bones.rs` (the pose: how each bone is turned, as VRM has them), `core/rig.rs` (the person as drawn from the front, with joints: the one body for all that moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
+| Playing, the figure, gamepads | `core/play.rs`, `core/play/settling.rs` (who's drawn in the air comes down), `core/play/walker.rs`, `core/play/deeds.rs` (carrying, doors, talking), `core/play/animals.rs` (cats and dogs; how they move: `core/beast.rs`, which also draws dogs; cats are drawn from `cat.glb`: `core/cat.rs`), `core/play/antics.rs` (what they're up to together: chases, barking, rubbing against legs), `core/play/manners.rs` (keeping off who sits), `core/fear.rs` (being scared of a fire or a storm; which events are scary: `Event::is_scary`), `core/build.rs` (whom one can be), `core/body.rs` (how it moves), `core/bones.rs` (the pose: how each bone is turned, as VRM has them), `core/rig.rs` (the person as drawn from the front, with joints: the one body for all that moves), `core/front.rs` (seen from the front), `app/playing.rs`, `win/gamepad.rs`; whose gamepad is whose: `core/seats.rs` |
 | Gamepads as a pointer: their buttons, the thread that reads them | `core/pad.rs`, `app/pad.rs` |
 | The Dictionary: words, and what they make happen | `core/words.rs`, `core/events.rs`, `app/wordbox.rs`, `app/happening.rs` |
 | Text on the canvas and the words that are heard in Play, in the bundled IBM Plex Mono | `assets/fonts/`, `app/theme.rs`, `app/canvas.rs`, `Play::words` in `core/play.rs` |
@@ -206,8 +206,10 @@ run on Windows, with a real Wii Remote or with a projector.**
   unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the adults and two of the children
   were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
   running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
-- `cat.glb`, the cat on bones: its bones, height and weights are unit tested, and it was looked at posed as pictures made by a
-  script, and at rest as lines from Ophanim's renderer. Nothing draws it yet, and it was not opened in Blender.
+- Cats drawn from `cat.glb` (`core/cat.rs`): unit tested, and looked at in pictures of 15 poses made by the core, and on
+  Linux standing in a drawing, in Line; in Cell and Clay before the last change to the pieces that hide what's behind it.
+  Not seen moving in the app, not tried on Windows, and the file was not opened in Blender. A new drawing of a cat
+  takes about 5 ms in a release build; the last 16 are kept.
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`).
   The hanging hands and the line between the legs: unit tested, and looked
   at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round

@@ -1293,7 +1293,10 @@ mod tests {
             let hides = Bounds::around(pieces.into_iter().flatten()).unwrap();
             let is = play.posed().get(ids[0]).unwrap().shape.bounds();
             // All of it but its tail, which is only a line.
-            assert!(is.contains(&hides), "{hides:?}");
+            // But for a hair, millimetres: a side that's seen from its edge has no line.
+            let by = pt(0.5, 0.5);
+            let is_around = Bounds::of(is.min - by, is.max + by);
+            assert!(is_around.contains(&hides), "{hides:?} {is:?}");
             assert!(hides.width() > 0.55 * is.width(), "{hides:?} {is:?}");
             assert!(hides.height() > 0.7 * is.height(), "{hides:?} {is:?}");
         }
