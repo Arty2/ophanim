@@ -49,8 +49,16 @@ const JOINTS: [usize; 2] = [2, 5];
 /// How far on from one bone to the next each slice is that's at a hip or a knee, for those to
 /// be round however far they bend.
 const ROUND: [f64; 3] = [0.2, 0.5, 0.8];
-/// How far in and up a shoulder goes with an arm that's right up.
-const SHRUGS: Pt = pt(3.5, 3.0);
+/// How far in and up a shoulder goes with an arm that's right up, and how far ahead with one
+/// that's straight ahead.
+const SHRUGS: Pt = pt(3.5, 3.5);
+const GOES_AHEAD: f64 = 3.5;
+/// How much of that the slices of an arm that are in the body go along.
+const ALONG_CHEST: [f64; 2] = [0.0, 0.9];
+/// How far the shoulder of a raised arm goes along as the arm swings, to the side and down,
+/// centimetres for each of how far it does; and at most.
+const SWINGS: Pt = pt(14.0, 10.0);
+const SWINGS_MOST: f64 = 0.1;
 /// How much higher the top of a shoulder gets at most, for it to go straight on into an arm
 /// that's up.
 const RISES: f64 = 7.0;
@@ -64,6 +72,9 @@ const TUCKED: [[f64; 2]; 2] = [[0.16, 0.34], [0.1, 0.05]];
 /// The first slice of the body that goes up with a breath, that in the throat, and the head's.
 const BREATHES: usize = 4;
 const NECK: usize = 8;
+/// The slices of the body with the armpits at its sides, and with the shoulders.
+const ARMPITS: usize = 5;
+const SHOULDERS: usize = 6;
 /// How high up someone is all the way over to where they sway.
 const SWAYS: f64 = 145.0;
 /// Which corner of each slice of the raised arm is where the first one of the other arm gets, once
@@ -318,6 +329,15 @@ pub(crate) fn posed(
             *before -= before.min(0.0) * (down + more * up);
         }
     }
+    // The corners of the body that the arms go over into, under them and on top.
+    let corners = |slice: usize| {
+        SIDES.map(|way| {
+            let far = rings[slice].iter().copied();
+            let far = far.max_by(|a, b| (a[0] * way).total_cmp(&(b[0] * way)));
+            far.map_or([0.0; 3], |[x, y, _]| on_chest([x, y, 0.0]))
+        })
+    };
+    let (armpits, shoulders) = (corners(ARMPITS), corners(SHOULDERS));
     let pelvis = |i: usize| match PELVIS.get(i) {
         Some(part) => Turn::NONE.between(spine, *part),
         None => spine,
@@ -357,8 +377,15 @@ pub(crate) fn posed(
         let rest = OUT * way;
         // How far up it goes, from -1 to 1, as it hangs in the drawing.
         let [_, up, _] = straight(upper, rest, hangs(a, b)).at([0.0, -1.0, 0.0]);
-        let shrugs = SHRUGS * up.max(0.0);
-        let at = on_chest([a.x - shrugs.x * way, shoulder + HIP + shrugs.y, 0.0]);
+        // The shoulder goes along from the start: up, and to where the arm goes.
+        let along = eased((up + 1.0) / 1.6);
+        let [_, _, ahead] = upper.at([way, 0.0, 0.0]);
+        let shrugs = [
+            -SHRUGS.x * up.max(0.0) * way,
+            SHRUGS.y * along,
+            GOES_AHEAD * ahead * along,
+        ];
+        let at = on_chest(sum([a.x, shoulder + HIP, 0.0], shrugs));
         let [upper_long, lower_long] = lengths[0];
         let first = Bone::new([a, b], at, upper, rest, upper_long);
         let second = Bone::new([b, c], first.end(b), lower, rest, lower_long);
@@ -369,7 +396,10 @@ pub(crate) fn posed(
         let wrist = second.next(c, half);
         let rings = mirrored(&arm, way).into_iter().enumerate();
         let rings = rings.map(|(n, ring)| match n {
-            _ if n < IN_BODY[0] => all(&ring, &on_chest),
+            _ if n < IN_BODY[0] => {
+                let shrugs = shrugs.map(|v| v * ALONG_CHEST[n]);
+                all(&ring, &|p| on_chest(sum(p, shrugs)))
+            }
             // An arm goes up by the side, and may go on over the head.
             _ if n == IN_BODY[0] => {
                 first.bend(&ring, bones.chest, first.hangs, 0.5, Turn::about(2, rest))
@@ -380,6 +410,10 @@ pub(crate) fn posed(
             _ => hand.carry(&ring),
         });
         let mut rings: Vec<Ring> = rings.collect();
+        let [inner, next, ..] = &mut *rings else {
+            return rings;
+        };
+        rise_past(next, inner, shoulders[i]);
         fill_shoulder(
             &mut rings,
             RISES * eased((up + 0.5) / 0.6),
@@ -395,6 +429,29 @@ pub(crate) fn posed(
         for ((ring, to), from) in arms[1].iter_mut().zip(&drawn).zip(GOES_ON) {
             become_drawn(ring, to, |i| i + from, held.raised);
         }
+    }
+    // Under an arm that's out the side of the body goes on into it, without a notch.
+    for (i, arm) in arms.iter_mut().enumerate() {
+        let hangs = joints(ARM, Region::Hanging, SIDES[i], build);
+        let hangs = self::hangs(hangs[0], hangs[1]);
+        let turn = straight(bones.arms[i][0], OUT * SIDES[i], hangs);
+        let [_, up, _] = turn.at([0.0, -1.0, 0.0]);
+        let is_out = eased((up + 0.98) / 0.25);
+        let [inner, next, joint, ..] = &mut **arm else {
+            continue;
+        };
+        reach_down(inner, armpits[i], is_out);
+        // The one after it is on the way from there to the arm, unless that's right up.
+        let low = joint.iter().min_by(|a, b| a[1].total_cmp(&b[1]));
+        let on = eased((up + 0.3) / 0.6) * 0.5;
+        let mut to = low.map_or(armpits[i], |low| {
+            std::array::from_fn(|k| mix(armpits[i][k], low[k], on))
+        });
+        // Never farther in than the body: someone broad has their armpit beyond the arm's.
+        if (to[0] - armpits[i][0]) * SIDES[i] < 0.0 {
+            to[0] = armpits[i][0];
+        }
+        reach_down(next, to, is_out * (1.0 - eased((up - 0.4) / 0.4)));
     }
     // The slice of a leg that's in the body above the hip is never wider than that there, or it
     // would end in a notch.
@@ -524,12 +581,17 @@ fn raised_arm(
     let from = |joint: Pt, at: Spot, turn: Turn, [x, y, before]: Spot| {
         sum(at, turn.at([x - joint.x, y - joint.y, before]))
     };
-    let shoulder = on_chest([a.x, a.y, 0.0]);
+    // As the arm swings its shoulder goes along a little: inwards it's higher.
+    let [aside, ..] = upper.at([0.0, 1.0, 0.0]);
+    let aside = aside.clamp(-SWINGS_MOST, SWINGS_MOST);
+    let swings = [SWINGS.x * aside, -SWINGS.y * aside, 0.0];
+    let shoulder = on_chest(sum([a.x, a.y, 0.0], swings));
     let elbow = from(a, shoulder, upper, [b.x, b.y, 0.0]);
     let wrist = from(b, elbow, lower, [c.x, c.y, 0.0]);
     let place = |(n, ring): (usize, &Ring)| -> Ring {
         let place = |p: &Spot| match n {
-            _ if n < IN_BODY[0] => on_chest(*p),
+            0 => on_chest(*p),
+            _ if n < IN_BODY[0] => on_chest(sum(*p, swings.map(|v| v * ALONG_CHEST[n]))),
             _ if n == IN_BODY[0] => from(a, shoulder, Turn::NONE.between(upper, 0.5), *p),
             _ if n < BENDS[0] => from(a, shoulder, upper, *p),
             _ if n == BENDS[0] => from(b, elbow, upper.between(lower, 0.5), *p),
@@ -556,6 +618,36 @@ fn foot(ring: &Ring, was: Pt, at: Spot, turn: Turn, way: f64, sits: f64) -> Ring
         sum(heel_at, turn.at(std::array::from_fn(|i| own[i] - heel[i])))
     };
     ring.iter().map(place).collect()
+}
+
+/// Moves the lowest corner of a slice there by a part, and those above it less.
+fn reach_down(ring: &mut Ring, to: Spot, part: f64) {
+    let Some(lowest) = ring.iter().copied().min_by(|a, b| a[1].total_cmp(&b[1])) else {
+        return;
+    };
+    let high = ring.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+    for p in ring {
+        let by = part * (high - p[1]) / (high - lowest[1]).max(1e-6);
+        *p = std::array::from_fn(|k| p[k] + (to[k] - lowest[k]) * by);
+    }
+}
+
+/// Raises the top of a slice for the line to it from the one before it to go past a corner, and not
+/// below that.
+fn rise_past(ring: &mut Ring, before: &Ring, corner: Spot) {
+    let top = |ring: &Ring| ring.iter().copied().max_by(|a, b| a[1].total_cmp(&b[1]));
+    let (Some(from), Some(to)) = (top(before), top(ring)) else {
+        return;
+    };
+    let part = (corner[0] - from[0]) / (to[0] - from[0]);
+    if !(0.2..1.0).contains(&part) {
+        return;
+    }
+    let more = (from[1] + (corner[1] - from[1]) / part - to[1]).max(0.0);
+    let low = ring.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+    for p in ring {
+        p[1] += more * (p[1] - low) / (to[1] - low).max(1e-6);
+    }
 }
 
 /// Has the top of the shoulder go straight on from the neck to an arm that's up, and not dip

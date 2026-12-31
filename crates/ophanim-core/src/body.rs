@@ -2256,6 +2256,34 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_notch_under_an_arm_that_goes_up() {
+        for (i, build) in BUILDS.iter().chain(&KIDS).enumerate() {
+            for lifted in (10..=20).map(|n| f64::from(n) * 0.05) {
+                let body = Body {
+                    build: *build,
+                    is_child: i >= BUILDS.len(),
+                    lifted,
+                    waved: front::WAVE,
+                    ..Body::default()
+                };
+                let pose = body.joints(body.gesture()).pose;
+                let seen = pose.seen(Sight::level(0.0), false, 0.0, None, build);
+                let own = flat(&seen, &[0]);
+                // The corner of the body at the armpit.
+                let chest = own.iter().flatten().filter(|p| (0.7..0.8).contains(&p.y));
+                let corner = chest.max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+                let all = flat(&seen, &[0, 4]);
+                for up in 1..8 {
+                    // Just inside it, and higher and higher up.
+                    let p = *corner + pt(-0.002, f64::from(up) * 0.004);
+                    let is_in = all.iter().any(|h| crate::outline::is_in(h, p));
+                    assert!(is_in, "{i}, {lifted}: {up}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_shoulder_goes_straight_on_into_an_arm_that_is_out() {
         // As it's just out, and on its way down: how far it's up, from where to where along the
         // shoulder, and how far it may dip there.
