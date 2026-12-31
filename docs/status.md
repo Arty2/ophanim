@@ -169,7 +169,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   swollen from flat pieces: looked at on Linux in films and pictures made by the core of all eight, waving, turning, walking, and the drawn
   person jumping, crouching and sitting too. Lines are within 6 cm of the drawing's, but 9 between the thighs,
   which part lower. The shoulders, the raised arm and how it goes up and waves were compared with the body before it, line by line: the arm is the same once
-  it's up, and shoulders have no fold in Cell and Clay, up or down. An elbow bends in one place, and the forearm stays straight. How long that takes to draw wasn't measured again. **Still off:** the line of a hanging hand can break where it's close before the hip, and a wide-hipped person's front foot
+  it's up, and shoulders have no fold in Cell and Clay, up or down. On its way down there's no crease between the chest and the arm: seen lit in pictures made by the core of all eight, not in the app. An elbow bends in one place, and the forearm stays straight. How long that takes to draw wasn't measured again. **Still off:** the line of a hanging hand can break where it's close before the hip, and a wide-hipped person's front foot
   is up to 1 cm above the floor. In the app on Linux the drawn
   person was looked at in Line, Cell and Clay, and in Play in lines, waiting, turning and waving. **Not looked at:** the others in the app, Play in Cell and
   Clay there, and anything on Windows.

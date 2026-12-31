@@ -11,7 +11,7 @@ use crate::body::{eased, mix};
 use crate::bones::{Bones, Turn};
 use crate::build::{BUILDS, Build, KIDS};
 use crate::flesh::{self, Corner, Spot};
-use crate::form::glb::{OnBones, Skinned};
+use crate::form::glb::{OnBones, SHAPES, Skinned};
 
 /// How many there are: the people, and then the children.
 pub(crate) const MANY: usize = 8;
@@ -101,9 +101,9 @@ type Holds = [(usize, f64); 4];
 #[derive(Debug, Clone)]
 struct Flesh {
     spots: Vec<Spot>,
-    /// How far each goes with the arm at its side hanging down, and with that right up; empty if
-    /// none does.
-    shapes: [Vec<Spot>; 2],
+    /// How far each goes with the arm at its side hanging down, straight out, and right up; empty
+    /// if none does.
+    shapes: [Vec<Spot>; SHAPES.len()],
     holds: Arc<[Holds]>,
     cut: Arc<Cut>,
 }
@@ -371,7 +371,7 @@ impl Flesh {
             }
             Some(own)
         });
-        let shapes = [0, 1].map(|i| {
+        let shapes = std::array::from_fn(|i| {
             let shape = skin.shapes[i].iter();
             shape.map(|to| to.map(|v| v * size)).collect()
         });
@@ -605,7 +605,10 @@ fn someone(build: &Build) -> Option<Person> {
         return Some(new);
     }
     // Those whose corners are others can't be mixed.
-    let many = |p: &Person| (p.flesh.spots.len(), [0, 1].map(|i| p.flesh.shapes[i].len()));
+    let many = |p: &Person| {
+        let shapes = p.flesh.shapes.each_ref().map(Vec::len);
+        (p.flesh.spots.len(), shapes)
+    };
     let alike = all.filter(|(p, _)| many(p) == many(first));
     let whole: f64 = alike.clone().map(|(_, much)| much).sum();
     let shapes = new.flesh.shapes.iter_mut().flatten();
@@ -670,10 +673,11 @@ pub(crate) fn posed(
     // Each limb's bones are as long as hands and feet are to reach: how much longer, and along
     // which way at rest.
     let mut longer = [([0.0; 3], 0.0); NAMES.len()];
-    let mut twists = [None; 2];
-    // How far each shoulder is as it is with the arm down and right up, and how far the forearm and
+    // How the skin of an arm begins, and how it's turned about its bone where that ends.
+    let mut twists = [[None; 2]; 2];
+    // How far each shoulder is as it is with the arm down, level and right up, and how far the forearm and
     // the hand are the raised ones of the drawing, which are larger.
-    let mut ups = [[0.0; 2]; 2];
+    let mut ups = [[0.0; SHAPES.len()]; 2];
     let drawn = [0.0, held.raised];
     for (i, way) in SIDES.into_iter().enumerate() {
         let first = ARMS[i];
@@ -728,7 +732,9 @@ pub(crate) fn posed(
         let reach = |k: usize, turn: Turn| turn.at(ways[k].map(|v| v * longs[k] / long(ways[k])));
         let elbow = added(from, reach(0, upper));
         let wrist = added(elbow, reach(1, lower));
-        ups[i] = [(was - up) / (was - HANGS), up / RIGHT_UP].map(|part| eased(part.max(0.0)));
+        let [down, off, high] =
+            [(was - up) / (was - HANGS), up / was, up / RIGHT_UP].map(|part| eased(part.max(0.0)));
+        ups[i] = [down, 1.0 - off.max(high), high];
         moved[first] = Moved::about(a, from, upper);
         moved[first + 1] = Moved::about(b, elbow, lower);
         moved[first + 2] = Moved::about(c, wrist, hand);
@@ -736,8 +742,14 @@ pub(crate) fn posed(
             let size = long(ways[k]);
             longer[first + k] = (ways[k].map(|v| v / size), longs[k] / size - 1.0);
         }
-        // What a hand is turned about its forearm the forearm goes along with, more and more.
-        twists[i] = Some((Moved::about(b, elbow, lower), hand));
+        // What a hand is turned about its forearm the forearm goes along with, more and more; and so
+        // does the upper arm with what it's turned about itself, which the shoulder doesn't.
+        let swung = bones.chest.back().of(upper).at(ways[0]);
+        let swung = bones.chest.of(turn_to(ways[0], swung));
+        twists[i] = [
+            Some((Moved::about(a, from, swung), upper)),
+            Some((Moved::about(b, elbow, lower), hand)),
+        ];
     }
     for (i, way) in SIDES.into_iter().enumerate() {
         let first = LEGS[i];
@@ -802,7 +814,7 @@ pub(crate) fn posed(
                 .map(|(i, (spot, holds))| {
                     let side = usize::from(spot[0] > 0.0);
                     let mut spot = *spot;
-                    let ups = ups[side].into_iter().zip([0.0, drawn[side]]);
+                    let ups = ups[side].into_iter().zip([0.0, 0.0, drawn[side]]);
                     for (shape, (near, far)) in flesh.shapes.iter().zip(ups) {
                         let Some(to) = shape.get(i) else {
                             continue;
@@ -828,18 +840,21 @@ pub(crate) fn posed(
                         .iter()
                         .filter(|(_, much)| *much > 0.0)
                         .map(|(bone, much)| {
-                            let arm = ARMS.iter().position(|first| first + 1 == *bone);
-                            let twist = arm.and_then(|i| Some((i, twists[i]?)));
-                            let Some((i, (lower, hand))) = twist else {
+                            let of = |i: usize| (bone.checked_sub(ARMS[i])).filter(|k| *k < 2);
+                            let twist = [0, 1].into_iter().find_map(|i| {
+                                let k = of(i)?;
+                                Some((ARMS[i] + k, twists[i][k]?))
+                            });
+                            let Some((bone, (skin, end))) = twist else {
                                 return (moved[*bone], *much);
                             };
-                            let [b, c] = [1, 2].map(|k| rest[ARMS[i] + k]);
-                            let along = less(c, b);
+                            let [a, b] = [0, 1].map(|k| rest[bone + k]);
+                            let along = less(b, a);
                             let far: f64 =
-                                less(spot, b).iter().zip(along).map(|(a, b)| a * b).sum();
+                                less(spot, a).iter().zip(along).map(|(a, b)| a * b).sum();
                             let part = (far / long(along).powi(2)).clamp(0.0, 1.0);
-                            let turn = twisted(lower.turn, hand, along, part);
-                            (Moved::about(b, lower.at(b), turn), *much)
+                            let turn = twisted(skin.turn, end, along, part);
+                            (Moved::about(a, skin.at(a), turn), *much)
                         });
                     Moved::mixed(own).map_or(at, |moved| moved.at(at))
                 });
@@ -910,7 +925,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn everyone_has_the_shapes_of_a_shoulder_down_and_up() {
+    fn everyone_has_the_shapes_of_a_shoulder_down_level_and_up() {
         for person in ALL.iter() {
             let Flesh { spots, shapes, .. } = &person.flesh;
             for shape in shapes {

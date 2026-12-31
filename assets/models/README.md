@@ -35,9 +35,9 @@ Everyone who stands or moves. `core/people.rs` reads them and bends their skin b
 - They're modeled in quads, but GLB only holds triangles. To get every quad back in Blender: import, Edit Mode, select all, Face ›
   Tris to Quads, with Max Face Angle and Max Shape Angle at 180°.
 - The palms are abstract, with a thumb and no fingers, so there are no bones for those.
-- `person` has two shape keys, with both arms: `hanging` for the shoulders with the arms down, and `raised` for the shoulders with the
-  arms right up and for the forearm and the larger hand of the arm that's raised in the drawing. They're how far a corner goes before the
-  bones bend it, so that the skin doesn't fold.
+- `person` has three shape keys, with both arms: `hanging`, `level` and `raised`, for the shoulders with the arms down, straight out and
+  right up. `raised` also has the forearm and the larger hand of the arm that's raised in the drawing. They're how far a corner goes
+  before the bones bend it, so that the skin doesn't fold.
 - `person` has the same 810 corners in the same order in all of them, so that one can become another. Move corners rather than
   adding or removing any, or do it in all eight. Hair needn't match: it grows or goes.
 

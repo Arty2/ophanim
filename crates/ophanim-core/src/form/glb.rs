@@ -706,11 +706,11 @@ pub(crate) struct OnBones {
     /// Which of the joints each corner follows, and how much.
     pub holds: Vec<[(usize, f64); 4]>,
     /// How far each corner goes for each of [`SHAPES`]; empty without that one.
-    pub shapes: [Vec<Spot>; 2],
+    pub shapes: [Vec<Spot>; SHAPES.len()],
 }
 
-/// The shapes that someone has with both arms hanging down, and with both right up.
-const SHAPES: [&str; 2] = ["hanging", "raised"];
+/// The shapes that someone has with both arms hanging down, straight out, and right up.
+pub(crate) const SHAPES: [&str; 3] = ["hanging", "level", "raised"];
 
 /// The meshes of a file that are on bones, and all its nodes with where they are.
 #[derive(Debug)]
