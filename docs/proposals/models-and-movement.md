@@ -114,7 +114,7 @@ Each is of use by itself, and Ophanim works after each.
 4. **The pose of 17 bones**, with today's movements and body unchanged behind it. Built. Everyone looks as before; only an elbow's
    bend differs, by up to 7 mm, in someone who runs. The back can bend at the ribs now, and hands at the wrist, which nothing does yet.
 5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips. Built so far: from the front they're
-   that body, still made in code (`core/figure.rs`).
+   that body, still made in code (`core/figure.rs`), and all eight people are GLB files in `assets/models`, which Ophanim doesn't read yet.
 6. **A recorded take** from Motive on the same body.
 7. **Live** from OptiTrack.
 
