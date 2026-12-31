@@ -1,5 +1,5 @@
 //! People, animals and trees that are only drawn, from the sides, from behind and
-//! isometrically. From the front they're as they're drawn by hand.
+//! isometrically. People are the same body from the front, too; the others are drawn by hand there.
 
 use crate::beast;
 use crate::figure::figure;
@@ -73,7 +73,7 @@ fn animal(kind: Kind, sight: Sight) -> Option<Still> {
             pieces: part.pieces,
             near: part.near,
             deep,
-            joint: None,
+            skin: Vec::new(),
         });
     }
     let pieces = still.layers.iter_mut().flat_map(|l| &mut l.pieces);
@@ -91,7 +91,7 @@ fn tree(number: u64, sight: Sight) -> Still {
             pieces: grown.pieces,
             near: 0.0,
             deep: 0.0,
-            joint: None,
+            skin: Vec::new(),
         }],
     }
 }

@@ -30,12 +30,6 @@ pub fn hull(points: &[Pt]) -> Vec<Pt> {
     around
 }
 
-/// A convex piece on its way from `a` to `b`: without hollows and corners that jump.
-pub(crate) fn between(a: &[Pt], b: &[Pt], part: f64) -> Vec<Pt> {
-    let corners = a.iter().flat_map(|a| b.iter().map(|b| a.lerp(*b, part)));
-    hull(&corners.collect::<Vec<_>>())
-}
-
 /// A polygon that may have hollows as triangles, each going round as a [`hull`] does. One
 /// that crosses itself is cut into bands instead.
 pub fn triangles(around: &[Pt]) -> Vec<Vec<Pt>> {
@@ -194,22 +188,34 @@ pub(crate) fn contour(layer: &[Vec<Pt>]) -> Vec<(usize, [Pt; 2])> {
     let mut segments = Vec::new();
     let around = layer.iter().map(|p| Bounds::around(p.iter().copied()));
     let around: Vec<_> = around.collect();
-    let meets = |k: usize, n: usize| match (&around[k], &around[n]) {
-        (Some(a), Some(b)) => a.meets(b, APART * (a.min.len() + a.max.len() + b.max.len())),
-        _ => false,
-    };
+    let meets =
+        |a: &Bounds, b: &Bounds| a.meets(b, APART * (a.min.len() + a.max.len() + b.max.len()));
     for (k, piece) in layer.iter().enumerate() {
-        let beside = layer.iter().enumerate();
-        let beside = beside.filter(|(n, _)| *n != k && meets(k, *n));
+        let Some(whole) = &around[k] else {
+            continue;
+        };
+        let beside = layer.iter().zip(&around).enumerate();
+        let beside = beside.filter_map(|(n, (p, b))| Some((n, p, b.as_ref()?)));
+        let beside = beside.filter(|(n, _, b)| *n != k && meets(whole, b));
         // Of two with the same side the first has it, and where two only meet there's no
         // line at all.
-        let own: Vec<_> = beside.map(|(n, p)| (p, n < k)).collect();
+        let own: Vec<_> = beside.map(|(n, p, b)| (p, b, n < k)).collect();
         for (n, a) in piece.iter().enumerate() {
             let b = piece[(n + 1) % piece.len()];
-            let own = own.iter().filter_map(|(p, is_first)| {
-                inside(*a, b, p, |is_same_way| *is_first || !is_same_way)
-            });
-            segments.extend(left(*a, b, own).into_iter().map(|side| (k, side)));
+            let edge = Bounds::of(*a, b);
+            let near = own.iter().filter(|(_, around, _)| meets(&edge, around));
+            let mut hidden = Vec::new();
+            for (p, _, is_first) in near {
+                let part = inside(*a, b, p, |is_same_way| *is_first || !is_same_way);
+                // All of it is: no other can hide more.
+                if part.is_some_and(|(from, to)| from <= 0.0 && to >= 1.0) {
+                    hidden = vec![(0.0, 1.0)];
+                    break;
+                }
+                hidden.extend(part);
+            }
+            let left = left(*a, b, hidden.into_iter());
+            segments.extend(left.into_iter().map(|side| (k, side)));
         }
     }
     segments
@@ -223,19 +229,6 @@ pub(crate) fn uncovered(lines: &[Vec<Pt>], nearer: &[&Vec<Pt>]) -> Vec<Vec<Pt>> 
             .flat_map(|w| left(w[0], w[1], behind(w[0], w[1], nearer)))
             .collect(),
     )
-}
-
-/// Where the outline of one body goes over any of these pieces.
-pub(crate) fn outline_over(layer: &[&Vec<Pt>], under: &[&Vec<Pt>]) -> Vec<Vec<Pt>> {
-    let layer: Vec<_> = layer.iter().map(|piece| (*piece).clone()).collect();
-    let sides = contour(&layer).into_iter().flat_map(|(_, [a, b])| {
-        // What's left without what's left without them.
-        let off = left(a, b, behind(a, b, under));
-        let long = a.dist(b).max(1e-12);
-        let off = off.into_iter().map(|side| side.map(|p| a.dist(p) / long));
-        left(a, b, off.map(|[from, to]| (from, to)))
-    });
-    joined(sides.collect())
 }
 
 /// The parts of the line from `a` to `b` that are inside any of these.

@@ -419,7 +419,7 @@ impl Play {
             pieces: placed(&part.pieces, place),
             near: near + part.near * about.high * scale,
             deep,
-            joint: None,
+            skin: Vec::new(),
         });
         Some(Moving {
             layers: layers.collect(),
@@ -456,12 +456,17 @@ impl Play {
             is_behind: looks.get() < -LOOKS_AWAY,
         };
         if let Some(lines) = Self::bursting(figure, &now.lines, false) {
-            let pieces = figure.leaving.is_none().then(|| walker::filled(&lines));
+            let pieces = if figure.leaving.is_none() {
+                let pieces: Vec<_> = now.layers.iter().flat_map(|l| l.pieces.clone()).collect();
+                walker::swollen(&pieces, figure.air, figure.here, false)
+            } else {
+                Vec::new()
+            };
             now.layers = vec![Layer {
-                pieces: pieces.unwrap_or_default(),
+                pieces,
                 near: 0.0,
                 deep: 0.25,
-                joint: None,
+                skin: Vec::new(),
             }];
             now.lines = lines;
         } else if let Some(window) = self.window(figure) {
@@ -476,7 +481,7 @@ impl Play {
         now.lines = lines(&now.lines, place);
         for layer in &mut now.layers {
             *layer = layer.placed(|p| place(&p), k);
-            layer.near += near;
+            layer.nearer(near);
         }
         Some(now)
     }

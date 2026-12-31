@@ -665,7 +665,7 @@ impl Animal {
                 .map(|piece| hull(&piece.iter().map(|p| place(*p)).collect::<Vec<_>>()))
                 .filter(|piece| piece.len() > 2)
                 .collect(),
-            joint: None,
+            skin: Vec::new(),
         });
         Some(Solid::of_layers(&layers.collect::<Vec<_>>(), lines))
     }

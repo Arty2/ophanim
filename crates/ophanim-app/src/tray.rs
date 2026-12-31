@@ -33,8 +33,8 @@ const EVERY: Duration = Duration::from_secs(2);
 /// The most of the user's objects.
 const MOST: usize = 500;
 /// The kinds of files that are objects, a drawing first.
-pub const KINDS: [&str; 10] = [
-    "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx",
+pub const KINDS: [&str; 11] = [
+    "ophanim", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "obj", "fbx", "glb",
 ];
 /// The height of a picture that doesn't say, millimetres.
 const HEIGHT: f64 = 500.0;
@@ -118,14 +118,21 @@ fn split_name(name: &str) -> (String, Option<f64>) {
 /// What the file beside an object says, if there's one.
 fn about(path: &Path) -> About {
     let path = path.with_extension("toml");
+    // Opening what isn't a file, as a device, could wait forever.
+    if !std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        return About::default();
+    }
     let Ok(file) = std::fs::File::open(&path) else {
         return About::default();
     };
     let mut text = String::new();
-    let read = file.take(LARGEST).read_to_string(&mut text);
-    let about = read
-        .map_err(|e| e.to_string())
-        .and_then(|_| About::read(&text).map_err(|e| e.message().to_owned()));
+    // Of a larger one a part could say something else.
+    let read = file.take(LARGEST + 1).read_to_string(&mut text);
+    let about = match read {
+        Ok(long) if long as u64 > LARGEST => Err("too large".to_owned()),
+        Ok(_) => About::read(&text).map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
     about.unwrap_or_else(|why| {
         tracing::warn!("a file beside an object: {why}");
         About::default()
@@ -586,6 +593,18 @@ mod tests {
         std::fs::write(folder.join("mine/poster 700mm.toml"), about).unwrap();
         // One that makes no sense is as if it weren't there.
         std::fs::write(folder.join("door.toml"), "play = 3").unwrap();
+        // Nor one that isn't text, is too large, or isn't a file.
+        let harmless = |name: &str| {
+            let object = folder.join(name);
+            assert_eq!(super::about(&object), About::default(), "{name}");
+        };
+        std::fs::write(folder.join("binary.toml"), [0xff, 0xfe, 0, 1]).unwrap();
+        let large = format!("floor = true\n{}", "#".repeat(LARGEST as usize));
+        std::fs::write(folder.join("large.toml"), large).unwrap();
+        std::fs::create_dir(folder.join("folder.toml")).unwrap();
+        for name in ["binary.svg", "large.svg", "folder.svg", "none.svg"] {
+            harmless(name);
+        }
         let found = find(&folder);
         let names: Vec<_> = found.iter().map(|o| (o.name.as_str(), o.height)).collect();
         assert_eq!(names, [("door", None), ("poster", Some(700.0))]);

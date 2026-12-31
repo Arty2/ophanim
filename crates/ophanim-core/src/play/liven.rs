@@ -371,4 +371,33 @@ mod tests {
         cat.shape = Shape::Model(model);
         assert!(!Liven::can(&cat, View::Front));
     }
+
+    #[test]
+    fn who_stands_is_as_drawn_when_a_gesture_begins_and_ends() {
+        // Every build, looking either way and turned.
+        for i in 0..24 {
+            let model = Model::new(Kind::Person, View::Front, pt(300.0, 0.0), i);
+            let mut model = model.spun(f64::from(i as u32 % 4) * 40.0);
+            if i % 2 == 1 {
+                model = model.flipped(false, Pt::default());
+            }
+            let was = Shape::Model(model);
+            for now in [
+                was.yawning(0.0),
+                was.yawning(crate::front::YAWN - 1e-6),
+                was.waving(0.0),
+                was.waving(crate::front::WAVE - 1e-6),
+            ] {
+                let (now, was) = (now.unwrap().lines(), was.lines());
+                for p in now.iter().flatten() {
+                    let sides = was.iter().flat_map(|line| line.windows(2));
+                    let far = sides.map(|s| crate::geom::segment_distance(*p, s[0], s[1]));
+                    let far = far.fold(f64::MAX, f64::min);
+                    assert!(far < 0.1, "{i}: {far} mm");
+                }
+            }
+            // And they do move.
+            assert!(was.waving(1.0).unwrap().lines() != was.lines());
+        }
+    }
 }

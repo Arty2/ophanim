@@ -7,12 +7,14 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::build;
+use crate::body::Body;
+use crate::build::{self, Build};
 use crate::drawing::{REACH, Role, Shape, Use};
 use crate::eye::Eye;
 use crate::form::{Form, Placed, WAYS};
+use crate::front::Gesture;
 use crate::furniture::{self, Cutout};
-use crate::geom::{Bounds, Pt, pt};
+use crate::geom::{Bounds, Pt, nearest_on, pt};
 use crate::grown::Grown;
 use crate::letters::{self, Words};
 use crate::mesh::{Mesh, Spot, View};
@@ -1070,6 +1072,56 @@ impl Model {
         }
     }
 
+    /// The lines of a standing person so many seconds into a gesture that lasts so long, where
+    /// they are and as they're turned. `None` once it's over, for all else, and from above.
+    pub(crate) fn gesturing(
+        &self,
+        gesture: fn(f64) -> Gesture,
+        lasts: f64,
+        seconds: f64,
+    ) -> Option<Vec<Vec<Pt>>> {
+        /// How long they take to go over from their own lines and back, seconds: the body with
+        /// bones has slightly other hips. Gestures begin no sooner.
+        const GOES_OVER: f64 = 0.2;
+        /// How far from their own lines those are at most, millimetres.
+        const MOST: f64 = 20.0;
+        let is_on = (0.0..lasts).contains(&seconds);
+        if !is_on || self.kind != Kind::Person || self.view == View::Above {
+            return None;
+        }
+        let side = if self.mirrored { -1.0 } else { 1.0 };
+        let sight = Sight::of(self.view, self.seen_yaw() * side);
+        let build = Build::drawn(false, self.number);
+        let of = |gesture| {
+            let mut lines = Body::standing(build, gesture, sight);
+            for p in lines.iter_mut().flatten() {
+                *p = pt(p.x * side, -p.y);
+            }
+            lines
+        };
+        let around = |lines: &[Vec<Pt>]| Bounds::around(lines.iter().flatten().copied());
+        let (was, own) = (
+            around(&of(Gesture::default()))?,
+            around(&self.look().lines)?,
+        );
+        let k = pt(own.width() / was.width(), own.height() / was.height());
+        let mut lines = of(gesture(seconds));
+        let still = 1.0 - (seconds.min(lasts - seconds) / GOES_OVER).min(1.0);
+        for p in lines.iter_mut().flatten() {
+            let from = *p - was.min;
+            *p = own.min + pt(from.x * k.x, from.y * k.y);
+            if still > 0.0 {
+                let sides = self.look().lines.iter().flat_map(|line| line.windows(2));
+                let near = sides.filter_map(|s| nearest_on(*p, s));
+                let near = near.min_by(|a, b| a.dist(*p).total_cmp(&b.dist(*p)));
+                if let Some(near) = near.filter(|near| near.dist(*p) < MOST) {
+                    *p = p.lerp(near, still);
+                }
+            }
+        }
+        Some(self.moved(&lines))
+    }
+
     fn moved(&self, lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
         let foot = self.foot();
         let tilt = self.tilt();
@@ -1448,17 +1500,20 @@ impl Model {
         }
     }
 
-    /// What's drawn by hand from the front, from a side where it isn't: its lines from its foot,
-    /// and its parts. `None` where it's its drawing, and for what's made of solids.
+    /// People from any side, and what's drawn by hand from the front from a side where it isn't: its
+    /// lines from its foot, and its parts. `None` where it's its drawing, and for what's made of
+    /// solids.
     fn seen_still(&self) -> Option<Still> {
         let turn = self.seen_yaw();
         if !furniture::is_cutout(self.kind) || self.view == View::Above {
             return None;
         }
         let (sin, cos) = turn.to_radians().sin_cos();
-        // A tree and who sits are others from behind, and the rest are the other way round.
-        let is_other = matches!(self.kind, Kind::Tree | Kind::Sitting);
-        let is_drawn = sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
+        // A tree is another from behind, and the rest are the other way round.
+        let is_other = self.kind == Kind::Tree;
+        // People are the same body from every side.
+        let is_body = matches!(self.kind, Kind::Person | Kind::Sitting | Kind::Child);
+        let is_drawn = !is_body && sin.abs() < SQUARE_ON && (!is_other || cos > 0.0);
         if self.view.is_level() && is_drawn {
             return None;
         }
