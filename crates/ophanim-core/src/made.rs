@@ -206,6 +206,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_bicycle_and_the_stand_are_solid_all_over() {
+        // Lines alone have no body in Cell and Clay, and hide nothing.
+        let has_body = |kind: Kind, [from, to]: [Spot; 2]| {
+            made(kind, 0.0, 0).triangles().iter().any(|side| {
+                let is_in = |c: Spot| (0..3).all(|k| (from[k]..=to[k]).contains(&c[k]));
+                side.iter().all(|(at, _)| is_in(*at))
+            })
+        };
+        for (what, from, to) in [
+            ("rear wheel", [-0.1, -2.0, -0.1], [12.0, 2.0, 71.0]),
+            ("front wheel", [163.0, -2.0, -0.1], [175.1, 2.0, 71.0]),
+            ("saddle", [45.0, -8.0, 92.0], [74.0, 8.0, 97.0]),
+            ("handlebar", [103.0, -29.0, 98.0], [124.0, 29.0, 104.0]),
+        ] {
+            assert!(has_body(Kind::Bicycle, [from, to]), "{what}");
+        }
+        // From the column to each leg.
+        for degrees in [30.0_f64, 150.0, 270.0] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let [x, y] = [cos, sin].map(|v| v * 15.0);
+            let from = [x.min(0.0) - 2.0, y.min(0.0) - 2.0, 6.0];
+            let to = [x.max(0.0) + 2.0, y.max(0.0) + 2.0, 16.0];
+            assert!(has_body(Kind::Stand, [from, to]), "{degrees}");
+        }
+    }
+
     /// `play/fans.rs` counts on these.
     #[test]
     fn the_fan_turns_as_it_did_in_code() {

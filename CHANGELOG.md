@@ -10,6 +10,8 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
 
 ### Fixed
+- A drawing saved in Cell or Clay no longer opens with only faint lines until something in it moves
+- The bicycle has a body, with tubes, tires and spokes, rather than only lines, and the Stand has braces between its column and its legs
 - There are four people instead of six, for each to be drawn better: the tall, thin one and the short one are gone. In drawings that have them, the usual person stands there, as high
 - Lines that were missing from some sides are there: along a leg of the Stand, the lower edge of the Lounge chair, the car's bonnet, and in the outline of the ball
 - People look better from the side and as they move: shoulders and ponytails show, long hair flicks out, knees and bottoms are round in a crouch, and an arm has its lines before the face, the hair and the chest. In Cell and Clay, arms and legs go over into the body with no ledge

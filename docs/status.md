@@ -178,9 +178,11 @@ run on Windows, with a real Wii Remote or with a projector.**
 - Furniture and all else with a set shape, from files: compared line by line with what was in code, at six turns from the front, above and
   isometrically, lifts and portrait included: the same to 1.5 mm, but for lines that code had left out by mistake. As quick to draw. All of
   them went through Blender 5.3 (import, export) and came back the same. In the app on Linux 15 were compared with the version before in Clay,
-  and some were looked at in Line. **Not looked at:** Cell, Play and Topology with them in the app, and anything on Windows.
-- **Seen on Linux, not looked into:** a drawing saved in Clay shows only its lines after it's opened, until something in it moves. It was so
-  before the furniture came from files, too.
+  and some were looked at in Line. **Not looked at:** Topology with them in the app, and anything on Windows.
+- The bicycle is solid and the Stand has braces from its column to its legs: looked at on Linux in Line, Cell and Clay. In Play there, in Line and Clay, someone got on
+  the bicycle and into the car and went off; ringing and the wheelie in both, the car's turn on the spot only in Line. The wheels and the pedals don't turn. Other things from files weren't tried in Play.
+- A drawing saved in Clay or Cell showed only faint lines when it was opened, until something in it moved: egui drops what's to be drawn when the window isn't ready
+  for a picture, and the bodies were taken for drawn. They're now sent to the card at once (`graphics.rs`). Seen fixed on Linux, with software drawing; **not looked at on Windows.**
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and

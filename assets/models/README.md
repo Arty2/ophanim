@@ -26,6 +26,8 @@ Things in the room that are made in a 3D program. Each is one GLB file (glTF 2.0
 All others stand still: `ball`, `balloon`, `bed`, `bicycle`, `car`, `chair`, `coffee-table`, `door`, `easel`, `inox-chair`, `lounge`,
 `movable-board`, `riser`, `rocket`, `shelf`, `sofa`, `stacking-chair`, `steps`, `stool` and `table`.
 
+The car is as long, as high and as far between its wheels as an Alfa Romeo Alfasud ti of 1983.
+
 Still made in code (`core/furniture.rs`): plants and trees, which are grown from a number, so no two are the same; animals; and blocks and
 cylinders, which are as large as they're drawn. How large the screens are is in code too, as Seraphim's picture goes there: change both.
 

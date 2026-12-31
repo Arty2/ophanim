@@ -529,11 +529,12 @@ impl Card {
         self.drawn = None;
     }
 
-    /// Draws the bodies into its targets, if they aren't there already.
+    /// Draws the bodies into its targets, if they aren't there already. It's sent to the card at
+    /// once: egui drops what it was given if the window has no room for a picture just then, as
+    /// when it opens, and the bodies would be taken for drawn.
     fn draw(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        encoder: &mut wgpu::CommandEncoder,
         bodies: &Bodies,
         sight: Sight,
         is_linear: bool,
@@ -564,6 +565,7 @@ impl Card {
         let (Some(targets), Some((_, buffers, many, ends))) = (&self.targets, &self.corners) else {
             return;
         };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let view = sight.bytes(is_linear, sight.casts(ends));
         queue.write_buffer(&self.view, 0, &view);
         let clear = wgpu::Operations {
@@ -661,8 +663,9 @@ impl Card {
             pass.draw(0..many[2], 0..1);
         }
         if let Some(clock) = clock {
-            clock.read(encoder, sight);
+            clock.read(&mut encoder, sight);
         }
+        queue.submit([encoder.finish()]);
         self.drawn = Some((bodies.number, sight));
     }
 
@@ -791,13 +794,13 @@ impl CallbackTrait for Paint {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         _: &ScreenDescriptor,
-        encoder: &mut wgpu::CommandEncoder,
+        _: &mut wgpu::CommandEncoder,
         kept: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(card) = kept.get_mut::<Card>() {
             let sight = self.sight.scaled(self.part);
             let is_linear = card.is_linear;
-            card.draw((device, queue), encoder, &self.bodies, sight, is_linear);
+            card.draw((device, queue), &self.bodies, sight, is_linear);
         }
         Vec::new()
     }
@@ -846,8 +849,8 @@ pub fn picture(render: &RenderState, bodies: &Bodies, sight: Sight) -> Receiver<
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    card.draw((device, queue), bodies, sight, false);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    card.draw((device, queue), &mut encoder, bodies, sight, false);
     {
         let view = out.create_view(&wgpu::TextureViewDescriptor::default());
         let mut pass = encoder
