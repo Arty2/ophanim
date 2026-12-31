@@ -28,7 +28,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Greek words; sounds, made as they're needed | `core/greek.rs`; `core/sound.rs`, `win/sound.rs` |
 | Speaking words: the phrases listened for, Windows' offline recognizer (SAPI) | `core/speech.rs`, `win/speech.rs`, `app/wordbox.rs` |
 | Topology: the edges and corners of things' sides; and Hidden lines: what they hide of themselves | `core/topology.rs`, `Mesh::net` and `Mesh::hidden` in `core/mesh.rs`, `app/canvas.rs` |
-| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs`, `core/figure.rs`, `core/flesh.rs` and `core/still.rs` (people, animals and trees from any side), `core/build.rs` (who they can be), `core/model.rs`, `core/snap.rs` |
+| The room: solids and which lines show, the furniture, people, plants, and how they stand, turn and snap | `core/mesh.rs`, `core/furniture.rs`, `core/grown.rs`, `core/sight.rs`, `core/people.rs` (people's bodies from `assets/models`, bent by bones), `core/figure.rs`, `core/flesh.rs` and `core/still.rs` (people, animals and trees from any side), `core/build.rs` (who they can be), `core/model.rs`, `core/snap.rs` |
 | Removing a picture's plain background | `core/cutout.rs`, `app/cutting.rs`, in the helper: `app/helper.rs` |
 | 3D text: from a font's outlines to a solid | `core/letters.rs`, `core/model.rs`, `app/typing.rs` |
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
@@ -165,6 +165,13 @@ run on Windows, with a real Wii Remote or with a projector.**
 - People's pose as bones: every pose that the tests go through, some 6,000, was compared with the rig before it, corner by corner: the
   same to 2 mm, but for an elbow's bend that differs by up to 7 mm in someone who runs. Bending the back at the ribs, turning at the hips and bending a hand: only in
   unit tests, as no movement does them yet.
+- People's bodies from GLB files, bent by their bones (`core/people.rs`), in drawings, in Play and in Cell and Clay, where they're no longer
+  swollen from flat pieces: looked at on Linux in films and pictures made by the core of all eight, waving, turning, walking, and the drawn
+  person jumping, crouching and sitting too. Lines are within 6 cm of the drawing's, but 11 at the raised thumb, which points another way, and 9 between the thighs,
+  which part lower. **Still off:** the line of a hanging hand can break where it's close before the hip, and a wide-hipped person's front foot
+  is up to 1 cm above the floor. In the app on Linux the drawn
+  person was looked at in Line, Cell and Clay, and in Play in lines, waiting, turning and waving. **Not looked at:** the others in the app, Play in Cell and
+  Clay there, and anything on Windows.
 - GLB: the fan from its file was compared with the one that was in code, in lines from four sides at three angles: the same to a twentieth of a
   millimetre. In the app on Linux it was looked at in Line, Cell and Clay, and turning in Play. Two boxes exported by trimesh came in at their size. Files from Blender, and bodies with bones, weren't tried.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
@@ -184,7 +191,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
   running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`).
-  How arms and legs go over into the body in Cell and Clay (`Layer::joint`), the hanging hands and the line between the legs: unit tested, and looked
+  The hanging hands and the line between the legs: unit tested, and looked
   at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round
   knees and bottoms: unit tested, and looked at in pictures made by the core. So
   are the shoulders from the side and the chest's line before the far arm. The four people and four children there are now (`Build`): the narrower

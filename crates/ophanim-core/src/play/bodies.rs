@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::solid::{Layer, Solid, cut};
+use crate::solid::{Layer, Solid};
 
 impl Play {
     /// The bodies of all that isn't only somewhere else, as people, by who they are in the
@@ -73,12 +73,10 @@ impl Play {
         let layers: Vec<Layer> = parts
             .map(|mut layer| {
                 if let Some(up) = window.filter(|_| figure.looks.rests() > 0.6) {
-                    for piece in &mut layer.pieces {
-                        *piece = cut(piece, |p| p.y - up);
-                    }
+                    layer.above(up);
                 }
                 let mut layer = layer.placed(&place, size);
-                layer.near += near;
+                layer.nearer(near);
                 layer
             })
             .collect();

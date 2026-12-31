@@ -659,16 +659,81 @@ pub(super) fn read(data: &[u8]) -> Result<Raw, Wrong> {
         // Its bones say where it is, and not its own node.
         let bones = reader.bones(skin, &joints, &places)?;
         for (spot, holds) in spots.zip(&joint.drawn.holds) {
-            let mut at = [0.0; 3];
-            for (bone, part) in holds.iter().filter(|(_, part)| *part != 0.0) {
-                let bone = bones.get(*bone as usize).ok_or(Wrong::Unreadable)?;
-                let to = bone.at(*spot);
-                at = std::array::from_fn(|i| at[i] + to[i] * part);
-            }
-            raw.spots.push(room(at));
+            raw.spots.push(room(on_bones(*spot, holds, &bones)?));
         }
     }
     Ok(raw)
+}
+
+/// A mesh on bones, as it stands at rest: metres to the right, up and near.
+#[derive(Debug)]
+pub(crate) struct OnBones {
+    pub name: String,
+    pub spots: Vec<Spot>,
+    pub sides: Vec<[u32; 3]>,
+    /// Which of the joints each corner follows, and how much.
+    pub holds: Vec<[(usize, f64); 4]>,
+}
+
+/// The meshes of a file that are on bones, and all its nodes with where they are.
+#[derive(Debug)]
+pub(crate) struct Skinned {
+    pub joints: Vec<(String, Spot)>,
+    pub skins: Vec<OnBones>,
+}
+
+impl Skinned {
+    pub(crate) fn read(data: &[u8]) -> Result<Self, Wrong> {
+        let mut reader = Reader::new(data).ok_or(Wrong::Unreadable)?;
+        let mut joints = reader.joints()?;
+        let places = placed(&joints, |i| joints[i].place);
+        let mut skins = Vec::new();
+        for i in 0..joints.len() {
+            let Some(skin) = joints[i].skin else {
+                continue;
+            };
+            let bones = reader.bones(skin, &joints, &places)?;
+            let nodes = &reader.file.skins.get(skin).ok_or(Wrong::Unreadable)?.joints;
+            let joint_of = |bone: u32| {
+                let node = nodes.get(bone as usize)?;
+                joints.iter().position(|j| j.node == *node)
+            };
+            let holds = joints[i].drawn.holds.iter().map(|holds| {
+                let mut own = [(0, 0.0); 4];
+                for (own, (bone, much)) in own.iter_mut().zip(holds) {
+                    *own = (joint_of(*bone).ok_or(Wrong::Unreadable)?, *much);
+                }
+                Ok(own)
+            });
+            let holds = holds.collect::<Result<Vec<_>, Wrong>>()?;
+            let drawn = std::mem::take(&mut joints[i].drawn);
+            let spots = drawn.spots.iter().zip(&drawn.holds);
+            let spots = spots.map(|(spot, holds)| on_bones(*spot, holds, &bones));
+            let sides = drawn.sides.iter();
+            skins.push(OnBones {
+                name: joints[i].name.clone(),
+                spots: spots.collect::<Result<_, _>>()?,
+                sides: sides.filter_map(|s| s.as_slice().try_into().ok()).collect(),
+                holds,
+            });
+        }
+        let joints = joints.into_iter().zip(places);
+        Ok(Self {
+            joints: joints.map(|(j, p)| (j.name, p.at([0.0; 3]))).collect(),
+            skins,
+        })
+    }
+}
+
+/// Where a corner is that follows some bones.
+fn on_bones(spot: Spot, holds: &[(u32, f64); 4], bones: &[Place]) -> Result<Spot, Wrong> {
+    let mut at = [0.0; 3];
+    for (bone, part) in holds.iter().filter(|(_, part)| *part != 0.0) {
+        let bone = bones.get(*bone as usize).ok_or(Wrong::Unreadable)?;
+        let to = bone.at(spot);
+        at = std::array::from_fn(|i| at[i] + to[i] * part);
+    }
+    Ok(at)
 }
 
 /// What one node draws, in the room's axes and centimetres, before it's placed.

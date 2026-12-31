@@ -52,6 +52,7 @@ pub mod pad;
 pub mod paint;
 pub mod part;
 pub mod pen;
+mod people;
 pub mod picture;
 pub mod plan;
 pub mod play;

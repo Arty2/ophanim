@@ -1,40 +1,7 @@
 //! How people differ: a few builds to choose from, as parts of the person who's drawn.
 
 use crate::body::mix;
-
-/// How a head differs from one that's round about its middle.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Face {
-    /// How flat it is before it, from 1, which is round, to 0.
-    pub flat: f64,
-    /// The neck, the jaw, the brow and the top: how far ahead and how far back it goes, and how
-    /// much lower it is at the front than where it's widest, each of half of how wide it is.
-    pub slices: [[f64; 3]; 4],
-}
-
-impl Face {
-    /// How far ahead a corner of a slice is, and how much lower, of half of how wide that is.
-    /// `ahead` is the same around a ring: from -1, right behind, to 1.
-    pub(crate) fn at(&self, slice: usize, ahead: f64) -> [f64; 2] {
-        let [front, behind, lower] = self.slices[slice.min(self.slices.len() - 1)];
-        let off = if ahead > 0.0 {
-            front * ahead.powf(self.flat)
-        } else {
-            behind * ahead
-        };
-        [off, lower * ahead]
-    }
-
-    fn mixed(self, other: Self, part: f64) -> Self {
-        let slices = std::array::from_fn(|i| {
-            std::array::from_fn(|k| mix(self.slices[i][k], other.slices[i][k], part))
-        });
-        Self {
-            flat: mix(self.flat, other.flat, part),
-            slices,
-        }
-    }
-}
+use crate::people;
 
 /// How someone's built. All of it can be between two, while one becomes the other.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,8 +16,6 @@ pub struct Build {
     pub limbs: f64,
     /// How thick the thighs are, besides that.
     pub thighs: f64,
-    /// From 0 to 1: a breast under a blouse, as one shape.
-    pub breast: f64,
     /// How large the head is, besides being larger on who's shorter.
     pub head: f64,
     /// From 0 to 1: a head like a wedge, flat above and widest at the jaw.
@@ -62,15 +27,22 @@ pub struct Build {
     /// From 0 to 1: hair down to the neck, and hair in a bun.
     pub long_hair: f64,
     pub bun: f64,
-    /// From 0 to 1: a back that's hollow over a full bottom.
-    pub back: f64,
     /// From 0 to 1: standing at ease, with straighter legs, a hanging arm that's bent, and
     /// a narrower raised hand.
     pub ease: f64,
     /// How far the corners of their head are from the drawn ones, hair and all, centimetres: the
     /// jaw, the temple and the top at the left of the drawing, and those at its right back down.
     pub skull: [[f64; 2]; 6],
-    pub face: Face,
+    /// How much they're each of those there's a body of, in the order of [`BUILDS`] and then
+    /// [`KIDS`]: one altogether.
+    pub(crate) who: [f64; people::MANY],
+}
+
+/// All of one of those there's a body of.
+const fn only(which: usize) -> [f64; people::MANY] {
+    let mut who = [0.0; people::MANY];
+    who[which] = 1.0;
+    who
 }
 
 /// As the person is drawn: what everyone differs from.
@@ -81,27 +53,15 @@ pub const DRAWN: Build = Build {
     hips: 1.0,
     limbs: 1.0,
     thighs: 1.0,
-    breast: 0.0,
     head: 1.0,
     wedge: 0.0,
     round: 0.0,
     tails: 0.0,
     long_hair: 0.0,
     bun: 0.0,
-    back: 0.0,
     ease: 0.0,
     skull: [[0.0; 2]; 6],
-    // An even face, and a chin that's just there. The head ends low
-    // behind, so that they have a neck from the side.
-    face: Face {
-        flat: 0.65,
-        slices: [
-            [0.8, 1.1, 0.05],
-            [1.1, 0.92, 0.18],
-            [0.98, 1.1, 0.05],
-            [0.9, 1.3, 0.0],
-        ],
-    },
+    who: only(0),
 };
 
 /// A child of about seven: as straight, sturdy and large of head as the one that's drawn.
@@ -123,16 +83,7 @@ pub(crate) const CHILD: Build = Build {
         [-2.8, 0.0],
         [-2.2, 0.0],
     ],
-    // A small chin under a flat face, and much head behind.
-    face: Face {
-        flat: 0.5,
-        slices: [
-            [0.9, 1.1, 0.05],
-            [1.05, 0.9, 0.12],
-            [0.98, 1.02, 0.05],
-            [0.95, 1.15, 0.0],
-        ],
-    },
+    who: only(4),
     ..DRAWN
 };
 
@@ -146,18 +97,8 @@ pub const BUILDS: [Build; 4] = [
         waist: 0.94,
         hips: 1.04,
         limbs: 0.9,
-        breast: 1.0,
         long_hair: 1.0,
-        // A softer one.
-        face: Face {
-            flat: 0.8,
-            slices: [
-                [0.8, 1.0, 0.05],
-                [1.08, 0.6, 0.14],
-                [1.06, 1.05, 0.03],
-                [1.0, 1.2, 0.0],
-            ],
-        },
+        who: only(1),
         ..DRAWN
     },
     // A heavy man.
@@ -168,7 +109,6 @@ pub const BUILDS: [Build; 4] = [
         hips: 1.3,
         limbs: 1.28,
         wedge: 1.0,
-        back: 1.0,
         ease: 1.0,
         // A little higher above.
         skull: [
@@ -179,16 +119,7 @@ pub const BUILDS: [Build; 4] = [
             [0.0, 0.0],
             [0.0, 0.0],
         ],
-        // Broad and square.
-        face: Face {
-            flat: 0.5,
-            slices: [
-                [0.85, 1.05, 0.05],
-                [1.05, 0.75, 0.12],
-                [0.95, 1.0, 0.0],
-                [0.72, 0.85, 0.0],
-            ],
-        },
+        who: only(2),
         ..DRAWN
     },
     // A shorter, rounder woman with a bun.
@@ -198,7 +129,6 @@ pub const BUILDS: [Build; 4] = [
         waist: 1.6,
         hips: 1.3,
         limbs: 1.15,
-        breast: 1.0,
         bun: 1.0,
         // Widest at the cheeks.
         skull: [
@@ -209,16 +139,7 @@ pub const BUILDS: [Build; 4] = [
             [1.2, -3.5],
             [1.4, 0.2],
         ],
-        // Round cheeks.
-        face: Face {
-            flat: 0.75,
-            slices: [
-                [0.85, 1.05, 0.05],
-                [1.0, 0.75, 0.08],
-                [1.0, 1.0, 0.05],
-                [1.0, 1.1, 0.0],
-            ],
-        },
+        who: only(3),
         ..DRAWN
     },
 ];
@@ -240,16 +161,7 @@ pub(crate) const KIDS: [Build; 4] = [
             [0.3, -1.2],
             [0.8, -0.2],
         ],
-        // Smaller still.
-        face: Face {
-            flat: 0.8,
-            slices: [
-                [0.9, 1.05, 0.05],
-                [0.9, 0.8, 0.14],
-                [0.98, 1.0, 0.05],
-                [1.0, 1.05, 0.0],
-            ],
-        },
+        who: only(5),
         ..CHILD
     },
     // Rounder.
@@ -268,16 +180,7 @@ pub(crate) const KIDS: [Build; 4] = [
             [0.0, 1.5],
             [-1.5, 0.0],
         ],
-        // A flat face with a jaw, that goes up to the ears.
-        face: Face {
-            flat: 0.45,
-            slices: [
-                [0.69, 0.92, 0.06],
-                [0.96, 0.61, 0.19],
-                [0.9, 1.07, 0.06],
-                [0.64, 0.93, 0.02],
-            ],
-        },
+        who: only(6),
         ..CHILD
     },
     // Thinner, with a bun.
@@ -296,16 +199,7 @@ pub(crate) const KIDS: [Build; 4] = [
             [-0.5, 1.0],
             [-1.6, -0.4],
         ],
-        // A narrower face with a chin.
-        face: Face {
-            flat: 0.65,
-            slices: [
-                [0.85, 1.05, 0.05],
-                [1.06, 0.82, 0.18],
-                [0.9, 1.0, 0.05],
-                [0.85, 1.1, 0.0],
-            ],
-        },
+        who: only(7),
         ..CHILD
     },
 ];
@@ -358,19 +252,17 @@ impl Build {
             hips: mix(self.hips, other.hips, part),
             limbs: mix(self.limbs, other.limbs, part),
             thighs: mix(self.thighs, other.thighs, part),
-            breast: mix(self.breast, other.breast, part),
             head: mix(self.head, other.head, part),
             wedge: mix(self.wedge, other.wedge, part),
             round: mix(self.round, other.round, part),
             tails: mix(self.tails, other.tails, part),
             long_hair: mix(self.long_hair, other.long_hair, part),
             bun: mix(self.bun, other.bun, part),
-            back: mix(self.back, other.back, part),
             ease: mix(self.ease, other.ease, part),
             skull: std::array::from_fn(|i| {
                 std::array::from_fn(|k| mix(self.skull[i][k], other.skull[i][k], part))
             }),
-            face: self.face.mixed(other.face, part),
+            who: std::array::from_fn(|i| mix(self.who[i], other.who[i], part)),
         }
     }
 

@@ -16,7 +16,8 @@ Things in the room that are made in a 3D program. Each is one GLB file (glTF 2.0
 
 ## People
 
-Not in Ophanim yet: it still makes people in code (`core/figure.rs`, `core/rig.rs`), and these are made from that, to within 2 cm.
+Everyone who stands or moves. `core/people.rs` reads them and bends their skin by the bones; how the bones turn is in code
+(`core/body.rs`, `core/rig.rs`). Only who sits in a drawing is still made in code (`core/figure.rs`).
 
 | File | Who |
 |---|---|
@@ -33,8 +34,9 @@ Not in Ophanim yet: it still makes people in code (`core/figure.rs`, `core/rig.r
 - They stand in an A pose, with the 17 bones of `core/bones.rs`, named as in VRM. Hair is a mesh of its own, on the head.
 - They're modeled in quads, but GLB only holds triangles. To get every quad back in Blender: import, Edit Mode, select all, Face ›
   Tris to Quads, with Max Face Angle and Max Shape Angle at 180°.
+- The palms are abstract, with a thumb and no fingers, so there are no bones for those.
 - `person` has the same 810 corners in the same order in all of them, so that one can become another. Move corners rather than
-  adding or removing any, or do it in all eight.
+  adding or removing any, or do it in all eight. Hair needn't match: it grows or goes.
 
-When exporting from Blender: glTF Binary (.glb), +Y up, Loose Edges on, no compression. `cargo test -p ophanim-core made` says
-whether the size and the movement are still what the rest of Ophanim counts on.
+When exporting from Blender: glTF Binary (.glb), +Y up, Loose Edges on, no compression. `cargo test -p ophanim-core` says
+whether the size, the bones and the movement are still what the rest of Ophanim counts on.

@@ -6,8 +6,8 @@ the others, and so that people can be moved by motion capture from OptiTrack one
 **In short: yes.** The shape, the bones and the clips go in one standard file, GLB. What it does is one word in the small text file
 that Ophanim already reads beside a stencil. What needs thinking stays in code, and is only named there.
 
-Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones. Of step 5, people are the
-same 3D body from the front as from every other side.
+Steps 1 and 4 are built: GLB files are read, and the fan is one; and people are moved through one pose of bones. Of step 5, people are
+GLB files whose bones bend them, on every side; walking and running as clips isn't built.
 
 ## Before
 
@@ -113,8 +113,9 @@ Each is of use by itself, and Ophanim works after each.
 3. **Furniture, one at a time**, when someone wants to refine it: those with a set shape, such as chairs, the car and the bicycle. Not all at once.
 4. **The pose of 17 bones**, with today's movements and body unchanged behind it. Built. Everyone looks as before; only an elbow's
    bend differs, by up to 7 mm, in someone who runs. The back can bend at the ribs now, and hands at the wrist, which nothing does yet.
-5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips. Built so far: from the front they're
-   that body, still made in code (`core/figure.rs`), and all eight people are GLB files in `assets/models`, which Ophanim doesn't read yet.
+5. **The body as a GLB** with its skin and shapes, from the front too. Then walking and running as clips. The body is built: all
+   eight people are files in `assets/models`, bent by their bones in `core/people.rs`. They become each other corner by corner, with no
+   morph targets. Who sits in a drawing is still made in code. The clips aren't built.
 6. **A recorded take** from Motive on the same body.
 7. **Live** from OptiTrack.
 
@@ -123,7 +124,7 @@ Each is of use by itself, and Ophanim works after each.
 ## Risks
 
 - **Lines of a body with a skin.** Hidden lines were made for some hundred sides, and a model from a 3D program has thousands. Ophanim's body
-  should have some 600. Measure 5 with two players and five others before going on.
+  has 1,616 triangles. Measured on Linux: someone takes 1.1 ms in lines, 0.6 before, and 1.4 ms in Cell and Clay, 2.4 before.
 - **The look.** The drawn front is part of Ophanim's character. The owner agreed to the 3D body there (2026-12-30), after
   [a mockup](../../design/mockups/people-3d.html). The faults that shows are put right, and a test holds the body in Play to the drawing. A GLB of the body has to keep to it as well.
 - **Two ways at once.** Between 1 and 5 some things are files and others code. It stops being worth it if a step leaves both for the same thing.

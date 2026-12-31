@@ -1,6 +1,6 @@
 //! The standing person, from the front, moving: waiting and yawning. It's the outline of
 //! `symbol.rs` with its corners carried along, so at rest it's exactly as it's drawn. The body
-//! people have (`figure.rs`, `rig.rs`) is measured in it and moves as it does; it's only shown
+//! people have (`people.rs`, `rig.rs`) moves as it does; it's only shown
 //! itself as a symbol.
 //!
 //! Centimetres, y up from the floor. Angles are in degrees.
@@ -430,64 +430,29 @@ fn knee(off: f64, is_left: bool, y: f64) -> f64 {
     way * there * (middle + aside * (off * way / 4.0).clamp(-1.0, 1.0))
 }
 
-/// A part of someone who's drawn: their body with the head, a leg or an arm, by the side of the
+/// A part of someone who's drawn: a leg or an arm, by the side of the
 /// drawing it's at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Region {
-    Body,
     LeftLeg,
-    RightLeg,
     Hanging,
     Lifted,
 }
 
-/// Where a point of the drawn person, or of the child, is for one of another build: as the
-/// corners beside it. Without their hair.
-pub(crate) fn moved(is_child: bool, region: Region, p: Pt, build: &Build) -> Pt {
-    // Under long hair the head is as it's drawn.
-    let bald = Build {
-        long_hair: 0.0,
-        skull: build.skull.map(|p| p.map(|v| v * (1.0 - build.long_hair))),
-        ..*build
+/// Where a point of the drawn person's arm or leg is for one of another build: as the corners
+/// beside it.
+pub(crate) fn moved(region: Region, p: Pt, build: &Build) -> Pt {
+    // A corner of the drawing in that part.
+    let corner = match region {
+        Region::Hanging => *HANGING.start(),
+        Region::Lifted => *LIFTED.start(),
+        Region::LeftLeg => 1,
     };
-    // A corner of the drawing in that part, and how low the body goes over into the legs.
-    let (corner, low) = match (is_child, region) {
-        (false, Region::Hanging) => (*HANGING.start(), 0.0),
-        (false, Region::Lifted) => (*LIFTED.start(), 0.0),
-        (false, Region::Body) if p.y > 164.0 => (nearest(STANDING, HEAD, p), 0.0),
-        (false, Region::Body) if p.y > 155.0 => (*NECK.start(), 0.0),
-        (false, Region::Body) => (0, HIPS),
-        (false, Region::LeftLeg) => (1, 0.0),
-        (false, Region::RightLeg) => (0, 0.0),
-        (true, Region::Hanging) => (*CHILD_HANGING.start(), 0.0),
-        (true, Region::Lifted) => (*CHILD_LIFTED.start(), 0.0),
-        (true, Region::Body) if p.y > 101.0 => (nearest(DRAWN_CHILD, CHILD_HEAD, p), 0.0),
-        // With the neck, which is the same for all.
-        (true, Region::Body) => (0, CHILD_HIPS),
-        (true, Region::LeftLeg) => (1, 0.0),
-        (true, Region::RightLeg) => (0, 0.0),
-    };
-    let from = pt(p.x, p.y.max(low));
-    if is_child {
-        return child_built(corner, from, &bald) + (p - from);
-    }
-    let at = built(corner, from, &bald) + (p - from);
+    let at = built(corner, p, build);
     if region == Region::Hanging {
         return arm(at, hanging_from(build), hangs(build), -1.0);
     }
     at
-}
-
-/// The corner among those of a drawing that's the nearest: those of a head go each their own way.
-fn nearest(drawing: &[(f64, f64)], among: std::ops::RangeInclusive<usize>, p: Pt) -> usize {
-    let first = *among.start();
-    let far = |i: &usize| {
-        drawing
-            .get(*i)
-            .map_or(f64::MAX, |(x, y)| pt(*x, *y).dist(p))
-    };
-    let nearest = among.min_by(|a, b| far(a).total_cmp(&far(b)));
-    nearest.unwrap_or(first)
 }
 
 /// How far out an arm hangs, around a belly, and how far its forearm is out from that, degrees.
@@ -508,17 +473,6 @@ fn arm(p: Pt, [shoulder, elbow]: [Pt; 2], [turn, bend]: [f64; 2], way: f64) -> P
     let bend = if is_below || off < 9.0 { bend } else { 0.0 };
     let bend = if off < 9.0 { bend / 2.0 } else { bend };
     p.turned(bend * way, elbow).turned(turn * way, shoulder)
-}
-
-/// The middle of a bun of this build and how large it is.
-pub(crate) fn bun(is_child: bool, build: &Build) -> Option<(Pt, f64)> {
-    let r = BUN * build.bun;
-    let middle = if is_child {
-        pt(0.0, CHILD_TOP + r * CHILD_BUN)
-    } else {
-        pt(-1.0, crown(build) + r * 0.85)
-    };
-    (build.bun > 0.02).then_some((middle, r))
 }
 
 /// How high the top of the head is.

@@ -419,7 +419,7 @@ impl Play {
             pieces: placed(&part.pieces, place),
             near: near + part.near * about.high * scale,
             deep,
-            joint: None,
+            skin: Vec::new(),
         });
         Some(Moving {
             layers: layers.collect(),
@@ -466,7 +466,7 @@ impl Play {
                 pieces,
                 near: 0.0,
                 deep: 0.25,
-                joint: None,
+                skin: Vec::new(),
             }];
             now.lines = lines;
         } else if let Some(window) = self.window(figure) {
@@ -481,7 +481,7 @@ impl Play {
         now.lines = lines(&now.lines, place);
         for layer in &mut now.layers {
             *layer = layer.placed(|p| place(&p), k);
-            layer.near += near;
+            layer.nearer(near);
         }
         Some(now)
     }

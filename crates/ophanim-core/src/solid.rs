@@ -9,7 +9,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::drawing::{Object, ObjectId, Rgb, Shape, Style};
-use crate::geom::{Bounds, Pt, pt, segment_distance};
+use crate::flesh;
+use crate::geom::{Bounds, Pt, pt};
 use crate::mesh::{Mesh, Spot, View, part_inside};
 use crate::model::{Kind, Model};
 use crate::outline::{hull, is_in, triangles};
@@ -107,40 +108,46 @@ pub struct Layer {
     pub near: f64,
     /// The most it's swollen to each side.
     pub deep: f64,
-    /// Where it grows out of the body, if it's a limb of someone.
-    pub joint: Option<Joint>,
-}
-
-/// Where a limb grows out of a body.
-#[derive(Debug, Clone, Copy)]
-pub struct Joint {
-    /// Where it begins in the body, and where it leaves that.
-    pub at: [Pt; 2],
-    /// How far from between those it's one with the body.
-    pub one: f64,
-    /// How far from between those it's all on its own.
-    pub far: f64,
-    /// How many of its first pieces go on from the body.
-    pub many: usize,
+    /// Its own skin, from where it is and not from `near`, of what isn't flat: it isn't swollen
+    /// then.
+    pub(crate) skin: Vec<[flesh::Corner; 3]>,
 }
 
 impl Layer {
+    /// Moved nearer.
+    pub(crate) fn nearer(&mut self, by: f64) {
+        self.near += by;
+        for (at, _) in self.skin.iter_mut().flatten() {
+            at[2] += by;
+        }
+    }
+
+    /// Only what's higher than that.
+    pub(crate) fn above(&mut self, up: f64) {
+        for piece in &mut self.pieces {
+            *piece = cut(piece, |p| p.y - up);
+        }
+        let sides = std::mem::take(&mut self.skin);
+        self.skin = sides.iter().flat_map(|side| above(side, up)).collect();
+    }
+
     /// Put elsewhere and made so much larger, with its pieces the right way round.
     #[must_use]
     pub(crate) fn placed(&self, place: impl Fn(Pt) -> Pt, larger: f64) -> Self {
         // Of some nothing is left, as below a car's window.
         let is_there = |piece: &&Vec<Pt>| piece.len() > 2;
         let around = |piece: &Vec<Pt>| hull(&piece.iter().map(|p| place(*p)).collect::<Vec<_>>());
+        let [from, across, up] = [pt(0.0, 0.0), pt(1.0, 0.0), pt(0.0, 1.0)].map(&place);
+        let (across, up) = (across - from, up - from);
+        let turned = |([x, y, near], [a, b, toward]): flesh::Corner| {
+            let (at, to) = (place(pt(x, y)), across * a + up * b);
+            ([at.x, at.y, near * larger], [to.x, to.y, toward * larger])
+        };
         Self {
             pieces: self.pieces.iter().filter(is_there).map(around).collect(),
             near: self.near * larger,
             deep: self.deep * larger,
-            joint: self.joint.map(|joint| Joint {
-                at: joint.at.map(&place),
-                one: joint.one * larger,
-                far: joint.far * larger,
-                many: self.pieces.iter().take(joint.many).filter(is_there).count(),
-            }),
+            skin: self.skin.iter().map(|side| side.map(turned)).collect(),
         }
     }
 }
@@ -172,6 +179,25 @@ fn corner(at: [f64; 3], faces: [f64; 3]) -> Corner {
         skin: [at[0] + at[2] * ASIDE, at[1] + at[2] * ASIDE].map(|v| v as f32),
         slim: 0.0,
     }
+}
+
+/// What's higher than that of a side.
+fn above(side: &[flesh::Corner; 3], up: f64) -> Vec<[flesh::Corner; 3]> {
+    let mut around = Vec::new();
+    for (i, a) in side.iter().enumerate() {
+        let b = &side[(i + 1) % 3];
+        let [from, to] = [a, b].map(|(at, _)| at[1] - up);
+        if from >= 0.0 {
+            around.push(*a);
+        }
+        if (from < 0.0) != (to < 0.0) {
+            let part = from / (from - to);
+            let mixed = |a: Spot, b: Spot| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * part);
+            around.push((mixed(a.0, b.0), mixed(a.1, b.1)));
+        }
+    }
+    let fan = around.windows(2).skip(1);
+    fan.map(|w| [around[0], w[0], w[1]]).collect()
 }
 
 /// How far aside what it's made of is for what's nearer, so that two sides one before the
@@ -276,7 +302,7 @@ impl Solid {
                     pieces: pieces.by_ref().take(many).collect(),
                     near: near * high,
                     deep: deep / 2.0,
-                    joint: None,
+                    skin: Vec::new(),
                 })
                 .collect();
             return Self::of_layers(&layers, Shape::Model(model).lines());
@@ -401,7 +427,7 @@ impl Solid {
                     pieces: triangles(line),
                     near: near + half * 0.6 * (1 + layers.len()) as f64,
                     deep: half,
-                    joint: None,
+                    skin: Vec::new(),
                 });
                 self.lines.push(line.clone());
                 continue;
@@ -431,82 +457,37 @@ impl Solid {
             pieces,
             near,
             deep: half,
-            joint: None,
+            skin: Vec::new(),
         };
         for layer in std::iter::once(&whole).chain(&layers) {
             self.swell(layer);
         }
     }
 
-    /// People in Play: each layer swollen on its own, the nearest last. Limbs grow out of the
-    /// body: at their joints both are as if they were swollen as one.
+    /// People and animals in Play: each layer with its own skin, or else swollen on its own, the
+    /// nearest last.
     pub fn of_layers(layers: &[Layer], lines: Vec<Vec<Pt>>) -> Self {
         let mut solid = Self {
             lines,
             ..Self::default()
         };
-        let joints: Vec<Joint> = layers.iter().filter_map(|l| l.joint).collect();
-        let own = layers.iter().filter(|l| l.joint.is_none());
-        let body = own.max_by(|a, b| a.deep.total_cmp(&b.deep));
-        let whole = body.filter(|_| !joints.is_empty()).and_then(|body| {
-            let upper = |l: &Layer| l.pieces[..l.joint.map_or(0, |j| j.many)].to_vec();
-            let limbs = layers.iter().flat_map(upper);
-            let pieces: Vec<_> = body.pieces.iter().cloned().chain(limbs).collect();
-            Some((body, Grid::coarse(&pieces, Grid::FINE / 2.0)?))
-        });
         for layer in layers {
-            let at = layer.joint.as_ref().map(std::slice::from_ref);
-            match &whole {
-                Some((body, whole)) if at.is_some() || std::ptr::eq(*body, layer) => {
-                    solid.swell_out(layer, body, whole, at.unwrap_or(&joints));
-                }
-                _ => solid.swell(layer),
+            if layer.skin.is_empty() {
+                solid.swell(layer);
+                continue;
             }
+            // Someone's limbs move each on their own.
+            let middle = middle(&layer.pieces);
+            let corners = layer.skin.iter().flatten().map(|(at, faces)| {
+                let aside = at[2] * ASIDE;
+                Corner {
+                    skin: [at[0] - middle.x + aside, at[1] - middle.y + aside].map(|v| v as f32),
+                    ..corner(*at, unit(*faces))
+                }
+            });
+            solid.corners.extend(corners);
         }
         solid
-    }
-
-    /// Swells a layer as it's one with the `whole` of a body at some joints, and on its own away
-    /// from those.
-    fn swell_out(&mut self, layer: &Layer, body: &Layer, whole: &Grid, joints: &[Joint]) {
-        let Some(grid) = Grid::of(&layer.pieces) else {
-            return;
-        };
-        let middle = middle(&layer.pieces);
-        let high = |grid: &Grid, layer: &Layer, p: Pt| {
-            let deep = layer.deep.max(1.0);
-            let (much, slope) = grid.at(p);
-            let high = much.max(0.0).sqrt();
-            let part = (high / deep).tanh();
-            // How near it is, and how that changes, times how high it is: on its outline it
-            // would be endless.
-            (
-                layer.near + deep * part,
-                slope * (0.5 * (1.0 - part * part)),
-                high.max(1e-3),
-            )
-        };
-        let place = |p: Pt| {
-            let off = |j: &Joint| {
-                let off = segment_distance(p, j.at[0], j.at[1]) - j.one;
-                off.max(0.0) / (j.far - j.one).max(1e-6)
-            };
-            let part = joints.iter().map(off).fold(1.0, f64::min);
-            let part = part * part * (3.0 - 2.0 * part);
-            let (near, slope, high_own) = high(&grid, layer, p);
-            let (near_whole, slope_whole, high_whole) = high(whole, body, p);
-            let faces = |slope: Pt, high: f64| unit([-slope.x, -slope.y, high]);
-            let [own, one] = [faces(slope, high_own), faces(slope_whole, high_whole)];
-            let mixed = |a: f64, b: f64| a + (b - a) * part;
-            Corner {
-                skin: [p.x - middle.x, p.y - middle.y].map(|v| v as f32),
-                ..corner(
-                    [p.x, p.y, mixed(near_whole, near)],
-                    unit(std::array::from_fn(|i| mixed(one[i], own[i]))),
-                )
-            }
-        };
-        self.skin(&grid, &layer.pieces, place);
     }
 
     fn flat_tube(&mut self, line: &[Pt], near: f64) {
@@ -1002,6 +983,46 @@ mod tests {
     }
 
     #[test]
+    fn someone_in_play_has_the_skin_that_their_lines_are_of() {
+        let body = crate::body::Body::default();
+        let parts = body.parts();
+        // The other way round, too.
+        for way in [1000.0, -1000.0] {
+            let place = |p: Pt| pt(p.x * way, p.y * 1000.0);
+            let layers: Vec<_> = parts.iter().map(|l| l.placed(place, 1000.0)).collect();
+            assert!(layers.iter().all(|layer| !layer.skin.is_empty()));
+            let solid = Solid::of_layers(&layers, Vec::new());
+            let of = |at: [f32; 3]| pt(at[0].into(), at[1].into());
+            let own = Bounds::around(solid.corners.iter().map(|c| of(c.at))).unwrap();
+            let lines = body.lines().into_iter().flatten().map(place);
+            let drawn = Bounds::around(lines).unwrap();
+            assert!(own.min.dist(drawn.min) < 1.0 && own.max.dist(drawn.max) < 1.0);
+            // It's closed, and faces outwards: what it holds is more than nothing.
+            let sides = solid.corners.as_chunks::<3>().0;
+            let toward = |side: &&[Corner; 3]| side.iter().map(|c| c.faces[2]).sum::<f32>() > 0.0;
+            let near = |side: &[Corner; 3]| f64::from(side.iter().map(|c| c.at[2]).sum::<f32>());
+            let middle = |is: bool| {
+                let some: Vec<_> = sides.iter().filter(|s| toward(s) == is).map(near).collect();
+                some.iter().sum::<f64>() / some.len() as f64
+            };
+            assert!(middle(true) > middle(false) + 20.0);
+        }
+    }
+
+    #[test]
+    fn what_is_below_a_window_is_cut_off() {
+        let mut parts = crate::body::Body::default().parts();
+        for layer in &mut parts {
+            layer.above(0.6);
+        }
+        let ups = parts.iter().flat_map(|l| l.skin.iter().flatten());
+        let ups: Vec<f64> = ups.map(|(at, _)| at[1]).collect();
+        let low = ups.iter().copied().fold(f64::MAX, f64::min);
+        assert!((low - 0.6).abs() < 1e-9, "{low}");
+        assert!(ups.iter().any(|up| *up > 0.95));
+    }
+
+    #[test]
     fn everything_has_a_body_as_large_as_it_is() {
         for view in View::ALL {
             for (kind, solid) in all(view) {
@@ -1044,7 +1065,7 @@ mod tests {
             pieces: vec![hull(&around)],
             near: 50.0,
             deep: 1000.0,
-            joint: None,
+            skin: Vec::new(),
         });
         let nearest = |x: f32| {
             let near = |c: &&Corner| (c.at[0] - x).abs() < 6.0 && c.at[1].abs() < 6.0;
@@ -1190,40 +1211,5 @@ mod tests {
         add_beside(&mut seen, &bodies);
         let ids: Vec<_> = seen.iter().map(|s| s.id).take(3).collect();
         assert_eq!(ids, [line, body, beside(body)]);
-    }
-
-    #[test]
-    fn a_limb_grows_out_of_the_body_without_a_step() {
-        let block =
-            |[x, y, to_x, to_y]: [f64; 4]| vec![pt(x, y), pt(to_x, y), pt(to_x, to_y), pt(x, to_y)];
-        let at = [pt(170.0, 60.0), pt(170.0, 100.0)];
-        let layers = |joint: Option<Joint>| {
-            let of = |piece, near, joint| Layer {
-                pieces: vec![block(piece)],
-                near,
-                deep: 60.0,
-                joint,
-            };
-            [
-                of([140.0, 40.0, 200.0, 500.0], -100.0, joint),
-                of([0.0, 0.0, 200.0, 300.0], 0.0, None),
-            ]
-        };
-        // How far apart the nearest and the farthest skin are about where it leaves the body.
-        let step = |joint: Option<Joint>| {
-            let corners = Solid::of_layers(&layers(joint), Vec::new()).corners;
-            let near = |c: &&Corner| (pt(c.at[0].into(), c.at[1].into()) - at[1]).len() < 8.0;
-            let nears = corners.iter().filter(near).map(|c| c.at[2]);
-            let ends = nears.fold([f32::MAX, f32::MIN], |[a, b], z| [a.min(z), b.max(z)]);
-            ends[1] - ends[0]
-        };
-        assert!(step(None) > 80.0, "{}", step(None));
-        let joined = step(Some(Joint {
-            at,
-            one: 30.0,
-            far: 200.0,
-            many: 1,
-        }));
-        assert!(joined < 15.0, "{joined}");
     }
 }
