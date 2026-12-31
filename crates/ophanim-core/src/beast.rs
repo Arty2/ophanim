@@ -92,10 +92,11 @@ struct Beast {
 /// What their head is like.
 #[derive(Debug, Clone, Copy)]
 enum Face {
-    /// Angular, with the ears as its upper corners: from its middle, seen from the side and
-    /// from the front, the cheek, an ear's tip, beside it, then the same on the other side,
-    /// and the chin.
-    Cat([[Pt; 7]; 2]),
+    /// Angular, with the ears as its upper corners: from its middle, the cheek, an ear's tip,
+    /// beside it, then the same on the other side, the chin and the nose. Seen from the side
+    /// while it looks where it goes, from the side while it looks round at who looks, and from
+    /// the front.
+    Cat(&'static [[Pt; 8]; 3]),
     /// Around the skull; from its middle to the end of the muzzle, and how thick the face is
     /// at both.
     Dog {
@@ -310,7 +311,19 @@ const CAT: Beast = Beast {
     root: pt(-3.6, 2.6),
     tail: 22.0,
     thin: [2.8, 1.9],
-    face: Face::Cat([
+    face: Face::Cat(&[
+        // In profile.
+        [
+            pt(-4.6, -1.0),
+            pt(-3.2, 6.4),
+            pt(-3.4, 2.8),
+            pt(3.2, 1.6),
+            pt(2.6, 6.6),
+            pt(0.0, 3.0),
+            pt(2.4, -5.4),
+            pt(6.4, -2.6),
+        ],
+        // Looking round.
         [
             pt(-4.0, -2.0),
             pt(-5.0, 6.0),
@@ -319,7 +332,9 @@ const CAT: Beast = Beast {
             pt(5.0, 6.0),
             pt(2.0, 3.0),
             pt(1.0, -7.0),
+            pt(1.0, -4.0),
         ],
+        // From the front.
         [
             pt(-5.0, -2.0),
             pt(-5.2, 6.0),
@@ -328,6 +343,7 @@ const CAT: Beast = Beast {
             pt(5.2, 6.0),
             pt(2.0, 3.0),
             pt(0.0, -6.4),
+            pt(0.0, -4.0),
         ],
     ]),
 };
@@ -576,6 +592,9 @@ pub(crate) enum Leap {
 pub(crate) struct Stance {
     /// Which way they look: 0 is right, 90 at who looks, and 180 left.
     pub(crate) way: f64,
+    /// How far a cat's head is turned from there to who looks, from 0 to 1: all the way as
+    /// it's drawn, and not once it has begun to go about.
+    pub(crate) heeds: f64,
     /// Steps taken, how much they walk, and how much they only lift their paws, from 0 to 1.
     pub(crate) steps: f64,
     pub(crate) walks: f64,
@@ -608,6 +627,7 @@ pub(crate) struct Stance {
 impl Stance {
     pub(crate) const STILL: Self = Self {
         way: 0.0,
+        heeds: 1.0,
         steps: 0.0,
         walks: 0.0,
         treads: 0.0,
@@ -870,7 +890,7 @@ impl Beast {
         let mut trunk = bent([pose.pelvis, arch, pose.chest], [hips, ribs], &at);
         let neck = [pose.chest, pose.chest + nape, pose.head];
         trunk.extend(bent(neck, [ribs, self.neck], &at));
-        let head = self.head(at(pose.head, 0.0), way, Self::ears(now));
+        let head = self.head(at(pose.head, 0.0), way, now);
         let near = |p: Pt| place(p, 0.0).1;
         let parts = vec![
             Part {
@@ -970,10 +990,12 @@ impl Beast {
     }
 
     /// The head around its middle with the ears and the snout, as one.
-    fn head(&self, middle: Pt, way: f64, ears: f64) -> Vec<Vec<Pt>> {
+    fn head(&self, middle: Pt, way: f64, now: &Stance) -> Vec<Vec<Pt>> {
         let mut pieces = Vec::new();
         match self.face {
-            Face::Cat([side, front]) => {
+            Face::Cat([profile, round, front]) => {
+                let heeds = eased(now.heeds);
+                let side: [Pt; 8] = std::array::from_fn(|i| profile[i].lerp(round[i], heeds));
                 let cos = way.to_radians().cos();
                 let place = |i: usize| {
                     // Mirrored while they look left, with the same corners in the same place.
@@ -981,8 +1003,9 @@ impl Beast {
                     let side = pt(side[of].x * cos.signum(), side[of].y);
                     middle + front[i].lerp(side, cos.abs())
                 };
-                let [cheek, tip, beside, other, end, inner, chin] = std::array::from_fn(place);
-                pieces.push(hull(&[cheek, beside, inner, other, chin]));
+                let [cheek, tip, beside, other, end, inner, chin, nose] =
+                    std::array::from_fn(place);
+                pieces.push(hull(&[cheek, beside, inner, other, nose, chin]));
                 // A little into the face, so that no line is between them.
                 let into = middle - pt(0.0, 2.0);
                 pieces.push(hull(&[cheek, tip, beside, into]));
@@ -1009,7 +1032,7 @@ impl Beast {
                 // into it without a corner.
                 let low = pt(0.0, -SNOUT * skull.y * sin);
                 pieces.push(rounded(middle, local(muzzle + low, 0.0), snout));
-                let (out, down) = ears.to_radians().sin_cos();
+                let (out, down) = Self::ears(now).to_radians().sin_cos();
                 for side in [-1.0, 1.0] {
                     // Up they go back and to the side.
                     let long = skull.y * 1.1;
@@ -1143,7 +1166,7 @@ mod tests {
     #[test]
     fn nothing_jumps_while_they_walk_turn_sit_and_wag() {
         let still = Stance::STILL;
-        let ways: [fn(f64) -> Stance; 12] = [
+        let ways: [fn(f64) -> Stance; 13] = [
             |t| Stance {
                 runs: 1.0,
                 steps: t,
@@ -1207,6 +1230,10 @@ mod tests {
                 trembles: 1.0 - t,
                 ..Stance::STILL
             },
+            |t| Stance {
+                heeds: 1.0 - t,
+                ..Stance::STILL
+            },
         ];
         for kind in [Kind::Cat, Kind::Dog] {
             let high = high(kind).unwrap();
@@ -1241,6 +1268,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cat_looks_where_it_goes_unless_as_drawn_or_coming_near() {
+        let looking = |way, heeds| {
+            around(
+                Kind::Cat,
+                &Stance {
+                    way,
+                    heeds,
+                    ..Stance::STILL
+                },
+            )
+        };
+        // Its nose sticks out ahead, whichever way it goes.
+        assert!(looking(0.0, 0.0).max.x > looking(0.0, 1.0).max.x + 0.5);
+        assert!(looking(180.0, 0.0).min.x < looking(180.0, 1.0).min.x - 0.5);
+        // Coming near it looks at who looks either way.
+        assert_eq!(looking(90.0, 0.0), looking(90.0, 1.0));
     }
 
     #[test]

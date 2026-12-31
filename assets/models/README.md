@@ -33,6 +33,18 @@ How high the car's axles are is in code too (`CAR_AXLE`), as its wheels turn by 
 Still made in code (`core/furniture.rs`): plants and trees, which are grown from a number, so no two are the same; animals; and blocks and
 cylinders, which are as large as they're drawn. How large the screens are is in code too, as Seraphim's picture goes there: change both.
 
+## Cat
+
+`cat.glb` is the cat on bones, as one skin. Ophanim doesn't draw it yet: cats are still made in code (`core/beast.rs`), whose
+standing cat it's modeled after.
+
+- It stands over the middle of its body, 46 cm high to the tip of its tail, looking ahead. All bones are unturned at rest.
+- `hips`, `spine`, `chest`, `neck` and `head`, with `leftEar` and `rightEar`. Each front leg is `leftUpperArm`, `leftLowerArm`,
+  `leftHand` and `leftFingers`, each hind leg `leftUpperLeg`, `leftLowerLeg`, `leftFoot` and `leftToes`, and the same on the
+  right. The tail is `tail1` to `tail9`, from the hips.
+- The head looks ahead. As a cat is drawn, before it goes about, it's turned a quarter turn to who looks.
+- It's in triangles, not quads.
+
 ## People
 
 Everyone who stands or moves. `core/people.rs` reads them and bends their skin by the bones; how the bones turn is in code

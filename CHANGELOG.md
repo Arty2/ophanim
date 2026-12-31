@@ -5,6 +5,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 ## v0.4.9 · unreleased
 
 ### New
+- A cat looks where it goes, with its head in profile. It looks at you as it is drawn, and as it comes towards you
 - 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
 - People are the same 3D body from the front as from every other side, in drawings and in Play, so they no longer change their shape as they turn to you. A raised arm is bent, with the elbow ahead, goes up before them and slower, and waves from the elbow
 - The car is a new model, with two doors, a sloping back, four round headlights, a grille, a spoiler and black wheel arches. Its wheels turn as fast as it's driven

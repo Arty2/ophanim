@@ -90,6 +90,10 @@ pub(super) struct Animal {
     moves: f64,
     /// How much it lifts its paws because it turns, from 0 to 1.
     treads: f64,
+    /// Whether it has left how it was drawn, and how far a cat's head has turned with that,
+    /// from 0 to 1.
+    is_stirred: bool,
+    stirred: f64,
     /// Seconds since it was glad, since it was stroked, and how often it was.
     pub(super) glad: f64,
     pub(super) since: f64,
@@ -265,6 +269,8 @@ impl Animal {
             steps: 0.0,
             moves: 0.0,
             treads: 0.0,
+            is_stirred: false,
+            stirred: 0.0,
             glad: GLAD,
             since: COUNTS,
             stroked: 0,
@@ -459,6 +465,9 @@ impl Animal {
         self.speed += (wanted - self.speed) * (1.0 - (-dt * SPEEDS_UP).exp());
         nears(&mut self.runs, is_running && self.speed > 2.0 * PACE, 9.0);
         nears(&mut self.angry, self.is_angry, 8.0);
+        let jumps = self.leap.is_some();
+        self.is_stirred |= gone != 0.0 || turns || jumps || self.is_held || self.is_angry;
+        nears(&mut self.stirred, self.is_stirred, 8.0);
         let stride = beast::stride(self.kind).unwrap_or(STEP);
         let step = mix(STEP, stride, self.runs);
         self.steps += gone.abs() / (2.0 * f64::from(self.half.y) * step);
@@ -592,6 +601,7 @@ impl Animal {
         let now = Stance {
             // Slowly at first and at the end.
             way: 180.0 * eased((1.0 - self.facing) / 2.0),
+            heeds: 1.0 - self.stirred,
             steps: self.steps,
             walks: self.moves,
             treads: self.treads,

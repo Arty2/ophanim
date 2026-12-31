@@ -206,6 +206,8 @@ run on Windows, with a real Wii Remote or with a projector.**
   unit tested. In the app, on Linux with software drawing at a few frames a second, in Cell and Clay: the adults and two of the children
   were looked at standing, and one adult in Play walking off from the raised hand, turning, walking and greeting someone. Not looked at there:
   running, jumping, crouching and sitting, and the other two children. Cats and dogs are as before.
+- `cat.glb`, the cat on bones: its bones, height and weights are unit tested, and it was looked at posed as pictures made by a
+  script, and at rest as lines from Ophanim's renderer. Nothing draws it yet, and it was not opened in Blender.
   Their palms go along the way they look, with a thumb, and each has a head of their own (`Build::skull`).
   The hanging hands and the line between the legs: unit tested, and looked
   at on Linux in Play, in Cell and in Clay, with one adult each walking off, turning and greeting. Running and crouching only in pictures made by the core. The long hair with its flicked ends, and round

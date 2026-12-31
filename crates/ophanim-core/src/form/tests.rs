@@ -823,3 +823,32 @@ fn one_of_ophanims_own_has_lines_where_it_isnt_smooth_and_its_sides_whole() {
     // Of a file that doesn't say so it's told by the angle.
     assert_eq!(lines(&[]), 8);
 }
+
+#[test]
+fn the_cat_is_a_skin_on_bones_that_stands_on_the_floor_and_looks_near() {
+    let data = include_bytes!("../../../../assets/models/cat.glb");
+    let cat = glb::Skinned::read(data).unwrap();
+    let [skin] = cat.skins.as_slice() else {
+        panic!("{} skins", cat.skins.len());
+    };
+    let at = |name: &str| cat.joints.iter().find(|(n, _)| n == name).unwrap().1;
+    // Ahead is near, and so its left is to who looks' right.
+    assert!(at("head")[2] > at("hips")[2]);
+    for (leg, paw) in [("UpperArm", "Fingers"), ("UpperLeg", "Toes")] {
+        assert!(at(&format!("left{leg}"))[0] > 0.0 && at(&format!("right{leg}"))[0] < 0.0);
+        assert!(at(&format!("left{paw}"))[1] < 0.02);
+    }
+    for tail in 1..=9 {
+        at(&format!("tail{tail}"));
+    }
+    let up = skin.spots.iter().map(|s| s[1]);
+    let (low, high) = up.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
+    assert!(
+        low.abs() < 0.005 && (high - 0.464).abs() < 0.005,
+        "{low} {high}"
+    );
+    for holds in &skin.holds {
+        let all: f64 = holds.iter().map(|(_, much)| much).sum();
+        assert!((all - 1.0).abs() < 1e-6);
+    }
+}
