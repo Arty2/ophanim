@@ -157,7 +157,7 @@ run on Windows, with a real Wii Remote or with a projector.**
   is within 2.5 cm, but the line of the near arm ends 8 cm lower at the shoulder. Looked at in the app on Linux: one adult and who sits, in Line, Cell and Clay, and
   in Play in lines, waiting, walking off and stopping. **Not looked at:** the children in the app, and anything on Windows. Someone who waits takes 0.8 ms to
   draw in place of 0.03 ms; who walks takes 2 ms.
-  The raised arm, ahead to the elbow and straight up from there, how it goes up before them, and the hip without a notch: looked at on Linux in films made by the core of
+  The raised arm, ahead to the elbow and up and a little back from there, how it waves from the elbow, how it goes up before them, and the hip without a notch: looked at on Linux in films made by the core of
   all four people and four children, from four sides, not in the app. All other things and animals were compared with those before: the same from every view.
 - Clay as a white model, and Topology: looked at on Linux from the front and isometrically, with furniture, a plant and people, white and in colors, and as they walk,
   sway, turn, burn down, come back and are swept away by a tsunami; jumping, cars and animals but for a cat weren't looked at closely. Topology in
@@ -170,7 +170,10 @@ run on Windows, with a real Wii Remote or with a projector.**
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
-  big-endian files aren't read. 9,000 damaged files, GLB among them, were read without a crash.
+  big-endian files aren't read. 9,000 damaged files, GLB among them, were read without a crash. What's on bones is placed by them, at rest; tried only with
+  a small file made by a test, not with a character from a program.
+- The `.toml` beside a stencil: 20,000 damaged ones, and some as deep, long or full as 64 KB allows, were read without a crash. One that
+  isn't understood, is too large or isn't a file counts as none, and the log says only which line, not what's in it.
 - The eye at the Wii Remote: in the app on Linux, with made-up recordings of a remote in the middle, to the left and right, near and low. Not yet with a real one.
 - The furniture from a SketchUp file (movable wall and board, sofa, Inox chair, coffee table): measured in the file, looked at in lines and
   Clay on Linux, and a wall's *Open sides* clicked through in the menu's earlier list, not yet in the ring. Sitting on the sofa's two seats and cats on its back only in unit tests.

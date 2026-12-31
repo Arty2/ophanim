@@ -1915,10 +1915,14 @@ impl Play {
             return None;
         }
         if figure.air > 0.0 {
-            let Shape::Figure { lines } = self.drawn(figure)? else {
-                return None;
+            let place = self.placed(figure)?;
+            let pieces = match &figure.above {
+                Some(above) => above.seen(&figure.looks.build)[1].clone(),
+                None => figure.looks.pieces(),
             };
-            return Some(filled(&lines));
+            let mut pieces = swollen(&pieces, figure.air, figure.here, figure.above.is_some());
+            pieces.iter_mut().flatten().for_each(|p| *p = place(*p));
+            return Some(pieces.iter().map(|piece| hull(piece)).collect());
         }
         let place = self.placed(figure)?;
         let pieces = match &figure.above {
@@ -2466,10 +2470,12 @@ fn height_at(line: &[Vector], x: f32) -> f32 {
     }
 }
 
-/// What closed lines hide.
-pub(super) fn filled(lines: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
-    let closed = lines.iter().filter(|l| l.first() == l.last());
-    closed.flat_map(|l| triangles(l)).collect()
+/// What someone made of these pieces hides once they're filled with so much air. Not their lines:
+/// those needn't be closed.
+pub(super) fn swollen(pieces: &[Vec<Pt>], air: f64, seconds: f64, is_above: bool) -> Vec<Vec<Pt>> {
+    let closed = |piece: &Vec<Pt>| piece.iter().chain(piece.first()).copied().collect();
+    let pieces = blown(pieces.iter().map(closed).collect(), air, seconds, is_above);
+    pieces.iter().map(|piece| hull(piece)).collect()
 }
 
 /// The parts of lines above a height.
@@ -3035,6 +3041,16 @@ mod tests {
         run(&mut play, 2.0, NONE);
         let up = -foot(&play).y;
         assert!((150.0..900.0).contains(&up), "{up}");
+        // They hide what's behind all of them, however their lines are joined.
+        for _ in 0..8 {
+            run(&mut play, 0.1, NONE);
+            let figure = play.figures[0].as_ref().unwrap();
+            let all = play.drawn(figure).unwrap().bounds();
+            let pieces = play.hides(figure).unwrap();
+            let hidden = Bounds::around(pieces.into_iter().flatten()).unwrap();
+            assert!((all.width() - hidden.width()).abs() < all.width() * 0.05);
+            assert!((all.height() - hidden.height()).abs() < all.height() * 0.05);
+        }
         play.fill(0, false);
         run(&mut play, 3.0, NONE);
         assert!(foot(&play).y.abs() < 40.0);

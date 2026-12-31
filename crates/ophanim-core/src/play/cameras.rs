@@ -456,9 +456,14 @@ impl Play {
             is_behind: looks.get() < -LOOKS_AWAY,
         };
         if let Some(lines) = Self::bursting(figure, &now.lines, false) {
-            let pieces = figure.leaving.is_none().then(|| walker::filled(&lines));
+            let pieces = if figure.leaving.is_none() {
+                let pieces: Vec<_> = now.layers.iter().flat_map(|l| l.pieces.clone()).collect();
+                walker::swollen(&pieces, figure.air, figure.here, false)
+            } else {
+                Vec::new()
+            };
             now.layers = vec![Layer {
-                pieces: pieces.unwrap_or_default(),
+                pieces,
                 near: 0.0,
                 deep: 0.25,
                 joint: None,

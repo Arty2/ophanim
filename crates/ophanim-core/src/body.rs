@@ -1721,7 +1721,20 @@ impl Body {
     /// of how far they're turned for who sees them move. In parts of their height, up from
     /// their feet, with how near each part is.
     pub(crate) fn seen_from(&self, to: impl Fn(f64) -> Sight) -> Still {
-        let Joints { pose, angle, rest } = self.joints(self.gesture());
+        self.seen_in(self.gesture(), to)
+    }
+
+    /// The lines of a standing person in the middle of a gesture, in parts of their height.
+    pub(crate) fn standing(build: Build, gesture: Gesture, sight: Sight) -> Vec<Vec<Pt>> {
+        let stands = Self {
+            build,
+            ..Self::default()
+        };
+        stands.seen_in(gesture, |_| sight).lines
+    }
+
+    fn seen_in(&self, gesture: Gesture, to: impl Fn(f64) -> Sight) -> Still {
+        let Joints { pose, angle, rest } = self.joints(gesture);
         let sight = to(-angle * self.mirror());
         let mut seen = pose.seen(sight, self.is_mirrored, self.in_air, rest, &self.build);
         if self.is_mirrored {

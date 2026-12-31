@@ -25,6 +25,7 @@ struct File {
     scenes: Vec<Scene>,
     nodes: Vec<Node>,
     meshes: Vec<Mesh>,
+    skins: Vec<Skin>,
     accessors: Vec<Accessor>,
     buffer_views: Vec<BufferView>,
     buffers: Vec<Buffer>,
@@ -57,6 +58,15 @@ struct Mesh {
     primitives: Vec<Primitive>,
 }
 
+/// The bones that the corners of a mesh follow.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Skin {
+    joints: Vec<usize>,
+    /// From where each bone was when the mesh was put on them.
+    inverse_bind_matrices: Option<usize>,
+}
+
 #[derive(Debug, Deserialize)]
 struct Primitive {
     attributes: Attributes,
@@ -68,6 +78,11 @@ struct Primitive {
 struct Attributes {
     #[serde(rename = "POSITION")]
     position: Option<usize>,
+    /// The four bones that each corner follows, and how much.
+    #[serde(rename = "JOINTS_0")]
+    bones: Option<usize>,
+    #[serde(rename = "WEIGHTS_0")]
+    weights: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,6 +151,13 @@ impl Place {
         [0.0, 0.0, 1.0, 0.0],
     ]);
 
+    /// By columns, as they're in the file.
+    fn of_columns(m: &[f64; 16]) -> Self {
+        Self(std::array::from_fn(|i| {
+            std::array::from_fn(|k| m[k * 4 + i])
+        }))
+    }
+
     fn new([x, y, z, w]: [f64; 4], moved: Spot, scale: Spot) -> Self {
         let long = (x * x + y * y + z * z + w * w).sqrt();
         let [x, y, z, w] = [x, y, z, w].map(|v| v / long);
@@ -193,6 +215,8 @@ struct Drawn {
     spots: Vec<Spot>,
     sides: Vec<Vec<u32>>,
     lines: Vec<[u32; 2]>,
+    /// The bones of its skin that each corner follows, and how much; empty without a skin.
+    holds: Vec<[(u32, f64); 4]>,
 }
 
 /// A node that something hangs on or that's drawn.
@@ -205,7 +229,7 @@ struct Joint {
     node: usize,
     place: Place,
     drawn: Drawn,
-    has_skin: bool,
+    skin: Option<usize>,
 }
 
 /// How one node moves in one way: when, and where it is then.
@@ -331,22 +355,100 @@ impl<'a> Reader<'a> {
             _ => (WHOLE, 4),
         };
         let ranges = self.list(which, "SCALAR", of, each)?;
-        let whole = |range: Range<usize>| {
-            let bytes = self.bytes[range].iter().rev();
-            bytes.fold(0, |sum, b| sum << 8 | u32::from(*b))
-        };
-        Ok(ranges.into_iter().map(whole).collect())
+        Ok(ranges.into_iter().map(|r| self.whole(r)).collect())
     }
 
-    fn drawn(&mut self, mesh: usize) -> Result<Drawn, Wrong> {
+    /// The whole number in these bytes.
+    fn whole(&self, range: Range<usize>) -> u32 {
+        let bytes = self.bytes[range].iter().rev();
+        bytes.fold(0, |sum, b| sum << 8 | u32::from(*b))
+    }
+
+    /// Four small whole numbers each, and how large they can be.
+    fn fours(&mut self, which: usize) -> Result<(Vec<[u32; 4]>, u32), Wrong> {
+        let of = self.file.accessors.get(which).map(|a| a.component_type);
+        let (of, each, most) = match of {
+            Some(BYTE) => (BYTE, 1, 255),
+            _ => (SHORT, 2, 65_535),
+        };
+        let ranges = self.list(which, "VEC4", of, each * 4)?;
+        let four = |r: Range<usize>| {
+            std::array::from_fn(|i| self.whole(r.start + i * each..r.start + (i + 1) * each))
+        };
+        Ok((ranges.into_iter().map(four).collect(), most))
+    }
+
+    /// Which bones so many corners follow, and how much: one altogether.
+    fn holds(
+        &mut self,
+        bones: usize,
+        weights: usize,
+        count: usize,
+    ) -> Result<Vec<[(u32, f64); 4]>, Wrong> {
+        let (bones, _) = self.fours(bones)?;
+        let of = self.file.accessors.get(weights).map(|a| a.component_type);
+        let weights: Vec<[f64; 4]> = if of == Some(FLOAT) {
+            self.floats::<4>(weights, "VEC4")?
+        } else {
+            let (parts, most) = self.fours(weights)?;
+            let part = |v: u32| f64::from(v) / f64::from(most);
+            parts.into_iter().map(|w| w.map(part)).collect()
+        };
+        if bones.len() != count || weights.len() != count {
+            return Err(Wrong::Unreadable);
+        }
+        let hold = |(bones, weights): ([u32; 4], [f64; 4])| {
+            let all: f64 = weights.iter().sum();
+            // One that follows none follows its first.
+            let own = if all > 1e-6 {
+                weights.map(|w| w / all)
+            } else {
+                [1.0, 0.0, 0.0, 0.0]
+            };
+            std::array::from_fn(|i| (bones[i], own[i]))
+        };
+        Ok(bones.into_iter().zip(weights).map(hold).collect())
+    }
+
+    /// How a skin's bones place what's on them, once every joint is placed.
+    fn bones(
+        &mut self,
+        skin: usize,
+        joints: &[Joint],
+        places: &[Place],
+    ) -> Result<Vec<Place>, Wrong> {
+        let skin = self.file.skins.get(skin).ok_or(Wrong::Unreadable)?;
+        let (nodes, back) = (skin.joints.clone(), skin.inverse_bind_matrices);
+        self.spend(nodes.len() + self.file.nodes.len())?;
+        let mut at = vec![None; self.file.nodes.len()];
+        for (joint, place) in std::iter::zip(joints, places) {
+            at[joint.node] = Some(*place);
+        }
+        let back = back.map(|b| self.floats::<16>(b, "MAT4")).transpose()?;
+        let bone = |(i, node): (usize, &usize)| {
+            let place: Place = (*at.get(*node)?)?;
+            Some(match &back {
+                Some(back) => place.of(&Place::of_columns(back.get(i)?)),
+                None => place,
+            })
+        };
+        let bones: Option<_> = nodes.iter().enumerate().map(bone).collect();
+        bones.ok_or(Wrong::Unreadable)
+    }
+
+    fn drawn(&mut self, mesh: usize, has_skin: bool) -> Result<Drawn, Wrong> {
         let mesh = self.file.meshes.get(mesh).ok_or(Wrong::Unreadable)?;
         let primitives = mesh.primitives.iter();
         let primitives: Vec<_> = primitives
-            .map(|p| (p.attributes.position, p.indices, p.mode.unwrap_or(4)))
+            .map(|p| {
+                let of = &p.attributes;
+                let holds = of.bones.zip(of.weights);
+                (of.position, p.indices, p.mode.unwrap_or(4), holds)
+            })
             .collect();
         self.spend(primitives.len())?;
         let mut drawn = Drawn::default();
-        for (spots, corners, mode) in primitives {
+        for (spots, corners, mode, holds) in primitives {
             // Without places nothing's drawn, and points aren't.
             let Some(spots) = spots.filter(|_| mode != 0) else {
                 continue;
@@ -358,6 +460,10 @@ impl<'a> Reader<'a> {
             };
             if corners.iter().any(|c| *c as usize >= spots.len()) {
                 return Err(Wrong::Unreadable);
+            }
+            if has_skin {
+                let (bones, weights) = holds.ok_or(Wrong::Unreadable)?;
+                drawn.holds.extend(self.holds(bones, weights, spots.len())?);
             }
             let from = drawn.spots.len() as u32;
             drawn.spots.extend(spots);
@@ -417,24 +523,23 @@ impl<'a> Reader<'a> {
         while let Some((node, on)) = next.pop() {
             let it = &self.file.nodes[node];
             let place = match it.matrix {
-                Some(m) => Place(std::array::from_fn(|i| {
-                    std::array::from_fn(|k| m[k * 4 + i])
-                })),
+                Some(m) => Place::of_columns(&m),
                 None => {
                     let (turned, moved, scaled) = Self::parts(it);
                     Place::new(turned, moved, scaled)
                 }
             };
-            let (name, mesh, has_skin) = (it.name.clone(), it.mesh, it.skin.is_some());
+            let (name, mesh, skin) = (it.name.clone(), it.mesh, it.skin);
             next.extend(it.children.iter().rev().map(|c| (*c, Some(joints.len()))));
-            let drawn = mesh.map(|mesh| self.drawn(mesh)).transpose()?;
+            let drawn = mesh.map(|mesh| self.drawn(mesh, skin.is_some()));
+            let drawn = drawn.transpose()?;
             joints.push(Joint {
                 name,
                 on,
                 node,
                 place,
                 drawn: drawn.unwrap_or_default(),
-                has_skin,
+                skin,
             });
         }
         Ok(joints)
@@ -534,20 +639,34 @@ fn placed(joints: &[Joint], place: impl Fn(usize) -> Place) -> Vec<Place> {
 
 /// What's in a file, standing as it does at rest, in one piece.
 pub(super) fn read(data: &[u8]) -> Result<Raw, Wrong> {
-    let joints = Reader::new(data).ok_or(Wrong::Unreadable)?.joints()?;
+    let mut reader = Reader::new(data).ok_or(Wrong::Unreadable)?;
+    let joints = reader.joints()?;
     let places = placed(&joints, |i| joints[i].place);
     let mut raw = Raw {
-        // What hangs on bones may be in another unit than they are.
-        unit: (!joints.iter().any(|j| j.has_skin)).then_some(UNIT),
+        unit: Some(UNIT),
         ..Raw::default()
     };
-    for (joint, place) in joints.iter().zip(places) {
+    for (joint, place) in joints.iter().zip(&places) {
         let from = raw.spots.len() as u32;
         let sides = joint.drawn.sides.iter();
         raw.sides
             .extend(sides.map(|s| s.iter().map(|c| c + from).collect()));
         let spots = joint.drawn.spots.iter();
-        raw.spots.extend(spots.map(|s| room(place.at(*s))));
+        let Some(skin) = joint.skin.filter(|_| !joint.drawn.spots.is_empty()) else {
+            raw.spots.extend(spots.map(|s| room(place.at(*s))));
+            continue;
+        };
+        // Its bones say where it is, and not its own node.
+        let bones = reader.bones(skin, &joints, &places)?;
+        for (spot, holds) in spots.zip(&joint.drawn.holds) {
+            let mut at = [0.0; 3];
+            for (bone, part) in holds.iter().filter(|(_, part)| *part != 0.0) {
+                let bone = bones.get(*bone as usize).ok_or(Wrong::Unreadable)?;
+                let to = bone.at(*spot);
+                at = std::array::from_fn(|i| at[i] + to[i] * part);
+            }
+            raw.spots.push(room(at));
+        }
     }
     Ok(raw)
 }
@@ -562,7 +681,7 @@ pub(crate) struct Part {
     joint: usize,
 }
 
-/// The nodes of a file with how they hang together and move.
+/// The nodes of a file, without skins, with how they hang together and move.
 #[derive(Debug)]
 pub(crate) struct Rig {
     joints: Vec<Joint>,
@@ -577,6 +696,9 @@ impl Rig {
     pub(crate) fn read(data: &[u8]) -> Result<(Self, Vec<Part>), Wrong> {
         let mut reader = Reader::new(data).ok_or(Wrong::Unreadable)?;
         let mut joints = reader.joints()?;
+        if joints.iter().any(|j| j.skin.is_some()) {
+            return Err(Wrong::Unreadable);
+        }
         let (moves, long) = reader.moves(&joints)?;
         let nodes = &reader.file.nodes;
         let rest = joints.iter().map(|j| Reader::parts(&nodes[j.node]));
@@ -586,6 +708,7 @@ impl Rig {
                 spots,
                 sides,
                 lines,
+                ..
             } = std::mem::take(&mut joint.drawn);
             let spots: Vec<Spot> = spots.iter().map(|s| room(*s).map(|v| v * UNIT)).collect();
             let lines = lines.iter().map(|l| l.map(|c| spots[c as usize]));

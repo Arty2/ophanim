@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dash::Dash;
 use crate::form::Form;
+use crate::front::{self, Gesture};
 use crate::geom::{Bounds, Pt, nearest_on, polyline_distance, pt};
 use crate::heads::{self, Heads};
 use crate::mesh::View;
@@ -335,19 +336,24 @@ impl Shape {
     /// A standing person yawning, so many seconds after they began to. `None` for others, and
     /// once it's over.
     pub fn yawning(&self, seconds: f64) -> Option<Self> {
+        if let Shape::Model(model) = self {
+            let lines = model.gesturing(Gesture::yawning, front::YAWN, seconds)?;
+            return Some(Shape::Figure { lines });
+        }
         self.moving(|symbol, into| symbol.yawning(seconds, into))
     }
 
     /// The same one waving.
     pub(crate) fn waving(&self, seconds: f64) -> Option<Self> {
+        if let Shape::Model(model) = self {
+            let lines = model.gesturing(Gesture::waving, front::WAVE, seconds)?;
+            return Some(Shape::Figure { lines });
+        }
         self.moving(|symbol, into| symbol.waving(seconds, into))
     }
 
-    /// Someone with these lines, where they fill their frame, in place of their own.
+    /// Someone flat with these lines, where they fill their frame, in place of their own.
     fn moving(&self, lines: impl Fn(Symbol, Bounds) -> Option<Vec<Vec<Pt>>>) -> Option<Self> {
-        if self.view() == Some(View::Above) {
-            return None;
-        }
         let (symbol, mirrored) = self.person()?;
         let (frame, turn) = (self.frame(), self.turn());
         let mut lines = lines(symbol, frame)?;

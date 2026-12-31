@@ -186,12 +186,13 @@ impl Gesture {
         (1.0 - self.arms[1][0] / LOWERED[0]).clamp(0.0, 1.0)
     }
 
-    /// So many seconds into waving with the raised arm.
+    /// So many seconds into waving with the raised arm: from the elbow, which goes
+    /// a little to the other side.
     pub fn waving(seconds: f64) -> Self {
         let waves = during(seconds, 0.2, 0.5, 1.9, WAVE);
         let way = ((seconds - 0.2) * std::f64::consts::TAU * 1.7).sin();
         Self {
-            arms: [[0.0; 2], [(3.0 * way - 5.0) * waves, 24.0 * way * waves]],
+            arms: [[0.0; 2], [-4.0 * way * waves, 29.0 * way * waves]],
             tilt: 3.0 * way * waves,
             ..Self::default()
         }
