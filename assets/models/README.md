@@ -3,16 +3,31 @@
 Things in the room that are made in a 3D program. Each is one GLB file (glTF 2.0), built into Ophanim by
 `crates/ophanim-core/src/made.rs`. The file is the source: open it in Blender, change it, and export it over itself.
 
-- Metres, at real size, standing on the floor in the middle, with the front toward the viewer (+Z in glTF, -Y in Blender).
+- Metres, at real size, standing on the floor, with the front toward the viewer (+Z in glTF, -Y in Blender). Keep where each begins at
+  the left: code counts from there where a seat, a step or a screen is.
 - As few sides as look right: some hundreds. Colors, pictures and lights are left out.
-- Lines come from the outline and from edges sharper than about 30°. Loose edges are drawn as lines: a wire or a spoke.
+- Lines come from the outline and from sharp edges, as they're shaded: in Blender, Shade Smooth and Mark Sharp say which. What's shaded
+  flat has a line at every edge between sides that aren't level with each other. A file without normals has them where it's sharper than
+  about 30°. Loose edges are drawn as lines: a wire or a spoke.
+- Two solids that touch at a corner are in two nodes (`seat-1`, `seat-2`), or they'd be taken for one that's open.
 - What moves is a node of its own, with its origin where it turns. The first animation moves it, from its start to its end, with
   linear keys. Ophanim says how far along it is.
-- A node called `hoop` is a thin sheet, open at both ends, whose edges always have a line.
+- A node called `hoop` is a thin sheet, open at both ends, whose edges always have a line. One whose name begins with `glass` is seen
+  through, and has no lines.
 
-| File | Its animation |
+| File | Its animation, and nodes that code knows by name |
 |---|---|
 | `fan.glb` | The blades go round once |
+| `stand.glb` | The plate goes up |
+| `monitor.glb` | The screen goes up, from its lowest to where the largest one is highest in portrait. `trolley`, `columns` and `mount` are always there, and one of `screen-85` and `screen-75`, which turns to portrait about its origin |
+| `wall-monitor.glb` | None. `screen` turns to portrait about its origin |
+| `wall-0.glb`, `wall-1.glb`, `wall-2.glb` | None. The movable wall with none, one or both of its ends open |
+
+All others stand still: `ball`, `balloon`, `bed`, `bicycle`, `car`, `chair`, `coffee-table`, `door`, `easel`, `inox-chair`, `lounge`,
+`movable-board`, `riser`, `rocket`, `shelf`, `sofa`, `stacking-chair`, `steps`, `stool` and `table`.
+
+Still made in code (`core/furniture.rs`): plants and trees, which are grown from a number, so no two are the same; animals; and blocks and
+cylinders, which are as large as they're drawn. How large the screens are is in code too, as Seraphim's picture goes there: change both.
 
 ## People
 
@@ -42,4 +57,4 @@ Everyone who stands or moves. `core/people.rs` reads them and bends their skin b
   adding or removing any, or do it in all eight. Hair needn't match: it grows or goes.
 
 When exporting from Blender: glTF Binary (.glb), +Y up, Loose Edges on, Shape Keys on without Use Sparse Accessor, no compression. `cargo test -p ophanim-core` says
-whether the size, the bones and the movement are still what the rest of Ophanim counts on.
+whether the size, the bones, the screens and the movement are still what the rest of Ophanim counts on.

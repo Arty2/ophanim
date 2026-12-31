@@ -62,7 +62,7 @@ pub(crate) struct Side {
     /// It has no inside: it's seen from both sides.
     pub is_sheet: bool,
     /// Which of its edges have a line, each a bit, from its first corner on.
-    pub sharp: u16,
+    pub sharp: u64,
 }
 
 /// A thing read from a 3D file, in centimetres: right, near and up.
@@ -136,12 +136,54 @@ impl Form {
     }
 
     /// One of Ophanim's own, or a part of it, in centimetres: just as large, and where it is.
-    pub(crate) fn as_made(spots: &[Spot], sides: Vec<Vec<u32>>) -> Self {
+    ///
+    /// It has lines where `faces`, the ways its corners face, break off at an edge. Where they
+    /// say nothing it has them where it's sharp, as any other.
+    pub(crate) fn as_made(spots: &[Spot], faces: &[Spot], sides: Vec<Vec<u32>>) -> Self {
         /// Corners this near to each other are one, centimetres.
         const CELL: f64 = 1e-3;
-        let (spots, sides, _) = welded(spots, sides, CELL);
-        let sides = sides.into_iter().flat_map(|side| flat(&spots, side));
-        Self::checked(&spots, sides.collect())
+        /// Corners that face as much the same way as this are on one round side: the cosine of
+        /// the angle.
+        const ROUND: f64 = 0.999;
+        let was = sides.clone();
+        let (spots, mut sides, Now { spot, side }) = welded(spots, sides, CELL);
+        let edges = edges(&sides);
+        // Which way a side faces at one of its corners.
+        let faces_at = |i: u32, corner: u32| {
+            let mut own = was[side[i as usize]].iter();
+            let c = own.find(|c| spot[**c as usize] == Some(corner))?;
+            let faces = faces.get(*c as usize).filter(|f| dot(**f, **f) > 0.0)?;
+            Some(unit(*faces))
+        };
+        let planes: Vec<Spot> = sides.iter().map(|s| unit(normal(&spots, s))).collect();
+        let is_split = |a: u32, b: u32, at: &[u32]| {
+            let [one, other] = at else {
+                return true;
+            };
+            let same = [a, b].map(|c| Some(dot(faces_at(*one, c)?, faces_at(*other, c)?)));
+            match same {
+                [Some(a), Some(b)] => a.min(b) < ROUND,
+                // They may go round either way.
+                _ => dot(planes[*one as usize], planes[*other as usize]).abs() < SHARP,
+            }
+        };
+        let split: HashSet<(u32, u32)> = edges
+            .iter()
+            .filter(|((a, b), at)| is_split(*a, *b, at))
+            .map(|(edge, _)| *edge)
+            .collect();
+        let is_closed = turned(&spots, &mut sides, &edges);
+        let is_sharp = |a: u32, b: u32| split.contains(&(a.min(b), a.max(b)));
+        let sides = whole(&spots, sides, &is_closed, is_sharp);
+        let sides = sides.into_iter().map(|(corners, is_closed)| Side {
+            sharp: bits(&corners, is_sharp),
+            corners,
+            is_sheet: !is_closed,
+        });
+        Self {
+            sides: sides.collect(),
+            spots: spots.iter().map(|s| s.map(|v| v as f32)).collect(),
+        }
     }
 
     /// With fewer sides: corners within `cell` of each other are one. What's sharp and what's
@@ -222,7 +264,8 @@ impl Form {
         for side in &self.sides {
             bytes.push(side.corners.len() as u8);
             bytes.push(side.is_sheet.into());
-            bytes.extend(side.sharp.to_le_bytes());
+            // No side of one that's kept has more corners than bits.
+            bytes.extend((side.sharp as u16).to_le_bytes());
             for c in &side.corners {
                 bytes.extend(c.to_le_bytes());
             }
@@ -264,7 +307,7 @@ impl Form {
             sides.push(Side {
                 corners,
                 is_sheet: is_sheet != 0,
-                sharp: u16::from_le_bytes([low, high]),
+                sharp: u16::from_le_bytes([low, high]).into(),
             });
         }
         rest.is_empty().then_some(Self { spots, sides })
@@ -367,7 +410,7 @@ fn around(side: &[u32]) -> impl Iterator<Item = (u32, u32)> {
 }
 
 /// The edges of a side that are so, one bit each.
-fn bits(side: &[u32], is_so: impl Fn(u32, u32) -> bool) -> u16 {
+fn bits(side: &[u32], is_so: impl Fn(u32, u32) -> bool) -> u64 {
     let edges = around(side).enumerate();
     let so = edges.filter(|(_, (a, b))| is_so(*a, *b));
     so.fold(0, |bits, (i, _)| bits | 1 << i)
@@ -494,6 +537,95 @@ fn flat(spots: &[Spot], side: Vec<u32>) -> Vec<Vec<u32>> {
         dot(faces, faces).sqrt() > area * 1e-12
     });
     cut
+}
+
+/// Puts triangles together to the sides they were cut from: two that follow each other to one
+/// with four corners, though it's a little bent, and then all that are flat, so long as they
+/// have no hollows. Each comes with whether it's closed.
+fn whole(
+    spots: &[Spot],
+    sides: Vec<Vec<u32>>,
+    is_closed: &[bool],
+    is_sharp: impl Fn(u32, u32) -> bool,
+) -> Vec<(Vec<u32>, bool)> {
+    /// How much two that follow each other may be bent, and two that are flat: the cosines.
+    const BENT: f64 = 0.9;
+    const FLAT: f64 = 1.0 - 1e-6;
+    /// As many corners as there are bits for their edges.
+    const MOST: usize = u64::BITS as usize;
+    let plane = |side: &[u32]| unit(normal(spots, side));
+    // One of both, without the edges between them.
+    let joined = |one: &[u32], other: &[u32], least: f64| -> Option<Vec<u32>> {
+        let faces = plane(one);
+        if dot(faces, plane(other)) < least || one.len() + other.len() > MOST + 2 {
+            return None;
+        }
+        let (n, m) = (one.len(), other.len());
+        let is_shared = |a: u32, b: u32| around(other).any(|edge| edge == (b, a));
+        // From where they part, so that what they share comes last.
+        let edges: Vec<_> = around(one).collect();
+        let shared = edges.iter().filter(|(a, b)| is_shared(*a, *b)).count();
+        let last = (0..n).find(|i| {
+            let ((a, b), (c, d)) = (edges[*i], edges[(i + 1) % n]);
+            is_shared(a, b) && !is_shared(c, d)
+        })?;
+        if edges
+            .iter()
+            .any(|(a, b)| is_shared(*a, *b) && is_sharp(*a, *b))
+        {
+            return None;
+        }
+        let own = (0..=n - shared).map(|i| one[(last + 1 + i) % n]);
+        let mut all: Vec<u32> = own.collect();
+        let from = other.iter().position(|c| all.last() == Some(c))?;
+        all.extend((1..m - shared).map(|i| other[(from + i) % m]));
+        let mut once = all.clone();
+        once.sort_unstable();
+        once.dedup();
+        let k = all.len();
+        let is_hollow = |i: usize| {
+            let [a, b, c] = [i, i + 1, i + 2].map(|i| spots[all[i % k] as usize]);
+            let turn = dot(cross(less(b, a), less(c, b)), faces);
+            turn < -1e-6 * (dot(less(b, a), less(b, a)) * dot(less(c, b), less(c, b))).sqrt()
+        };
+        (once.len() == k && k > 2 && !(0..k).any(is_hollow)).then_some(all)
+    };
+    let mut paired: Vec<(Vec<u32>, bool)> = Vec::with_capacity(sides.len());
+    for (side, is_closed) in sides.into_iter().zip(is_closed) {
+        if let Some((last, _)) = paired.last_mut().filter(|(l, _)| l.len() == 3)
+            && let Some(both) = joined(last, &side, BENT)
+        {
+            *last = both;
+        } else {
+            paired.push((side, *is_closed));
+        }
+    }
+    // The flat ones, each with those beside it until none is left that fits.
+    let mut at: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, (side, _)) in paired.iter().enumerate() {
+        at.extend(around(side).map(|edge| (edge, i)));
+    }
+    let mut is_gone = vec![false; paired.len()];
+    for i in 0..paired.len() {
+        while !is_gone[i] {
+            let own = &paired[i].0;
+            let fits = around(own).find_map(|(a, b)| {
+                let k = at.get(&(b, a))?;
+                let is_there = *k != i && !is_gone[*k];
+                let both = is_there.then(|| joined(own, &paired[*k].0, FLAT));
+                Some((*k, both??))
+            });
+            let Some((k, both)) = fits else {
+                break;
+            };
+            is_gone[k] = true;
+            at.extend(around(&both).map(|edge| (edge, i)));
+            paired[i].0 = both;
+        }
+    }
+    let kept = paired.into_iter().zip(is_gone);
+    kept.filter_map(|(side, is_gone)| (!is_gone).then_some(side))
+        .collect()
 }
 
 /// Has the sides that hang together go round the same way, outwards where they close around

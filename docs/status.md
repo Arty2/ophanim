@@ -34,7 +34,7 @@ run on Windows, with a real Wii Remote or with a projector.**
 | Notes: what they go along with, their list, the CSV | `core/notes.rs`, `core/drawing.rs`, `core/board.rs`, `app/notes.rs` |
 | How the room looks: the styles, bodies for them, the graphics card's part; the eye | `core/solid.rs`, `core/eye.rs`, `app/lit.rs` |
 | 3D models from OBJ, FBX and GLB files | `core/form.rs`, `core/form/`, `app/helper.rs` |
-| Things of Ophanim's own made in a 3D program: so far the fan, whose blades turn as its file says | `core/made.rs`, `core/form/glb.rs`, `assets/models/` |
+| Things of Ophanim's own made in a 3D program: furniture, monitors, the stand, the car, the bicycle, the balls, the rocket and the fan. Plants, trees, animals, blocks and cylinders are still made in code | `core/made.rs`, `core/form/glb.rs`, `assets/models/` |
 | What hides what | `core/scene.rs`, `app/canvas.rs`, `core/export.rs` |
 | Kicking, balloons, the Monitor's lift; who isn't played; the easel; the fan and its cone of air | `core/play/toys.rs`; `bystanders.rs`; `paintings.rs`; `fans.rs` |
 | Play looked at from another side than it's played on, on the map too | `core/play/cameras.rs`, `Body::seen_from` in `core/body.rs`, `core/sight.rs` |
@@ -174,7 +174,13 @@ run on Windows, with a real Wii Remote or with a projector.**
   person was looked at in Line, Cell and Clay, and in Play in lines, waiting, turning and waving. **Not looked at:** the others in the app, Play in Cell and
   Clay there, and anything on Windows.
 - GLB: the fan from its file was compared with the one that was in code, in lines from four sides at three angles: the same to a twentieth of a
-  millimetre. In the app on Linux it was looked at in Line, Cell and Clay, and turning in Play. Two boxes exported by trimesh came in at their size. Files from Blender, and bodies with bones, weren't tried.
+  millimetre. In the app on Linux it was looked at in Line, Cell and Clay, and turning in Play. Two boxes exported by trimesh came in at their size. Bodies with bones weren't tried.
+- Furniture and all else with a set shape, from files: compared line by line with what was in code, at six turns from the front, above and
+  isometrically, lifts and portrait included: the same to 1.5 mm, but for lines that code had left out by mistake. As quick to draw. All of
+  them went through Blender 5.3 (import, export) and came back the same. In the app on Linux 15 were compared with the version before in Clay,
+  and some were looked at in Line. **Not looked at:** Cell, Play and Topology with them in the app, and anything on Windows.
+- **Seen on Linux, not looked into:** a drawing saved in Clay shows only its lines after it's opened, until something in it moves. It was so
+  before the furniture came from files, too.
 - 3D models: a chair, a car and a head from Blender 5.3 (OBJ both ways up, FBX), and the chair and car as OBJ from trimesh came in at the same size. FBX was
   compared with the OBJ beside it in the files that test the `ufbx` library: the about 100 that nothing bends have the same shape, from Maya, 3ds Max 6 to 2023,
   MotionBuilder, Revit, ZBrush and Blender. What bones or blend shapes bend stands as it was modelled; curved NURBS surfaces and
