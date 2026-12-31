@@ -37,9 +37,11 @@ const TO_FRONT: f64 = 1.1;
 const FROM_FRONT: f64 = 0.4;
 /// How long the arm that's raised in the drawing takes to come down as they go, seconds, and with
 /// something else to do: a little less than they turn, or it would come down behind their head.
-const LOWERS: [f64; 2] = [0.36, 0.25];
-/// How much faster than they turn to the front it goes up, until it's as far.
-const CATCHES_UP: f64 = 2.5;
+const LOWERS: [f64; 2] = [0.55, 0.3];
+/// How long it takes to go up as they turn to the front, seconds.
+const LIFTS: f64 = 1.9;
+/// How far up it is once they begin to wave with it.
+const WAVES_FROM: f64 = 0.85;
 /// The part of that they turn in; in the rest they become the person as it's drawn.
 const TURNED: f64 = 0.5;
 /// How thick they are to each side: the body while they move, and as it's drawn.
@@ -85,6 +87,8 @@ pub(crate) struct Pose {
     aside: [[[f64; 2]; 2]; 2],
     /// How far each palm is turned, as [`Stance::palms`].
     palms: [f64; 2],
+    /// How far round to before them the arm is that's raised in the drawing, degrees.
+    forward: f64,
     /// How much their feet stand as they're drawn, from 0 to 1.
     drawn: f64,
 }
@@ -99,6 +103,7 @@ const STANDING: Pose = Pose {
     arms: [[-10.0, 14.0], [-6.0, 12.0]],
     aside: [[[0.0; 2]; 2]; 2],
     palms: [1.0; 2],
+    forward: 0.0,
     drawn: 0.0,
 };
 
@@ -266,6 +271,7 @@ impl Pose {
                 })
             }),
             palms: std::array::from_fn(|i| mix(self.palms[i], other.palms[i], part)),
+            forward: mix(self.forward, other.forward, part),
             drawn: mix(self.drawn, other.drawn, part),
         }
     }
@@ -336,6 +342,7 @@ impl Pose {
                 ],
             ],
             palms: [0.0, 2.0 * gesture.raised()],
+            forward: gesture.forward,
             drawn: 1.0,
         }
     }
@@ -523,6 +530,7 @@ impl Pose {
             }),
             toes: self.legs.map(|[.., toes]| toes),
             palms: self.palms,
+            forward: self.forward,
         };
         let held = Held {
             breath: self.breath * front::TALL,
@@ -1371,7 +1379,10 @@ impl Body {
         } else {
             self.still + dt
         };
-        self.waved += dt;
+        // Not before the arm is up, which it's on its way to.
+        if self.waved > 0.0 || self.still < HOLD || self.lifted >= WAVES_FROM {
+            self.waved += dt;
+        }
         self.greeted += dt;
         self.stroked += dt;
         self.bent += dt;
@@ -1461,12 +1472,11 @@ impl Body {
                 self.times += 1;
             }
             self.front = (self.front + dt / TO_FRONT).min(1.0);
-            if self.lifted < self.front {
-                let up = self.lifted + CATCHES_UP * dt / TO_FRONT;
-                self.lifted = up.min(self.front);
-            }
-        } else {
+        } else if self.lifted >= 1.0 {
             self.rested += dt;
+        }
+        if self.still >= HOLD {
+            self.lifted = (self.lifted + dt / LIFTS).min(1.0);
         }
     }
 
@@ -1878,6 +1888,7 @@ impl Body {
         for (out, folds) in pose.aside[1][1].iter_mut().zip(folds) {
             *out += gesture.raised() * folds;
         }
+        pose.forward = arm.forward + gesture.raised() * front::forward(eased(self.lifted));
         let ahead = 90.0 * self.facing * mirror * (1.0 - eased(self.front / TURNED));
         let about = self.fear.looks() * mirror;
         let mut angle = mix(ahead, self.looks_about() * about, fear);
@@ -2203,6 +2214,35 @@ mod tests {
     }
 
     #[test]
+    fn an_arm_goes_up_before_them_and_then_they_wave() {
+        let stands = Doing {
+            is_grounded: true,
+            ..Doing::default()
+        };
+        let mut body = Body {
+            front: 0.0,
+            lifted: 0.0,
+            ..Body::default()
+        };
+        body.wave();
+        let (mut seconds, mut ahead) = (0.0, 0.0_f64);
+        while body.is_waving() {
+            body.advance(1.0 / 60.0, stands);
+            seconds += 1.0 / 60.0;
+            assert!(seconds < 10.0, "they never end");
+            if body.front == 1.0 && body.lifted < 1.0 {
+                // From their side, how far their hand is before them.
+                let seen = body.seen_from(|turn| Sight::level(turn + 90.0));
+                let xs = seen.lines.iter().flatten().map(|p| p.x.abs());
+                ahead = xs.fold(ahead, f64::max);
+            }
+            // They begin once the arm is up.
+            assert!(body.waved == 0.0 || body.lifted >= WAVES_FROM);
+        }
+        assert!(ahead > 0.15, "{ahead}");
+    }
+
+    #[test]
     fn a_shoulder_goes_straight_on_into_an_arm_that_is_out() {
         // As it's just out, and on its way down: how far it's up, from where to where along the
         // shoulder, and how far it may dip there.
@@ -2218,7 +2258,11 @@ mod tests {
                 waved: front::WAVE,
                 ..Body::default()
             };
-            let pieces = body.pieces();
+            // Straight out to the side, and not before them as it goes there.
+            let mut pose = body.joints(body.gesture()).pose;
+            pose.forward = 0.0;
+            let seen = pose.seen(Sight::level(0.0), false, 0.0, None, build);
+            let pieces = limbs(&seen).concat();
             // How high their shoulder is there, between the head and the elbow, under the hand.
             let top = |x: f64| {
                 let ys = (500..930).rev().map(|y| f64::from(y) * 0.001);

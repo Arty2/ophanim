@@ -6,7 +6,7 @@ What each release brings for the person using Ophanim: what's new, and the fixes
 
 ### New
 - 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
-- People are the same 3D body from the front as from every other side, in drawings and in Play, so they no longer change their shape as they turn to you
+- People are the same 3D body from the front as from every other side, in drawings and in Play, so they no longer change their shape as they turn to you. A raised arm is bent a little ahead of them, and goes up before them and slower
 - Until Exit calibration, dragging with the middle button, X on a gamepad or A and B on the Wii Remote moves the view
 
 ### Fixed

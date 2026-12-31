@@ -39,6 +39,9 @@ const WRIST: usize = 5;
 /// How far above the hip the slice is that stays with the body, for a leg that goes back to have
 /// no ledge there.
 const ABOVE_HIP: f64 = 3.0;
+/// How wide it is there at most, of how wide the body is: with the same side they'd both have a
+/// line.
+const JUST_IN: f64 = 0.95;
 /// The slices of a leg above its foot.
 const ABOVE_FOOT: usize = 9;
 /// How many slices of an arm or a leg are one with the body.
@@ -90,6 +93,8 @@ pub(crate) struct Stance {
     /// How far each palm is turned from how it hangs in the drawing, in quarters: at 1 it's along
     /// the way they go, with a straight forearm, and at 2 the thumb of a raised arm is inwards.
     pub(crate) palms: [f64; 2],
+    /// How far round to before them the left arm is, about what's straight up, degrees.
+    pub(crate) forward: f64,
 }
 
 /// What's of a body and not of its bones.
@@ -158,7 +163,9 @@ impl Stance {
             // Around a belly it hangs farther out, but it's raised as anyone's is.
             let (usual, part) = (drawn_hangs(way), (palm - 1.0).clamp(0.0, 1.0));
             let hangs = [0, 1].map(|k| mix(own[k], usual[k], part));
-            arm_turns(self.arms[i], hangs, palm, way)
+            let turns = arm_turns(self.arms[i], hangs, palm, way);
+            let round = Turn::about(1, -self.forward * way * i as f64);
+            turns.map(|turn| round.of(turn))
         });
         let legs = [0, 1].map(|i| {
             let way = SIDES[i];
@@ -389,6 +396,29 @@ pub(crate) fn posed(
             become_drawn(ring, to, |i| i + from, held.raised);
         }
     }
+    // The slice of a leg that's in the body above the hip is never wider than that there, or it
+    // would end in a notch.
+    let around = [1, 2].map(|n| {
+        let ends = |i: usize| {
+            let all = rings[n].iter().map(|p| p[i]);
+            [
+                all.clone().fold(f64::MAX, f64::min),
+                all.fold(f64::MIN, f64::max),
+            ]
+        };
+        [ends(0), ends(1), ends(2)]
+    });
+    let within = |[x, y, before]: Spot| {
+        let [low, high] = around.map(|[_, [a, b], _]| mid(a, b));
+        let part = ((y + ABOVE_HIP - low) / (high - low)).clamp(0.0, 1.0);
+        let [aside, ahead] = [0, 2].map(|i| {
+            let [from, to] = [0, 1].map(|end| mix(around[0][i][end], around[1][i][end], part));
+            (mid(from, to), (to - from) / 2.0)
+        });
+        let off = pt((x - aside.0) / aside.1, (before - ahead.0) / ahead.1);
+        let off = off * (JUST_IN / off.len().max(JUST_IN));
+        [aside.0 + off.x * aside.1, y, ahead.0 + off.y * ahead.1]
+    };
     let mut legs: [Vec<Ring>; 2] = [0, 1].map(|i| {
         let (way, [upper, lower, foot]) = (SIDES[i], bones.legs[i]);
         let [a, b, c] = joints(LEG, Region::LeftLeg, way, build);
@@ -405,12 +435,19 @@ pub(crate) fn posed(
         };
         // As far out as the hip, or that would end in a ledge.
         let beside = |[x, y, before]: Spot| [x + apart, y, before];
+        // Who walks has their legs farther apart, and those wider than the body there.
+        let as_drawn = |p: Spot| {
+            let to = within(p);
+            std::array::from_fn(|k| mix(p[k], to[k], held.drawn))
+        };
         // It has its hip twice.
         let goes = IN_BODY[1] + 1;
         let (above, below) = rings.split_at(ABOVE_FOOT);
         let above = above.iter().enumerate().flat_map(|(n, ring)| match n {
             _ if n < IN_BODY[1] => vec![all(ring, &|p| on_hips(spine, beside(p), 0.0))],
-            _ if n < goes => vec![all(ring, &|p| on_hips(pelvis(1), beside(p), ABOVE_HIP))],
+            _ if n < goes => vec![all(ring, &|p| {
+                on_hips(pelvis(1), as_drawn(beside(p)), ABOVE_HIP)
+            })],
             _ if n == goes => round(ring, &first, spine),
             _ if n < BENDS[1] => vec![first.carry(ring)],
             _ if n == BENDS[1] => round(ring, &second, first.turn),
@@ -426,7 +463,10 @@ pub(crate) fn posed(
         let drawn = rings.iter().enumerate().flat_map(|(n, ring)| {
             let up = if n == IN_BODY[1] { ABOVE_HIP } else { 0.0 };
             let is_joint = n == IN_BODY[1] + 1 || n == BENDS[1];
-            let ring: Ring = all(ring, &|[x, y, before]| [x, y - HIP + up, before]);
+            let ring: Ring = all(ring, &|p| {
+                let [x, y, before] = if up > 0.0 { within(p) } else { p };
+                [x, y - HIP + up, before]
+            });
             std::iter::repeat_n(ring, if is_joint { ROUND.len() } else { 1 })
         });
         // The other leg is in a mirror, so its corners go round the other way.
@@ -613,6 +653,7 @@ mod tests {
         arms: [[[0.0; 2]; 2]; 2],
         toes: [0.0; 2],
         palms: [1.0; 2],
+        forward: 0.0,
     };
 
     fn posed_as(bones: &Bones, build: &Build) -> Posed {

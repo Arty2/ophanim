@@ -47,6 +47,13 @@ pub(crate) fn folded(part: f64) -> [f64; 2] {
     FOLDS.map(|by| by * (part.clamp(0.0, 1.0) * std::f64::consts::PI).sin())
 }
 
+/// How far round to before them an arm goes that's by a part of the way up or down, degrees: as
+/// people raise theirs, and not straight out to the side.
+pub(crate) fn forward(part: f64) -> f64 {
+    const MOST: f64 = 68.0;
+    MOST * (part.clamp(0.0, 1.0) * std::f64::consts::PI).sin()
+}
+
 /// The corners of `STANDING`: the arm that hangs, the head, the arm that's raised.
 const ARMPIT: usize = 15;
 const HANGING: std::ops::RangeInclusive<usize> = 16..=23;
@@ -70,6 +77,9 @@ pub struct Gesture {
     pub(crate) tilt: f64,
     /// The weight to one side, centimetres at the shoulders.
     pub(crate) sway: f64,
+    /// How far round to before them the raised arm goes on its way down or up, degrees. It isn't
+    /// in the drawing.
+    pub(crate) forward: f64,
 }
 
 impl Gesture {
@@ -103,6 +113,7 @@ impl Gesture {
             stretch: does.stretch + breathes.stretch,
             tilt: does.tilt,
             sway: does.sway + breathes.sway,
+            forward: does.forward,
         }
     }
 
@@ -112,13 +123,14 @@ impl Gesture {
         /// An arm with its hand on the hip, from hanging down: the one that hangs, and the
         /// raised one.
         const ON_HIP: [[f64; 2]; 2] = [[34.0, -88.0], [22.0, -76.0]];
-        let down = during(at, 3.0, 4.2, 12.6, 14.0);
+        let down = during(at, 2.9, 4.7, 12.4, 14.3);
         let there = during(at, 5.6, 6.6, 10.8, 11.8);
         let looks = during(at, 7.2, 7.8, 8.6, 9.2) - during(at, 9.0, 9.6, 10.4, 11.0);
         let hangs = lowered(down);
         let rests = Self {
             arms: [[0.0; 2], hangs],
             tilt: 7.0 * looks * way,
+            forward: forward(down),
             ..Self::default()
         };
         let [on_hip, other] = ON_HIP.map(|arm| arm.map(|by| by * there));
@@ -137,7 +149,7 @@ impl Gesture {
             // They scratch their head.
             2 => {
                 let up = during(at, 2.4, 3.4, 6.4, 7.4);
-                let down = during(at, 6.4, 7.8, 12.6, 14.0);
+                let down = during(at, 6.4, 8.2, 12.4, 14.3);
                 let hangs = lowered(down);
                 let scratches = 7.0 * (at * std::f64::consts::TAU * 2.6).sin();
                 Self {
@@ -146,6 +158,7 @@ impl Gesture {
                         [-40.0 * up + hangs[0], (116.0 + scratches) * up + hangs[1]],
                     ],
                     tilt: 6.0 * up + 7.0 * way * during(at, 9.0, 9.6, 10.8, 11.6),
+                    forward: forward(down),
                     ..Self::default()
                 }
             }
@@ -199,6 +212,7 @@ impl Gesture {
             stretch: 0.05 * eased(up),
             tilt: -11.0 * back,
             sway: -2.0 * wide,
+            forward: 0.0,
         }
     }
 }
@@ -561,6 +575,7 @@ fn corners(gesture: Gesture, build: &Build) -> Corners {
         stretch,
         tilt,
         sway,
+        ..
     } = gesture;
     let on_neck = |p: Pt| p.turned(-tilt, THROAT);
     let own = hangs(build);
