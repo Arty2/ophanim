@@ -37,6 +37,7 @@ mod manners;
 mod paintings;
 mod petting;
 mod pulls;
+mod riding;
 mod settling;
 mod tilting;
 mod touching;
@@ -54,6 +55,7 @@ pub use liven::Liven;
 use paintings::Painting;
 use petting::Petted;
 pub use pulls::{Pull, Pulls};
+use riding::Bicycle;
 use touching::Grab;
 use toys::{Balloon, Lift, Toy};
 use walker::Figure;
@@ -258,6 +260,8 @@ pub struct Play {
     /// Who talks with whom.
     talks: Vec<Talk>,
     fans: Vec<Fan>,
+    /// Those that were ridden.
+    bicycles: Vec<Bicycle>,
     paintings: Vec<Painting>,
     /// The plants whose leaves were touched.
     petted: Vec<Petted>,
@@ -386,6 +390,7 @@ impl Play {
             emptied: Vec::new(),
             talks: Vec::new(),
             fans: Vec::new(),
+            bicycles: Vec::new(),
             paintings: Vec::new(),
             petted: Vec::new(),
             middle: Pt::default(),
@@ -991,6 +996,7 @@ impl Play {
             || !self.balloons.is_empty()
             || !self.emptied.is_empty()
             || !self.fans.is_empty()
+            || !self.bicycles.is_empty()
             || !self.petted.is_empty()
             || is_climbed;
         if is_changed {

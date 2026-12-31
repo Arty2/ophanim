@@ -13,7 +13,7 @@ use crate::drawing::{REACH, Role, Shape, Use};
 use crate::eye::Eye;
 use crate::form::{Form, Placed, WAYS};
 use crate::front::Gesture;
-use crate::furniture::{self, Cutout};
+use crate::furniture::{self, Cutout, Ridden};
 use crate::geom::{Bounds, Pt, nearest_on, pt};
 use crate::grown::Grown;
 use crate::letters::{self, Words};
@@ -243,6 +243,9 @@ pub struct Model {
     /// Of a fan that's on: how far its blades have turned, degrees.
     #[serde(skip)]
     blades: f64,
+    /// Of a bicycle that's ridden: how far its wheels, pedals and steering have turned.
+    #[serde(skip)]
+    ridden: Option<Box<Ridden>>,
     /// Worked out when it's first asked for, and shared by its copies.
     #[serde(skip)]
     look: OnceLock<Arc<Look>>,
@@ -439,6 +442,7 @@ impl Model {
             view,
             eye: None,
             blades: 0.0,
+            ridden: None,
             look: OnceLock::new(),
         }
     }
@@ -691,6 +695,17 @@ impl Model {
         self.blades = blades;
         self.look = OnceLock::new();
         self
+    }
+
+    /// A bicycle with its wheels, pedals and steering turned that far.
+    pub(crate) fn with_ridden(mut self, ridden: Ridden) -> Self {
+        self.ridden = Some(Box::new(ridden));
+        self.look = OnceLock::new();
+        self
+    }
+
+    pub(crate) fn ridden(&self) -> Ridden {
+        self.ridden.as_deref().copied().unwrap_or_default()
     }
 
     /// Another of its kind in its place, turned as it is. A tree is just as high; whoever it
@@ -1238,6 +1253,7 @@ impl Model {
             Some((form, way)) => mesh.read(form, way),
             // A form that isn't read yet makes nothing.
             None if self.portrait => furniture::upright(&mut mesh, self.kind, state, self.number),
+            None if self.kind == Kind::Bicycle => furniture::bicycle(&mut mesh, self.ridden()),
             None => furniture::build(&mut mesh, self.kind, state, self.number),
         }
         let place = self.place(&natural);
@@ -1353,9 +1369,13 @@ impl Model {
         self.eye.is_some()
     }
 
-    /// Whether both are seen the same way: that doesn't make them different ones.
+    /// Whether both are seen the same way, with what turns on them in Play turned as far: that
+    /// doesn't make them different ones.
     pub fn is_eyed_as(&self, other: &Self) -> bool {
-        self.eye == other.eye && self.view == other.view
+        self.eye == other.eye
+            && self.view == other.view
+            && self.blades == other.blades
+            && self.ridden == other.ridden
     }
 
     /// The same one with how `was` looks, if that's how it looks too: then it isn't worked out
@@ -1969,7 +1989,8 @@ mod tests {
                     assert!(!lines.is_empty(), "{kind:?} {view:?} {yaw}");
                     assert!(lines.iter().flatten().all(|p| p.is_finite()));
                     if view.is_level() {
-                        assert!(m.frame().max.y.abs() < 1e-6, "{kind:?} on the floor");
+                        // Files are as fine as a hundredth of that.
+                        assert!(m.frame().max.y.abs() < 1e-2, "{kind:?} on the floor");
                     }
                 }
             }

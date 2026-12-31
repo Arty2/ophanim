@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use crate::form::Form;
-use crate::form::glb::{Part, Rig};
+use crate::form::glb::{Part, Rig, Turn};
 use crate::mesh::{Mesh, Spot};
 use crate::model::Kind;
 
@@ -26,6 +26,8 @@ struct Made {
 pub(crate) struct State<'a> {
     /// How far through its animation it is, from 0 to 1.
     pub at: f64,
+    /// Nodes that are turned besides that.
+    pub turns: &'a [Turn<'a>],
     /// The only nodes there are, by how their names begin; all if there are none of these.
     pub only: &'a [&'a str],
     /// A node that's turned upright about its origin, and then raised by so many centimetres.
@@ -48,7 +50,7 @@ impl Made {
     }
 
     fn build(&self, mesh: &mut Mesh, state: State<'_>) {
-        let places = self.rig.at(state.at);
+        let places = self.rig.at(state.at, state.turns);
         let is_there = |part: &Part| {
             state.only.is_empty() || state.only.iter().any(|only| part.name.starts_with(only))
         };
@@ -230,6 +232,65 @@ mod tests {
             let from = [x.min(0.0) - 2.0, y.min(0.0) - 2.0, 6.0];
             let to = [x.max(0.0) + 2.0, y.max(0.0) + 2.0, 16.0];
             assert!(has_body(Kind::Stand, [from, to]), "{degrees}");
+        }
+    }
+
+    #[test]
+    fn what_turns_on_a_bicycle_turns_where_it_is() {
+        let ridden = |wheels: f64, cranks: f64, steering: f64| {
+            let mut mesh = Mesh::new(0.0);
+            let ridden = furniture::Ridden {
+                wheels,
+                cranks,
+                steering,
+            };
+            furniture::bicycle(&mut mesh, ridden);
+            mesh
+        };
+        let still = made(Kind::Bicycle, 0.0, 0);
+        assert_is(ridden(0.0, 0.0, 0.0).extent(), still.extent(), "still");
+        // It stays on the floor, as long as it is: a wheel has 24 corners.
+        assert_is(ridden(75.0, 90.0, 0.0).extent(), still.extent(), "going");
+        // A spoke that's level goes down ahead: the first is 15 degrees up from there.
+        let spoke = |mesh: &Mesh| {
+            let end = mesh.wires().iter().flatten();
+            let is_front = |s: &&Spot| (s[0] - 140.0).hypot(s[2] - 35.0) > 30.0 && s[0] > 105.0;
+            end.filter(is_front)
+                .map(|s| (s[2] - 35.0).atan2(s[0] - 140.0).to_degrees())
+                .map(|a| a.rem_euclid(30.0))
+                .fold(f64::MAX, f64::min)
+        };
+        let gone = (spoke(&still) - spoke(&ridden(10.0, 0.0, 0.0))).rem_euclid(30.0);
+        assert!((gone - 10.0).abs() < 0.1, "{gone}");
+        // Steered toward the near side, its front wheel is there; its axle stays where it is.
+        let steered = ridden(0.0, 0.0, 40.0);
+        let front = |mesh: &Mesh| {
+            let sides = mesh.triangles();
+            let spots = sides.iter().flat_map(|side| side.map(|(at, _)| at));
+            let ahead = spots.max_by(|a, b| a[0].total_cmp(&b[0]));
+            ahead.unwrap()
+        };
+        assert!(front(&still)[1].abs() < 2.0);
+        assert!(front(&steered)[1] > 15.0, "{:?}", front(&steered));
+    }
+
+    #[test]
+    fn a_wheel_has_its_outline_all_round_from_everywhere() {
+        // At 30 degrees some sides of its tire are seen right from their edge.
+        for turn in [-60.0_f64, -30.0, 0.0, 15.0, 30.0, 45.0, 60.0] {
+            let mut mesh = Mesh::new(turn);
+            furniture::bicycle(&mut mesh, furniture::Ridden::default());
+            let (sin, cos) = turn.to_radians().sin_cos();
+            mesh.map(|[x, y, z]| [x * cos - y * sin, x * sin + y * cos, z], false);
+            let (lines, _) = mesh.seen(View::Front);
+            // Ahead of the front axle nothing's before it.
+            for degrees in -70..=70 {
+                let (up, ahead) = f64::from(degrees).to_radians().sin_cos();
+                let p = crate::geom::pt((140.0 + 34.7 * ahead) * cos, -35.0 - 34.7 * up);
+                let parts = lines.iter().flat_map(|line| line.windows(2));
+                let far = parts.map(|w| crate::geom::segment_distance(p, w[0], w[1]));
+                assert!(far.fold(f64::MAX, f64::min) < 1.7, "{turn} {degrees}");
+            }
         }
     }
 

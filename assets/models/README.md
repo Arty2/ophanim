@@ -22,8 +22,9 @@ Things in the room that are made in a 3D program. Each is one GLB file (glTF 2.0
 | `monitor.glb` | The screen goes up, from its lowest to where the largest one is highest in portrait. `trolley`, `columns` and `mount` are always there, and one of `screen-85` and `screen-75`, which turns to portrait about its origin |
 | `wall-monitor.glb` | None. `screen` turns to portrait about its origin |
 | `wall-0.glb`, `wall-1.glb`, `wall-2.glb` | None. The movable wall with none, one or both of its ends open |
+| `bicycle.glb` | None. `wheel-rear`, `wheel-front`, `cranks`, `pedal-left` and `pedal-right` turn about their own Z, which is the axle, and `steering`, with the fork, the bar and the front wheel on it, about its own Y (in Blender Y and Z). `core/play/riding.rs` counts on how large the wheels and the chain's two rings are |
 
-All others stand still: `ball`, `balloon`, `bed`, `bicycle`, `car`, `chair`, `coffee-table`, `door`, `easel`, `inox-chair`, `lounge`,
+All others stand still: `ball`, `balloon`, `bed`, `car`, `chair`, `coffee-table`, `door`, `easel`, `inox-chair`, `lounge`,
 `movable-board`, `riser`, `rocket`, `shelf`, `sofa`, `stacking-chair`, `steps`, `stool` and `table`.
 
 The car is as long, as high and as far between its wheels as an Alfa Romeo Alfasud ti of 1983.

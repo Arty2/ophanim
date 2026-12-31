@@ -674,11 +674,15 @@ impl Mesh {
 
     /// Whether an edge is where the thing turns away from who looks.
     fn is_outline(&self, edge: &Edge, faces: &[f64]) -> bool {
+        // What's seen from its edge isn't seen, so the outline is before it. In files from
+        // elsewhere it may be all there is of a wall.
+        let least = if self.is_read { 0.0 } else { EDGE_ON };
+        let is_seen = |s: usize| faces[s] > least;
         match edge.sides[..] {
-            [a, b] => (faces[a] > 0.0) != (faces[b] > 0.0),
+            [a, b] => is_seen(a) != is_seen(b),
             // Where more meet, or one's gone as it was made coarser, it's as between two.
             _ if self.is_read && !edge.is_sharp => {
-                let mut sides = edge.sides.iter().map(|s| faces[*s] > 0.0);
+                let mut sides = edge.sides.iter().map(|s| is_seen(*s));
                 let first = sides.next();
                 sides.any(|is| Some(is) != first)
             }

@@ -605,7 +605,7 @@ impl Pose {
         lines
     }
 
-    /// Resting on something, at a part of a turn of the pedals.
+    /// Resting on something, at a part of a stride for who climbs.
     fn resting(rest: Rest, turn: f64) -> Self {
         // The ankles of someone with their feet on the floor, as far as they reach.
         let floor = (0.038 - rest.up).min(-0.09);
@@ -642,16 +642,17 @@ impl Pose {
             },
             How::Rides => {
                 let pedal = |by: f64| {
-                    let (sin, cos) = ((turn + by) * std::f64::consts::TAU).sin_cos();
-                    let [hip, knee] = reach(rest.pedals + pt(sin, cos) * 0.092);
+                    let (sin, cos) = ((rest.turn + by) * std::f64::consts::TAU).sin_cos();
+                    let pedal = rest.pedals + pt(sin, cos) * rest.crank;
+                    let [hip, knee] = reach(pedal + ON_PEDAL);
                     [hip, knee, -8.0 - 10.0 * cos]
                 };
-                let (lean, arms) = holding(rest.bar);
+                let (lean, arms) = holding(rest.bars);
                 Self {
                     lean,
                     nod: 6.0 - lean,
                     legs: [pedal(0.0), pedal(0.5)],
-                    arms: [arms; 2],
+                    arms,
                     ..STANDING
                 }
             }
@@ -693,8 +694,11 @@ pub struct Rest {
     pub up: f64,
     /// Of a bicycle: where the pedals turn about, from the hip.
     pub pedals: Pt,
-    /// And its handlebar, where it's held.
-    pub bar: Pt,
+    /// How long its cranks are, and which part of a turn they've gone, from the near one being up.
+    pub crank: f64,
+    pub turn: f64,
+    /// And its handlebar, where the near and the far hand hold it.
+    pub bars: [Pt; 2],
     /// Of who climbs: how far they've sat down up there, from 0 to 1.
     pub sits: f64,
 }
@@ -704,12 +708,17 @@ fn since_taken(read: Option<f64>) -> f64 {
     read.map_or(HELD, |since| since.min(SITS_WITH_IT - since))
 }
 
-/// How far who cycles leans forward to hold a handlebar, which is there from the hip, and how
-/// both arms are for it: the shoulder forward, the elbow bent.
-fn holding(bar: Pt) -> (f64, [f64; 2]) {
+/// Where the ankle is from the middle of a pedal that the ball of the foot is on.
+const ON_PEDAL: Pt = pt(-0.05, 0.05);
+
+/// How far who cycles leans forward to hold a handlebar, whose ends are there from the hip, and
+/// how each arm is for it: the shoulder forward, the elbow bent.
+fn holding(bars: [Pt; 2]) -> (f64, [[f64; 2]; 2]) {
+    // They don't lean otherwise as they steer.
+    let bar = bars[0].lerp(bars[1], 0.5);
     // The bar is in the middle of the hand.
     let lower = FOREARM + 0.02;
-    let from_shoulder = |lean: f64| {
+    let from_shoulder = |bar: Pt, lean: f64| {
         let (sin, cos) = lean.to_radians().sin_cos();
         bar - pt(sin, cos) * SHOULDER
     };
@@ -717,23 +726,25 @@ fn holding(bar: Pt) -> (f64, [f64; 2]) {
     let leans = (0..=9).map(|i| 32.0 + 4.0 * f64::from(i));
     let lean = leans
         .clone()
-        .find(|lean| from_shoulder(*lean).len() < (UPPER_ARM + lower) * 0.97)
+        .find(|lean| from_shoulder(bar, *lean).len() < (UPPER_ARM + lower) * 0.97)
         .unwrap_or(32.0);
-    let to = from_shoulder(lean);
-    let far = to
-        .len()
-        .clamp(UPPER_ARM - lower + 0.02, (UPPER_ARM + lower) * 0.999);
     let corner = |a: f64, b: f64, across: f64| {
         let cos = (a * a + b * b - across * across) / (2.0 * a * b);
         cos.clamp(-1.0, 1.0).acos().to_degrees()
     };
-    let along = to.x.atan2(-to.y).to_degrees();
-    let forward = along - corner(UPPER_ARM, far, lower);
-    // The arms go along with some of the leaning by themselves.
-    let arms = [
-        forward + lean * ALONG,
-        180.0 - corner(UPPER_ARM, lower, far),
-    ];
+    let arms = bars.map(|bar| {
+        let to = from_shoulder(bar, lean);
+        let far = to
+            .len()
+            .clamp(UPPER_ARM - lower + 0.02, (UPPER_ARM + lower) * 0.999);
+        let along = to.x.atan2(-to.y).to_degrees();
+        let forward = along - corner(UPPER_ARM, far, lower);
+        // The arms go along with some of the leaning by themselves.
+        [
+            forward + lean * ALONG,
+            180.0 - corner(UPPER_ARM, lower, far),
+        ]
+    });
     (lean, arms)
 }
 
@@ -1996,7 +2007,9 @@ mod tests {
             how: How::Sits,
             up: 0.25,
             pedals: Pt::default(),
-            bar: Pt::default(),
+            crank: 0.0,
+            turn: 0.0,
+            bars: [Pt::default(); 2],
             sits: 0.0,
         };
         let mut pose = Pose::resting(rest, 0.0);
@@ -2031,7 +2044,9 @@ mod tests {
                 how: How::Sits,
                 up,
                 pedals: Pt::default(),
-                bar: Pt::default(),
+                crank: 0.0,
+                turn: 0.0,
+                bars: [Pt::default(); 2],
                 sits: 0.0,
             };
             let pose = Pose::resting(rest, 0.0);
@@ -2054,7 +2069,7 @@ mod tests {
     fn who_cycles_holds_the_handlebar() {
         // For someone tall, and someone short.
         for bar in [pt(0.26, -0.01), pt(0.32, 0.0), pt(0.36, 0.01)] {
-            let (lean, [forward, bent]) = holding(bar);
+            let (lean, [[forward, bent], _]) = holding([bar; 2]);
             let toward = |angle: f64| pt(angle.to_radians().sin(), -angle.to_radians().cos());
             let forward = forward - lean * ALONG;
             let shoulder = toward(180.0 - lean) * SHOULDER;

@@ -159,6 +159,33 @@ struct Sampler {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Place([[f64; 4]; 3]);
 
+/// A node that's turned about its origin, with all that hangs on it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Turn<'a> {
+    pub name: &'a str,
+    pub about: About,
+    /// Degrees, the way a screw goes in along the axis.
+    pub by: f64,
+}
+
+/// Which of a node's own axes it turns about, as the file has them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum About {
+    Up,
+    Near,
+}
+
+impl Turn<'_> {
+    fn place(&self) -> Place {
+        let (sin, cos) = (self.by / 2.0).to_radians().sin_cos();
+        let turned = match self.about {
+            About::Up => [0.0, sin, 0.0, cos],
+            About::Near => [0.0, 0.0, sin, cos],
+        };
+        Place::new(turned, [0.0; 3], [1.0; 3])
+    }
+}
+
 impl Place {
     const HERE: Self = Self([
         [1.0, 0.0, 0.0, 0.0],
@@ -902,10 +929,20 @@ impl Rig {
         Ok((rig, parts))
     }
 
-    /// Where every joint is at a part of its animation, from 0 to 1.
-    pub(crate) fn at(&self, part: f64) -> Vec<Place> {
-        let time = part * self.long;
+    /// Where every joint is at a part of its animation, from 0 to 1, with some turned besides
+    /// that.
+    pub(crate) fn at(&self, part: f64, turns: &[Turn<'_>]) -> Vec<Place> {
+        let still = self.still_at(part);
         placed(&self.joints, |i| {
+            let turn = turns.iter().find(|t| t.name == self.joints[i].name);
+            turn.map_or(still[i], |t| still[i].of(&t.place()))
+        })
+    }
+
+    /// Where every joint is on the one it hangs on.
+    fn still_at(&self, part: f64) -> Vec<Place> {
+        let time = part * self.long;
+        let at = |i: usize| {
             let mut own = self.moves.iter().filter(|m| m.joint == i).peekable();
             if own.peek().is_none() {
                 return self.joints[i].place;
@@ -920,7 +957,8 @@ impl Rig {
                 }
             }
             Place::new(turned, moved, scaled)
-        })
+        };
+        (0..self.joints.len()).map(at).collect()
     }
 }
 
