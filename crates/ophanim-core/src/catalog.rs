@@ -211,7 +211,7 @@ pub const THINGS: &[Thing] = &[
         &["movable board", "board", "whiteboard", "pinboard"],
         Kind::MovableBoard,
     ),
-    room("thing-car", &["car", "auto", "alfasud"], Kind::Car),
+    room("thing-car", &["car", "auto"], Kind::Car),
     room(
         "thing-bicycle",
         &["bicycle", "bike", "cycle"],

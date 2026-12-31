@@ -199,6 +199,8 @@ struct Mover {
     waits: bool,
     /// It was turned round since, by who drives it.
     is_mirrored: bool,
+    /// How far ahead it was driven, and back if less than 0, millimetres: its wheels turn by it.
+    rolled: f64,
     /// What's special about it, and how often someone took it.
     toy: Option<Toy>,
     taken: u32,
@@ -601,6 +603,7 @@ impl Play {
                 size: Vector::new(real(b.width() / 1000.0), real(b.height() / 1000.0)),
                 rises: rises(o) && !is_rocket(o),
                 is_mirrored: false,
+                rolled: 0.0,
                 toy: Toy::of(o).filter(|_| o.traits.motion == Motion::Loose),
                 taken: 0,
             });
@@ -998,6 +1001,7 @@ impl Play {
             || !self.fans.is_empty()
             || !self.bicycles.is_empty()
             || !self.petted.is_empty()
+            || self.movers.iter().any(|m| m.rolled != 0.0)
             || is_climbed;
         if is_changed {
             drawing.repose(|o| {

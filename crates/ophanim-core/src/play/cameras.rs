@@ -260,6 +260,8 @@ impl Play {
             let ridden = self.bicycle(o.id);
             let ridden = ridden.and_then(|b| b.seen(shape.as_ref().unwrap_or(&o.shape)));
             let shape = ridden.or(shape);
+            let rolled = self.rolled(o.id, shape.as_ref().unwrap_or(&o.shape));
+            let shape = rolled.or(shape);
             // What's in someone's hands is as near as they are.
             let near = held
                 .iter()

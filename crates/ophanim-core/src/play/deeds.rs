@@ -128,6 +128,9 @@ impl Play {
         if let Some(bicycle) = self.bicycle(o.id) {
             return bicycle.seen(&o.shape);
         }
+        if let Some(car) = self.rolled(o.id, &o.shape) {
+            return Some(car);
+        }
         if self.is_away(o.id) {
             return self.balloon(o);
         }
@@ -140,6 +143,13 @@ impl Play {
         };
         self.behind_legs(animal, &mut lines);
         Some(Shape::Figure { lines })
+    }
+
+    /// A car that was driven, with its wheels as far round as it went.
+    pub(super) fn rolled(&self, id: ObjectId, shape: &Shape) -> Option<Shape> {
+        let mover = self.movers.iter().find(|m| m.id == id)?;
+        let model = shape.model().filter(|_| mover.rolled != 0.0)?;
+        model.clone().rolled(mover.rolled).map(Shape::Model)
     }
 
     /// A tree that rustles, as someone climbs it.

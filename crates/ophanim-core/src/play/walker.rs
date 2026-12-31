@@ -1759,6 +1759,7 @@ impl Play {
                 using.speed *= 0.5;
             }
             gone = f64::from(moved.x).abs();
+            self.roll(&using, f64::from(moved.x) * 1000.0);
             if let Some(at) = self.world.bodies.get(figure.body).map(|b| b.translation())
                 && let Some(body) = self.world.bodies.get_mut(using.body)
             {
@@ -1813,6 +1814,15 @@ impl Play {
         let is_drawn_left = using.role.to.x < using.role.from.x;
         if let Some(mover) = self.movers.iter_mut().find(|m| m.id == using.id) {
             mover.is_mirrored = is_drawn_left != to_the_left;
+        }
+    }
+
+    /// Lets the wheels of what's driven go round by how far it went to the right, millimetres.
+    fn roll(&mut self, using: &Using, gone: f64) {
+        let is_drawn_left = using.role.to.x < using.role.from.x;
+        if let Some(mover) = self.movers.iter_mut().find(|m| m.id == using.id) {
+            let looks_left = is_drawn_left != mover.is_mirrored;
+            mover.rolled += if looks_left { -gone } else { gone };
         }
     }
 
@@ -3247,6 +3257,42 @@ mod tests {
                 assert!(!middles.any(is_hidden), "a line of the far leg is over it");
             }
         }
+    }
+
+    #[test]
+    fn a_cars_wheels_roll_as_far_as_it_goes() {
+        let (mut play, id) = beside("car", 500.0);
+        run(&mut play, 1.0, ACT);
+        let car = |play: &Play| play.posed().get(id).unwrap().shape.model().unwrap().clone();
+        let rolled = |play: &Play| play.movers.iter().find(|m| m.id == id).unwrap().rolled;
+        assert_eq!(rolled(&play), 0.0);
+        // To the right it's turned round first, so either way it goes ahead.
+        let left = Controls {
+            across: -1.0,
+            ..NONE
+        };
+        for way in [RIGHT, left] {
+            let (from, was) = (car(&play).at()[0], rolled(&play));
+            run(&mut play, 2.0, way);
+            run(&mut play, 3.0, NONE);
+            let gone = (car(&play).at()[0] - from).abs();
+            let ahead = rolled(&play) - was;
+            assert!(gone > 4000.0, "{gone}");
+            assert!((ahead - gone).abs() < 60.0, "{ahead}, not {gone}");
+        }
+        // Standing still they do too, and they're drawn as far round as they went.
+        let still = rolled(&play);
+        run(&mut play, 1.0, NONE);
+        assert!((rolled(&play) - still).abs() < 1.0);
+        let before = play.before.get(id).unwrap().shape.clone();
+        let there = play.rolled(id, &before).unwrap();
+        assert_ne!(there.lines(), before.lines());
+        // What's kept of how it looked isn't taken for it.
+        assert!(there != before);
+        // A drawing keeps none of it.
+        let kept = play.kept();
+        let kept = kept.get(id).unwrap().shape.lines();
+        assert_ne!(kept, play.posed().get(id).unwrap().shape.lines());
     }
 
     #[test]
