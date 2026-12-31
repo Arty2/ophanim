@@ -2,7 +2,7 @@
 
 What each release brings for the person using Ophanim: what's new, and the fixes that matter (crashes, lost work, things that didn't work at all). Every other fix is in the project's history on GitHub.
 
-## v0.4.9 · unreleased
+## v0.4.9 · 2026-12-31
 
 ### New
 - 3D models in GLB files (glTF 2.0), as Blender and most other programs export them, can be dropped on the canvas or kept in the Stencil folder, beside OBJ and FBX
